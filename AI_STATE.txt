@@ -1,0 +1,119 @@
+GOAL:
+Reform Puppet Client into one installable userscript shared by every player. Any player may be both a Puppeteer and a Puppet through consented, saved player-to-player bonds. Preserve the existing control panel and all six shipped control features.
+
+PLAN — PHASE A (approval required before implementation):
+1. Keep all work on branch reform. main remains untouched until Phase F Manager PASS.
+2. Replace the two independent runtime bundles with one loader, one account runtime, one transport and one relationship engine. The loader fetches the complete module set pinned to the latest main commit on every page load; the reform test build pins its module fetches to reform.
+3. Proposed layout:
+   Puppet-Client.user.js — only installable userscript, metadata, Mod SDK dependency, pre-login shell, fresh source resolver/validator and ordered module bootstrap.
+   Core/App.js — one logged-in account lifecycle, local player identity, runtime startup and cleanup.
+   Core/Storage.js — versioned account record, ExtensionSettings read/write/sync, legacy migration.
+   Core/Transport.js — versioned room/account message adapter; verifies server-supplied sender before dispatch.
+   Core/Bond-Engine.js — pure relationship state machine; no DOM, screen, game globals, timers or Mod SDK dependencies.
+   Core/Features.js — feature registry and teardown.
+   UI/Profile-Menu.js — self-profile button using the BCX DialogMenuButtonBuild / DialogMenuButtonClick pattern.
+   UI/Bond-Dialogs.js — request, accept/decline, two-party confirmation, swap, seal and release prompts.
+   UI/Puppeteer-Panel.js — existing floating controller panel and dashboard, still minimised on startup and hidden for a sealed Puppet.
+   UI/Control-Panel.js — existing searchable, alphabetic, two-column controls catalogue.
+   Features/Controls/ — Luck, Blindness, Sedate, Type, Words and Text Overlay authoring controls.
+   Features/Executors/ — the matching local game effects, sharing the same account runtime and accepting commands only from a currently bonded Puppeteer.
+   Tests/Bond-Engine.test.js — Node built-in test runner with deterministic fake clients and transports.
+   README.md and Documentation/ — single-loader instructions, current architecture, protocol and limitations.
+   AI_STATE.txt — only persistent AI handoff; remove the obsolete PROJECT_KNOWLEDGE.txt and historical/demo files which carry legacy names or duplicate the retired split architecture.
+4. Glossary used consistently in code, UI, storage and docs:
+   Puppeteer: a player who controls one or more bonded Puppets.
+   Puppet: a player who has one Puppeteer; may also control other Puppets unless sealed.
+   Strings / bond: the mutually confirmed, sole Puppeteer relationship.
+   Take the strings: request to become another player's sole Puppeteer.
+   Cut the strings: release by the current Puppeteer only.
+   Trade the strings: two-party swap of the existing relationship.
+   Seal the stage: block a Puppet's Puppeteer features when they have no Puppets of their own.
+5. Module responsibilities and feature mapping:
+   The current controller core, feature catalogue and control UI become the shared Puppeteer panel and controls UI. Participant discovery is replaced by the locally saved, verified Puppet list; controls target only a currently bonded Puppet.
+   The current listener core, feature composer, transport lifecycle and effect modules become the account runtime and local feature executors. These run for every player regardless of whether that player also controls someone.
+   Luck stays a local outgoing-dice hook controlled by its Puppeteer.
+   Blindness stays a local click-through Room/Chat blur and blackout overlay.
+   Sedate stays the local movement/escape, item-interaction and communication restriction feature; Words retains its separate automatic communication lock.
+   Type retains the full-screen typing task, repetitions, blackout and strict input options.
+   Words retains word counting, remaining allowance and automatic Sedate lock integration.
+   Text Overlay retains its editor, 16:9 preview, textContent-only rendering, settings and explicit set/apply/clear confirmations.
+   Optional in-memory demo scripts are not production features and will be removed rather than shipped.
+6. Account persistence: use a versioned JSON record under Player.ExtensionSettings.PuppetClient and synchronize it with ServerPlayerExtensionSettingsSync. This is the account-level, server-synced ExtensionSettings location used by BCX, so bonds, seals, block lists and per-Puppet feature settings can follow the account across devices, relogs and rooms. Do not treat localStorage as authoritative for bonds.
+7. Legacy migration: migrate the old Text Overlay account key when that account first runs the new version; retain the old local panel position only if it can be safely copied. The old controller settings are keyed by generated runtime listener IDs, not reliable member numbers, so do not guess which account owns them. Preserve them only as a local export/recovery option or report that they cannot be safely migrated. Tell the user this before rollout.
+8. Message protocol: versioned PUPPET/1 packets over targeted hidden room messages for in-room consent/control and targeted AccountBeep messages for reconnect/state reconciliation across rooms. Take the sender only from the game's server envelope (ChatRoomMessage.Sender or ServerAccountBeep.MemberNumber); ignore any packet sender, role or claimed identity fields. Keep messages small and send only on state changes or explicit reconciliation.
+9. Request/consent/confirm state machine: request expires after 60 seconds; one outstanding request per pair, deduplicated and rate-limited with a per-player block list. The recipient explicitly Accepts or Declines. After Accept, each side receives its own Confirm control; each Confirm remains disabled for five seconds and requires a separate click. Neither click can be inferred from a packet. Both confirmations are required before preparing a bond.
+10. Commit/reconnect protocol: each side stores a prepared record with the same transaction/bond ID, then exchanges prepared acknowledgements before the relationship becomes usable. If the handshake, save or acknowledgement times out, fail closed. On reconnect exchange the saved relationship records; activate only an exact two-sided match. If only one side has the bond, clear that local record and any seal. If records disagree, disable control and reconcile to no bond.
+11. Relationship rules in the pure engine: each Puppet has at most one parent Puppeteer; a Puppeteer can have multiple children. A proposed edge is rejected if the requester is already an ancestor of the target (cycle), the target already has another Puppeteer, the sender is not the actual bonded Puppeteer for a protected action, or the relationship record is stale/unverified. Release is initiated only by the Puppeteer's side. A Puppet has no leave/release operation.
+12. Seal: only the Puppeteer's side can seal a Puppet. Require a verified empty child list on the target before sealing. If the target controls any Puppet, refuse with the reason. Persist matching seal state on both accounts; hide the sealed player's Puppeteer panel/features and clear the seal when the bond is released.
+13. Swap: a proposal replaces A→B with B→A, never overlaps the old and new edges. Both players explicitly Accept and Confirm with the same five-second gate. Validate sole-parent and ancestry constraints before preparing. Keep the prior relationship intact until both parties are prepared; either cancellation, timeout, mismatch or offline transition aborts the transaction and leaves the original bond unchanged.
+14. Testing: exercise at least three simulated accounts and two-sided persistent records. Cover normal bond, decline, request expiry, both confirm orders, release permissions, multi-Puppet trees, direct and indirect loops, swap success/refusal/cancel/offline, seal refusal/removal, forged packet identity/role, replay, spam, block list and reconnect record mismatches.
+15. Profile button: follow BCX's SDK hook pattern, not direct function replacement. After the game builds the character dialog buttons, append a uniquely named item only for the local player's own character, resolve a free icon position without assuming BCX's current index, add label/icon mappings and consume clicks by the actual current button-array index. Do not mutate button arrays on unrelated characters or item/extended subscreens.
+16. Phase gates: Phase A plan review before code; B single loader/restructure; C engine plus tests; D profile menu and consent UI; E complete name/docs/storage cleanup; F syntax, tests, security review, merge and install links. Every phase ends with Manager evidence, Breaker findings and this file updated.
+
+DESIGN RULES:
+- ONE userscript and ONE loader. The loader always fetches the newest code from main on every page load; the reform test build fetches from reform until final merge.
+- Everyone runs the same code and has the same menu. A player is a PUPPET when someone controls them, and a PUPPETEER when they control someone. They can be both.
+- Add a button to the player's own profile screen using the BCX profile/dialog button method. Avoid overlap with BCX and other mods; test both with and without BCX. Keep the existing floating puppeteer panel, starting minimised. Show the addon as loaded before login.
+- All bond management is done from the profile menu.
+- In a room, a player can request to become another player's Puppeteer. The recipient sees the requester name and member number, and the request to be their sole and only Puppeteer, with Accept and Decline.
+- Accept reveals Confirm; it remains disabled for five seconds. The bond exists only after the recipient presses Confirm and the requester separately confirms. No action may be inferred.
+- A Puppet has exactly one Puppeteer while bonded, cannot accept another and has no leave operation. Only their Puppeteer can release them. A Puppeteer may have multiple Puppets. Control is available only through a verified bond.
+- No mutual bonds or loops of any length.
+- A Puppeteer may seal a Puppet's Puppeteer access only if the Puppet has no Puppets of their own. Refuse otherwise with the reason. The sealed player's Puppeteer panel/features are unavailable. Release removes the seal.
+- Swap changes A→B into B→A only after both parties Accept and each completes the five-second Confirm. It must not create dual Puppeteers or a loop. Cancellation or either side going offline leaves the original bond unchanged.
+- Bonds, seals and settings persist across reloads, relogs, devices and rooms. Justify storage and migrate old data or state what is lost.
+- The server envelope is the only sender authority. Never trust a sender or role claimed in packet content.
+- A bond is active only if both account records agree. On reconnect compare records: a one-sided or inconsistent bond is removed and the player is free.
+- Bond handshake consists of request, consent and confirmation from both sides. Any timeout/failure rolls back to no new bond.
+- Requests expire after about 60 seconds. Ignore repeats while pending, add cooldowns and allow a player to block requests from another player.
+- All names and player-supplied text use textContent/plain text, never HTML. Version messages, keep them small and send only when needed.
+- Bond logic is a standalone module with no screen or game code, so it can be tested independently.
+- The script runs on each player's own computer. A player can always turn it off or modify it; the addon cannot guarantee enforcement against a modified/offline client. It can only enforce the rules within its cooperative UI and protocol.
+- Replace all legacy controller/listener/product naming in files, code, UI, comments and storage keys. No old product name remains in the final working tree.
+
+ARCHITECTURE:
+Current copied baseline (reform starts from main commit 265cc6eba85e18195f6da73d0f06f878edebdf8d):
+- Two installable loader files in separate controller and listener directories. Both pin/download source lists and execute them in order; one loader owns the Mod SDK @require and the single SDK registration.
+- Controller core: floating dashboard/panel, participant discovery/selection, command requests/timeouts, local setting storage and feature workspaces. It starts minimised and can appear before account login.
+- Controller feature composer and Control Panel host a searchable, alphabetic, two-column control catalogue. Six production controls are Luck, Blindness, Sedate, Type, Words and Text Overlay.
+- Listener core: discovers controller identities, receives commands, caches responses, suppresses duplicate in-flight requests and sends heartbeat/presence.
+- Listener feature composer hosts the six matching local executors. They modify dice, display overlays/tasks, restrict selected game actions/communication and coordinate Words with Sedate.
+- Shared V3 adapter uses targeted Hidden ChatRoomChat messages, normalizes inbound sender from the server-supplied Sender field, and sends through ServerSend. Shared SDK bootstrap registers once; features reuse its API.
+- Current controller preferences and panel position use localStorage. Existing listener Text Overlay state uses a per-member localStorage key. Other listener settings are mostly in memory.
+- Existing production files live under DOM/, SUB/, Shared/ and Documentation/. Backups/ and Demo scripts are not in the production loader. PROJECT_KNOWLEDGE.txt is an obsolete 33 KB handoff which this state file replaces.
+- Current code does not contain a bond engine, profile bond menu, account-level bond persistence or two-sided relationship reconciliation.
+
+Target architecture after Phase B:
+- One root loader and one account runtime. All players run the same code; local role is derived from the verified saved relationship graph, never from install type or a peer's role claim.
+- Core/Bond-Engine.js is pure and owns request/consent/confirm, active edge, release, seal, swap, cycle/sole-parent validation, timeouts and reconciliation decisions.
+- Core/Storage.js owns versioned per-account ExtensionSettings records and safe migration. Core/Transport.js owns only server-authenticated message envelopes and the versioned message protocol.
+- Core/App.js starts one local runtime, composes features, routes authorized commands to verified bonded Puppets and cleans up on room changes/unload.
+- UI/Profile-Menu.js adds the self-only button. UI/Bond-Dialogs.js handles explicit consent and confirmations. UI/Puppeteer-Panel.js and UI/Control-Panel.js retain the familiar minimized dashboard and all six existing controls.
+- Features/Controls/ contains the former controller-side editors. Features/Executors/ contains local game-side effects. No feature can bypass Core authorization.
+- Tests/ holds deterministic Node tests with at least three simulated clients. README and Documentation describe the single loader, storage, protocol, limits and install process.
+
+PROGRESS:
+A. Plan approval — IN PROGRESS; last verified commit 265cc6eba85e18195f6da73d0f06f878edebdf8d.
+B. One loader and code restructure — TODO; last verified commit 265cc6eba85e18195f6da73d0f06f878edebdf8d.
+C. Bond engine and multi-client tests — TODO; last verified commit 265cc6eba85e18195f6da73d0f06f878edebdf8d.
+D. Profile menu, popups and five-second confirmations — TODO; last verified commit 265cc6eba85e18195f6da73d0f06f878edebdf8d.
+E. Renaming, docs, migration and final cleanup — TODO; last verified commit 265cc6eba85e18195f6da73d0f06f878edebdf8d.
+F. Final Manager/Breaker review, merge and install links — TODO; last verified commit 265cc6eba85e18195f6da73d0f06f878edebdf8d.
+
+ASSUMPTIONS AND OPEN QUESTIONS:
+- ExtensionSettings is the selected server-synced account store because BCX uses Player.ExtensionSettings and ServerPlayerExtensionSettingsSync. Confirm the current live game accepts the PuppetClient key and survives relog/device switching before calling persistence PASS.
+- BCX's current source shows DialogMenuButtonBuild, a shared DialogMenuButton array and click hitboxes indexed from the right edge. The exact safe insertion point and available icon slot must be confirmed against the current game build and real client; do not assume a fixed BCX index.
+- AccountBeep is planned for cross-room reconciliation because BCX reads the sender from the server-supplied ServerAccountBeep MemberNumber. Confirm delivery and sender field in the current live game before relying on it.
+- Game servers do not provide a multi-account atomic transaction. A prepared/acknowledged protocol plus fail-closed reconciliation minimises partial state, but cannot make two independent ExtensionSettings writes truly atomic.
+- Existing Text Overlay account data can be migrated from the current browser's old per-member key. Old per-target controller settings use transient generated peer IDs and cannot be safely attributed to permanent member numbers; they may need to be recreated.
+- There is no way for a client to enforce a bond against a player who disables/modifies the addon. In-game verification needs two or three test accounts and cannot be simulated as a real server.
+- No code is to be written until Manager approves the saved Phase A plan.
+
+KNOWN ISSUES:
+- Baseline has two separate loaders and multiple globals with legacy naming; all must be replaced or removed in the working tree.
+- The current transport treats a room packet as an application command after sender normalization but has no bond authorization; every control command must be gated by the new engine.
+- Some baseline effects depend on version-sensitive game hooks. Syntax and simulation tests cannot prove the live game's hook signatures or user-interface layout.
+- Profile menu and account storage cannot receive a real-game PASS from repository-side testing alone.
+
+NEXT STEP:
+BUILDER has written the Phase A plan on reform. MANAGER must read the committed AI_STATE.txt itself, compare every requirement and assumption against the prompt and approve or reject it. Do not edit implementation files before that PASS.
