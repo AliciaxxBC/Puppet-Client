@@ -72,16 +72,14 @@ DESIGN RULES:
 - Replace all legacy controller/listener/product naming in files, code, UI, comments and storage keys. No old product name remains in the final working tree.
 
 ARCHITECTURE:
-Current copied baseline (reform starts from main commit 265cc6eba85e18195f6da73d0f06f878edebdf8d):
-- Two installable loader files in separate controller and listener directories. Both pin/download source lists and execute them in order; one loader owns the Mod SDK @require and the single SDK registration.
-- Controller core: floating dashboard/panel, participant discovery/selection, command requests/timeouts, local setting storage and feature workspaces. It starts minimised and can appear before account login.
-- Controller feature composer and Control Panel host a searchable, alphabetic, two-column control catalogue. Six production controls are Luck, Blindness, Sedate, Type, Words and Text Overlay.
-- Listener core: discovers controller identities, receives commands, caches responses, suppresses duplicate in-flight requests and sends heartbeat/presence.
-- Listener feature composer hosts the six matching local executors. They modify dice, display overlays/tasks, restrict selected game actions/communication and coordinate Words with Sedate.
-- Shared V3 adapter uses targeted Hidden ChatRoomChat messages, normalizes inbound sender from the server-supplied Sender field, and sends through ServerSend. Shared SDK bootstrap registers once; features reuse its API.
-- Current controller preferences and panel position use localStorage. Existing listener Text Overlay state uses a per-member localStorage key. Other listener settings are mostly in memory.
-- Existing production files live under DOM/, SUB/, Shared/ and Documentation/. Backups/ and Demo scripts are not in the production loader. PROJECT_KNOWLEDGE.txt is an obsolete 33 KB handoff which this state file replaces.
-- Current code does not contain a bond engine, profile bond menu, account-level bond persistence or two-sided relationship reconciliation.
+Phase B unified implementation (work on reform; main remains at 265cc6eba85e18195f6da73d0f06f878edebdf8d):
+- One installable root file, Puppet-Client.user.js, loads all internal modules from a single pinned reform commit and owns the one Mod SDK dependency.
+- Core/ contains the former controller core, local effect core, shared transport, one SDK registration and both feature composers.
+- UI/ contains the existing searchable, alphabetic, two-column Control Panel. The floating window is created before login and starts minimised.
+- Features/Controls/ contains the six existing control surfaces: Luck, Blindness, Sedate, Type, Words and Text Overlay. Features/Executors/ contains their six local effects.
+- Both local cores use the actual Player.MemberNumber as transport identity before connecting. The controller supports changing its pre-login placeholder identity before transport attach. Transport sender identity comes only from ChatRoomMessage.Sender.
+- README and Documentation describe the single development installer on reform and the later main installer. Backups and optional demo scripts are removed from the working runtime tree.
+- This is still Phase B only: relationship-aware authorisation, bond engine, profile menu and account-synced bond records are not yet implemented.
 
 Target architecture after Phase B:
 - One root loader and one account runtime. All players run the same code; local role is derived from the verified saved relationship graph, never from install type or a peer's role claim.
@@ -94,7 +92,7 @@ Target architecture after Phase B:
 
 PROGRESS:
 A. Plan approval — DONE (Manager PASS; Breaker PASS); last verified plan commit e4fc4c6a72081ac1becfa55b6d44ad779237889f.
-B. One loader and code restructure — IN PROGRESS; last verified commit e4fc4c6a72081ac1becfa55b6d44ad779237889f.
+B. One loader and code restructure — IN PROGRESS; last verified commit fed1552c90abd70f39b6ddfe80add86968d70b24.
 C. Bond engine and multi-client tests — TODO; last verified commit e4fc4c6a72081ac1becfa55b6d44ad779237889f.
 D. Profile menu, popups and five-second confirmations — TODO; last verified commit e4fc4c6a72081ac1becfa55b6d44ad779237889f.
 E. Renaming, docs, migration and final cleanup — TODO; last verified commit e4fc4c6a72081ac1becfa55b6d44ad779237889f.
@@ -116,4 +114,4 @@ KNOWN ISSUES:
 - Profile menu and account storage cannot receive a real-game PASS from repository-side testing alone.
 
 NEXT STEP:
-Phase A is approved. BUILDER begins Phase B on reform: create the single userscript loader and unified account-runtime skeleton, migrate the existing panel and six feature entry points without adding bond UI yet, then run syntax checks. MANAGER must inspect the real diff and outputs before Phase B can be marked DONE.
+BUILDER has prepared the one-loader restructure, relocated all active modules, retained the six existing features, and made both local runtimes use the server member number. Complete static syntax/runtime checks, then MANAGER must independently inspect the actual tree, loader source list, module dependencies and test evidence. Do not start Phase C until Manager marks Phase B PASS.

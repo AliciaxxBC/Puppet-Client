@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         Lucy SUB
-// @namespace    https://github.com/AliciaxxBC/Lucy-s-Sub-Addon
-// @description  Lucy listener client and V3 room transport.
-// @version      1.30.0
+// @name         Puppet Client
+// @namespace    https://github.com/AliciaxxBC/Puppet-Client
+// @description  One shared Bondage Club client for Puppeteer/Puppet features.
+// @version      0.1.0
 // @include      /^https:\/\/(?:[a-z0-9-]+\.)*(?:bondageprojects\.elementfx\.com|bondage-europe\.com|bondageeurope\.com|bondageprojects\.com|bondage-asia\.com)(?:\/.*)?$/
 // @exclude      *://*/changelog.html*
 // @run-at       document-end
@@ -10,9 +10,9 @@
 // @author       AliciaxxBC
 // @noframes
 // @grant        none
-// @homepageURL  https://github.com/AliciaxxBC/Lucy-s-Sub-Addon
-// @downloadURL  https://raw.githubusercontent.com/AliciaxxBC/Lucy-s-Sub-Addon/main/SUB/Loader/Lucy-SUB.user.js
-// @updateURL    https://raw.githubusercontent.com/AliciaxxBC/Lucy-s-Sub-Addon/main/SUB/Loader/Lucy-SUB.user.js
+// @homepageURL  https://github.com/AliciaxxBC/Puppet-Client
+// @downloadURL  https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/reform/Puppet-Client.user.js
+// @updateURL    https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/reform/Puppet-Client.user.js
 // @require      https://cdn.jsdelivr.net/npm/bondage-club-mod-sdk@1.2.0/dist/bcmodsdk.js
 // ==/UserScript==
 
@@ -20,43 +20,13 @@
 (() => {
   "use strict";
   const ROOT=window;
-  const PREFIX="[Lucy SUB Loader]";
-  const REPOSITORY="AliciaxxBC/Lucy-s-Sub-Addon";
-  const API_URL="https://api.github.com/repos/"+REPOSITORY+"/git/ref/heads/main";
+  const PREFIX="[Puppet Client Loader]";
+  const REPOSITORY="AliciaxxBC/Puppet-Client";
+  const CHANNEL="reform";
+  const API_URL="https://api.github.com/repos/"+REPOSITORY+"/git/ref/heads/"+CHANNEL;
   const RAW_BASE="https://raw.githubusercontent.com/"+REPOSITORY;
-  const BOOTSTRAP_KEY="__LUCY_SUB_REMOTE_LOADER_130__";
-  const SOURCES=[
-  {
-    "path": "Shared/Lucy-Mod-SDK.js"
-  },
-  {
-    "path": "SUB/Core/SUB-Core.js"
-  },
-  {
-    "path": "Shared/BC-V3-Transport.js"
-  },
-  {
-    "path": "SUB/Features/SUB-Features.js"
-  },
-  {
-    "path": "SUB/Features/Luck.js"
-  },
-  {
-    "path": "SUB/Features/Sedate.js"
-  },
-  {
-    "path": "SUB/Features/Blindness.js"
-  },
-  {
-    "path": "SUB/Features/Type.js"
-  },
-  {
-    "path": "SUB/Features/Words.js"
-  },
-  {
-    "path": "SUB/Features/Text-Overlay.js"
-  }
-];
+  const BOOTSTRAP_KEY="__PUPPET_CLIENT_REMOTE_LOADER__";
+  const SOURCES=[{"path":"Core/Mod-SDK.js"},{"path":"Core/Controller-Core.js"},{"path":"Core/Listener-Core.js"},{"path":"Core/Transport.js"},{"path":"Core/Controller-Features.js"},{"path":"UI/Control-Panel.js"},{"path":"Core/Listener-Features.js"},{"path":"Features/Executors/Luck.js"},{"path":"Features/Executors/Sedate.js"},{"path":"Features/Executors/Blindness.js"},{"path":"Features/Executors/Type.js"},{"path":"Features/Executors/Words.js"},{"path":"Features/Executors/Text-Overlay.js"},{"path":"Features/Controls/Luck.js"},{"path":"Features/Controls/Sedate.js"},{"path":"Features/Controls/Blindness.js"},{"path":"Features/Controls/Type.js"},{"path":"Features/Controls/Words.js"},{"path":"Features/Controls/Text-Overlay.js"}];
   const MIN_SOURCE_LENGTH=500;
   if(ROOT[BOOTSTRAP_KEY]){
     console.info(PREFIX,"Loader already started on this page; skipping duplicate execution.");
@@ -83,11 +53,11 @@
       const data=await response.json();
       const sha=data&&data.object&&data.object.sha;
       if(typeof sha!=="string"||!/^[0-9a-f]{40}$/i.test(sha))throw new Error("GitHub main ref response did not contain a commit SHA.");
-      log("Resolved main to",sha+".");
+      log("Resolved "+CHANNEL+" to",sha+".");
       return sha;
     }catch(error){
-      warn("Could not resolve a pinned main commit; falling back to cache-busted main URLs.",error);
-      return "main";
+      warn("Could not resolve a pinned "+CHANNEL+" commit; falling back to cache-busted "+CHANNEL+" URLs.",error);
+      return CHANNEL;
     }
   }
 
@@ -225,136 +195,162 @@
     await executeExternal(file);
   }
 
-  // This is the original client startup routine, retained intact and delayed
-  // until the refreshed module list has loaded in dependency order.
+  // One local account runtime: every player runs both the control UI and local executors.
   function startRuntime() {
-    "use strict";
-    
-      const ROOT = window;
-      const INSTANCE_KEY = "__LUCY_SUB_LOADER__";
-    
-      const previous = ROOT[INSTANCE_KEY];
-      if (previous && typeof previous.stop === "function") {
-        try {
-          previous.stop();
-        } catch (error) {
-          console.warn("[Lucy SUB] Previous instance cleanup failed:", error);
+    const ROOT = window;
+    const INSTANCE_KEY = "__PUPPET_CLIENT_RUNTIME__";
+    const previous = ROOT[INSTANCE_KEY];
+    if (previous && typeof previous.stop === "function") {
+      try { previous.stop(); } catch (error) {
+        console.warn("[Puppet Client] Previous runtime cleanup failed:", error);
+      }
+    }
+
+    let timer = null;
+    let stopped = false;
+    let memberNumber = null;
+    let listener = null;
+    let controllerTransport = null;
+    let listenerTransport = null;
+    let retryAt = 0;
+    let pageHideHandler = null;
+    const controller = ROOT.LucyDOM;
+
+    function gameIsReady() {
+      const member = Number(ROOT.Player?.MemberNumber);
+      return Number.isSafeInteger(member) && member > 0 &&
+        typeof ROOT.ServerSend === "function" &&
+        typeof ROOT.ChatRoomMessage === "function" &&
+        !!ROOT.LucyDOM && typeof ROOT.LucyDOM.setIdentity === "function" &&
+        !!ROOT.LucySUBCore && !!ROOT.LucySUBFeatures &&
+        !!ROOT.LucyBCV3Transport && !!ROOT.LucyModSDK?.api;
+    }
+
+    function detachAccountRuntime() {
+      if (controller && controller.getTransport?.()) {
+        try { controller.attachTransport(null); } catch (error) {
+          console.warn("[Puppet Client] Controller transport cleanup failed:", error);
         }
       }
-    
-      let timer = null;
-      let started = false;
-      let stopped = false;
-      let listener = null;
-      let transport = null;
-    
-      function gameIsReady() {
-        const memberNumber = Number(ROOT.Player?.MemberNumber);
-    
-        return Number.isSafeInteger(memberNumber) &&
-          memberNumber > 0 &&
-          typeof ROOT.ServerSend === "function" &&
-          typeof ROOT.ChatRoomMessage === "function" &&
-          ROOT.LucySUBCore &&
-          ROOT.LucySUBFeatures &&
-          ROOT.LucyBCV3Transport &&
-          ROOT.LucyModSDK?.api;
+      try { ROOT.LucySUBFeatures?.stop?.(); } catch (error) {
+        console.warn("[Puppet Client] Executor cleanup failed:", error);
       }
-    
-      function start() {
-        if (started || stopped || !gameIsReady()) return false;
-    
-        const playerName = String(
-          ROOT.Player?.Name ||
-          ROOT.Player?.Nickname ||
-          ROOT.Character?.Name ||
-          "Lucy Listener"
-        ).trim();
-    
-        let nextListener = null;
-        let nextTransport = null;
-    
+      try { listener?.stop?.(); } catch (error) {
+        console.warn("[Puppet Client] Local listener cleanup failed:", error);
+      }
+      try { controllerTransport?.close?.(); } catch {}
+      try { listenerTransport?.close?.(); } catch {}
+      listener = null;
+      controllerTransport = null;
+      listenerTransport = null;
+      memberNumber = null;
+    }
+
+    function startForCurrentAccount() {
+      if (stopped || !gameIsReady()) return false;
+      const nextMember = String(Number(ROOT.Player.MemberNumber));
+      if (memberNumber === nextMember && listener) return true;
+
+      if (memberNumber !== null) detachAccountRuntime();
+
+      const playerName = String(
+        ROOT.Player?.Name ||
+        ROOT.Player?.Nickname ||
+        ROOT.Character?.Name ||
+        "Player"
+      ).trim() || "Player";
+
+      try {
+        // The pre-login floating panel is already built. Re-identify that same
+        // controller before attaching a transport, keeping its UI and controls.
+        controller.setIdentity(nextMember);
+
+        const nextListener = ROOT.LucySUBCore.create({
+          id: nextMember,
+          label: playerName,
+          metadata: { name: playerName }
+        });
+        const nextControllerTransport = ROOT.LucyBCV3Transport.create({
+          role: "controller",
+          localId: nextMember
+        });
+        const nextListenerTransport = ROOT.LucyBCV3Transport.create({
+          role: "listener",
+          localId: nextMember
+        });
+
+        const installs = ROOT.LucySUBFeatures.compose(nextListener);
+        const failed = installs.filter(item => !item.installed);
+        if (failed.length) {
+          throw new Error("Local feature modules failed to install: " +
+            failed.map(item => item.id).join(", "));
+        }
+
         try {
-          nextListener = ROOT.LucySUBCore.create({
-            label: playerName || "Lucy Listener",
-            metadata: { name: playerName || "Lucy Listener" }
-          });
-    
-          nextTransport = ROOT.LucyBCV3Transport.create({
-            role: "listener",
-            localId: nextListener.id
-          });
-    
-          ROOT.LucySUBFeatures.compose(nextListener);
-          nextListener.attachTransport(nextTransport);
+          controller.attachTransport(nextControllerTransport);
+          nextListener.attachTransport(nextListenerTransport);
         } catch (error) {
-          try {
-            nextListener?.stop();
-          } finally {
-            nextTransport?.close();
-          }
+          ROOT.LucySUBFeatures.stop();
+          nextListener.stop();
+          nextControllerTransport.close();
+          nextListenerTransport.close();
+          controller.attachTransport(null);
           throw error;
         }
-    
+
         listener = nextListener;
-        transport = nextTransport;
-        started = true;
-    
-        console.info("[Lucy SUB] Listener connected to the V3 room transport.");
+        controllerTransport = nextControllerTransport;
+        listenerTransport = nextListenerTransport;
+        memberNumber = nextMember;
+        console.info("[Puppet Client] Unified account runtime connected for member " + nextMember + ".");
         return true;
-      }
-    
-      const instance = {
-        stop() {
-          if (stopped) return;
-          stopped = true;
-    
-          if (timer !== null) {
-            clearInterval(timer);
-            timer = null;
-          }
-    
-          if (ROOT[INSTANCE_KEY] === instance) {
-            delete ROOT[INSTANCE_KEY];
-          }
-    
-          if (started) {
-            try {
-              ROOT.LucySUBFeatures.stop();
-              listener?.stop();
-            } finally {
-              transport?.close();
-              listener = null;
-              transport = null;
-              started = false;
-            }
-          }
-        }
-      };
-    
-      // Publish the controller before starting the poll so a second evaluation
-      // can always stop the first one, even if no player exists yet.
-      ROOT[INSTANCE_KEY] = instance;
-    
-      try {
-        if (!start()) {
-          timer = setInterval(() => {
-            try {
-              if (start()) {
-                clearInterval(timer);
-                timer = null;
-              }
-            } catch (error) {
-              clearInterval(timer);
-              timer = null;
-              console.error("[Lucy SUB] Startup failed:", error);
-            }
-          }, 500);
-        }
       } catch (error) {
-        instance.stop();
-        console.error("[Lucy SUB] Startup failed:", error);
+        retryAt = Date.now() + 3000;
+        console.error("[Puppet Client] Account runtime startup failed; retrying after cleanup.", error);
+        try { ROOT.LucySUBFeatures?.stop?.(); } catch {}
+        try { listener?.stop?.(); } catch {}
+        try { controllerTransport?.close?.(); } catch {}
+        try { listenerTransport?.close?.(); } catch {}
+        try { controller.attachTransport(null); } catch {}
+        listener = null;
+        controllerTransport = null;
+        listenerTransport = null;
+        memberNumber = null;
+        return false;
       }
+    }
+
+    const instance = {
+      stop() {
+        if (stopped) return;
+        stopped = true;
+        if (timer !== null) {
+          clearInterval(timer);
+          timer = null;
+        }
+        if (pageHideHandler) {
+          ROOT.removeEventListener("pagehide", pageHideHandler);
+          pageHideHandler = null;
+        }
+        detachAccountRuntime();
+        if (ROOT[INSTANCE_KEY] === instance) delete ROOT[INSTANCE_KEY];
+      }
+    };
+    ROOT[INSTANCE_KEY] = instance;
+
+    pageHideHandler = () => instance.stop();
+    ROOT.addEventListener("pagehide", pageHideHandler);
+
+    const tick = () => {
+      if (stopped) return;
+      if (Date.now() < retryAt) return;
+      if (!gameIsReady()) return;
+      startForCurrentAccount();
+    };
+
+    timer = setInterval(tick, 500);
+    tick();
+    console.info("[Puppet Client] Pre-login loader ready; waiting for a logged-in account.");
   }
 
   async function start(){
@@ -375,7 +371,7 @@
     }
     startRuntime();
     state.status="ready";
-    log("Client runtime startup routine invoked.");
+    log("Unified account runtime monitor started.");
   }
 
   start().catch(error=>{

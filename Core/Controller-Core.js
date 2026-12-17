@@ -71,7 +71,7 @@
   }
 
   function create(options = {}) {
-    const controllerId = String(
+    let controllerId = String(
       options.id || `controller-${Math.random().toString(36).slice(2, 9)}`
     );
 
@@ -412,6 +412,25 @@
           metadata: { role: "controller" }
         });
       }, heartbeatMs);
+    }
+
+    function setIdentity(nextId) {
+      const value = String(nextId ?? "").trim();
+      if (!/^[1-9][0-9]*$/.test(value)) {
+        throw new TypeError("Controller identity must be a positive Bondage Club member number.");
+      }
+      if (transport) {
+        throw new Error("Controller identity cannot change while its transport is attached.");
+      }
+      if (controllerId === value) return false;
+      controllerId = value;
+      for (const request of pending.values()) clearTimeout(request.timer);
+      pending.clear();
+      participants.clear();
+      selectedId = null;
+      renderDashboard();
+      updateConnectionStatus();
+      return true;
     }
 
     function setTransport(nextTransport) {
@@ -1210,7 +1229,7 @@
     }
 
     const api = Object.freeze({
-      id: controllerId,
+      get id() { return controllerId; },
       protocol: PROTOCOL,
 
       registerFeature,
@@ -1251,6 +1270,7 @@
 
       attachTransport: setTransport,
       getTransport: () => transport,
+      setIdentity,
 
       minimize: () => setMinimized(true),
       restore: () => setMinimized(false),

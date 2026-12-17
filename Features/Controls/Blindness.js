@@ -14,7 +14,7 @@
       const root=el("div","lucy-blindness"),target=el("div","lucy-control-target","No listener selected."),status=el("p","lucy-control-state","Choose a listener.");
       const controls={};
       const previews={};
-      const previewBase="https://raw.githubusercontent.com/AliciaxxBC/Lucy-s-Sub-Addon/main/DOM/Features/Controls/assets/";
+      const previewBase="https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/reform/Features/Controls/assets/";
       function refreshPreviews(){
         const subBlurPx=(state.blurStrength/100)*(state.blurStrength/100)*30;
         for(const area of ["room","chat"]){

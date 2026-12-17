@@ -1,54 +1,45 @@
 # File inventory
 
-## Production DOM client
+## One installable userscript
 
-- `DOM/Loader/Lucy-DOM.user.js` — DOM userscript metadata and bootstrap; loads DOM modules and shared transport.
-- `DOM/Core/DOM-Core.js` — controller state, GUI, commands, transport lifecycle and per-listener local settings.
-- `DOM/Features/DOM-Features.js` — generic controller feature composer and registry.
-- `DOM/Features/Control-Panel.js` — searchable Control workspace and control registry.
-- `DOM/Features/Controls/Luck.js` — Luck controller UI.
-- `DOM/Features/Controls/Blindness.js` — blur/blackout UI and previews.
-- `DOM/Features/Controls/Sedate.js` — listener restriction UI.
-- `DOM/Features/Controls/Type.js` — typing task UI.
-- `DOM/Features/Controls/Words.js` — word allowance UI.
-- `DOM/Features/Controls/Text-Overlay.js` — local text designer, live preview and response-confirmed commands.
-- `DOM/Features/Controls/assets/lucy-blindness-chat.webp` — Chat preview image.
-- `DOM/Features/Controls/assets/lucy-blindness-room.webp` — Room preview image.
-- `DOM/Features/Demo/DOM-Demo.js` — optional local in-memory demo, not loaded by production DOM loader.
+- `Puppet-Client.user.js` — only userscript metadata and bootstrap. It loads the shared Mod SDK registration, runtime modules and all feature code from one pinned `reform` commit per page load.
 
-## Production SUB client and shared runtime
+## Core
 
-- `SUB/Loader/Lucy-SUB.user.js` — SUB userscript metadata/bootstrap; loads the SDK dependency and SUB runtime.
-- `SUB/Core/SUB-Core.js` — listener identity, command registry, controller discovery, presence metadata providers, response cache and heartbeat.
-- `SUB/Features/SUB-Features.js` — listener feature composer.
-- `SUB/Features/Luck.js` — SDK-hooked ActionDice weighting.
-- `SUB/Features/Blindness.js` — listener blur/blackout overlays.
-- `SUB/Features/Sedate.js` — SDK-hooked restrictions and communication controls.
-- `SUB/Features/Type.js` — listener typing task overlay.
-- `SUB/Features/Words.js` — word counting and Sedate lock integration.
-- `SUB/Features/Text-Overlay.js` — per-account saved, click-through text display and presence snapshot provider.
-- `SUB/Features/Demo/SUB-Demo.js` — optional demo command handlers, not loaded by production SUB loader.
-- `Shared/Lucy-Mod-SDK.js` — one shared Mod SDK registration for all Lucy hooks.
-- `Shared/BC-V3-Transport.js` — LUCY/1 to LUCY3 hidden-room transport adapter; SDK hook for incoming room messages.
+- `Core/Controller-Core.js` — existing floating controller window, dashboard, participant state, feature workspaces, commands and transport lifecycle. It builds before login and supports replacing its pre-login placeholder ID with the actual member number before connecting.
+- `Core/Listener-Core.js` — local effect runtime, command registry, sender discovery, request deduplication, response cache and heartbeat.
+- `Core/Transport.js` — shared hidden-room-message adapter. It derives incoming sender identity from the server-supplied `ChatRoomMessage.Sender`.
+- `Core/Mod-SDK.js` — one Mod SDK registration shared by all feature hooks.
+- `Core/Controller-Features.js` — controller workspace composer and cleanup.
+- `Core/Listener-Features.js` — local effect composer and cleanup.
 
-## Documentation
+## User interface
 
-- `README.md` — user-facing overview, install and limitations.
-- `Documentation/PROJECT_SPEC.md` — architecture, features, loading and hook map.
+- `UI/Control-Panel.js` — searchable, alphabetic, two-column control catalogue.
+
+## Features
+
+- `Features/Controls/Luck.js` — Luck settings control.
+- `Features/Controls/Blindness.js` — Blur/Blackout controls and previews.
+- `Features/Controls/Sedate.js` — local restriction controls.
+- `Features/Controls/Type.js` — typing task controls.
+- `Features/Controls/Words.js` — word allowance and remaining-count controls.
+- `Features/Controls/Text-Overlay.js` — styled text editor, preview and confirmed commands.
+- `Features/Controls/assets/lucy-blindness-chat.webp` — Chat preview image.
+- `Features/Controls/assets/lucy-blindness-room.webp` — Room preview image.
+- `Features/Executors/Luck.js` — local ActionDice weighting hook.
+- `Features/Executors/Blindness.js` — local Room/Chat overlays.
+- `Features/Executors/Sedate.js` — local movement, interaction and communication restrictions.
+- `Features/Executors/Type.js` — local full-screen typing task.
+- `Features/Executors/Words.js` — local word counter and Sedate lock integration.
+- `Features/Executors/Text-Overlay.js` — per-account text overlay state and rendering.
+
+## Documentation and state
+
+- `README.md` — single-installer instructions and feature summary.
+- `Documentation/PROJECT_SPEC.md` — current module split, loading and test limitations.
 - `Documentation/FILE_INVENTORY.md` — this inventory.
-- `Documentation/VIOLENTMONKEY_LOADERS.md` — userscript load order and update behaviour.
-- `PROJECT_KNOWLEDGE.txt` — complete developer/AI handoff.
+- `Documentation/VIOLENTMONKEY_LOADERS.md` — installer URL, channel and update behaviour.
+- `AI_STATE.txt` — authoritative AI handoff and phase status.
 
-## Historical files (not loaded by production userscripts)
-
-- `Backups/DomClient.original.js` — legacy monolithic DOM V3 client.
-- `Backups/SubClient.original.js` — legacy monolithic SUB V3 client.
-- `Backups/Legacy-V3/DomClient.js` — byte-identical copy of `Backups/DomClient.original.js`.
-- `Backups/Legacy-V3/SubClient.js` — legacy monolithic SUB V3 client, byte-identical to `Backups/SubClient.original.js`.
-- `Backups/Legacy-V3/DomClient.original.js` — empty placeholder (zero bytes).
-- `Backups/Legacy-V3/SubClient.original.js` — empty placeholder (zero bytes).
-- `Backups/PreIntegration-2026-12-03/Core/DOM-Core.js` — earlier generic DOM core snapshot.
-- `Backups/PreIntegration-2026-12-03/Core/SUB-Core.js` — earlier generic SUB core snapshot.
-- `Backups/PreIntegration-2026-12-03/Documentation/PROJECT_SPEC.md` — historical architecture notes from the pre-integration snapshot.
-- `Backups/PreIntegration-2026-12-03/Features/DOM-Features.js` — earlier combined DOM feature/demo implementation.
-- `Backups/PreIntegration-2026-12-03/Features/SUB-Executors.js` — earlier combined demo executor implementation.
+Historical backups and optional demo scripts are intentionally excluded from the new runtime tree. The obsolete `PROJECT_KNOWLEDGE.txt` is replaced by `AI_STATE.txt`.
