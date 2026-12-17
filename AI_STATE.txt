@@ -93,12 +93,12 @@ Target architecture after Phase B:
 - Tests/ holds deterministic Node tests with at least three simulated clients. README and Documentation describe the single loader, storage, protocol, limits and install process.
 
 PROGRESS:
-A. Plan approval — IN PROGRESS; last verified commit 265cc6eba85e18195f6da73d0f06f878edebdf8d.
-B. One loader and code restructure — TODO; last verified commit 265cc6eba85e18195f6da73d0f06f878edebdf8d.
-C. Bond engine and multi-client tests — TODO; last verified commit 265cc6eba85e18195f6da73d0f06f878edebdf8d.
-D. Profile menu, popups and five-second confirmations — TODO; last verified commit 265cc6eba85e18195f6da73d0f06f878edebdf8d.
-E. Renaming, docs, migration and final cleanup — TODO; last verified commit 265cc6eba85e18195f6da73d0f06f878edebdf8d.
-F. Final Manager/Breaker review, merge and install links — TODO; last verified commit 265cc6eba85e18195f6da73d0f06f878edebdf8d.
+A. Plan approval — DONE (Manager PASS; Breaker PASS); last verified plan commit e4fc4c6a72081ac1becfa55b6d44ad779237889f.
+B. One loader and code restructure — IN PROGRESS; last verified commit e4fc4c6a72081ac1becfa55b6d44ad779237889f.
+C. Bond engine and multi-client tests — TODO; last verified commit e4fc4c6a72081ac1becfa55b6d44ad779237889f.
+D. Profile menu, popups and five-second confirmations — TODO; last verified commit e4fc4c6a72081ac1becfa55b6d44ad779237889f.
+E. Renaming, docs, migration and final cleanup — TODO; last verified commit e4fc4c6a72081ac1becfa55b6d44ad779237889f.
+F. Final Manager/Breaker review, merge and install links — TODO; last verified commit e4fc4c6a72081ac1becfa55b6d44ad779237889f.
 
 ASSUMPTIONS AND OPEN QUESTIONS:
 - ExtensionSettings is the selected server-synced account store because BCX uses Player.ExtensionSettings and ServerPlayerExtensionSettingsSync. Confirm the current live game accepts the PuppetClient key and survives relog/device switching before calling persistence PASS.
@@ -116,4 +116,4 @@ KNOWN ISSUES:
 - Profile menu and account storage cannot receive a real-game PASS from repository-side testing alone.
 
 NEXT STEP:
-BUILDER has written the Phase A plan on reform. MANAGER must read the committed AI_STATE.txt itself, compare every requirement and assumption against the prompt and approve or reject it. Do not edit implementation files before that PASS.
+Phase A is approved. BUILDER begins Phase B on reform: create the single userscript loader and unified account-runtime skeleton, migrate the existing panel and six feature entry points without adding bond UI yet, then run syntax checks. MANAGER must inspect the real diff and outputs before Phase B can be marked DONE.
