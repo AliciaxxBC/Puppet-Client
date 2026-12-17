@@ -1,0 +1,79 @@
+/* Lucy Luck control: DOM-side settings and command sender. */
+(() => {
+  "use strict";
+  const ROOT=window;
+  if(!ROOT.LucyControlPanel){console.error("[Lucy Luck] Control panel is not loaded.");return;}
+  ROOT.LucyControlPanel.registerControl({
+    id:"luck",title:"Luck",description:"Adjust the selected listener's outgoing dice-roll weighting.",
+    keywords:["dice","rolls","random","probability","boost","penalty"],
+    mount(context,workspace){
+      let enabled=false,luck=0,selectedId=null;
+      const make=(tag,cls,value)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(value!==undefined)n.textContent=String(value);return n;};
+      const toggle=make("input");toggle.type="checkbox";
+      const number=make("input");number.type="number";number.min="-99";number.max="10000";number.step="1";number.value="0";
+      const valueLabel=make("span","lucy-control-value","0");
+      const multiplier=make("div","lucy-control-multiplier");
+      const status=make("p","lucy-control-state","");
+      const target=make("div","lucy-control-target","No listener selected.");
+      const enableLabel=make("label","lucy-control-toggle");
+      enableLabel.append(toggle,make("span","","Enable luck control"));
+      const valueField=make("div","lucy-control-field");
+      const label=make("label","","Luck setting");label.append("Luck setting · ",valueLabel);
+      valueField.append(label,number);
+      const scale=make("div","lucy-control-scale");scale.append(make("span","","-99"),make("span","","0 = Fair"),make("span","","+10,000"));
+      valueField.append(scale);
+      workspace.append(target,enableLabel,valueField,multiplier,make("p","lucy-control-note","Positive values favour higher dice results. Negative values favour lower results. A value of 0 keeps normal fair rolls."),status);
+
+      function update(){
+        toggle.checked=enabled;number.value=String(luck);valueLabel.textContent=luck>0?"+"+luck:String(luck);
+        const m=1+luck/100;
+        multiplier.textContent=luck===0?"Effective luck: 1.00× · Fair dice rolls":
+          "Effective luck: "+m.toFixed(2)+"× · "+(m>=1?"best of "+m.toFixed(2)+" dice":"worst of "+(1/m).toFixed(1)+" dice");
+        const peer=context.getSelectedParticipant();
+        target.textContent=peer?"Controlling: "+(peer.label||peer.id)+" · ID "+peer.id:"No listener selected. Select one on Dashboard.";
+        toggle.disabled=number.disabled=!peer||!peer.online;
+      }
+      function normaliseState(value){
+        if(!value||typeof value!=="object")return {enabled:false,luck:0};
+        const raw=Number(value.luck);
+        return {enabled:value.enabled===true,luck:Number.isFinite(raw)?Math.max(-99,Math.min(10000,Math.trunc(raw))):0};
+      }
+      function sendState(peer,save=true){
+        if(!peer||!peer.online){status.textContent="Select an online listener on Dashboard first.";return;}
+        const payload={enabled,luck};
+        if(save)context.setSetting("state",payload,peer.id);
+        status.textContent="Sending luck settings…";
+        try{context.sendCommand("luck.set",payload,peer.id);}
+        catch(error){status.textContent="Could not send: "+(error.message||error);}
+      }
+      function loadFor(peer,applySaved){
+        selectedId=peer?.id||null;
+        const saved=peer?context.getSetting("state",null,peer.id):null;
+        const state=normaliseState(saved);
+        enabled=state.enabled;luck=state.luck;update();
+        if(peer&&saved&&applySaved&&peer.online)sendState(peer,false);
+        else status.textContent=peer?"Settings are local until changed.":"Choose a listener to control.";
+      }
+      toggle.addEventListener("change",()=>{
+        enabled=toggle.checked;update();sendState(context.getSelectedParticipant());
+      });
+      number.addEventListener("change",()=>{
+        const parsed=Number(number.value);
+        luck=number.value.trim()===""?0:Math.max(-99,Math.min(10000,Number.isFinite(parsed)?Math.trunc(parsed):0));
+        update();sendState(context.getSelectedParticipant());
+      });
+      const offSelection=context.onSelectionChange(peer=>loadFor(peer,true));
+      const offResponse=context.onResponse(message=>{
+        if(message.command!=="luck.set"||String(message.from)!==String(selectedId))return;
+        if(message.status==="ok"){
+          status.textContent="Luck settings applied on listener.";
+        }else{
+          status.textContent="Listener could not apply settings: "+(message.error?.message||message.status||"unknown error");
+        }
+      });
+      loadFor(context.getSelectedParticipant(),true);
+      return()=>{offSelection?.();offResponse?.();};
+    }
+  });
+  console.info("[Lucy Luck] DOM control registered.");
+})();

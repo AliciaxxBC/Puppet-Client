@@ -1,0 +1,120 @@
+/* Lucy SUB Features: central listener-side feature composer.
+ *
+ * Load after SUB/Core/SUB-Core.js and before individual SUB feature modules.
+ * Modules register with:
+ *   window.LucySUBFeatures.registerModule({
+ *     id: "example",
+ *     register(listener) { return listener.registerCommand(...); }
+ *   });
+ */
+(() => {
+  "use strict";
+
+  const ROOT = window;
+  const modules = new Map();
+  const installations = new Map();
+  let activeListener = null;
+
+  function getListener(listener) {
+    const target = listener || ROOT.LucySUB;
+    if (!target || typeof target.registerCommand !== "function") {
+      throw new Error("A valid Lucy SUB listener is required.");
+    }
+    return target;
+  }
+
+  function uninstallModule(id) {
+    const installed = installations.get(id);
+    if (!installed) return false;
+
+    installations.delete(id);
+    try {
+      installed.cleanup?.();
+    } catch (error) {
+      console.error(`[Lucy SUB Features] Cleanup failed for '${id}':`, error);
+    }
+    return true;
+  }
+
+  function installModule(id, listener) {
+    const definition = modules.get(id);
+    if (!definition) return false;
+
+    const current = installations.get(id);
+    if (current?.listener === listener) return true;
+    if (current) uninstallModule(id);
+
+    try {
+      const result = definition.register(listener);
+      let cleanup = null;
+
+      if (typeof result === "function") {
+        cleanup = result;
+      } else if (result && typeof result.unmount === "function") {
+        cleanup = () => result.unmount();
+      }
+
+      installations.set(id, { listener, cleanup });
+      console.info(`[Lucy SUB Features] Installed '${id}'.`);
+      return true;
+    } catch (error) {
+      console.error(`[Lucy SUB Features] Failed to install '${id}':`, error);
+      return false;
+    }
+  }
+
+  function registerModule(definition) {
+    if (!definition || typeof definition.id !== "string" ||
+        !/^[a-z0-9][a-z0-9._-]*$/i.test(definition.id)) {
+      throw new TypeError("Feature module requires a valid id.");
+    }
+    if (typeof definition.register !== "function") {
+      throw new TypeError("Feature module must provide register(listener).");
+    }
+    if (modules.has(definition.id)) {
+      throw new Error(`Feature module already exists: ${definition.id}`);
+    }
+
+    modules.set(definition.id, definition);
+    if (activeListener) installModule(definition.id, activeListener);
+    return () => unregisterModule(definition.id);
+  }
+
+  function unregisterModule(moduleId) {
+    const id = String(moduleId);
+    if (!modules.has(id)) return false;
+    uninstallModule(id);
+    modules.delete(id);
+    return true;
+  }
+
+  function compose(listener) {
+    const target = getListener(listener);
+
+    if (activeListener && activeListener !== target) {
+      for (const id of [...installations.keys()]) uninstallModule(id);
+    }
+
+    activeListener = target;
+    return [...modules.keys()].map(id => ({
+      id,
+      installed: installModule(id, target)
+    }));
+  }
+
+  function stop() {
+    for (const id of [...installations.keys()]) uninstallModule(id);
+    activeListener = null;
+  }
+
+  ROOT.LucySUBFeatures = Object.freeze({
+    registerModule,
+    unregisterModule,
+    compose,
+    getModules: () => [...modules.keys()],
+    getInstalledModules: () => [...installations.keys()],
+    stop
+  });
+
+  console.info("[Lucy SUB Features] Composer ready.");
+})();

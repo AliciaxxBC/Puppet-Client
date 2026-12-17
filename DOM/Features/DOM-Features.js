@@ -1,0 +1,246 @@
+
+/* Lucy DOM Features: central feature composer and module registry.
+ *
+ * Load order:
+ *   1. Core/DOM-Core.js
+ *   2. Features/DOM-Features.js
+ *   3. Individual Features/DOM-*.js files
+ *
+ * Each feature module registers itself through:
+ *   window.LucyDOMFeatures.registerModule({
+ *     id: "example",
+ *     register(DOM) { ... }
+ *   });
+ */
+(() => {
+  "use strict";
+
+  const ROOT = typeof window !== "undefined" ? window : globalThis;
+
+  const modules = new Map();
+  const installations = new Map();
+
+  let activeController = null;
+
+  function getController(controller) {
+    const target = controller || ROOT.LucyDOM;
+
+    if (!target) {
+      throw new Error("A Lucy DOM controller is required.");
+    }
+
+    if (
+      typeof target.registerFeature !== "function" ||
+      typeof target.getFeatureIds !== "function"
+    ) {
+      throw new TypeError("The supplied controller is not a valid Lucy DOM instance.");
+    }
+
+    return target;
+  }
+
+  function reportError(moduleId, error) {
+    console.error(
+      `[Lucy Features] Failed to install '${moduleId}':`,
+      error
+    );
+  }
+
+  function uninstallModule(moduleId) {
+    const installation = installations.get(moduleId);
+
+    if (!installation) return false;
+
+    installations.delete(moduleId);
+
+    try {
+      installation.cleanup?.();
+    } catch (error) {
+      console.error(
+        `[Lucy Features] Failed to clean up '${moduleId}':`,
+        error
+      );
+    }
+
+    return true;
+  }
+
+  function installModule(moduleId, controller) {
+    const definition = modules.get(moduleId);
+
+    if (!definition) return false;
+
+    const existing = installations.get(moduleId);
+
+    if (existing && existing.controller === controller) {
+      return true;
+    }
+
+    if (existing) {
+      uninstallModule(moduleId);
+    }
+
+    // Avoid registering a feature twice if it was installed independently.
+    if (controller.getFeatureIds().includes(moduleId)) {
+      console.warn(
+        `[Lucy Features] '${moduleId}' is already registered outside the composer.`
+      );
+
+      installations.set(moduleId, {
+        controller,
+        cleanup: null,
+        externallyRegistered: true
+      });
+
+      return true;
+    }
+
+    try {
+      const result = definition.register(controller);
+
+      let cleanup = null;
+
+      if (typeof result === "function") {
+        cleanup = result;
+      } else if (result && typeof result.unmount === "function") {
+        cleanup = () => result.unmount();
+      }
+
+      installations.set(moduleId, {
+        controller,
+        cleanup,
+        externallyRegistered: false
+      });
+
+      console.info(`[Lucy Features] Installed '${moduleId}'.`);
+
+      return true;
+    } catch (error) {
+      reportError(moduleId, error);
+      return false;
+    }
+  }
+
+  function registerModule(definition) {
+    if (
+      !definition ||
+      typeof definition.id !== "string" ||
+      !/^[a-z0-9][a-z0-9._-]*$/i.test(definition.id)
+    ) {
+      throw new TypeError(
+        "Feature module requires a valid id."
+      );
+    }
+
+    if (typeof definition.register !== "function") {
+      throw new TypeError(
+        "Feature module must provide register(controller)."
+      );
+    }
+
+    if (modules.has(definition.id)) {
+      throw new Error(
+        `Feature module already exists: ${definition.id}`
+      );
+    }
+
+    modules.set(definition.id, definition);
+
+    // If a controller is already active, install immediately.
+    if (activeController) {
+      installModule(definition.id, activeController);
+    }
+
+    return () => unregisterModule(definition.id);
+  }
+
+  function unregisterModule(moduleId) {
+    const id = String(moduleId);
+
+    if (!modules.has(id)) return false;
+
+    uninstallModule(id);
+    modules.delete(id);
+
+    console.info(`[Lucy Features] Unregistered '${id}'.`);
+
+    return true;
+  }
+
+  function compose(controller) {
+    const target = getController(controller);
+
+    // If switching controllers, clean up installations on the old one.
+    if (activeController && activeController !== target) {
+      for (const moduleId of [...installations.keys()]) {
+        uninstallModule(moduleId);
+      }
+    }
+
+    activeController = target;
+
+    const results = [];
+
+    for (const moduleId of modules.keys()) {
+      results.push({
+        id: moduleId,
+        installed: installModule(moduleId, target)
+      });
+    }
+
+    return results;
+  }
+
+  function getModules() {
+    return [...modules.keys()];
+  }
+
+  function getInstalledModules() {
+    return [...installations.entries()].map(([id, installation]) => ({
+      id,
+      installed: true,
+      externallyRegistered: installation.externallyRegistered
+    }));
+  }
+
+  function getModuleStatus(moduleId) {
+    const id = String(moduleId);
+    const installation = installations.get(id);
+
+    return {
+      id,
+      registered: modules.has(id),
+      installed: Boolean(installation),
+      externallyRegistered: Boolean(
+        installation?.externallyRegistered
+      )
+    };
+  }
+
+  function stop() {
+    for (const moduleId of [...installations.keys()]) {
+      uninstallModule(moduleId);
+    }
+
+    activeController = null;
+  }
+
+  const moduleApi = Object.freeze({
+    registerModule,
+    unregisterModule,
+    compose,
+    getModules,
+    getInstalledModules,
+    getModuleStatus,
+    stop
+  });
+
+  ROOT.LucyDOMFeatures = moduleApi;
+
+  // Automatically install any modules already registered.
+  if (ROOT.LucyDOM) {
+    compose(ROOT.LucyDOM);
+  }
+
+  console.info("[Lucy Features] Composer ready.");
+})();
