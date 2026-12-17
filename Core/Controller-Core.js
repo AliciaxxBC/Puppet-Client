@@ -426,8 +426,8 @@
       controllerId = value;
       for (const request of pending.values()) clearTimeout(request.timer);
       pending.clear();
+      if (selectedId !== null) setSelected(null);
       participants.clear();
-      selectedId = null;
       renderDashboard();
       updateConnectionStatus();
       return true;

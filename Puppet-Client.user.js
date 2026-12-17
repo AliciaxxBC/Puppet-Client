@@ -343,6 +343,11 @@
 
     const tick = () => {
       if (stopped) return;
+      const currentMember = Number(ROOT.Player?.MemberNumber);
+      if (!Number.isSafeInteger(currentMember) || currentMember <= 0) {
+        if (memberNumber !== null) detachAccountRuntime();
+        return;
+      }
       if (Date.now() < retryAt) return;
       if (!gameIsReady()) return;
       startForCurrentAccount();
