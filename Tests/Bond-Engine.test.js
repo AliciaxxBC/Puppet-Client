@@ -113,7 +113,6 @@ function makeBond(world, puppeteer, puppet, transactionId, startedAt = 0) {
   let state = must(Bond.requestBond(world, puppeteer, puppet, startedAt, transactionId));
   state = must(Bond.acceptRequest(state, puppet, transactionId, startedAt + 1));
   const readyAt = startedAt + 1 + Bond.CONFIRM_DELAY_MS;
-  state = must(Bond.confirmTransaction(state, puppeteer, transactionId, readyAt));
   state = must(Bond.confirmTransaction(state, puppet, transactionId, readyAt));
   state = must(Bond.prepareTransaction(state, puppeteer, transactionId, readyAt + 1));
   state = must(Bond.prepareTransaction(state, puppet, transactionId, readyAt + 1));
@@ -146,15 +145,14 @@ function swapBond(world, puppeteer, puppet, transactionId, now) {
   return finishHandshake(state, puppeteer, puppet, transactionId, now + 2 + Bond.CONFIRM_DELAY_MS);
 }
 
-test("normal bond needs target acceptance, both five-second confirmations and both finalizations", () => {
+test("normal bond needs target acceptance, target five-second confirmation and both finalizations", () => {
   const world = createAccounts("1", "2");
   const { state, readyAt } = startBondHandshake(world, "1", "2", "normal");
-  mustFail(Bond.confirmTransaction(state, "1", "normal", readyAt - 1), "CONFIRM_NOT_READY");
-  let next = must(Bond.confirmTransaction(state, "1", "normal", readyAt));
-  assert.equal(next.transactions.normal.phase, "confirming");
-  assert.equal(Bond.activeBond(next, "1", "2"), false);
-  next = must(Bond.confirmTransaction(next, "2", "normal", readyAt));
+  mustFail(Bond.confirmTransaction(state, "2", "normal", readyAt - 1), "CONFIRM_NOT_READY");
+  mustFail(Bond.confirmTransaction(state, "1", "normal", readyAt), "FORBIDDEN");
+  let next = must(Bond.confirmTransaction(state, "2", "normal", readyAt));
   assert.equal(next.transactions.normal.phase, "confirmed");
+  assert.equal(Bond.activeBond(next, "1", "2"), false);
   next = must(Bond.prepareTransaction(next, "1", "normal", readyAt + 1));
   assert.equal(next.transactions.normal.phase, "preparing");
   next = must(Bond.prepareTransaction(next, "2", "normal", readyAt + 1));
@@ -392,7 +390,7 @@ test("stale revision during a pending transaction cancels before activation", ()
   let state = must(Bond.requestBond(createAccounts("1", "2"), "1", "2", 0, "stale"));
   state = must(Bond.acceptRequest(state, "2", "stale", 1));
   state.accounts["1"].revision += 1;
-  const result = Bond.confirmTransaction(state, "1", "stale", 1 + Bond.CONFIRM_DELAY_MS);
+  const result = Bond.confirmTransaction(state, "2", "stale", 1 + Bond.CONFIRM_DELAY_MS);
   assert.equal(result.ok, true);
   assert.equal(result.transaction.phase, "cancelled");
   assert.equal(Bond.activeBond(result.state, "1", "2"), false);
@@ -409,7 +407,7 @@ test("three fake clients complete a bond through authenticated targeted messages
 
   must(b.accept("fake-AB", 1));
   const readyAt = 1 + Bond.CONFIRM_DELAY_MS;
-  must(a.confirm("fake-AB", readyAt));
+  mustFail(a.confirm("fake-AB", readyAt), "FORBIDDEN");
   must(b.confirm("fake-AB", readyAt));
   must(a.prepare("fake-AB", readyAt + 1));
   must(b.prepare("fake-AB", readyAt + 1));
@@ -522,8 +520,9 @@ test("message replay cannot repeat Accept or Confirm state transitions", () => {
   must(b.accept("replay", 1));
   mustFail(b.accept("replay", 2), "FORBIDDEN");
   const readyAt = 1 + Bond.CONFIRM_DELAY_MS;
-  must(a.confirm("replay", readyAt));
-  mustFail(a.confirm("replay", readyAt + 1), "ALREADY_CONFIRMED");
+  mustFail(a.confirm("replay", readyAt), "FORBIDDEN");
+  must(b.confirm("replay", readyAt));
+  mustFail(b.confirm("replay", readyAt + 1), "NOT_ACCEPTED");
   assert.equal(net.world.transactions.replay.confirmedBy.length, 1);
 });
 
@@ -539,7 +538,7 @@ test("pending transaction snapshots are mirrored into both participants' account
   assert.deepEqual(state.accounts["2"].pendingTransaction, state.transactions["persist-pending"]);
 
   const readyAt = 1 + Bond.CONFIRM_DELAY_MS;
-  state = must(Bond.confirmTransaction(state, "1", "persist-pending", readyAt));
+  state = must(Bond.confirmTransaction(state, "2", "persist-pending", readyAt));
   assert.deepEqual(state.accounts["1"].pendingTransaction, state.transactions["persist-pending"]);
   assert.deepEqual(state.accounts["2"].pendingTransaction, state.transactions["persist-pending"]);
 });
@@ -644,4 +643,56 @@ test("a Puppet with any child entry cannot be sealed even when that child's reco
   world.accounts["2"].children.push({ memberNumber: "3", bondId: "offline-child" });
   const result = Bond.sealPuppet(world, "1", "2", 20_000);
   mustFail(result, "PUPPET_HAS_PUPPETS");
+});
+
+test("Safeword emergency release clears a bond even when sealed and rejects forged senders", () => {
+  let state = makeBond(createAccounts("1", "2"), "1", "2", "safeword", 0);
+  state = must(Bond.sealPuppet(state, "1", "2", 20_000));
+  const forged = Bond.receive(state, { sender: "1" }, {
+    version: Bond.VERSION, kind: "safeword"
+  }, 30_000);
+  mustFail(forged, "NOT_BONDED");
+  assert.equal(Bond.activeBond(forged.state, "1", "2"), true);
+  state = must(Bond.emergencyRelease(state, "2", 30_001));
+  assert.equal(Bond.activeBond(state, "1", "2"), false);
+  assert.equal(state.accounts["2"].parent, null);
+  assert.equal(state.accounts["2"].seal, null);
+  assert.equal(state.accounts["1"].children.length, 0);
+  assert.equal(state.accounts["1"].sealedPuppets.length, 0);
+});
+
+test("Safeword still clears a local parent claim when the peer snapshot is stale", () => {
+  let state = makeBond(createAccounts("1", "2"), "1", "2", "safeword-stale", 0);
+  state.accounts["1"].children = [];
+  assert.equal(Bond.activeBond(state, "1", "2"), false);
+  state = must(Bond.emergencyRelease(state, "2", 20_000));
+  assert.equal(state.accounts["2"].parent, null);
+});
+
+test("Block Puppeteer is refused while connected or while a transaction is pending", () => {
+  const bonded = makeBond(createAccounts("1", "2"), "1", "2", "blocked-bond", 0);
+  mustFail(Bond.setLocalBlock(bonded, "1", true, 20_000), "CONNECTED");
+  mustFail(Bond.setLocalBlock(bonded, "2", true, 20_000), "CONNECTED");
+  const pending = must(Bond.requestBond(createAccounts("1", "2"), "1", "2", 0, "blocked-pending"));
+  mustFail(Bond.setLocalBlock(pending, "1", true, 1), "TRANSACTION_BUSY");
+  mustFail(Bond.setLocalBlock(pending, "2", true, 1), "TRANSACTION_BUSY");
+});
+
+test("Block Puppeteer blocks new requests and can be disabled locally", () => {
+  let state = must(Bond.setLocalBlock(createAccounts("1", "2"), "1", true, 0));
+  assert.equal(state.accounts["1"].blocked, true);
+  mustFail(Bond.requestBond(state, "1", "2", 20_000, "blocked-out"), "BLOCKED");
+  mustFail(Bond.requestBond(state, "2", "1", 20_000, "blocked-in"), "BLOCKED");
+  state = must(Bond.setLocalBlock(state, "1", false, 30_000));
+  assert.equal(state.accounts["1"].blocked, false);
+  state = must(Bond.requestBond(state, "1", "2", 40_000, "unblocked"));
+  assert.equal(state.transactions.unblocked.phase, "requested");
+});
+
+test("legacy saved records without the Block Puppeteer field hydrate as unblocked", () => {
+  const legacy = Bond.snapshot(createAccounts("1"), "1");
+  delete legacy.blocked;
+  const restored = Bond.hydrateWorld([legacy]);
+  assert.equal(restored.ok, true, restored.code);
+  assert.equal(restored.state.accounts["1"].blocked, false);
 });

@@ -19,6 +19,10 @@
   let countdownTimer = null;
   let keyHandler = null;
   let actionHandler = null;
+  let safetyDock = null;
+  let safewordButton = null;
+  let unblockButton = null;
+  let safetyState = { hasPuppetBond: false, locallyBlocked: false };
 
   const make = (tag, className, value) => {
     const node = document.createElement(tag);
@@ -41,6 +45,8 @@
     style.textContent = [
       "#puppet-bond-overlay{position:fixed;inset:0;z-index:2147483646;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(4,5,12,.78);font:15px/1.5 system-ui,Segoe UI,sans-serif;color:#f5f2ff}",
       "#puppet-bond-overlay[hidden]{display:none}",
+      "#puppet-safety-dock{position:fixed;right:14px;bottom:14px;z-index:2147483645;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}",
+      "#puppet-safety-dock[hidden]{display:none}",
       "#puppet-bond-panel{width:min(820px,96vw);max-height:min(850px,92vh);overflow:auto;background:#111522;border:1px solid #6876a9;border-radius:16px;box-shadow:0 20px 70px #000b;padding:22px}",
       "#puppet-bond-panel *{box-sizing:border-box}",
       ".pbd-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;border-bottom:1px solid #343d5a;padding-bottom:14px;margin-bottom:16px}",
@@ -126,7 +132,7 @@
 
   function sendAction(action) {
     if (typeof actionHandler !== "function") {
-      setStatus("The relationship service is not connected in this development build. This action was not sent.", true);
+      setStatus("The relationship service is not connected. This action was not sent.", true);
       return false;
     }
     try {
@@ -221,7 +227,7 @@
       });
     }
     if (kind === "swap" && phase === "requested") {
-      return showWaiting("Trade pending",
+      return showWaiting("Swap Control pending",
         "Your current bond remains active while the other player decides whether to Accept.", tx.id);
     }
     if (kind === "swap" && phase === "accepting" && !accepted) {
@@ -243,9 +249,9 @@
           otherName, otherMemberNumber: Number(otherId)
         });
     }
-    if ((kind === "swap" && (phase === "accepted" || phase === "confirming"))) {
+    if (kind === "swap" && (phase === "accepted" || phase === "confirming")) {
       if (confirmed) {
-        return showWaiting("Trade confirmation sent",
+        return showWaiting("Swap Control confirmation sent",
           "Your Confirm has been recorded. Waiting for the other account.", tx.id);
       }
       return showConfirm({
@@ -260,7 +266,7 @@
           ? "Your Confirm is recorded. The two accounts are completing the bond commit."
           : "The target's Confirm is recorded. The two accounts are completing the bond commit.")
         : "Both players have confirmed. The two-sided account commit is being completed.";
-      return showWaiting("Finalizing " + (kind === "swap" ? "trade" : "bond"), message, tx.id);
+      return showWaiting("Finalizing " + (kind === "swap" ? "Swap Control" : "Puppet Bond"), message, tx.id);
     }
     return showWaiting("Relationship transaction pending",
       "This transaction has not reached a completed state yet.", tx.id);
@@ -268,14 +274,19 @@
 
   function showMenu(options = {}) {
     const ownId = Number(options.memberNumber);
-    if (!openFrame("Puppeteer", "Manage your strings and player relationships")) return false;
+    if (!openFrame("Puppet Client", "Manage your Puppeteer bonds, requests and safety controls")) return false;
     const identity = section("Your profile");
     identity.appendChild(make("div", "pbd-name", String(options.playerName || "Player")));
-    identity.appendChild(make("div", "pbd-meta", "Member number " + (Number.isSafeInteger(ownId) ? ownId : "unavailable")));
+    identity.appendChild(make("div", "pbd-meta", "User ID " + (Number.isSafeInteger(ownId) ? ownId : "unavailable")));
 
     const record = options.record && typeof options.record === "object" ? options.record : null;
     const players = normaliseRoomPlayers(options.roomPlayers, ownId);
     const pending = findPendingTransaction(record, ownId);
+    const puppets = record && Array.isArray(record.children) ? record.children : [];
+    const hasPuppeteer = !!(record && record.parent);
+    const connected = hasPuppeteer || puppets.length > 0 || !!pending;
+    const blocked = record?.blocked === true;
+
     if (pending) {
       const pendingSection = section("Pending transaction");
       const isSwap = pending.kind === "swap";
@@ -283,14 +294,14 @@
         ? pending.target : pending.requester;
       const other = players.find(player => String(player.memberNumber) === String(otherId));
       pendingSection.appendChild(make("div", "pbd-row",
-        (isSwap ? "Trade" : "Bond request") + " with " +
+        (isSwap ? "Swap Control" : "Puppet Bond Request") + " with " +
         memberLabel(other?.name || ("Player " + otherId), otherId) +
         " · " + String(pending.phase || "pending")));
       const pendingActions = make("div", "pbd-actions");
       pendingActions.append(
-        button("Review / continue", () => reviewPendingTransaction(pending, ownId, players),
+        button("Review / Continue", () => reviewPendingTransaction(pending, ownId, players),
           "primary", false),
-        button("Cancel transaction", () => {
+        button("Cancel Transaction", () => {
           if (sendAction({ type: "cancel", transactionId: pending.id, reason: "USER_CANCELLED" }) !== false) {
             showMessage("Transaction cancelled",
               "The pending relationship transaction was cancelled. No new bond or swap is active.");
@@ -300,17 +311,26 @@
       pendingSection.appendChild(pendingActions);
     }
 
-    const roles = section("Your strings");
+    const roles = section("Your bonds");
     if (record?.seal) {
       roles.appendChild(make("div", "pbd-note",
-        "Your stage is sealed. Puppeteer access is unavailable until your current Puppeteer releases the bond."));
+        "Puppeteer access is currently blocked for this bond by your Puppeteer."));
     }
     if (record && record.parent) {
-      roles.appendChild(make("div", "pbd-row", "Puppet · Puppeteer " + memberLabel(record.parent.name, record.parent.memberNumber)));
+      const parentRow = make("div", "pbd-row");
+      parentRow.appendChild(make("div", "", "Puppet · Puppeteer " + memberLabel(record.parent.name, record.parent.memberNumber)));
+      const parentActions = make("div", "pbd-actions");
+      parentActions.append(button("Safeword", () => {
+        if (sendAction({ type: "safeword" }) !== false) {
+          showMessage("Safeword used",
+            "Your Puppet bond was cleared locally. The other client will reconcile the release when it is online.");
+        }
+      }, "danger", !actionHandler));
+      parentRow.appendChild(parentActions);
+      roles.appendChild(parentRow);
     } else {
       roles.appendChild(make("div", "pbd-empty", "You do not currently have a verified Puppeteer."));
     }
-    const puppets = record && Array.isArray(record.children) ? record.children : [];
     if (!puppets.length) {
       roles.appendChild(make("div", "pbd-empty", "You do not currently have any verified Puppets."));
     } else {
@@ -319,13 +339,10 @@
         row.appendChild(make("div", "", memberLabel(puppet.name, puppet.memberNumber)));
         const actions = make("div", "pbd-actions");
         actions.append(
-          button("Trade the strings", () => sendAction({
+          button("Swap Control", () => sendAction({
             type: "swap", puppetMemberNumber: Number(puppet.memberNumber)
           }), "", !actionHandler),
-          button("Seal the stage", () => sendAction({
-            type: "seal", puppetMemberNumber: Number(puppet.memberNumber)
-          }), "", !actionHandler),
-          button("Cut the strings", () => sendAction({
+          button("Release", () => sendAction({
             type: "release", puppetMemberNumber: Number(puppet.memberNumber)
           }), "danger", !actionHandler)
         );
@@ -334,26 +351,28 @@
       }
     }
 
-    const requests = section("Take the strings");
+    const requests = section("Request to Become Puppeteer");
+    requests.appendChild(make("p", "pbd-meta",
+      "Open another player's profile to request to become their Puppeteer. Both players must be in the same room."));
     if (!players.length) {
-      requests.appendChild(make("div", "pbd-empty", "Join a chat room with other players to request a bond."));
+      requests.appendChild(make("div", "pbd-empty", "Join a chat room with other players to request a Puppet bond."));
     } else {
       for (const player of players) {
         const row = make("div", "pbd-row");
         row.appendChild(make("div", "", memberLabel(player.name, player.memberNumber)));
-        const blocked = (record?.blockedMembers || []).map(String).includes(String(player.memberNumber));
+        const playerBlocked = (record?.blockedMembers || []).map(String).includes(String(player.memberNumber));
         const actions = make("div", "pbd-actions");
         actions.append(
-          button(blocked ? "Unblock requests" : "Block requests", () => {
+          button(playerBlocked ? "Unblock Requests" : "Block Requests", () => {
             const result = sendAction({
-              type: blocked ? "unblock" : "block",
+              type: playerBlocked ? "unblock" : "block",
               memberNumber: player.memberNumber
             });
-            if (result !== false) setStatus(blocked
-              ? "This player can request a bond again."
+            if (result !== false) setStatus(playerBlocked
+              ? "This player can request a Puppet bond again."
               : "Requests from this player are blocked on your account.");
           }, "", !actionHandler),
-          button(record?.seal ? "Puppeteer access sealed" : "Request Puppeteer", () => {
+          button(record?.seal ? "Puppeteer access blocked" : "Request to Become Puppeteer", () => {
             const result = sendAction({
               type: "request",
               targetMemberNumber: player.memberNumber,
@@ -366,6 +385,85 @@
         requests.appendChild(row);
       }
     }
+
+    const blockSection = section("Block Puppeteer");
+    if (connected) {
+      blockSection.appendChild(make("p", "pbd-meta",
+        "Block Puppeteer can be enabled only when you have no active Puppet bonds or pending transactions."));
+    } else if (blocked) {
+      blockSection.appendChild(make("p", "pbd-meta", "Block Puppeteer is enabled on this account."));
+      blockSection.appendChild(button("Disable Block Puppeteer", () => {
+        const result = sendAction({ type: "localBlock", enabled: false });
+        if (result !== false) showMessage("Block Puppeteer disabled", "The Puppet Client profile entry and panel are available again.");
+      }, "primary", !actionHandler));
+    } else {
+      blockSection.appendChild(make("p", "pbd-meta",
+        "Hide the Puppet Client profile entry, panel and requests on this account. Only you can disable it."));
+      blockSection.appendChild(button("Enable Block Puppeteer", () => {
+        const result = sendAction({ type: "localBlock", enabled: true });
+        if (result !== false) close();
+      }, "danger", !actionHandler));
+    }
+
+    if (!actionHandler) {
+      setStatus("The account relationship session is not active. Reconnect before using relationship actions.", true);
+    }
+    return true;
+  }
+
+  function showPeerMenu(options = {}) {
+    const ownId = Number(options.memberNumber);
+    const targetId = Number(options.targetMemberNumber);
+    const targetName = String(options.targetName || "Unknown player");
+    if (!openFrame("Puppet Client", "Request to become this player's Puppeteer")) return false;
+    if (!Number.isSafeInteger(targetId) || targetId <= 0 || targetId === ownId) {
+      setStatus("This player profile cannot receive a Puppeteer request.", true);
+      return true;
+    }
+    const record = options.record && typeof options.record === "object" ? options.record : null;
+    if (record?.blocked) {
+      setStatus("Block Puppeteer is enabled on your account. Disable it locally before sending requests.", true);
+      return true;
+    }
+
+    const details = section("Player");
+    details.appendChild(make("div", "pbd-name", memberLabel(targetName, targetId)));
+    details.appendChild(make("p", "pbd-meta",
+      "A bond request asks to become their sole Puppeteer. They must Accept, wait five seconds, and click Confirm. You cannot create a bond silently."));
+
+    const playerBlocked = (record?.blockedMembers || []).map(String).includes(String(targetId));
+    const actions = make("div", "pbd-actions");
+    actions.append(
+      button("Request to Become Puppeteer", () => {
+        const result = sendAction({
+          type: "request",
+          targetMemberNumber: targetId,
+          targetName
+        });
+        if (result !== false) {
+          setStatus("Request sent. The target must Accept and then Confirm after five seconds. No bond exists yet.");
+        }
+      }, "primary", !actionHandler),
+      button(playerBlocked ? "Unblock Requests" : "Block Requests", () => {
+        const result = sendAction({
+          type: playerBlocked ? "unblock" : "block",
+          memberNumber: targetId
+        });
+        if (result !== false) {
+          showMessage(
+            playerBlocked ? "Requests unblocked" : "Requests blocked",
+            playerBlocked
+              ? "This player can request a Puppet bond again."
+              : "Requests from this player are blocked on your account."
+          );
+        }
+      }, "", !actionHandler)
+    );
+    details.appendChild(actions);
+
+    const note = section("Requirements");
+    note.appendChild(make("p", "pbd-meta",
+      "Both players must be in the same room. A player cannot become their own Puppeteer, steal an existing bond, or create a circular chain. Your Safeword remains available after a bond is active."));
     if (!actionHandler) {
       setStatus("The account relationship session is not active. Reconnect before using relationship actions.", true);
     }
@@ -376,16 +474,18 @@
     const requesterId = Number(data.requesterMemberNumber);
     const requesterName = String(data.requesterName || "Unknown player");
     const txId = String(data.transactionId || "");
-    if (!openFrame("Take the strings?", "A player has asked to become your sole Puppeteer.")) return false;
+    if (!openFrame("Puppeteer Request", "A player wants to become your sole Puppeteer.")) return false;
     const details = section("Request details");
     details.appendChild(make("h3", "pbd-name", memberLabel(requesterName, requesterId)));
-    details.appendChild(make("p", "", requesterName + " (" + requesterId + ") wants to become your sole and only Puppeteer."));
-    details.appendChild(make("p", "pbd-meta", "After you Accept, wait five seconds and click Confirm. Your Puppeteer does not become active until the two-account commit completes."));
+    details.appendChild(make("p", "", requesterName + " (" + requesterId + ") wants to become your sole Puppeteer."));
+    details.appendChild(make("p", "", "They will have exclusive control of your Puppet Client while this bond is active."));
+    details.appendChild(make("p", "pbd-meta",
+      "Do you want to proceed? If you Accept, you must wait five seconds and click Confirm. Your Safeword remains available."));
     const actions = make("div", "pbd-footer");
     actions.append(
       button("Decline", () => {
         if (sendAction({ type: "decline", transactionId: txId }) !== false) {
-          showMessage("Request declined", "No Puppeteer bond has been created.");
+          showMessage("Request declined", "No Puppet bond has been created.");
         }
       }, "danger", !actionHandler),
       button("Accept", () => {
@@ -402,7 +502,7 @@
       }, "primary", !actionHandler)
     );
     details.appendChild(actions);
-    if (!actionHandler) setStatus("The relationship service is not connected in this development build. No action can be sent yet.", true);
+    if (!actionHandler) setStatus("The relationship service is not connected. No action can be sent yet.", true);
     return true;
   }
 
@@ -410,25 +510,27 @@
     const requesterId = Number(data.requesterMemberNumber);
     const requesterName = String(data.requesterName || "Unknown player");
     const txId = String(data.transactionId || "");
-    if (!openFrame("Trade the strings?", "Your current Puppeteer proposes a two-way swap.")) return false;
-    const details = section("Proposed trade");
-    details.appendChild(make("p", "", requesterName + " (" + requesterId + ") proposes that you become their Puppeteer and they become your Puppet."));
-    details.appendChild(make("p", "pbd-meta", "The current bond remains in place unless both players Accept, wait five seconds, Confirm, and finish the two-sided commit."));
+    if (!openFrame("Swap Control Request", "Your current Puppeteer proposes a control swap.")) return false;
+    const details = section("Proposed swap");
+    details.appendChild(make("p", "", requesterName + " (" + requesterId + ") wants to swap control with you."));
+    details.appendChild(make("p", "", "If you confirm, " + requesterName + " will become your Puppet and you will become their Puppeteer."));
+    details.appendChild(make("p", "pbd-meta",
+      "The current bond remains in place unless both players Accept, wait five seconds, Confirm, and finish the two-sided commit."));
     const actions = make("div", "pbd-footer");
     actions.append(
       button("Decline", () => {
         if (sendAction({ type: "decline", transactionId: txId }) !== false) {
-          showMessage("Trade declined", "Your original bond remains unchanged.");
+          showMessage("Swap declined", "Your original bond remains unchanged.");
         }
       }, "danger", !actionHandler),
-      button("Accept trade", () => {
+      button("Accept", () => {
         if (sendAction({ type: "accept", transactionId: txId }) !== false) {
-          showWaiting("Trade accepted", "Waiting for the other player to Accept. Your original bond remains active.", txId);
+          showWaiting("Swap accepted", "Waiting for the other player to Accept. Your original bond remains active.", txId);
         }
       }, "primary", !actionHandler)
     );
     details.appendChild(actions);
-    if (!actionHandler) setStatus("The relationship service is not connected in this development build. No action can be sent yet.", true);
+    if (!actionHandler) setStatus("The relationship service is not connected. No action can be sent yet.", true);
     return true;
   }
 
@@ -436,17 +538,17 @@
     const otherName = String(data.otherName || "Unknown player");
     const otherId = Number(data.otherMemberNumber);
     const txId = String(data.transactionId || "");
-    if (!openFrame("Trade the strings?", "The other player has Accepted the proposed swap.")) return false;
+    if (!openFrame("Swap Control", "The other player has Accepted the proposed swap.")) return false;
     const details = section("Your acceptance is still required");
     details.appendChild(make("p", "", otherName + " (" + otherId + ") has Accepted. You must also Accept before either player can Confirm."));
     const actions = make("div", "pbd-footer");
     actions.append(
-      button("Decline trade", () => {
+      button("Decline Swap", () => {
         if (sendAction({ type: "cancel", transactionId: txId, reason: "DECLINED" }) !== false) {
-          showMessage("Trade declined", "Your original bond remains unchanged.");
+          showMessage("Swap declined", "Your original bond remains unchanged.");
         }
       }, "danger", !actionHandler),
-      button("Accept trade", () => {
+      button("Accept Swap", () => {
         const result = sendAction({ type: "accept", transactionId: txId });
         if (result === false) return;
         if (result && Number.isFinite(result.confirmReadyAt)) {
@@ -467,11 +569,17 @@
     const txId = String(data.transactionId || "");
     const kind = data.kind === "swap" ? "swap" : "bond";
     const readyAt = Number.isFinite(data.readyAt) ? data.readyAt : Date.now() + 5000;
-    if (!openFrame(kind === "swap" ? "Confirm the trade" : "Confirm the bond", "This is a separate, required confirmation.")) return false;
+    if (!openFrame(
+      kind === "swap" ? "Confirm Control Swap" : "Confirm Puppeteer Connection",
+      "This is a separate, required confirmation."
+    )) return false;
     const details = section("Final confirmation");
     details.appendChild(make("p", "", kind === "swap"
-      ? "Confirm that you want to trade the strings with " + String(data.otherName || "the other player") + " (" + Number(data.otherMemberNumber) + ")."
-      : "Confirm that you want this player to become your sole Puppeteer: " + String(data.otherName || "the other player") + " (" + Number(data.otherMemberNumber) + ")."));
+      ? String(data.otherName || "the other player") + " (" + Number(data.otherMemberNumber) + ") wants to swap control with you. If you confirm, " + String(data.otherName || "the other player") + " will become your Puppet and you will become their Puppeteer."
+      : String(data.otherName || "the other player") + " (" + Number(data.otherMemberNumber) + ") will become your sole Puppeteer."));
+    if (kind === "bond") {
+      details.appendChild(make("p", "", "While this bond is active, only your Puppeteer can release you through the normal bond-management interface. Your Safeword remains available."));
+    }
     details.appendChild(make("p", "pbd-meta", "The Confirm button stays disabled for five seconds. It will not activate automatically."));
     const countdown = make("div", "pbd-countdown", "");
     const confirm = button("Confirm (5)", () => {
@@ -512,7 +620,7 @@
     details.appendChild(make("p", "", message || "Waiting for the other player's response."));
     const footer = make("div", "pbd-footer");
     if (transactionId) {
-      footer.appendChild(button("Cancel transaction", () => {
+      footer.appendChild(button("Cancel Transaction", () => {
         if (sendAction({ type: "cancel", transactionId, reason: "USER_CANCELLED" }) !== false) {
           showMessage("Cancelled", "The pending relationship transaction was cancelled. No new bond or swap is active.");
         }
@@ -524,7 +632,7 @@
   }
 
   function showMessage(title, message, isError = false) {
-    if (!openFrame(title || "Puppeteer", "")) return false;
+    if (!openFrame(title || "Puppet Client", "")) return false;
     const details = section(title || "Status");
     details.appendChild(make("p", "", message || ""));
     details.appendChild(button("Close", close, ""));
@@ -532,20 +640,62 @@
     return true;
   }
 
+  function ensureSafetyDock() {
+    if (safetyDock || !document.body) return;
+    ensureStyle();
+    safetyDock = make("div");
+    safetyDock.id = "puppet-safety-dock";
+    safetyDock.setAttribute("role", "region");
+    safetyDock.setAttribute("aria-label", "Puppet Client safety controls");
+    safewordButton = button("Safeword", () => {
+      const result = sendAction({ type: "safeword" });
+      if (result === false) return;
+      showMessage("Safeword used",
+        "Your Puppet bond was cleared locally. The other client will reconcile the release when it is online.");
+    }, "danger", true);
+    safewordButton.title = "Emergency release from your current Puppeteer bond";
+    unblockButton = button("Disable Block Puppeteer", () => {
+      const result = sendAction({ type: "localBlock", enabled: false });
+      if (result === false) return;
+      syncSafety({ hasPuppetBond: safetyState.hasPuppetBond, locallyBlocked: false });
+    }, "primary", true);
+    unblockButton.title = "Turn off Block Puppeteer on this account";
+    safetyDock.append(safewordButton, unblockButton);
+    safetyDock.hidden = true;
+    document.body.appendChild(safetyDock);
+  }
+
+  function syncSafety(options = {}) {
+    safetyState = {
+      hasPuppetBond: options.hasPuppetBond === true,
+      locallyBlocked: options.locallyBlocked === true
+    };
+    if (safetyState.hasPuppetBond || safetyState.locallyBlocked) ensureSafetyDock();
+    if (!safetyDock) return;
+    safewordButton.hidden = !safetyState.hasPuppetBond;
+    unblockButton.hidden = !safetyState.locallyBlocked;
+    safewordButton.disabled = !actionHandler;
+    unblockButton.disabled = !actionHandler;
+    safetyDock.hidden = safewordButton.hidden && unblockButton.hidden;
+  }
+
   const api = Object.freeze({
     showMenu,
+    showPeerMenu,
     showIncomingRequest,
     showIncomingSwapRequest,
     showSwapAcceptance,
     showConfirm,
     showWaiting,
     showMessage,
+    syncSafety,
     close,
     setActionHandler(handler) {
       if (handler !== null && typeof handler !== "function") {
         throw new TypeError("Bond dialog action handler must be a function or null.");
       }
       actionHandler = handler;
+      if (safetyDock) syncSafety(safetyState);
     },
     hasActionHandler() {
       return typeof actionHandler === "function";
@@ -553,6 +703,9 @@
     stop() {
       close();
       actionHandler = null;
+      safetyDock?.remove();
+      safetyDock = safewordButton = unblockButton = null;
+      safetyState = { hasPuppetBond: false, locallyBlocked: false };
       document.getElementById(STYLE_ID)?.remove();
       if (ROOT[KEY] === api) delete ROOT[KEY];
     }

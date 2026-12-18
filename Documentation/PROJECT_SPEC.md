@@ -2,42 +2,40 @@
 
 ## Purpose
 
-One shared Bondage Club userscript. Every account can be a Puppeteer, a Puppet, or both through individually consented relationships.
+One shared Bondage Club userscript. Every account can be a Puppeteer, a Puppet, or both through individually consented relationships. The client is universal: role comes from authoritative verified bond state, not from a separate installer.
 
 ## Unified installer and loading
 
-`Puppet-Client.user.js` is the only installer. It uses `@grant none`, `@run-at document-end`, page injection, and no `@require`. The release branch constant is `CHANNEL = "main"`; on every page load the loader resolves the newest main commit and cache-busts source fetches.
+`Puppet-Client.user.js` is the only installer. It uses `@grant none`, `@run-at document-end`, page injection, and no `@require`. The release branch constant is `CHANNEL = "main"`. On every page load the loader resolves the newest main commit and cache-busts source fetches.
 
-The loader waits for `document.body`, executes `dist/Puppet-Client.bootstrap.js`, verifies Mod SDK 1.2.0 and Puppet Client registration, then loads `runtime-1.js`, `runtime-2.js`, and `runtime-3.js` sequentially. SDK registration remains a hard gate before any application bundle. The pre-login floating panel is created before Player/account services are available; the account runtime attaches after its required game globals exist.
+The loader waits for `document.body`, executes `dist/Puppet-Client.bootstrap.js`, verifies Mod SDK 1.2.0 and Puppet Client registration, then loads `runtime-1.js`, `runtime-2.js`, and `runtime-3.js` sequentially. SDK registration remains a hard gate before any application bundle. The pre-login floating panel is created before Player/account services are available. The account runtime attaches after its required game globals exist.
 
-Maintained modules live under `Core/`, `UI/`, and `Features/`. The `dist/` files are delivery bundles, generated from source by `npm run build:bundles`.
+Maintained modules live under `Core/`, `UI/`, and `Features/`. The `dist/` files are delivery bundles generated from source by `npm run build:bundles`.
 
 ## Runtime and state
 
-- `Core/Bond-Engine.js`: pure relationship state machine. It has no browser UI, Bondage Club globals, timers, network, or storage dependencies. It handles request/accept/decline/confirm, 60-second transaction expiry, cooldowns, sole-Puppeteer rules, cycles, release, seal (only with no verified active children), swap preparation/finalisation, blocking and reconnect reconciliation. Reconciliation also checks child-side seal references so an orphan seal cannot survive a missing parent-side snapshot.
-- `Core/Storage.js`: account-owned `Player.ExtensionSettings.PuppetClient` schema, synced by `ServerPlayerExtensionSettingsSync`. Relationships, peer snapshots, seals, blocklists, feature state, per-target control presets and panel positions are stored here.
-- `Core/Transport.js`: versioned `PUPPET/1` room/account-beep envelopes. Inbound sender identity is taken from `ChatRoomMessage.Sender` or `ServerAccountBeep.MemberNumber`; packet-body identity claims are discarded.
-- `Core/Session.js`: joins storage, transport and engine; handles request state, timeouts, sender validation, peer verification and reconnect reconciliation. Relationship-change notifications refresh both verified Puppets and the local sealed-panel state immediately. Incoming duplicate requests are idempotently acknowledged; denial packets are accepted only from the actual target of the exact pending request; ancestry bundles fail closed rather than truncate; record snapshots are returned only to known peers.
+- `Core/Bond-Engine.js`: pure relationship state machine with no browser UI, game globals, timers, network or storage dependency. It handles request, accept, decline, target-only Confirm, 60-second expiry, cooldowns, sole-Puppeteer rules, cycle rejection, release, Safeword emergency release, Swap Control, local Block Puppeteer and reconnect reconciliation. Legacy persisted access-block records remain reconcilable for saved-state compatibility.
+- `Core/Storage.js`: account-owned `Player.ExtensionSettings.PuppetClient` schema synced by `ServerPlayerExtensionSettingsSync`. Existing records without the Block Puppeteer field load as unblocked.
+- `Core/Transport.js`: versioned `PUPPET/1` room and account-beep envelopes. Inbound sender identity comes from `ChatRoomMessage.Sender` or `ServerAccountBeep.MemberNumber`. Packet-body identity claims are discarded.
+- `Core/Session.js`: joins storage, transport and engine. It handles request state, timeouts, sender validation, peer verification, Safeword propagation and reconnect reconciliation. Safeword clears local state first and sends best-effort remote reconciliation. Block Puppeteer is local only and cannot be enabled during a bond or pending transaction.
 - `Core/Puppeteer-Core.js` / `Core/Puppet-Core.js`: local Puppeteer panel and Puppet-side executor.
 - `Core/Puppeteer-Features.js` / `Core/Puppet-Features.js`: feature registration and cleanup.
 - `Features/Controls/` and `Features/Executors/`: Luck, Blindness, Sedate, Type, Words and Text Overlay.
 
 ## Profile entry and dialogs
 
-`UI/Profile-Menu.js` installs a button on the player's own profile using Mod SDK hooks. It calls `next(args)` before appending to the live `DialogMenuButton` array, then resolves the click from the current array index and the game's profile icon coordinate grid. The order is intended to leave the button to the left of existing vanilla/mod buttons and refuses to append when the available row would clip. BCX's dispatcher is respected through hook priority and delegation. Live placement and coexistence are NOT TESTED.
+`UI/Profile-Menu.js` installs one universal profile entry on every player profile using Mod SDK hooks. It calls `next(args)` before adding to the live `DialogMenuButton` array and resolves clicks from the current array index and the game profile grid. It refuses to overlap or clip existing vanilla, BCX or Divine buttons. Own profiles open the Puppet Client menu. Other profiles open the peer request menu. Block Puppeteer removes the entry and blocks opening the menu.
 
-`UI/Bond-Dialogs.js` renders all names and player text with `textContent`. For a new bond, the target Accepts and then performs the five-second Confirm; the requester waits for that confirmation. A swap requires both players to Accept and independently Confirm. The UI presents decline, cancellation, pending-transaction recovery and status. The self-profile menu exposes any still-pending transaction with a Review/continue path, so closing a popup does not strand a request. Sealed accounts see the access state and cannot initiate new Puppeteer requests. Relationship management remains in this menu; feature controls remain in the floating panel.
+`UI/Bond-Dialogs.js` renders all names and player text with `textContent`. New bonds require target Accept, a five-second disabled Confirm, explicit Confirm and the two-account commit. Swap Control requires both players to Accept and Confirm and keeps the original bond until mutual finalization. The menu uses consistent terminology: Puppeteer, Puppet, Bond, Request, Release, Swap Control, Block Puppeteer and Safeword. A persistent safety dock keeps Safeword available outside the panel and profile menu, and provides local unblock when Block Puppeteer is enabled.
 
-## Persistence and legacy migration
+## Persistence, safety and limits
 
-The canonical store is `Player.ExtensionSettings.PuppetClient`, synchronised through `ServerPlayerExtensionSettingsSync`. Peer records are snapshots, not proof: relationships are only considered verified after both accounts exchange matching records. On reconnect, one-sided relationships, seal mismatches, cycles and orphaned transaction locks are cleared fail-closed.
+The canonical store is `Player.ExtensionSettings.PuppetClient`, synchronised through `ServerPlayerExtensionSettingsSync`. Peer records are snapshots, not proof. Relationships are verified only after both accounts exchange matching records. On reconnect, one-sided relationships, legacy access-block mismatches, cycles and orphaned transaction locks are cleared fail-closed.
 
-Known legacy Text Overlay state is imported only from the member-scoped saved key; the old panel/bubble coordinates can also be imported. Former controller presets were associated with generated listener IDs and cannot reliably be mapped to account member numbers. The previous presence protocol did not establish verified bonds. Those controller presets and assumed relationships are not migrated.
+Safeword remains available even when the panel is hidden, the legacy access block is active, Block Puppeteer is enabled, the Puppeteer is offline or network delivery fails. It removes the acting Puppet's local parent claim immediately and requests authenticated reconciliation from the peer.
 
-## Security and limits
-
-A Puppet has at most one Puppeteer; a Puppeteer can control multiple Puppets. There is no Puppet-side release action. Every relationship change requires explicit local actions from both accounts where specified. The transport derives sender identity from the game envelope, never packet body fields. A player can disable or modify their client, and per-account writes are not atomic. Account snapshots exchanged by clients are not server-signed; sender identity is server-envelope verified, but a modified client can misrepresent its own stored graph.
+A Puppet has at most one Puppeteer. A Puppeteer can control multiple Puppets. Non-circular chains are supported with ancestry verification; any cycle, including direct reverse bonds, is rejected. Every privileged action is checked by the pure engine. Sender identity comes from the game envelope, never packet body fields. A player can disable or modify their client, and per-account writes are not atomic. Account snapshots exchanged by clients are not server-signed.
 
 ## Verification boundary
 
-No tests were written or run for this release. The repository workflow is manual-only; automatic push/PR test triggers are disabled. Real login registration, the profile button, BCX coexistence, live room/account-beep delivery, ExtensionSettings sync, room/relog persistence and two/three-account transactions remain NOT TESTED until exercised in Bondage Club.
+`npm test` passes 49 loader, protocol and bond-engine tests. UI behavior, real Bondage Club login, profile placement, BCX coexistence, live delivery, ExtensionSettings sync, reload persistence and two/three-account flows are NOT TESTED in the live game.
