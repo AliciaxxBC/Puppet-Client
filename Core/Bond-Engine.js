@@ -652,7 +652,7 @@
     const ancestryIssue = ancestryProblem(state, sender, puppetId);
     if (ancestryIssue) return failure(world, ancestryIssue, "The relationship ancestry is not verified; sealing is blocked until reconciliation.");
     if (parent.seal) return failure(world, "SEALED", "A sealed Puppet cannot use Puppeteer features.");
-    if (Array.isArray(child.children) && child.children.length > 0) {
+    if (activeChildren(state, puppetId).length > 0) {
       return failure(world, "PUPPET_HAS_PUPPETS", "This Puppet controls other players. Release those bonds before sealing them.");
     }
     if (child.seal && child.seal.puppeteer !== sender) return failure(world, "ALREADY_SEALED", "This Puppet is already sealed by another relationship.");
@@ -672,16 +672,34 @@
     }
     const state = clone(world);
     const record = ensureAccount(state, actor);
-    if (!record.blockedMembers.includes(blocked)) record.blockedMembers.push(blocked);
-    record.blockedMembers.sort((a, b) => Number(a) - Number(b));
+    const alreadyBlocked = record.blockedMembers.includes(blocked);
+    const cancelledTransactions = [];
+
+    // A block changes the account revision used by every outstanding
+    // transaction. Abort transactions with this peer; refuse unrelated
+    // in-flight work rather than leaving its pair locks stale.
     for (const tx of Object.values(state.transactions)) {
-      if (tx.phase !== "completed" && tx.phase !== "cancelled" &&
-          tx.kind === "bond" && tx.requester === blocked && tx.target === actor) {
-        cancelMutable(state, tx, "BLOCKED", now);
+      if (tx.phase === "completed" || tx.phase === "cancelled") continue;
+      const involvesActor = tx.requester === actor || tx.target === actor;
+      if (!involvesActor) continue;
+      const peer = tx.requester === actor ? tx.target : tx.requester;
+      if (peer !== blocked) {
+        return failure(world, "TRANSACTION_BUSY",
+          "Cancel the other pending relationship transaction before changing your blocklist.");
       }
+      cancelMutable(state, tx, "BLOCKED", now);
+      cancelledTransactions.push({ transactionId: tx.id, peer });
     }
-    record.revision += 1;
-    return success(state, { blockedMembers: [...record.blockedMembers] });
+
+    if (!alreadyBlocked) {
+      record.blockedMembers.push(blocked);
+      record.blockedMembers.sort((a, b) => Number(a) - Number(b));
+      record.revision += 1;
+    }
+    return success(state, {
+      blockedMembers: [...record.blockedMembers],
+      cancelledTransactions
+    });
   }
 
   function unblockPlayer(world, actorRaw, blockedRaw) {
@@ -693,6 +711,11 @@
     const state = clone(world);
     const record = ensureAccount(state, actor);
     const previousLength = record.blockedMembers.length;
+    if (record.pendingTransactionId &&
+        record.blockedMembers.includes(blocked)) {
+      return failure(world, "TRANSACTION_BUSY",
+        "Cancel the pending relationship transaction before changing your blocklist.");
+    }
     record.blockedMembers = record.blockedMembers.filter(id => id !== blocked);
     if (record.blockedMembers.length !== previousLength) record.revision += 1;
     return success(state, { blockedMembers: [...record.blockedMembers] });
@@ -781,6 +804,11 @@
       if (record.parent) pairs.add(record.parent.memberNumber + ":" + record.memberNumber);
       for (const child of record.children || []) pairs.add(record.memberNumber + ":" + child.memberNumber);
       for (const sealed of record.sealedPuppets || []) pairs.add(record.memberNumber + ":" + sealed.memberNumber);
+      // Include a child-side seal even when the Puppeteer's snapshot lost its
+      // matching sealedPuppets entry. Otherwise the orphan seal could persist.
+      if (record.seal && record.seal.puppeteer) {
+        pairs.add(String(record.seal.puppeteer) + ":" + record.memberNumber);
+      }
     }
     const cleared = [];
     for (const pair of pairs) {
@@ -883,6 +911,7 @@
       if (record.parent) ensureAccount(state, record.parent.memberNumber);
       for (const child of record.children || []) ensureAccount(state, child.memberNumber);
       for (const sealed of record.sealedPuppets || []) ensureAccount(state, sealed.memberNumber);
+      if (record.seal && record.seal.puppeteer) ensureAccount(state, record.seal.puppeteer);
       if (record.pendingTransaction && record.pendingTransaction.requester) {
         ensureAccount(state, record.pendingTransaction.requester);
         ensureAccount(state, record.pendingTransaction.target);

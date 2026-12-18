@@ -11,6 +11,7 @@
   const KEY = "PuppetBondSession";
   const VERSION = Engine && Engine.VERSION;
   const MAX_PEERS = 24;
+  const MAX_GRAPH_BUNDLE_RECORDS = MAX_PEERS + 1;
   const RECORD_REVALIDATE_MS = 60000;
   const RECORD_RESPONSE_TIMEOUT_MS = 15000;
   const IDLE_MAINTENANCE_MS = 15000;
@@ -261,15 +262,30 @@
 
     function requestGraphBundle() {
       const records = new Map();
+      const visited = new Set();
       let cursor = ownId;
-      for (let count = 0; cursor && count < 10; count += 1) {
+      while (cursor && records.size < MAX_GRAPH_BUNDLE_RECORDS) {
+        if (visited.has(cursor)) {
+          throw new Error("A relationship cycle was found while preparing the ancestry bundle.");
+        }
+        visited.add(cursor);
         const record = cursor === ownId
           ? localRecord()
           : Engine.snapshot(world, cursor);
-        if (!record || !validAccountRecord(record, cursor)) break;
+        if (!record || !validAccountRecord(record, cursor)) {
+          throw new Error("The complete Puppeteer ancestry is unavailable; the request was not sent.");
+        }
         records.set(cursor, record);
-        const parent = record.parent && memberNumber(record.parent.memberNumber);
-        cursor = parent;
+        if (record.parent) {
+          const parentId = memberNumber(record.parent.memberNumber);
+          if (!parentId) throw new Error("The Puppeteer ancestry contains an invalid member number; the request was not sent.");
+          cursor = parentId;
+        } else {
+          cursor = null;
+        }
+      }
+      if (cursor) {
+        throw new Error("The Puppeteer ancestry exceeds the safe relationship bundle limit; the request was not sent.");
       }
       return [...records.values()].map(clone);
     }
@@ -281,7 +297,7 @@
 
     function buildIncomingWorld(sender, packet) {
       const remote = packet.accountRecords;
-      if (!Array.isArray(remote) || remote.length > 10) return null;
+      if (!Array.isArray(remote) || remote.length > MAX_GRAPH_BUNDLE_RECORDS) return null;
       const records = store.getAllRecords().filter(record => validAccountRecord(record));
       const senderRecord = remote.find(record =>
         validAccountRecord(record, sender)
@@ -443,7 +459,6 @@
         const probe = Engine.requestBond(world, ownId, target, nowValue, generateTransactionId(target));
         if (!probe.ok) return { ok: false, message: probe.message || probe.code };
         const txId = probe.transaction.id;
-        const requesterName = String(ROOT.Player?.Nickname || ROOT.Player?.Name || "Player");
         const bundle = requestGraphBundle();
         saveWorld(probe.state);
         pendingOutgoing.set(target, { transactionId: txId, expiresAt: nowValue + Engine.REQUEST_TTL_MS });
@@ -451,7 +466,6 @@
           kind: "request",
           target,
           transactionId: txId,
-          requesterName,
           accountRecords: bundle
         }, target)) {
           pendingOutgoing.delete(target);
@@ -525,12 +539,10 @@
         result = Engine.requestSwap(world, ownId, target, nowValue, txId);
         peerId = target;
         if (result.ok) {
-          const requesterName = String(ROOT.Player?.Nickname || ROOT.Player?.Name || "Player");
           message = {
             kind: "swap",
             puppet: target,
             transactionId: txId,
-            requesterName,
             accountRecords: requestGraphBundle()
           };
         }
@@ -542,6 +554,17 @@
         return { ok: false, message: result?.message || result?.code || "The relationship action was rejected." };
       }
       saveWorld(result.state);
+      if (type === "block" && Array.isArray(result.cancelledTransactions)) {
+        for (const cancelled of result.cancelledTransactions) {
+          if (cancelled?.transactionId && memberNumber(cancelled.peer)) {
+            sendToPeer({
+              kind: "cancel",
+              transactionId: cancelled.transactionId,
+              reason: "BLOCKED"
+            }, cancelled.peer);
+          }
+        }
+      }
       if (message && peerId) sendToPeer(message, peerId, type === "swap");
       if (type === "confirm" && result.transaction) {
         advanceTransaction(result.transaction.id);
@@ -596,9 +619,23 @@
     }
 
     function handleIncomingRequest(sender, packet, isSwap = false) {
-      if (String(packet.target || packet.puppet || "") !== ownId &&
-          String(packet.puppet || "") !== ownId) return;
-      if (!Array.isArray(packet.accountRecords) || packet.accountRecords.length > 10) return;
+      const addressedTo = memberNumber(isSwap ? packet.puppet : packet.target);
+      if (addressedTo !== ownId) return;
+      if (!Array.isArray(packet.accountRecords) ||
+          packet.accountRecords.length > MAX_GRAPH_BUNDLE_RECORDS) return;
+
+      const incomingId = String(packet.transactionId || "");
+      const existing = transactionFor(ownId);
+      if (existing && existing.id === incomingId) {
+        const expectedKind = isSwap ? "swap" : "bond";
+        if (existing.kind !== expectedKind || existing.requester !== sender ||
+            existing.target !== ownId || existing.phase === "cancelled" ||
+            existing.phase === "completed") return;
+        // Duplicate room/beep delivery is idempotent: acknowledge the already
+        // pending transaction rather than opening a second popup or denying it.
+        sendToPeer({ kind: "request-pending", transactionId: existing.id, record: localRecord() }, sender);
+        return;
+      }
       const incomingWorld = buildIncomingWorld(sender, packet);
       if (!incomingWorld) return;
       world = incomingWorld;
@@ -622,7 +659,7 @@
         transactionId: enginePacket.transactionId,
         record
       }, sender);
-      setName(sender, packet.requesterName || nameFor(sender));
+      setName(sender, nameFor(sender));
       if (isSwap) showIncomingSwap(sender, packet);
       else showIncomingRequest(sender, packet);
     }
@@ -635,6 +672,9 @@
           !active) return;
 
       if (packet.kind === "record-request") {
+        // Relationship snapshots contain private block/cooldown state. Only
+        // answer accounts already present in this account's peer graph/store.
+        if (!reconciliationPeerIds().includes(sender)) return;
         // Compare both persisted account records immediately on reconnect;
         // the requester does not need to wait for the periodic revalidation.
         if (validAccountRecord(packet.record, sender)) {
@@ -666,13 +706,14 @@
         return;
       }
       if (packet.kind === "request-denied") {
-        pendingOutgoing.delete(sender);
         const txId = String(packet.transactionId || "");
         const current = transactionFor(ownId);
-        if (current && current.id === txId) {
-          const cancelled = Engine.cancelTransaction(world, ownId, txId, now(), "REQUEST_REJECTED");
-          if (cancelled.ok) saveWorld(cancelled.state);
-        }
+        // The denying account must be the actual target of this exact request.
+        if (!current || current.id !== txId || current.requester !== ownId ||
+            current.target !== sender) return;
+        pendingOutgoing.delete(sender);
+        const cancelled = Engine.cancelTransaction(world, sender, txId, now(), "REQUEST_REJECTED");
+        if (cancelled.ok) saveWorld(cancelled.state);
         showStatus("Request not accepted", "The request was rejected: " + String(packet.reason || "request denied") + ".", true);
         return;
       }
@@ -732,7 +773,8 @@
         }, now());
         if (!result.ok) return;
         saveWorld(result.state);
-        verifiedPeers.delete(sender);
+        if (packet.kind === "release") verifiedPeers.delete(sender);
+        else verifiedPeers.add(sender);
         notifyChange();
         sendBeep({ kind: "bond-sync", record: localRecord() }, sender);
         return;

@@ -14,10 +14,10 @@ Maintained modules live under `Core/`, `UI/`, and `Features/`. The `dist/` files
 
 ## Runtime and state
 
-- `Core/Bond-Engine.js`: pure relationship state machine. It has no DOM, Bondage Club globals, timers, network, or storage dependencies. It handles request/accept/decline/confirm, 60-second transaction expiry, cooldowns, sole-Puppeteer rules, cycles, release, seal, swap preparation/finalisation, blocking and reconnect reconciliation.
+- `Core/Bond-Engine.js`: pure relationship state machine. It has no DOM, Bondage Club globals, timers, network, or storage dependencies. It handles request/accept/decline/confirm, 60-second transaction expiry, cooldowns, sole-Puppeteer rules, cycles, release, seal (only with no verified active children), swap preparation/finalisation, blocking and reconnect reconciliation. Reconciliation also checks child-side seal references so an orphan seal cannot survive a missing parent-side snapshot.
 - `Core/Storage.js`: account-owned `Player.ExtensionSettings.PuppetClient` schema, synced by `ServerPlayerExtensionSettingsSync`. Relationships, peer snapshots, seals, blocklists, feature state, per-target control presets and panel positions are stored here.
 - `Core/Transport.js`: versioned `PUPPET/1` room/account-beep envelopes. Inbound sender identity is taken from `ChatRoomMessage.Sender` or `ServerAccountBeep.MemberNumber`; packet-body identity claims are discarded.
-- `Core/Session.js`: joins storage, transport and engine; handles request state, timeouts, sender validation, peer verification and reconnect reconciliation.
+- `Core/Session.js`: joins storage, transport and engine; handles request state, timeouts, sender validation, peer verification and reconnect reconciliation. Incoming duplicate requests are idempotently acknowledged; denial packets are accepted only from the actual target of the exact pending request; ancestry bundles fail closed rather than truncate; record snapshots are returned only to known peers.
 - `Core/Puppeteer-Core.js` / `Core/Puppet-Core.js`: local Puppeteer panel and Puppet-side executor.
 - `Core/Puppeteer-Features.js` / `Core/Puppet-Features.js`: feature registration and cleanup.
 - `Features/Controls/` and `Features/Executors/`: Luck, Blindness, Sedate, Type, Words and Text Overlay.
@@ -36,7 +36,7 @@ Known legacy Text Overlay state is imported only from the member-scoped saved ke
 
 ## Security and limits
 
-A Puppet has at most one Puppeteer; a Puppeteer can control multiple Puppets. There is no Puppet-side release action. Every relationship change requires explicit local actions from both accounts where specified. The transport derives sender identity from the game envelope, never packet body fields. A player can disable or modify their client, and per-account writes are not atomic.
+A Puppet has at most one Puppeteer; a Puppeteer can control multiple Puppets. There is no Puppet-side release action. Every relationship change requires explicit local actions from both accounts where specified. The transport derives sender identity from the game envelope, never packet body fields. A player can disable or modify their client, and per-account writes are not atomic. Account snapshots exchanged by clients are not server-signed; sender identity is server-envelope verified, but a modified client can misrepresent its own stored graph.
 
 ## Verification boundary
 
