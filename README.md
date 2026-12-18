@@ -2,49 +2,50 @@
 
 Puppet Client is one shared Bondage Club userscript. Every player installs the same client and can be a Puppeteer, a Puppet, or both through consented, saved tethers.
 
-## Install
+## Install once
 
 Install this single userscript:
 
 `https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/main/Puppet-Client.user.js`
 
-Replace the existing Puppet Client userscript in Tampermonkey or Violentmonkey. Do not install a second copy. Disable older separate controller or listener userscripts. Do not install source modules individually.
+Replace any existing Puppet Client userscript in Tampermonkey or Violentmonkey. Do not install a second copy. Disable older separate controller or listener userscripts.
 
-The installer uses `@grant none`, `@run-at document-end`, page injection, and no `@require`. Its single `CHANNEL = "main"` constant resolves the newest main commit on every page load.
+The installed userscript is a stable bootstrap. Every page load it resolves the latest `main` commit, downloads `dist/manifest.json` from that same commit, verifies the manifest, then downloads and checks size and SHA-256 for every required bundle before executing any code. New application releases therefore reach existing installations without reinstalling or editing the userscript. Only a rare loader/bootstrap change needs the userscript manager's normal update from `@updateURL`; the manifest's `minLoaderVersion` stops an incompatible loader with a clear error.
 
-## Startup and architecture
+## Build and publish
 
-The loader waits for `document.body`, downloads the SDK bootstrap bundle, verifies the single Puppet Client Mod SDK registration, then executes three runtime bundles in dependency order. The panel and minimized restore bubble are created before login. Account and room services attach when their game globals exist.
+Maintained source lives under `Core/`, `UI/` and `Features/`. Run `npm run build:bundles` to generate the four `dist/Puppet-Client.*.js` bundles and `dist/manifest.json` from the same source. CI builds them again, verifies the committed `dist/` files match the source, and runs the tests. GitHub serves the committed files from the pinned `main` commit, so the loader never mixes old and new bundles.
 
-Maintained source modules are separated by responsibility:
+## Architecture
 
-- `Core/Bond-Engine.js`: pure tether and transaction state machine.
+- `Core/Layers.js`: centralized stacking priorities (Blindness below the menu, menu below active Text Overlay, popups above overlays).
+- `Core/Bond-Engine.js`: pure tether, consent, release, Safemode and transaction state machine.
 - `Core/Transport.js`: versioned `PUPPET/1` room and account-beep transport using the server sender identity.
-- `Core/Storage.js`: account data and durable event journal persisted through `Player.ExtensionSettings.PuppetClient`.
-- `Core/Session.js`: peer verification, consent transactions, Allow Tether Requests, Safeword, Dom Client block packets and automatic room-triggered reconciliation.
-- `Core/Puppeteer-Core.js` / `Core/Puppet-Core.js`: the local Puppet Client panel and Puppet-side executor.
-- `UI/Tethering-Panel.js`: the **Tethering** tab inside the existing Puppet Client panel.
+- `Core/Storage.js`: account data, durable event journal and last-controlled peer persisted through `Player.ExtensionSettings.PuppetClient`.
+- `Core/Session.js`: peer verification, consent transactions, Safemode expiry, journal retries and automatic room-triggered reconciliation.
+- `Core/Puppeteer-Core.js` / `Core/Puppet-Core.js`: the Puppet Client panel, dashboard selection and Puppet-side executor.
+- `UI/Tethering-Panel.js`: the Tethering tab and the independent centered request popup.
 - `UI/Control-Panel.js`, `Features/Controls/` and `Features/Executors/`: Luck, Blindness, Sedate, Type, Words and Text Overlay.
-
-The four shipped bundles under `dist/` are regenerated from source with `npm run build:bundles`.
 
 ## Included functionality
 
-- **Tethering** tab inside the Puppet Client panel. Bondage Club profile integration is removed. No profile buttons, profile hooks or popup windows are used.
-- Your Relationship Status, Your Puppeteer, Your Puppets with accurate connection/verification status, Manage Tethers with player selection and Block Requests, Preferences (hidden while tethered), Safety with Safeword, and Synchronisation status (automatic, no manual reconcile button). Incoming requests appear in an independent centered popup.
-- Incoming request: immediate No, five-second disabled Yes, then a separate Confirm screen with its own five-second disabled countdown, all enforced by the engine.
-- Nested Puppeteer/Puppet chains with cycle prevention, multiple Puppets per Puppeteer, consensual two-sided Swap Control and Release.
-- Dom Client blocking: a Puppet keeps Dom Client by default; a Puppeteer can block a Puppet's Dom Client only while that Puppet has no Puppets of their own. Unblock restores access. Saved settings and relationships are kept.
-- Safeword emergency release. It clears the local tether and Dom block immediately even when the other player is offline, then records and retries authenticated reconciliation.
-- Allow Tether Requests (default enabled, stored per account).
+- **Tethering** tab inside the Puppet Client panel. Bondage Club profile integration is removed.
+- Incoming tether request: **No** and **Yes** are available immediately. Yes opens a separate confirmation step with a three-second disabled **Confirm** countdown and a deliberate click. The engine enforces the same gate.
+- **Transfer Control**: the current controller clicks the same button, waits through the three-second countdown, then clicks **Confirm Transfer**. The receiving Puppet gets immediate **Accept** and **Decline** with no countdown and no second confirmation. The change still uses the atomic two-account prepare/finalize commit; decline or expiry keeps the current controller. Existing Swap Control rules and nested relationships are preserved.
+- **Release**: Puppeteer-only, with a same-button three-second countdown and **Confirm Release**. The Puppet does not accept. The engine rejects early confirmation. Safeword remains a separate immediate emergency release.
+- **Safemode**: a separate local self-protection state that blocks new tether requests and accepts. It can be turned off with a **Temporary Override** (fixed duration from one minute to thirty days) or a clearly separate **Permanent Override**, and can be restored manually. The temporary expiry is stored as an absolute time with a rollback high-water mark, persists across reload/login, and restores automatically. Safeword is never blocked by Safemode.
+- **Dom Client blocking**, Allow Tether Requests, Block Requests and the accurate relationship status labels are unchanged from the tethering release.
+- **Layering**: the menu stays above Blindness and Words presentation. Active Text Overlay sits above the menu. Request popups sit above overlays.
+- **Automatic reconnection**: the most recently selected or controlled verified Puppet is remembered per account. When that peer returns and reconciles, the client restores the selection without opening the dashboard. Released, blocked, unauthorised or Dom-blocked peers are not restored and the client never switches silently to another player.
+- The separate **Synchronisation** section at the bottom of Tethering is removed; essential pending/error feedback appears in the relationship status. The automatic reconciliation engine is unchanged.
 - Luck, Blindness, Sedate, Type, Words and Text Overlay.
 
-## Persistence and migration
+## Persistence and safety limits
 
-Tethers, peer snapshots, Dom Client block state, Allow Tether Requests, block lists, feature state, control presets, panel positions and the pending-event journal use `Player.ExtensionSettings.PuppetClient` and `ServerPlayerExtensionSettingsSync`. Storage schema 2 migrates schema 1 additively without losing relationships or settings. Writes are read back and retried; a failed write does not report success. Saved relationships appear immediately after reload or userscript re-enable, then reconcile automatically when a known peer enters the room. Unacknowledged journal events are never silently truncated, and all saved peers are kept.
+Storage schema 2 migrates schema 1 additively. All saved peers, relationships, feature settings and journal events are kept. Writes are verified and retried; failures do not report success. Unacknowledged journal events are never silently truncated.
 
-## Diagnostics and limits
+Safemode runs in each player's browser. A player who controls their browser or modifies their own userscript can bypass local checks. Absolute expiry, a persisted rollback high-water mark and a monotonic page clock stop simple clock rollback and reload resets; they are not cryptographic anti-tamper protection. Safeword stays independent.
 
-Startup and runtime errors use the `[Puppet Client]` console prefix, with a dismissible startup badge for fatal loader errors. Automated engine, protocol, loader, persistence and VM DOM UI tests pass (`npm test`, 70 tests). Real Bondage Club login, browser layout, live delivery, ExtensionSettings server sync and multi-account flows are NOT TESTED until exercised in the live game.
+## Verification boundary
 
-This client runs in each player's browser. A player can disable or modify their own userscript; it cannot enforce a relationship against an offline or modified client. Writes to separate player accounts are not atomic. A disabled userscript cannot receive messages while it is off.
+Automated tests cover the loader manifest/bundle integrity, engine consent and Safemode rules, transfer and release gates, storage persistence, DOM-block core behaviour, remembered selection, layer ordering and the VM DOM Tethering panel. Real Bondage Club login, live room/beep delivery, ExtensionSettings server sync, real multi-account flows and browser visual layout are **NOT TESTED** until exercised in the live game.

@@ -1,74 +1,76 @@
 PROJECT IDENTITY
 - Project: Puppet Client.
 - Repository: https://github.com/AliciaxxBC/Puppet-Client
-- Release branch: main.
-- Development branch: tethering-gui-fixes.
-- Current userscript: Puppet-Client.user.js (version 0.9.0, CHANNEL = "main").
+- Release branch: main (base for current work: 6e7a252).
+- Development branch: permanent-loader-safemode.
+- Current userscript: Puppet-Client.user.js (version 0.10.0, CHANNEL = "main").
 - Installation URL: https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/main/Puppet-Client.user.js
 
 ARCHITECTURE
-- One shared userscript and four ordered dist bundles. No separate Puppeteer/Puppet installers.
-- Core/Bond-Engine.js: unchanged pure relationship state machine. Enforces consent gates (5s Accept, 5s Confirm), expiry, cooldowns, one Puppeteer per Puppet, multiple Puppets, nested chains, cycle rejection, Swap Control, Puppeteer-only Release, Safeword, Allow Tether Requests, legacy Block Puppeteer, Puppet-driven Dom Client blocking (only while the Puppet has no Puppets of their own), reconnect reconciliation.
-- Core/Storage.js: Player.ExtensionSettings.PuppetClient schema version 2. Additive migration from schema 1. Added journalAcked bounded replay-memory; journal never truncates unacknowledged entries; soft limit 80 reports health instead of deleting; all peers persisted; getJournalHealth(). Write read-back verification, retries and rollback kept.
-- Core/Session.js: storage/transport/engine orchestration. Automatic room-presence reconciliation: 2s room scan, room-aware record requests, startup/maintenance batch reconciliation, duplicate handshake prevention via waiting/cooldown maps, bounded batches without truncating peers. Journal retry in bounded batches. Snapshot includes syncingPeers, names and journalHealth. Puppeteer-only release journaled and delivered without Puppet acceptance. Removed peer truncation.
-- Core/Puppeteer-Core.js: applyDomBlockVisibility hides Dashboard and all Dom-only features/nav (only Tethering remains), clears dashboard rows, guards activateFeature against stale references, blocks Dom commands with DOM_BLOCKED; unblock restores views immediately without reload.
-- UI/Tethering-Panel.js: simplified Tethering tab with sections Your Relationship Status, Your Puppeteer, Your Puppets, Manage Tethers (with Selected Player Management for Block Requests), Preferences (hidden while tethered), Safety, Synchronisation (no Reconcile Now). Accurate statuses (Connected, Connecting, Awaiting verification, Offline, Saved relationship, Synchronisation error). Independent centered request popup attached to document.body above the panel; works with menu closed or another section open; request Yes gate and separate Confirm gate with countdowns; cleanup of timers/listeners.
-- UI/Control-Panel.js: unchanged searchable controls workspace; hidden by Core when Dom Client is blocked.
-- Features/Controls and Features/Executors unchanged.
+- One stable userscript bootstrap plus four ordered dist bundles and dist/manifest.json. No separate Puppeteer/Puppet installers.
+- Loader: resolves latest main commit, downloads manifest from same commit, validates manifest/version/minLoaderVersion and a fixed four-path allow-list/order, verifies every bundle size, HTML/IIFE format and SHA-256 before executing any code. Bounded exponential backoff retries, duplicate page-session guard, startup error badge, startup retry wrapper, Mod SDK 1.2.0 hard gate, pre-login panel preserved. No eval/new Function. Only rare bootstrap changes need userscript-manager metadata update via @updateURL; normal application updates arrive through committed dist/manifest.json on main.
+- Build/deploy: scripts/build-bundles.js emits deterministic manifest with version/buildId/minLoaderVersion/per-bundle size+SHA-256. CI builds, verifies committed dist matches source (git diff --exit-code -- dist), runs tests. GitHub raw pinned commit is single hosting; manifest+bundles always same commit.
+- Core/Layers.js (new): centralized stacking priorities: BLINDNESS 2147483000, WORDS 2147483100, PANEL 2147483300, TEXT_OVERLAY 2147483360, POPUP 2147483400, TYPE_OVERLAY 2147483600, ERROR_BADGE 2147483647. Menu above Blindness/Words; active Text Overlay above menu; popups above overlays.
+- Core/Bond-Engine.js: pure relationship engine. ACCEPT_DELAY_MS=0 (incoming Yes immediate), CONFIRM_DELAY_MS=3000 (only separate Confirm screen), TRANSFER_CONFIRM_DELAY_MS=3000, RELEASE_CONFIRM_DELAY_MS=3000. Transfer Control reuses transaction kind "swap": initiator gate via initiatedAt; requester accepted+confirmed on creation; receiver Accept immediately confirmed; atomic prepare/finalize commit; decline/expiry keeps original; nested/cycle rules preserved. Release is Puppeteer-only, engine-gated via initiatedAt; receive core bypass for authenticated peer/journal. Safemode is separate local self-protection: blocks new requests/accepts/transfers; never blocks Release or Safeword; temporary override absolute expiresAt + highWater persisted, permanent override separate mode; restore and automatic expiry.
+- Core/Storage.js: Player.ExtensionSettings.PuppetClient schema version 2, additive migration from schema 1. Added relationship.safemode {enabled, override, highWater} and lastControlledPeer with validation/defaults. Journal/peer preservation and verified writes kept.
+- Core/Session.js: central orchestration. Trusted monotonic-anchored clock; Safemode enable/override/restore actions, maintenance expiry restore + high-water touch; release/transfer initiatedAt; fingerprint excludes safemode.highWater to avoid false conflicts; remembered peer prioritised in reconciliation ordering; duplicate handshake prevention and 2 s room scan kept.
+- Core/Puppeteer-Core.js: layer constants in panel/bubble CSS; dashboard Transfer Control and Release use same-button 3 s countdown then second click, passing initiatedAt; persisted lastControlledPeer read/write/restore only for present, bonded, authorized, non-blocked, non-sealed peer; release/unauthorized/dom block clears selection; never switches silently to another player.
+- UI/Tethering-Panel.js: immediate Yes/Accept popup (no countdown on Yes); only separate bond Confirm has 3 s countdown; Transfer Control receiver immediate Accept/Decline no second confirmation; same-button 3 s Transfer Control and Release gates; Safemode controls (Enable, Temporary Override durations 1m..30d, Permanent Override, Restore Safemode, remaining/expiry); removed bottom Synchronisation section; pending/sync error moved to relationship status; all player text via textContent.
+- Features/Executors Blindness, Text Overlay, Type use centralized layer constants.
 
 REMOVED
-- Manual Reconcile Now button and manual reconciliation text.
-- Disable/Enable Tether Requests control while the player has an active Puppeteer (preference kept and restored when untethered).
-- Dom-side navigation, dashboard and control views while Dom Client is blocked.
-- Profile integration remains removed.
+- Bottom Synchronisation menu/section (underlying journal/sync engine kept).
+- Countdown on incoming tether Yes/Accept and on receiving Puppet's Transfer Control Accept.
+- Manual Reconcile Now and profile integration remain removed.
 
 RELATIONSHIP RULES
-- One Puppeteer per Puppet. Multiple Puppets per Puppeteer. A player can be both. Cycles rejected; unrelated relationships preserved.
-- Normal Release is Puppeteer-only and immediate; the Puppet does not accept or confirm. Offline release is journaled and reconciled on return. Safeword is the separate emergency escape.
-- Dom Client block applies immediately on the target client. Only allowed when the Puppet has no Puppets of their own (engine and transport enforced). Unblock restores GUI immediately. Release and Safeword clear the block.
-- Block Requests (blockedMembers) only stops new tether requests from one selected player. It does not release a tether, block a Dom Client or change control.
-- Swap Control requires both Accept, five-second gate, both Confirm and atomic two-account commit; rollback on failure/expiry.
+- One Puppeteer per Puppet. Multiple Puppets per Puppeteer. A player can be both. Cycles rejected; unrelated/nested relationships preserved.
+- Incoming tether: No immediate; Yes immediate; separate Confirm disabled 3 s then manual click. Engine enforces early rejection.
+- Transfer Control: current controller same-button 3 s then Confirm Transfer; receiving Puppet immediate Accept/Decline; atomic two-account swap commit; decline/expiry keeps original.
+- Normal Release: Puppeteer-only; same-button 3 s then Confirm Release; Puppet does not accept; second click required; engine gate; journaled offline; invalidates auto-reconnect. Safeword separate immediate emergency release, never blocked by Safemode.
+- Safemode: blocks new requests/accepts/transfers while active; temporary override persists across reload/userscript re-enable, cannot be extended by backward wall-clock due to high-water mark; automatic restore; permanent distinct state; client-side only, no trusted backend, player with browser control can bypass local checks.
+- Automatic reconnection: remembered most recently controlled eligible peer; room scan + verified record exchange restores session without dashboard reselection; release/block/unauthorized/Dom-blocked/absent-invalid peer not restored; no duplicate sessions; no silent switch to another player.
+- Dom Client block rules, Block Requests and Allow Tether Requests unchanged from 0.9.0.
 
 DECISIONS
-- Keep raw-GitHub loader on main; dist bundles generated by npm run build:bundles.
-- Server envelope sender is trusted; packet-body sender claims ignored.
-- Relationship record schema remains 1; storage data schema remains 2; journalAcked is additive.
-- Pending journal entries are never dropped. The 80-event limit is a health warning threshold; acknowledged IDs are remembered to keep replay idempotent.
-- Network flow control uses bounded batches and per-peer cooldowns; no saved peer relationship is truncated.
+- Continue using raw.githubusercontent.com pinned to main commit rather than introducing GitHub Pages; workflow guarantees committed dist consistency.
+- Manifest does not carry arbitrary URLs: loader allow-lists the four known bundle paths and order.
+- Transfer Control uses existing swap transaction kind for protocol/atomicity compatibility; UI wording is Transfer Control.
+- Safemode is a new separate persisted local state (no prior Safemode implementation existed on main); not confused with legacy Block Puppeteer.
+- highWater excluded from relationship fingerprint; snapshot exposes adjusted remaining time.
+- Engine constructs updated fixtures in tests to include SAFEMODE defaults and lastControlledPeer via storage hydration.
 
 ACTIVE GOALS
-- G1: Real-game verification of the fixed Tethering GUI.
+- G1: Real-game verification of loader, Safemode, layering, transfer/release, reconnection.
   Status: BLOCKED. No live Bondage Club session, test accounts or BCX/Divine environment available.
-  Acceptance: Tethering tab layout in real browser; central popup visible with menu closed and over other sections; automatic reconciliation on room entry after userscript disable/re-enable; Puppeteer Release with offline Puppet; instant Dom Client block/unblock GUI change; Disable Requests hidden while tethered; status labels accurate; Swap Control; Safeword; existing controls.
+  Acceptance: real browser loader fetch/validation on latest main; menu visibility under Blindness+Words; active Text Overlay above menu and immediate restore off; popup Yes immediate and Confirm 3 s; Transfer Control same-button countdown and receiver immediate accept; Release same-button countdown; Safemode override across reload and auto expiry; automatic reconnect on room entry after disconnect; live room/beep delivery and ExtensionSettings server sync; existing controls.
   Owner: Manager/User.
 
 VERIFIED TESTS
-- `npm test`: PASS 76 tests, 0 fail, 0 skipped.
-  - Bond-Engine.test.js: 57 engine/protocol tests.
-  - Loader.test.js: 4 loader/bundle/no-profile-remnant tests.
-  - UI.test.js: 6 VM DOM tests (simplified tab/no Reconcile, Preferences visibility, central popup gates, Dom-blocked removal, status labels, journal health).
-  - Persistence.test.js: 7 tests (migration, journal, retries/rollback, offline reconcile, journal overflow preservation, 31-peer preservation, dom block invalidation).
-  - Core-DomBlock.test.js: 1 VM DOM test for immediate Dom nav/dashboard/control removal, stale navigation guard, command rejection and unblock restoration.
-  - Session-Reconcile.test.js: 1 test for automatic room-triggered reconciliation, duplicate handshake prevention, verification and Puppeteer-only release without Puppet acceptance.
-- `npm run build:bundles`: PASS, four bundles generated.
+- `npm test`: PASS 85 tests, 0 fail, 0 skipped.
+  - Bond-Engine.test.js: 62 engine/protocol tests (immediate Yes + 3 s Confirm, transfer gate/immediate accept, release gate, Safemode temp/permanent/expiry/rollback, Safeword independence, Dom block, swap/nested rules).
+  - Loader.test.js: 4 loader/manifest/bundle/no-profile-remnant tests.
+  - Layers.test.js: 2 centralized layer ordering/wiring tests.
+  - UI.test.js: 7 VM DOM tests (tab/no Synchronisation/manual reconcile, Preferences visibility, immediate popup gates, Dom-blocked removal, status labels, Safemode UI, journal health).
+  - Persistence.test.js: 9 tests including Safemode persistence/rollback/expiry.
+  - Core-DomBlock.test.js: 2 VM DOM tests including remembered eligible participant restore and no silent switch.
+  - Session-Reconcile.test.js: 1 test for room reconciliation and gated Puppeteer-only release.
+- `npm run build:bundles`: PASS, four bundles + manifest generated.
 - Real Bondage Club testing: NOT TESTED.
 - Browser visual review: NOT TESTED.
 
 KNOWN ISSUES / LIMITATIONS
-- High: Live game behaviour unverified: real browser layout, live room/beep delivery, ExtensionSettings server sync, real multi-account flows.
+- High: Live game behaviour unverified: real browser layout, live room/beep delivery, ExtensionSettings server sync, real multi-account flows, CSP in real page.
 - Low: VM DOM harness is not a browser.
-- Low: Legacy seal can still hide the panel for old saved data; new UI does not create seals.
-- Client-side limits: each player controls their own browser; per-account writes are not atomic; peer snapshots are not server-signed; disabled script cannot receive live messages.
+- Client-side limits: each player controls their own browser and can modify userscript/ExtensionSettings; Safemode timer is rollback-resistant but not cryptographically tamper-proof; peer snapshots are not server-signed; disabled script cannot receive live messages.
+- Legacy seal can still hide the panel for old saved data; new UI does not create seals.
 
 DEPLOYMENT
-- Development branch: tethering-gui-fixes (pushed).
-- Implementation commits: de4e4e6 (session/storage), be19bfc (core/UI), ffe49b0 (tests/version), ac0a436 (bundles), 3315c8d (docs).
-- Release version: 0.9.0. Loader channel: main.
-- PR: https://github.com/AliciaxxBC/Puppet-Client/pull/3 (checks passed).
-- Merge to main: 4399193 (merge commit).
-- Main CI: run 50391704070 on docs commit 87c4527 passed; merge commit run 50391670749 passed.
-- Raw main artifacts verified at 87c4527: loader 692daab6, bootstrap f8370e09, runtime-1 7eafccc5, runtime-2 6c572e3a, runtime-3 1825fc71 MATCH.
+- Development branch: permanent-loader-safemode (to be pushed).
+- Release version: 0.10.0. Loader channel: main.
+- PR/merge/CI/raw artifact verification: pending release completion. Update this section with exact commit SHA, PR URL, merge status, CI run and raw SHA-256 matches after merging.
 
 NEXT ACTIONS
-1. Verify final main CI run and raw main artifacts against the merge commit.
-2. Run live-game checklist G1 on two or three accounts, then record exact observations here.
+1. Commit and push branch; open PR into main; wait for checks; merge.
+2. Verify main CI and raw main manifest/bundles match final main commit; record exact evidence here.
+3. Run live-game checklist G1 on two or three accounts, then record exact observations here.
