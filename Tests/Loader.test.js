@@ -52,3 +52,49 @@ test("the installable userscript is the only userscript loader in the repository
   const files = fs.readdirSync(root).filter(name => name.endsWith(".user.js"));
   assert.deepEqual(files, ["Puppet-Client.user.js"]);
 });
+
+function walk(directory, extensions = [".js"]) {
+  const output = [];
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    const full = path.join(directory, entry.name);
+    if (entry.isDirectory()) output.push(...walk(full, extensions));
+    else if (extensions.some(ext => entry.name.endsWith(ext))) output.push(full);
+  }
+  return output;
+}
+
+test("tethering lives inside the Puppet Client panel and no profile injection remains", () => {
+  assert.equal(fs.existsSync(path.join(root, "UI/Profile-Menu.js")), false);
+  assert.equal(fs.existsSync(path.join(root, "UI/Bond-Dialogs.js")), false);
+  assert.equal(fs.existsSync(path.join(root, "UI/Tethering-Panel.js")), true);
+
+  const sources = [path.join(root, "Puppet-Client.user.js"),
+    ...walk(path.join(root, "Core")), ...walk(path.join(root, "UI")),
+    ...walk(path.join(root, "dist"))];
+  for (const file of sources) {
+    const text = fs.readFileSync(file, "utf8");
+    const name = path.relative(root, file).replace(/\\/g, "/");
+    assert.equal(text.includes("PuppetProfileMenu"), false, "profile menu remnant in " + name);
+    assert.equal(text.includes("Profile-Menu"), false, "profile menu source reference in " + name);
+    assert.equal(text.includes("PuppetBondDialogs"), false, "popup dialog remnant in " + name);
+    assert.equal(text.includes("puppet-bond-overlay"), false, "floating overlay remnant in " + name);
+    assert.equal(text.includes("puppet-safety-dock"), false, "floating safety dock remnant in " + name);
+  }
+  // Profile menu hooks are gone from Core/UI. Features/Executors/Sedate.js keeps
+  // its unrelated game item-menu restriction hooks for the Sedate control.
+  for (const file of [...walk(path.join(root, "Core")), ...walk(path.join(root, "UI"))]) {
+    const text = fs.readFileSync(file, "utf8");
+    const name = path.relative(root, file).replace(/\\/g, "/");
+    assert.equal(text.includes("DialogMenuButton"), false, "profile menu hook remnant in " + name);
+    assert.equal(text.includes("CharacterGetCurrent"), false, "profile menu hook remnant in " + name);
+  }
+
+  const panel = fs.readFileSync(path.join(root, "UI/Tethering-Panel.js"), "utf8");
+  assert.equal(panel.includes('id: "tethering"'), true);
+  assert.equal(panel.includes('title: "Tethering"'), true);
+  assert.equal(panel.includes("registerFeature"), true);
+  assert.equal(source.includes("PuppetClientTethering"), true);
+  assert.equal(source.includes("PuppetProfileMenu"), false);
+  const runtime2 = fs.readFileSync(path.join(root, "dist/Puppet-Client.runtime-2.js"), "utf8");
+  assert.equal(runtime2.includes("UI/Tethering-Panel.js"), true, "runtime-2 bundle must include the Tethering tab");
+});

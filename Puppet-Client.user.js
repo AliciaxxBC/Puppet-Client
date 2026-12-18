@@ -2,7 +2,7 @@
 // @name         Puppet Client
 // @namespace    https://github.com/AliciaxxBC/Puppet-Client
 // @description  One shared Bondage Club client for Puppeteer/Puppet features.
-// @version      0.7.0
+// @version      0.8.0
 // @include      /^https:\/\/(?:[a-z0-9-]+\.)*(?:bondageprojects\.elementfx\.com|bondage-europe\.com|bondageeurope\.com|bondageprojects\.com|bondage-asia\.com)(?:\/.*)?$/
 // @exclude      *://*/changelog.html*
 // @run-at       document-end
@@ -264,7 +264,7 @@
       if (!ROOT.PuppetClientPuppetFeatures) missing.push("PuppetClientPuppetFeatures");
       if (!ROOT.PuppetClientTransport) missing.push("PuppetClientTransport");
       if (!ROOT.PuppetClientSession) missing.push("PuppetClientSession");
-      if (!ROOT.PuppetBondDialogs) missing.push("PuppetBondDialogs");
+      if (!ROOT.PuppetClientTethering) missing.push("PuppetClientTethering");
       if (!ROOT.PuppetClientModSDK?.api) missing.push("PuppetClientModSDK (Mod SDK registration)");
       return {ready:missing.length===0,missing};
     }
@@ -280,26 +280,21 @@
         .filter(child => relationshipSession.isVerifiedPuppet(child.memberNumber))
         .map(child => ({ memberNumber: child.memberNumber, name: child.name || String(child.memberNumber) }));
       puppeteer.syncBondedParticipants(puppets);
-      // Relationship and safety state are live: update the local panel,
-      // Block Puppeteer visibility and the always-available Safeword dock.
+      // Relationship and safety state are live. A Dom Client block disables
+      // Dom controls but keeps the panel and the Puppet-side interface.
       puppeteer.setSealed(relationshipSession.isSealed());
       puppeteer.setBlocked?.(record?.blocked === true);
-      ROOT.PuppetBondDialogs?.syncSafety?.({
-        hasPuppetBond: !!(record && record.parent),
-        locallyBlocked: record?.blocked === true
-      });
+      puppeteer.setDomBlocked?.(!!record?.domBlocked);
     }
 
     function detachAccountRuntime() {
-      // A popup must not retain an old account's transaction or action handler
-      // after logout, relogin, or a switch to another member number.
-      try { ROOT.PuppetBondDialogs?.close?.(); } catch {}
-      try { ROOT.PuppetBondDialogs?.setActionHandler?.(null); } catch {}
+      // The panel must not retain an old account's relationship state after
+      // logout, relogin, or a switch to another member number.
       try { unsubscribeRelationshipChanges?.(); } catch {}
       unsubscribeRelationshipChanges = null;
       try { puppeteer?.syncBondedParticipants?.([]); } catch {}
       try { puppeteer?.setBlocked?.(false); } catch {}
-      try { ROOT.PuppetBondDialogs?.syncSafety?.({ hasPuppetBond: false, locallyBlocked: false }); } catch {}
+      try { puppeteer?.setDomBlocked?.(false); } catch {}
       if (puppeteer && puppeteer.getTransport?.()) {
         try { puppeteer.attachTransport(null); } catch (error) {
           console.warn("[Puppet Client] Puppeteer transport cleanup failed:", error);
@@ -309,7 +304,6 @@
         console.warn("[Puppet Client] Relationship session cleanup failed:", error);
       }
       relationshipSession = null;
-      try { ROOT.PuppetBondDialogs?.setActionHandler?.(null); } catch {}
       try { puppeteer?.setAuthorization?.(() => false); } catch {}
       try { puppeteer?.setSealed?.(false); } catch {}
       try { ROOT.PuppetClientPuppetFeatures?.stop?.(); } catch (error) {
@@ -352,17 +346,14 @@
 
         relationshipSession = ROOT.PuppetClientSession.create({
           memberNumber: nextMember,
-          store: accountStore,
-          dialogs: ROOT.PuppetBondDialogs
+          store: accountStore
         });
         puppeteer.setAuthorization(id => relationshipSession?.isVerifiedPuppet(id) === true);
         puppeteer.setSealed(relationshipSession.isSealed());
         unsubscribeRelationshipChanges = relationshipSession.subscribeChanges(snapshot =>
           syncBondedPuppets(snapshot)
         );
-        ROOT.PuppetBondDialogs.setActionHandler(action =>
-          relationshipSession ? relationshipSession.handleAction(action) : false
-        );
+        ROOT.PuppetClientTethering?.refresh?.();
 
         const nextPuppet = ROOT.PuppetClientPuppetCore.create({
           id: nextMember,
@@ -395,12 +386,10 @@
         } catch (error) {
           ROOT.PuppetClientPuppetFeatures.stop();
           nextPuppet.stop();
-          try { ROOT.PuppetBondDialogs?.close?.(); } catch {}
           try { unsubscribeRelationshipChanges?.(); } catch {}
           unsubscribeRelationshipChanges = null;
           relationshipSession?.stop?.();
           relationshipSession = null;
-          ROOT.PuppetBondDialogs?.setActionHandler?.(null);
           nextPuppeteerTransport.close();
           nextPuppetTransport.close();
           puppeteer.attachTransport(null);
@@ -421,10 +410,9 @@
         unsubscribeRelationshipChanges = null;
         try { puppeteer?.syncBondedParticipants?.([]); } catch {}
         try { puppeteer?.setBlocked?.(false); } catch {}
-        try { ROOT.PuppetBondDialogs?.syncSafety?.({ hasPuppetBond: false, locallyBlocked: false }); } catch {}
+        try { puppeteer?.setDomBlocked?.(false); } catch {}
         try { relationshipSession?.stop?.(); } catch {}
         relationshipSession = null;
-        try { ROOT.PuppetBondDialogs?.setActionHandler?.(null); } catch {}
         try { puppeteer?.setAuthorization?.(() => false); } catch {}
         try { puppeteer?.setSealed?.(false); } catch {}
         try { ROOT.PuppetClientPuppetFeatures?.stop?.(); } catch {}
@@ -534,8 +522,8 @@
       state.executed+=1;
       log("Loaded runtime bundle",file.path,"("+state.executed+"/"+SOURCES.length+").");
     }
-    if(!ROOT.PuppetProfileMenu){
-      throw new Error("Profile hooks did not install (PuppetProfileMenu is missing).");
+    if(!ROOT.PuppetClientTethering){
+      throw new Error("Tethering tab did not register inside the Puppet Client panel.");
     }
     if(!ROOT.PuppetClientPuppeteer){
       throw new Error("Puppeteer panel module did not create its runtime.");

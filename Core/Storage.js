@@ -6,8 +6,11 @@
   "use strict";
   const ROOT = window;
   const KEY = "PuppetClient";
-  const VERSION = 1;
+  const VERSION = 2;
+  const RELATIONSHIP_SCHEMA = 1;
   const MAX_RECORD_CHARS = 200000;
+  const MAX_JOURNAL_ENTRIES = 80;
+  const SYNC_ATTEMPTS = 3;
   const LEGACY_KEY_PREFIX = String.fromCharCode(108, 117, 99, 121);
 
   function clone(value) {
@@ -25,7 +28,7 @@
 
   function emptyRelationship(memberNumber) {
     return {
-      schemaVersion: 1,
+      schemaVersion: RELATIONSHIP_SCHEMA,
       memberNumber,
       revision: 0,
       parent: null,
@@ -33,6 +36,7 @@
       seal: null,
       sealedPuppets: [],
       blocked: false,
+      domBlocked: null,
       allowRequests: true,
       blockedMembers: [],
       cooldowns: {},
@@ -43,19 +47,35 @@
     };
   }
 
+  function validDomBlock(value) {
+    return value === undefined || value === null ||
+      (isObject(value) && !!validMember(value.by) &&
+        (value.at === undefined || Number.isFinite(value.at)));
+  }
+
   function validRelationship(record, expectedMember) {
     return isObject(record) &&
-      record.schemaVersion === 1 &&
+      record.schemaVersion === RELATIONSHIP_SCHEMA &&
       record.memberNumber === expectedMember &&
       Number.isSafeInteger(record.revision) && record.revision >= 0 &&
       (record.parent === null || isObject(record.parent)) &&
       Array.isArray(record.children) &&
       Array.isArray(record.sealedPuppets) &&
       (record.blocked === undefined || typeof record.blocked === "boolean") &&
+      validDomBlock(record.domBlocked) &&
       (record.allowRequests === undefined || typeof record.allowRequests === "boolean") &&
       Array.isArray(record.blockedMembers) &&
       isObject(record.cooldowns) &&
       isObject(record.settings);
+  }
+
+  function validJournalEntry(entry) {
+    return isObject(entry) &&
+      typeof entry.id === "string" && /^[A-Za-z0-9._:-]{1,160}$/.test(entry.id) &&
+      typeof entry.kind === "string" && /^[a-z][a-z0-9-]{0,40}$/.test(entry.kind) &&
+      (entry.peer === null || !!validMember(entry.peer)) &&
+      (entry.createdAt === undefined || Number.isFinite(entry.createdAt)) &&
+      (entry.payload === undefined || isObject(entry.payload));
   }
 
   function cleanPositions(value) {
@@ -130,10 +150,12 @@
         features: {},
         controlSettings: {},
         panelPositions: null,
-        migrations: { textOverlay: false, panelPositions: false }
+        journal: [],
+        migrations: { textOverlay: false, panelPositions: false, schema: VERSION }
       };
     } else {
-      if (!isObject(existing) || existing.schemaVersion !== VERSION ||
+      if (!isObject(existing) ||
+          (existing.schemaVersion !== 1 && existing.schemaVersion !== VERSION) ||
           existing.memberNumber !== memberNumber ||
           !validRelationship(existing.relationship, memberNumber) ||
           !isObject(existing.peers) || !isObject(existing.features) ||
@@ -143,9 +165,29 @@
       data = clone(existing);
       data.controlSettings = isObject(data.controlSettings) ? data.controlSettings : {};
       data.panelPositions = cleanPositions(data.panelPositions);
+      data.journal = Array.isArray(data.journal)
+        ? data.journal.filter(validJournalEntry).slice(-MAX_JOURNAL_ENTRIES) : [];
     }
 
     let migrationChanged = false;
+    // Schema 1 -> 2 is additive: relationship records and all feature/control
+    // settings are kept; the durable journal starts empty.
+    if (data.schemaVersion !== VERSION) {
+      data.schemaVersion = VERSION;
+      data.journal = [];
+      data.migrations.schema = VERSION;
+      migrationChanged = true;
+    }
+    if (data.relationship.domBlocked === undefined) {
+      data.relationship.domBlocked = null;
+      migrationChanged = true;
+    }
+    for (const peer of Object.values(data.peers)) {
+      if (peer && peer.domBlocked === undefined) {
+        peer.domBlocked = null;
+        migrationChanged = true;
+      }
+    }
     // Older records have no Allow Tether Requests field: requests stay enabled.
     if (data.relationship.allowRequests === undefined) {
       data.relationship.allowRequests = true;
@@ -181,17 +223,27 @@
         throw new Error("ServerPlayerExtensionSettingsSync is unavailable; account data was not saved.");
       }
       const previous = player.ExtensionSettings[KEY];
-      player.ExtensionSettings[KEY] = clone(next);
-      try {
-        ROOT.ServerPlayerExtensionSettingsSync(KEY, true);
-      } catch (error) {
-        if (previous === undefined) delete player.ExtensionSettings[KEY];
-        else player.ExtensionSettings[KEY] = previous;
-        throw new Error("Could not synchronise Puppet Client account data: " +
-          (error && error.message ? error.message : String(error)));
+      let lastError = null;
+      for (let attempt = 0; attempt < SYNC_ATTEMPTS; attempt += 1) {
+        player.ExtensionSettings[KEY] = clone(next);
+        try {
+          ROOT.ServerPlayerExtensionSettingsSync(KEY, true);
+        } catch (error) {
+          lastError = error;
+          continue;
+        }
+        // Verify the account record actually contains the written state.
+        const stored = player.ExtensionSettings[KEY];
+        if (JSON.stringify(stored) === serialized) {
+          data = clone(next);
+          return true;
+        }
+        lastError = new Error("Saved account data did not read back as written.");
       }
-      data = clone(next);
-      return true;
+      if (previous === undefined) delete player.ExtensionSettings[KEY];
+      else player.ExtensionSettings[KEY] = previous;
+      throw new Error("Could not synchronise Puppet Client account data: " +
+        (lastError && lastError.message ? lastError.message : String(lastError || "unknown error")));
     }
 
     if (existing == null || migrationChanged) sync(data);
@@ -295,6 +347,33 @@
           next.controlSettings[key][participant] = copy;
         });
         return true;
+      },
+      getJournal: () => clone(data.journal || []),
+      appendJournal(entry) {
+        if (!validJournalEntry(entry)) {
+          throw new TypeError("A durable relationship event needs a valid id, kind and peer.");
+        }
+        mutate(next => {
+          if (!Array.isArray(next.journal)) next.journal = [];
+          if (!next.journal.some(item => item.id === entry.id)) {
+            next.journal.push(clone(entry));
+          }
+          if (next.journal.length > MAX_JOURNAL_ENTRIES) {
+            next.journal = next.journal.slice(-MAX_JOURNAL_ENTRIES);
+          }
+        });
+        return true;
+      },
+      ackJournal(ids) {
+        const remove = new Set((Array.isArray(ids) ? ids : [ids]).map(String));
+        if (!remove.size) return false;
+        let removed = false;
+        mutate(next => {
+          const before = Array.isArray(next.journal) ? next.journal.length : 0;
+          next.journal = (next.journal || []).filter(item => !remove.has(String(item.id)));
+          removed = next.journal.length !== before;
+        });
+        return removed;
       },
       getPanelPositions: () => clone(data.panelPositions),
       setPanelPositions(value) {

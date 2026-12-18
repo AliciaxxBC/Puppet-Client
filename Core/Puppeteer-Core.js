@@ -94,6 +94,7 @@
     let stopped = false;
     let sealed = false;
     let locallyBlocked = false;
+    let domBlocked = false;
     let authorizeParticipant = typeof options.authorizeParticipant === "function"
       ? options.authorizeParticipant : () => false;
     let requestSequence = 0;
@@ -220,6 +221,19 @@
       if (changed) setMinimized(true);
       renderDashboard();
       return false;
+    }
+
+    function setDomBlocked(value) {
+      const nextBlocked = value === true;
+      const changed = domBlocked !== nextBlocked;
+      domBlocked = nextBlocked;
+      if (domBlocked) {
+        selectedId = null;
+        for (const request of pending.values()) clearTimeout(request.timer);
+        pending.clear();
+      }
+      renderDashboard();
+      return changed;
     }
 
     function setBlocked(value) {
@@ -499,6 +513,9 @@
     ) {
       if (locallyBlocked) {
         throw new Error("Block Puppeteer is enabled on this account.");
+      }
+      if (domBlocked) {
+        throw new Error("Your Puppeteer has blocked your Dom Client.");
       }
       if (sealed) {
         throw new Error("Puppeteer controls are sealed on this account.");
@@ -814,8 +831,12 @@
       if (!summary || !list) return;
       summary.textContent = total + (total === 1 ? " tethered Puppet" : " tethered Puppets");
       list.replaceChildren();
-      if (!total) list.appendChild(text(
-        "p", "No mutually verified Puppet tethers yet. Send a tether request from a player's profile.", "pc-muted"
+      if (domBlocked) {
+        list.appendChild(text(
+          "p", "Your Puppeteer has blocked your Dom Client. Your Puppets and settings are kept, but Dom controls are disabled until the block is removed.", "pc-muted"
+        ));
+      } else if (!total) list.appendChild(text(
+        "p", "No mutually verified Puppet tethers yet. Open the Tethering tab to send a tether request.", "pc-muted"
       ));
       for (const peer of [...participants.values()].sort((a, b) =>
         String(a.label || a.id).localeCompare(String(b.label || b.id))
@@ -829,7 +850,7 @@
         const controls = text("div", undefined, "pbd-actions");
         const select = text("button", selectedId === peer.id ? "Selected" : "View Puppet", "pc-button");
         select.type = "button";
-        select.disabled = !peer.bonded || !participantIsAuthorized(peer.id);
+        select.disabled = domBlocked || !peer.bonded || !participantIsAuthorized(peer.id);
         select.addEventListener("click", () => {
           setSelected(peer.id);
           renderDashboard();
@@ -837,7 +858,7 @@
         });
         const swap = text("button", "Swap Control", "pc-button");
         swap.type = "button";
-        swap.disabled = !peer.bonded || !participantIsAuthorized(peer.id);
+        swap.disabled = domBlocked || !peer.bonded || !participantIsAuthorized(peer.id);
         swap.addEventListener("click", () => {
           try {
             const result = ROOT.PuppetBondSession?.handleAction?.({
@@ -850,7 +871,7 @@
         });
         const release = text("button", "Release", "pc-button");
         release.type = "button";
-        release.disabled = !peer.bonded || !participantIsAuthorized(peer.id);
+        release.disabled = domBlocked || !peer.bonded || !participantIsAuthorized(peer.id);
         release.addEventListener("click", () => {
           try {
             const result = ROOT.PuppetBondSession?.handleAction?.({
@@ -877,7 +898,7 @@
         : null;
 
       label.textContent = peer
-        ? `${peer.label || peer.id} · mutually verified bond`
+        ? `${peer.label || peer.id} · mutually verified tether`
         : "No Puppet selected";
     }
 
@@ -1213,7 +1234,7 @@
         const key = String(id);
         const item = participants.get(key);
 
-        if (!item || !item.bonded || !participantIsAuthorized(key)) return false;
+        if (domBlocked || !item || !item.bonded || !participantIsAuthorized(key)) return false;
 
         setSelected(key);
         renderDashboard();
@@ -1240,6 +1261,8 @@
       minimize: () => setMinimized(true),
       restore: () => { if (!sealed && !locallyBlocked) setMinimized(false); },
       setSealed,
+      setDomBlocked,
+      get domBlocked() { return domBlocked; },
       setBlocked,
 
       stop,

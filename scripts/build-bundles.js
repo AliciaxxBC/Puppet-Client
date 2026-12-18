@@ -14,12 +14,11 @@ const BUNDLES = {
     "Core/Puppeteer-Core.js",
     "Core/Puppet-Core.js",
     "Core/Transport.js",
-    "Core/Bond-Engine.js",
-    "UI/Bond-Dialogs.js"
+    "Core/Bond-Engine.js"
   ],
   "dist/Puppet-Client.runtime-2.js": [
     "Core/Session.js",
-    "UI/Profile-Menu.js",
+    "UI/Tethering-Panel.js",
     "Core/Puppeteer-Features.js",
     "UI/Control-Panel.js",
     "Core/Puppet-Features.js",
