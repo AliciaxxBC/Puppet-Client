@@ -119,7 +119,7 @@
       clearButton.type = "button";
       actions.append(sendButton, clearButton);
 
-      const status = make("p", "lt-status", "Choose a verified Puppet bond to begin.");
+      const status = make("p", "lt-status", "Choose a verified Puppet tether to begin.");
       const note = make("p", "lt-note", "The Puppet sees a Puppet Client overlay, not a chat message. Exact matches complete automatically. In normal mode Enter clears the current entry; Strict mode clears it immediately after an incorrect character. You can also clear the whole task here.");
       shell.append(target, compose, actions, status, note);
       workspace.append(style, shell);
@@ -162,7 +162,7 @@
       function sendTask() {
         const peer = onlinePeer();
         if (!peer) {
-          status.textContent = "Select a verified Puppet bond on Dashboard first.";
+          status.textContent = "Select a verified Puppet tether on Dashboard first.";
           update();
           return;
         }
@@ -187,7 +187,7 @@
       function clearTask() {
         const peer = onlinePeer();
         if (!peer) {
-          status.textContent = "Select a verified Puppet bond on Dashboard first.";
+          status.textContent = "Select a verified Puppet tether on Dashboard first.";
           update();
           return;
         }
@@ -210,7 +210,7 @@
         } else if (peer.bonded) {
           status.textContent = "Ready to send a typing task to this Puppet.";
         } else {
-          status.textContent = "The Puppet bond is not verified. Type settings are ready when they reconnect.";
+          status.textContent = "The Puppet tether is not verified. Type settings are ready when they reconnect.";
         }
       }
 

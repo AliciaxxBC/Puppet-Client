@@ -14,8 +14,8 @@ Maintained modules live under `Core/`, `UI/`, and `Features/`. The `dist/` files
 
 ## Runtime and state
 
-- `Core/Bond-Engine.js`: pure relationship state machine with no browser UI, game globals, timers, network or storage dependency. It handles request, accept, decline, target-only Confirm, 60-second expiry, cooldowns, sole-Puppeteer rules, cycle rejection, release, Safeword emergency release, Swap Control, local Block Puppeteer and reconnect reconciliation. Legacy persisted access-block records remain reconcilable for saved-state compatibility.
-- `Core/Storage.js`: account-owned `Player.ExtensionSettings.PuppetClient` schema synced by `ServerPlayerExtensionSettingsSync`. Existing records without the Block Puppeteer field load as unblocked.
+- `Core/Bond-Engine.js`: pure relationship state machine with no browser UI, game globals, timers, network or storage dependency. It handles request, five-second Accept readiness, decline, target-only Confirm with a five-second gate, 60-second expiry, cooldowns, sole-Puppeteer rules, multiple Puppets, cycle rejection, release, Safeword emergency release, Swap Control, persistent Allow Tether Requests, local Block Puppeteer and reconnect reconciliation. Legacy persisted access-block records remain reconcilable for saved-state compatibility.
+- `Core/Storage.js`: account-owned `Player.ExtensionSettings.PuppetClient` schema synced by `ServerPlayerExtensionSettingsSync`. Existing records without `blocked` or `allowRequests` load as unblocked and requests enabled, without discarding feature settings.
 - `Core/Transport.js`: versioned `PUPPET/1` room and account-beep envelopes. Inbound sender identity comes from `ChatRoomMessage.Sender` or `ServerAccountBeep.MemberNumber`. Packet-body identity claims are discarded.
 - `Core/Session.js`: joins storage, transport and engine. It handles request state, timeouts, sender validation, peer verification, Safeword propagation and reconnect reconciliation. Safeword clears local state first and sends best-effort remote reconciliation. Block Puppeteer is local only and cannot be enabled during a bond or pending transaction.
 - `Core/Puppeteer-Core.js` / `Core/Puppet-Core.js`: local Puppeteer panel and Puppet-side executor.
@@ -24,9 +24,9 @@ Maintained modules live under `Core/`, `UI/`, and `Features/`. The `dist/` files
 
 ## Profile entry and dialogs
 
-`UI/Profile-Menu.js` installs one universal profile entry on every player profile using Mod SDK hooks. It calls `next(args)` before adding to the live `DialogMenuButton` array and resolves clicks from the current array index and the game profile grid. It refuses to overlap or clip existing vanilla, BCX or Divine buttons. Own profiles open the Puppet Client menu. Other profiles open the peer request menu. Block Puppeteer removes the entry and blocks opening the menu.
+`UI/Profile-Menu.js` installs one universal profile entry on every player profile using Mod SDK hooks. It calls `next(args)` before adding to the live `DialogMenuButton` array and resolves clicks from the current array index and the game profile grid. It prefers the slot to the left of the live row and falls back to index 0 (start/top) if that slot would clip, so the entry stays visible without duplicates. Own profiles open the Puppeteer Control Centre menu. Other profiles open the Request Tether menu. Block Puppeteer removes the entry and blocks opening the menu.
 
-`UI/Bond-Dialogs.js` renders all names and player text with `textContent`. New bonds require target Accept, a five-second disabled Confirm, explicit Confirm and the two-account commit. Swap Control requires both players to Accept and Confirm and keeps the original bond until mutual finalization. The menu uses consistent terminology: Puppeteer, Puppet, Bond, Request, Release, Swap Control, Block Puppeteer and Safeword. A persistent safety dock keeps Safeword available outside the panel and profile menu, and provides local unblock when Block Puppeteer is enabled.
+`UI/Bond-Dialogs.js` renders all names and player text with `textContent`. The own profile shows the Puppeteer Control Centre with live tether status, TETHERED BY, YOUR PUPPETS (View, Swap Control, Release), Allow Tether Requests and Block Puppeteer. New tethers require an incoming popup with an immediately available No and a five-second disabled Yes, followed by a separate five-second disabled Confirm screen, explicit Confirm and the two-account commit. Swap Control requires both players to Accept and Confirm and keeps the original tether until mutual finalization. The menu uses consistent terminology: Puppeteer, Puppet, Tether, Request Tether, Release, Swap Control, Block Puppeteer and Safeword. A persistent safety dock keeps Safeword available outside the panel and profile menu, and provides local unblock when Block Puppeteer is enabled.
 
 ## Persistence, safety and limits
 
@@ -38,4 +38,4 @@ A Puppet has at most one Puppeteer. A Puppeteer can control multiple Puppets. No
 
 ## Verification boundary
 
-`npm test` passes 49 loader, protocol and bond-engine tests. UI behavior, real Bondage Club login, profile placement, BCX coexistence, live delivery, ExtensionSettings sync, reload persistence and two/three-account flows are NOT TESTED in the live game.
+`npm test` passes 62 tests across the engine, protocol, loader, storage migration and a VM-based DOM harness for the profile entry and relationship dialogs. Real Bondage Club login, live profile placement, BCX/Divine coexistence, live delivery, ExtensionSettings sync, reload persistence and two/three-account flows are NOT TESTED in the live game. See `Documentation/TETHERING_SPEC.md` for the stable feature specification and `PROGRESS.md` for the implementation record.

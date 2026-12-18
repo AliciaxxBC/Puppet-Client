@@ -106,7 +106,7 @@
         const disabled=!p||!p.bonded;for(const c of Object.values(controls))c.disabled=disabled;
       }
       function send(save){
-        const p=context.getSelectedParticipant();if(!p||!p.bonded){status.textContent="Select a verified Puppet bond first.";return;}
+        const p=context.getSelectedParticipant();if(!p||!p.bonded){status.textContent="Select a verified Puppet tether first.";return;}
         if(save)context.setSetting("state",payload(),p.id);
         status.textContent="Sending Blindness settings…";
         try{context.sendCommand("blindness.set",payload(),p.id);}catch(e){status.textContent="Could not send settings: "+(e.message||e);}
@@ -123,7 +123,7 @@
         update();
         refreshPreviews();
         if(p?.bonded){send(false);status.textContent=saved?"Restoring saved Blindness settings…":"Applying current Blindness settings…";}
-        else status.textContent=p?"Puppet bond not verified. Settings will apply when connected.":"Choose a Puppet.";
+        else status.textContent=p?"Puppet tether not verified. Settings will apply when connected.":"Choose a Puppet.";
       }
       const off=context.onSelectionChange(load),offResponse=context.onResponse(m=>{if(m.command==="blindness.set"&&String(m.from)===String(selectedId))status.textContent=m.status==="ok"?"Blindness settings applied on Puppet.":"Could not apply Blindness: "+(m.error?.message||m.status);});
       const offStatus=context.onParticipantStatus(p=>{if(p?.id===selectedId&&!!p.bonded!==lastBonded)load(p);});

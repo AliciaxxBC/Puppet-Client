@@ -181,7 +181,7 @@
 
       function sendState(peer, save) {
         if (!peer || !peer.bonded) {
-          status.textContent = "Select a verified Puppet bond on Dashboard first.";
+          status.textContent = "Select a verified Puppet tether on Dashboard first.";
           return;
         }
 
@@ -210,7 +210,7 @@
             : "Applying current Sedate settings…";
         } else {
           status.textContent = peer
-            ? "The Puppet bond is not verified. Settings will apply when connected."
+            ? "The Puppet tether is not verified. Settings will apply when connected."
             : "Choose a Puppet to configure Sedate.";
         }
       }

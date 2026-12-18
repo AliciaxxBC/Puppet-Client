@@ -98,7 +98,7 @@
       clearButton.type = "button";
       actions.append(setButton, clearButton);
 
-      const status = make("p", "lw-status", "Choose a verified Puppet bond to begin.");
+      const status = make("p", "lw-status", "Choose a verified Puppet tether to begin.");
       const note = make("p", "lw-note", "Regular chat, whisper text and spoken /me, /action or /do text are counted; utility commands and Puppet Client's hidden control traffic are not. A manual Sedate communication lock remains independent and is not removed when the word counter is cleared.");
       shell.append(target, compose, actions, status, note);
       workspace.append(style, shell);
@@ -178,7 +178,7 @@
               : currentWords.remaining + " words remaining.")
             : "Ready to set a word allowance.";
         } else {
-          status.textContent = "The Puppet bond is not verified.";
+          status.textContent = "The Puppet tether is not verified.";
         }
       }
 
@@ -186,7 +186,7 @@
         const peer = context.getSelectedParticipant();
         const limit = validLimit();
         if (!peer?.bonded) {
-          status.textContent = "Select a verified Puppet bond on Dashboard first.";
+          status.textContent = "Select a verified Puppet tether on Dashboard first.";
           return;
         }
         if (limit === null) {
@@ -206,7 +206,7 @@
       function clearAllowance() {
         const peer = context.getSelectedParticipant();
         if (!peer?.bonded) {
-          status.textContent = "Select a verified Puppet bond on Dashboard first.";
+          status.textContent = "Select a verified Puppet tether on Dashboard first.";
           return;
         }
 

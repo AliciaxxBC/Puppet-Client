@@ -111,8 +111,8 @@ class FakeNetwork {
 
 function makeBond(world, puppeteer, puppet, transactionId, startedAt = 0) {
   let state = must(Bond.requestBond(world, puppeteer, puppet, startedAt, transactionId));
-  state = must(Bond.acceptRequest(state, puppet, transactionId, startedAt + 1));
-  const readyAt = startedAt + 1 + Bond.CONFIRM_DELAY_MS;
+  state = must(Bond.acceptRequest(state, puppet, transactionId, startedAt + Bond.ACCEPT_DELAY_MS));
+  const readyAt = startedAt + Bond.ACCEPT_DELAY_MS + Bond.CONFIRM_DELAY_MS;
   state = must(Bond.confirmTransaction(state, puppet, transactionId, readyAt));
   state = must(Bond.prepareTransaction(state, puppeteer, transactionId, readyAt + 1));
   state = must(Bond.prepareTransaction(state, puppet, transactionId, readyAt + 1));
@@ -124,8 +124,8 @@ function makeBond(world, puppeteer, puppet, transactionId, startedAt = 0) {
 
 function startBondHandshake(world, puppeteer, puppet, transactionId, now = 0) {
   let state = must(Bond.requestBond(world, puppeteer, puppet, now, transactionId));
-  state = must(Bond.acceptRequest(state, puppet, transactionId, now + 1));
-  return { state, readyAt: now + 1 + Bond.CONFIRM_DELAY_MS };
+  state = must(Bond.acceptRequest(state, puppet, transactionId, now + Bond.ACCEPT_DELAY_MS));
+  return { state, readyAt: now + Bond.ACCEPT_DELAY_MS + Bond.CONFIRM_DELAY_MS };
 }
 
 function finishHandshake(world, puppeteer, puppet, transactionId, readyAt) {
@@ -388,9 +388,9 @@ test("reconnect cancels unfinished transactions and preserves completed relation
 
 test("stale revision during a pending transaction cancels before activation", () => {
   let state = must(Bond.requestBond(createAccounts("1", "2"), "1", "2", 0, "stale"));
-  state = must(Bond.acceptRequest(state, "2", "stale", 1));
+  state = must(Bond.acceptRequest(state, "2", "stale", Bond.ACCEPT_DELAY_MS));
   state.accounts["1"].revision += 1;
-  const result = Bond.confirmTransaction(state, "2", "stale", 1 + Bond.CONFIRM_DELAY_MS);
+  const result = Bond.confirmTransaction(state, "2", "stale", Bond.ACCEPT_DELAY_MS + Bond.CONFIRM_DELAY_MS);
   assert.equal(result.ok, true);
   assert.equal(result.transaction.phase, "cancelled");
   assert.equal(Bond.activeBond(result.state, "1", "2"), false);
@@ -405,8 +405,9 @@ test("three fake clients complete a bond through authenticated targeted messages
   assert.equal(request.ok, true);
   assert.equal(request.transaction.requester, "1");
 
-  must(b.accept("fake-AB", 1));
-  const readyAt = 1 + Bond.CONFIRM_DELAY_MS;
+  mustFail(b.accept("fake-AB", 1), "ACCEPT_NOT_READY");
+  must(b.accept("fake-AB", Bond.ACCEPT_DELAY_MS));
+  const readyAt = Bond.ACCEPT_DELAY_MS + Bond.CONFIRM_DELAY_MS;
   mustFail(a.confirm("fake-AB", readyAt), "FORBIDDEN");
   must(b.confirm("fake-AB", readyAt));
   must(a.prepare("fake-AB", readyAt + 1));
@@ -517,9 +518,9 @@ test("message replay cannot repeat Accept or Confirm state transitions", () => {
   const a = net.clients.get("1");
   const b = net.clients.get("2");
   must(a.request("2", "replay", 0));
-  must(b.accept("replay", 1));
-  mustFail(b.accept("replay", 2), "FORBIDDEN");
-  const readyAt = 1 + Bond.CONFIRM_DELAY_MS;
+  must(b.accept("replay", Bond.ACCEPT_DELAY_MS));
+  mustFail(b.accept("replay", Bond.ACCEPT_DELAY_MS + 1), "FORBIDDEN");
+  const readyAt = Bond.ACCEPT_DELAY_MS + Bond.CONFIRM_DELAY_MS;
   mustFail(a.confirm("replay", readyAt), "FORBIDDEN");
   must(b.confirm("replay", readyAt));
   mustFail(b.confirm("replay", readyAt + 1), "NOT_ACCEPTED");
@@ -533,11 +534,11 @@ test("pending transaction snapshots are mirrored into both participants' account
   assert.equal(state.accounts["2"].pendingTransactionId, "persist-pending");
   assert.deepEqual(state.accounts["1"].pendingTransaction, state.accounts["2"].pendingTransaction);
 
-  state = must(Bond.acceptRequest(state, "2", "persist-pending", 1));
+  state = must(Bond.acceptRequest(state, "2", "persist-pending", Bond.ACCEPT_DELAY_MS));
   assert.deepEqual(state.accounts["1"].pendingTransaction, state.transactions["persist-pending"]);
   assert.deepEqual(state.accounts["2"].pendingTransaction, state.transactions["persist-pending"]);
 
-  const readyAt = 1 + Bond.CONFIRM_DELAY_MS;
+  const readyAt = Bond.ACCEPT_DELAY_MS + Bond.CONFIRM_DELAY_MS;
   state = must(Bond.confirmTransaction(state, "2", "persist-pending", readyAt));
   assert.deepEqual(state.accounts["1"].pendingTransaction, state.transactions["persist-pending"]);
   assert.deepEqual(state.accounts["2"].pendingTransaction, state.transactions["persist-pending"]);
@@ -545,7 +546,7 @@ test("pending transaction snapshots are mirrored into both participants' account
 
 test("reconnect hydrates account snapshots and cancels an unfinished handshake", () => {
   let state = must(Bond.requestBond(createAccounts("1", "2"), "1", "2", 0, "hydrate-pending"));
-  state = must(Bond.acceptRequest(state, "2", "hydrate-pending", 1));
+  state = must(Bond.acceptRequest(state, "2", "hydrate-pending", Bond.ACCEPT_DELAY_MS));
   const restored = Bond.hydrateWorld([
     Bond.snapshot(state, "1"),
     Bond.snapshot(state, "2")
@@ -695,4 +696,72 @@ test("legacy saved records without the Block Puppeteer field hydrate as unblocke
   const restored = Bond.hydrateWorld([legacy]);
   assert.equal(restored.ok, true, restored.code);
   assert.equal(restored.state.accounts["1"].blocked, false);
+});
+
+test("the incoming tether request Yes action is refused for the first five seconds", () => {
+  let state = must(Bond.requestBond(createAccounts("1", "2"), "1", "2", 1000, "gate"));
+  assert.equal(state.transactions.gate.acceptReadyAt, 1000 + Bond.ACCEPT_DELAY_MS);
+  mustFail(Bond.acceptRequest(state, "2", "gate", 1000), "ACCEPT_NOT_READY");
+  mustFail(Bond.acceptRequest(state, "2", "gate", 1000 + Bond.ACCEPT_DELAY_MS - 1), "ACCEPT_NOT_READY");
+  assert.equal(Bond.activeBond(state, "1", "2"), false);
+  // Declining must always work immediately, even during the review delay.
+  state = must(Bond.declineRequest(state, "2", "gate", 1001));
+  state = must(Bond.requestBond(state, "1", "2", 20_000, "gate-ok"));
+  state = must(Bond.acceptRequest(state, "2", "gate-ok", 20_000 + Bond.ACCEPT_DELAY_MS));
+  assert.equal(state.transactions["gate-ok"].phase, "accepted");
+  assert.equal(state.transactions["gate-ok"].confirmReadyAt, 20_000 + Bond.ACCEPT_DELAY_MS + Bond.CONFIRM_DELAY_MS);
+  mustFail(Bond.confirmTransaction(state, "2", "gate-ok", 20_000 + Bond.ACCEPT_DELAY_MS + Bond.CONFIRM_DELAY_MS - 1), "CONFIRM_NOT_READY");
+  state = must(Bond.confirmTransaction(state, "2", "gate-ok", 20_000 + Bond.ACCEPT_DELAY_MS + Bond.CONFIRM_DELAY_MS));
+  assert.equal(state.transactions["gate-ok"].phase, "confirmed");
+});
+
+test("an expired request cannot be accepted late and is treated as a decline", () => {
+  const state = must(Bond.requestBond(createAccounts("1", "2"), "1", "2", 0, "late"));
+  const expired = must(Bond.expireTransactions(state, Bond.REQUEST_TTL_MS));
+  assert.equal(expired.transactions.late.phase, "cancelled");
+  assert.equal(expired.transactions.late.cancelReason, "EXPIRED");
+  mustFail(Bond.acceptRequest(expired, "2", "late", Bond.REQUEST_TTL_MS + 1), "TRANSACTION_CLOSED");
+  mustFail(Bond.confirmTransaction(expired, "2", "late", Bond.REQUEST_TTL_MS + 1), "TRANSACTION_CLOSED");
+  assert.equal(expired.accounts["1"].pendingTransactionId, null);
+  assert.equal(expired.accounts["2"].pendingTransactionId, null);
+  assert.equal(Bond.activeBond(expired, "1", "2"), false);
+});
+
+test("Allow Tether Requests defaults to enabled and blocks incoming requests when disabled", () => {
+  let state = createAccounts("1", "2", "3");
+  assert.equal(state.accounts["2"].allowRequests, true);
+  state = must(Bond.setAllowRequests(state, "2", false, 100));
+  assert.equal(state.accounts["2"].allowRequests, false);
+  mustFail(Bond.requestBond(state, "1", "2", 200, "disabled-target"), "TARGET_REQUESTS_DISABLED");
+  // Disabling incoming requests does not stop this player from requesting others.
+  state = must(Bond.requestBond(state, "2", "3", 200, "outgoing-allowed"));
+  assert.equal(state.transactions["outgoing-allowed"].phase, "requested");
+  state = must(Bond.declineRequest(state, "3", "outgoing-allowed", 201));
+  // Re-enabling allows new incoming requests again after the cooldown.
+  state = must(Bond.setAllowRequests(state, "2", true, 20_000));
+  state = must(Bond.requestBond(state, "1", "2", 20_000, "reenabled"));
+  assert.equal(state.transactions.reenabled.phase, "requested");
+});
+
+test("disabling Allow Tether Requests cancels an incoming pending request safely", () => {
+  const pending = must(Bond.requestBond(createAccounts("1", "2"), "1", "2", 0, "incoming-pending"));
+  const outcome = Bond.setAllowRequests(pending, "2", false, 10);
+  assert.equal(outcome.ok, true, outcome.code + ": " + outcome.message);
+  assert.deepEqual(outcome.cancelledTransactions, ["incoming-pending"]);
+  const result = outcome.state;
+  assert.equal(result.transactions["incoming-pending"].phase, "cancelled");
+  assert.equal(result.transactions["incoming-pending"].cancelReason, "REQUESTS_DISABLED");
+  assert.equal(result.accounts["1"].pendingTransactionId, null);
+  assert.equal(result.accounts["2"].pendingTransactionId, null);
+  const late = Bond.acceptRequest(result, "2", "incoming-pending", 30_000);
+  mustFail(late, "TRANSACTION_CLOSED");
+  assert.equal(Bond.activeBond(result, "1", "2"), false);
+});
+
+test("legacy saved records without Allow Tether Requests hydrate as enabled", () => {
+  const legacy = Bond.snapshot(createAccounts("1"), "1");
+  delete legacy.allowRequests;
+  const restored = Bond.hydrateWorld([legacy]);
+  assert.equal(restored.ok, true, restored.code);
+  assert.equal(restored.state.accounts["1"].allowRequests, true);
 });
