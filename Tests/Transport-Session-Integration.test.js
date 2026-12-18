@@ -354,6 +354,42 @@ test("real Transport + Session enforce decline, duplicate requests, expiry and c
   server.stop();
 });
 
+test("real Transport + Session complete a two-party swap after both Accept and Confirm", () => {
+  const { clock, server, clients } = createNetwork([601, 602, 603]);
+  const a = clients.get("601");
+  const b = clients.get("602");
+
+  completeBond(a, b, clock);
+  const started = a.session.handleAction({ type: "swap", memberNumber: "602" });
+  assert.equal(started.ok, true, started.message || "swap request could not be started");
+  const transactionId = a.store.getRelationshipRecord().pendingTransactionId;
+  assert.ok(transactionId, "swap transaction must be persisted on the requester");
+
+  assert.equal(
+    b.store.getRelationshipRecord().pendingTransactionId,
+    transactionId,
+    "the Puppet account must persist the same swap transaction before accepting"
+  );
+  const puppetAccept = b.session.handleAction({ type: "accept", transactionId });
+  assert.equal(puppetAccept.ok, true, puppetAccept.message || "Puppet could not accept swap");
+  const puppeteerAccept = a.session.handleAction({ type: "accept", transactionId });
+  assert.equal(puppeteerAccept.ok, true, puppeteerAccept.message || "Puppeteer could not accept swap");
+
+  clock.value += Engine.CONFIRM_DELAY_MS + 1;
+  const puppetConfirm = b.session.handleAction({ type: "confirm", transactionId });
+  assert.equal(puppetConfirm.ok, true, puppetConfirm.message || "Puppet could not confirm swap");
+  const puppeteerConfirm = a.session.handleAction({ type: "confirm", transactionId });
+  assert.equal(puppeteerConfirm.ok, true, puppeteerConfirm.message || "Puppeteer could not confirm swap");
+
+  assert.equal(Engine.activeBond(a.session.getWorld(), "602", "601"), true);
+  assert.equal(Engine.activeBond(b.session.getWorld(), "602", "601"), true);
+  assert.equal(Engine.activeBond(a.session.getWorld(), "601", "602"), false);
+  assert.equal(Engine.activeBond(b.session.getWorld(), "601", "602"), false);
+  assert.equal(a.store.getRelationshipRecord().parent?.memberNumber, "602");
+  assert.equal(b.store.getRelationshipRecord().children.some(item => item.memberNumber === "601"), true);
+  server.stop();
+});
+
 test("real Transport + Session fail closed when a peer disappears during reconnect", () => {
   const { clock, server, clients } = createNetwork(
     [501, 502, 503],
