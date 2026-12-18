@@ -152,6 +152,18 @@
     }
   }
 
+  function targetIsInRoom(targetId) {
+    return Array.isArray(ROOT.ChatRoomCharacter) && ROOT.ChatRoomCharacter.some(character =>
+      memberNumber(character && character.MemberNumber) === targetId
+    );
+  }
+
+  function sendTargeted(packet, targetRaw) {
+    const target = memberNumber(targetRaw);
+    if (!target) return false;
+    return targetIsInRoom(target) ? sendRoom(packet, target) : sendBeep(packet, target);
+  }
+
   function create(options = {}) {
     installHooks();
     const localId = memberNumber(options.localId);
@@ -165,7 +177,9 @@
       role,
       send(packet) {
         if (!active || !packet || typeof packet !== "object") return false;
-        return sendRoom(packet, packet.to == null ? null : packet.to);
+        return packet.to == null
+          ? sendRoom(packet)
+          : sendTargeted(packet, packet.to);
       },
       subscribe(handler) {
         if (!active) throw new Error("Transport is closed.");

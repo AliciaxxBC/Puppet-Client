@@ -113,3 +113,18 @@ test("transport rejects legacy, unversioned and unsupported protocol packets", (
   assert.equal(env.window.PuppetClientTransport.version, 1);
   session.close();
 });
+
+
+test("feature transport uses room chat for room peers and account beeps cross-room", () => {
+  const env = setup();
+  env.window.ChatRoomCharacter = [{ MemberNumber: 456 }];
+  const transport = env.window.PuppetClientTransport.create({ localId: "200" });
+  assert.equal(transport.send({ kind: "command", to: "456" }), true);
+  assert.equal(env.sent[0].name, "ChatRoomChat");
+  assert.equal(env.sent[0].payload.Target, 456);
+  assert.equal(transport.send({ kind: "command", to: "789" }), true);
+  assert.equal(env.sent[1].name, "AccountBeep");
+  assert.equal(env.sent[1].payload.MemberNumber, 789);
+  assert.equal(env.sent[1].payload.Message.PuppetClient.version, 1);
+  transport.close();
+});

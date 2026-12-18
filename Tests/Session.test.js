@@ -117,6 +117,8 @@ test("three clients complete a two-sided bond; packet-body sender is never trust
   const a = createClient(101, [101, 202, 303], bus, clock);
   const b = createClient(202, [101, 202, 303], bus, clock);
   const c = createClient(303, [101, 202, 303], bus, clock);
+  const bondSnapshots = [];
+  const unsubscribeBondSnapshots = a.session.subscribeChanges(snapshot => bondSnapshots.push(snapshot));
 
   const request = a.session.handleAction({
     type: "request", targetMemberNumber: 202, targetName: "Player 202"
@@ -148,6 +150,10 @@ test("three clients complete a two-sided bond; packet-body sender is never trust
   assert.equal(Engine.activeBond(bw, "101", "202"), true);
   assert.equal(a.session.isVerifiedPuppet("202"), true);
   assert.equal(b.session.isVerifiedPuppeteer("101"), true);
+  assert.equal(bondSnapshots.some(snapshot =>
+    snapshot.record?.children?.some(child => String(child.memberNumber) === "202") &&
+    snapshot.verifiedPeers.includes("202")
+  ), true, "Session subscribers receive the mutually reconciled Puppet list");
   assert.equal(aw.accounts["999999"], undefined);
   assert.equal(bw.accounts["999999"], undefined);
 
@@ -190,6 +196,7 @@ test("three clients complete a two-sided bond; packet-body sender is never trust
   assert.equal(a.store.getRelationshipRecord().pendingTransactionId, null);
   assert.equal(c.store.getRelationshipRecord().pendingTransactionId, null);
 
+  unsubscribeBondSnapshots();
   a.session.stop();
   b.session.stop();
   c.session.stop();

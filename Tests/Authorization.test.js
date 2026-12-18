@@ -49,6 +49,9 @@ test("unbonded and wrong-role senders cannot register as Puppeteers", () => {
   env.receiveFrom("999", packet("hello", "100", { metadata: { role: "puppeteer" } }));
   env.receiveFrom("100", packet("hello", "999", { metadata: { role: "puppet" } }));
   env.receiveFrom("999", packet("presence", "100", { metadata: { role: "puppeteer" } }));
+  env.receiveFrom("999", packet("command", "100", {
+    requestId: "forged", command: "luck.set", feature: "luck", payload: {}
+  }));
   assert.equal(env.listener.getControllers().length, 0);
   env.listener.stop();
 });
@@ -59,13 +62,12 @@ test("a verified Puppeteer can send commands, but losing authorization blocks la
   let executions = 0;
   env.listener.unregisterCommand("luck.set");
   env.listener.registerCommand("luck.set", () => { executions += 1; return true; });
-  env.receiveFrom("100", packet("hello", "999", { metadata: { role: "puppeteer" } }));
+  assert.equal(env.outbound.length, 0, "transport attach must not announce presence");
+  assert.equal(env.listener.getControllers().length, 0);
+  const command = { requestId: "one", command: "luck.set", feature: "luck", payload: {} };
+  env.receiveFrom("100", packet("command", "999", command));
   assert.equal(env.listener.getControllers().length, 1);
   assert.equal(env.listener.getControllers()[0].id, "100");
-  const command = {
-    requestId: "one", command: "luck.set", feature: "luck", payload: {}
-  };
-  env.receiveFrom("100", packet("command", "999", command));
   env.receiveFrom("100", packet("command", "999", command));
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(executions, 1);
