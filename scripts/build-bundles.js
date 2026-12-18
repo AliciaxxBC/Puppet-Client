@@ -58,7 +58,8 @@ async function build() {
   for (const [output, modules] of Object.entries(BUNDLES)) {
     const parts = [];
     for (const modulePath of modules) {
-      const source = await fs.readFile(path.join(ROOT, modulePath), "utf8");
+      const raw = await fs.readFile(path.join(ROOT, modulePath), "utf8");
+      const source = raw.replace(/\r\n/g, "\n");
       parts.push(
         `\n/* ===== Puppet Client source: ${modulePath} ===== */\n${source.trimEnd()}\n`
       );
