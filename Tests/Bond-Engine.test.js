@@ -581,3 +581,44 @@ test("orphaned pending locks without a transaction snapshot are cleared on recon
   assert.equal(reconciled.accounts["1"].pendingTransactionId, null);
   assert.equal(reconciled.accounts["1"].pendingTransaction, null);
 });
+
+
+test("a Puppet who already controls another player can request a second bond with verified ancestry", () => {
+  let world = createAccounts("1", "2", "3", "4");
+  world = makeBond(world, "1", "2", "first", 0);
+  world = makeBond(world, "2", "3", "second", 20_000);
+  const partial = Bond.hydrateWorld([
+    Bond.snapshot(world, "1"),
+    Bond.snapshot(world, "2"),
+    Bond.snapshot(world, "4")
+  ]);
+  assert.equal(partial.ok, true);
+  // Member 3 is offline, but that child edge is not part of member 2's
+  // Puppeteer ancestry chain and does not create a loop in a new 2 -> 4 edge.
+  const request = Bond.requestBond(partial.state, "2", "4", 40_000, "dual-role-third");
+  assert.equal(request.ok, true, request.code + ": " + request.message);
+  assert.equal(Bond.activeBond(request.state, "1", "2"), true);
+  assert.equal(Bond.activeBond(request.state, "2", "3"), false);
+});
+
+test("unknown Puppeteer ancestry fails closed rather than assuming no cycle", () => {
+  let world = createAccounts("1", "2", "3");
+  world = makeBond(world, "1", "2", "ancestor", 0);
+  world = makeBond(world, "2", "3", "descendant", 20_000);
+  const partial = Bond.hydrateWorld([
+    Bond.snapshot(world, "2"),
+    Bond.snapshot(world, "3")
+  ]);
+  assert.equal(partial.ok, true);
+  const request = Bond.requestBond(partial.state, "3", "1", 40_000, "missing-ancestry");
+  assert.equal(request.ok, false);
+  assert.equal(request.code, "ANCESTRY_RECORD_MISMATCH");
+});
+
+test("a Puppet with any child entry cannot be sealed even when that child's record is offline", () => {
+  let world = createAccounts("1", "2", "3");
+  world = makeBond(world, "1", "2", "seal-parent", 0);
+  world.accounts["2"].children.push({ memberNumber: "3", bondId: "offline-child" });
+  const result = Bond.sealPuppet(world, "1", "2", 20_000);
+  mustFail(result, "PUPPET_HAS_PUPPETS");
+});

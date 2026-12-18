@@ -172,6 +172,29 @@
     return false;
   }
 
+  function ancestryProblem(state, requesterId, targetId) {
+    let cursor = requesterId;
+    const seen = new Set();
+    while (cursor) {
+      if (cursor === targetId) return "CYCLE";
+      if (seen.has(cursor)) return "RELATIONSHIP_CYCLE";
+      seen.add(cursor);
+      const current = state.accounts[cursor];
+      if (!current) return "ANCESTRY_RECORD_MISSING";
+      if (!current.parent) return null;
+      const parentId = memberNumber(current.parent.memberNumber);
+      if (!parentId) return "ANCESTRY_RECORD_INVALID";
+      const parent = state.accounts[parentId];
+      if (!parent) return "ANCESTRY_RECORD_MISSING";
+      const listed = pairEntry(parent, cursor);
+      if (!listed || listed.bondId !== current.parent.bondId) {
+        return "ANCESTRY_RECORD_MISMATCH";
+      }
+      cursor = parentId;
+    }
+    return null;
+  }
+
   function locked(record) {
     return !!(record && record.pendingTransactionId);
   }
@@ -273,8 +296,13 @@
     ensureAccount(state, requesterId);
     ensureAccount(state, targetId);
 
-    const graphProblem = graphError(state);
-    if (graphProblem) return failure(world, graphProblem, "Relationship records are inconsistent. Reconcile before making a request.");
+    const ancestryIssue = ancestryProblem(state, requesterId, targetId);
+    if (ancestryIssue) {
+      return failure(world, ancestryIssue, ancestryIssue === "CYCLE"
+        ? "This bond would create a relationship loop."
+        : "The Puppeteer's ancestry could not be verified. Reconcile before requesting.");
+
+    }
 
     const allowed = requestAllowed(state, requesterId, targetId, now);
     if (allowed) return failure(world, allowed.code, allowed.message);
@@ -302,8 +330,6 @@
     const puppeteer = state.accounts[puppeteerId];
     const puppet = state.accounts[puppetId];
     if (!puppeteer || !puppet) return failure(world, "ACCOUNT_MISSING", "Both account records are required.");
-    const graphProblem = graphError(state);
-    if (graphProblem) return failure(world, graphProblem, "Relationship records are inconsistent. Reconcile before swapping.");
     if (!activeBond(state, puppeteerId, puppetId)) return failure(world, "NOT_BONDED", "Only an existing Puppeteer can propose a swap with their Puppet.");
     if (puppeteer.seal) return failure(world, "SEALED", "A sealed Puppet cannot use Puppeteer features.");
     if (puppet.seal) return failure(world, "TARGET_SEALED", "The Puppet is sealed and cannot become a Puppeteer.");
@@ -593,13 +619,11 @@
     const parent = state.accounts[sender];
     const child = state.accounts[puppetId];
     if (!parent || !child) return failure(world, "ACCOUNT_MISSING", "Both account records are required.");
-    const graphProblem = graphError(state);
-    if (graphProblem) return failure(world, graphProblem, "Relationship records are inconsistent.");
     if (locked(parent) || locked(child)) return failure(world, "TRANSACTION_BUSY", "A relationship transaction is pending.");
     if (parent.seal) return failure(world, "SEALED", "A sealed Puppet cannot use Puppeteer features.");
     if (!activeBond(state, sender, puppetId)) return failure(world, "NOT_BONDED", "Only the Puppet's current Puppeteer can seal them.");
     if (parent.seal) return failure(world, "SEALED", "A sealed Puppet cannot use Puppeteer features.");
-    if (activeChildren(state, puppetId).length > 0) {
+    if (Array.isArray(child.children) && child.children.length > 0) {
       return failure(world, "PUPPET_HAS_PUPPETS", "This Puppet controls other players. Release those bonds before sealing them.");
     }
     if (child.seal && child.seal.puppeteer !== sender) return failure(world, "ALREADY_SEALED", "This Puppet is already sealed by another relationship.");
@@ -856,6 +880,7 @@
     isPuppeteer,
     graphError,
     createsCycle,
+    ancestryProblem,
     requestBond,
     requestSwap,
     acceptRequest,
