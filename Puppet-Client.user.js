@@ -2,7 +2,7 @@
 // @name         Puppet Client
 // @namespace    https://github.com/AliciaxxBC/Puppet-Client
 // @description  One shared Bondage Club client for Puppeteer/Puppet features.
-// @version      0.5.1
+// @version      0.6.0
 // @include      /^https:\/\/(?:[a-z0-9-]+\.)*(?:bondageprojects\.elementfx\.com|bondage-europe\.com|bondageeurope\.com|bondageprojects\.com|bondage-asia\.com)(?:\/.*)?$/
 // @exclude      *://*/changelog.html*
 // @run-at       document-end
@@ -280,9 +280,14 @@
         .filter(child => relationshipSession.isVerifiedPuppet(child.memberNumber))
         .map(child => ({ memberNumber: child.memberNumber, name: child.name || String(child.memberNumber) }));
       puppeteer.syncBondedParticipants(puppets);
-      // Seal is live relationship state: update the local Puppeteer panel
-      // whenever peer reconciliation or a release/seal packet changes it.
+      // Relationship and safety state are live: update the local panel,
+      // Block Puppeteer visibility and the always-available Safeword dock.
       puppeteer.setSealed(relationshipSession.isSealed());
+      puppeteer.setBlocked?.(record?.blocked === true);
+      ROOT.PuppetBondDialogs?.syncSafety?.({
+        hasPuppetBond: !!(record && record.parent),
+        locallyBlocked: record?.blocked === true
+      });
     }
 
     function detachAccountRuntime() {
@@ -293,6 +298,8 @@
       try { unsubscribeRelationshipChanges?.(); } catch {}
       unsubscribeRelationshipChanges = null;
       try { puppeteer?.syncBondedParticipants?.([]); } catch {}
+      try { puppeteer?.setBlocked?.(false); } catch {}
+      try { ROOT.PuppetBondDialogs?.syncSafety?.({ hasPuppetBond: false, locallyBlocked: false }); } catch {}
       if (puppeteer && puppeteer.getTransport?.()) {
         try { puppeteer.attachTransport(null); } catch (error) {
           console.warn("[Puppet Client] Puppeteer transport cleanup failed:", error);
@@ -413,6 +420,8 @@
         try { unsubscribeRelationshipChanges?.(); } catch {}
         unsubscribeRelationshipChanges = null;
         try { puppeteer?.syncBondedParticipants?.([]); } catch {}
+        try { puppeteer?.setBlocked?.(false); } catch {}
+        try { ROOT.PuppetBondDialogs?.syncSafety?.({ hasPuppetBond: false, locallyBlocked: false }); } catch {}
         try { relationshipSession?.stop?.(); } catch {}
         relationshipSession = null;
         try { ROOT.PuppetBondDialogs?.setActionHandler?.(null); } catch {}

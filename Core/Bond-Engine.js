@@ -46,6 +46,7 @@
       children: [],
       seal: null,
       sealedPuppets: [],
+      blocked: false,
       blockedMembers: [],
       cooldowns: {},
       pendingTransactionId: null,
@@ -125,7 +126,9 @@
         return "ACCOUNT_RECORD_INVALID";
       }
       if (!Array.isArray(record.children) || !Array.isArray(record.blockedMembers) ||
-          !Array.isArray(record.sealedPuppets)) return "ACCOUNT_RECORD_INVALID";
+          !Array.isArray(record.sealedPuppets) || typeof record.blocked !== "boolean") {
+        return "ACCOUNT_RECORD_INVALID";
+      }
       if (record.parent !== null) {
         const parentId = memberNumber(record.parent && record.parent.memberNumber);
         const parent = parentId ? state.accounts[parentId] : null;
@@ -299,6 +302,9 @@
     const target = state.accounts[targetId];
     if (!requester || !target) return failure(state, "ACCOUNT_MISSING", "Both account records are required.");
     if (requesterId === targetId) return failure(state, "SELF_BOND", "A player cannot control themselves.");
+    if (requester.blocked || target.blocked) {
+      return failure(state, "BLOCKED", "Block Puppeteer prevents new Puppet bonds.");
+    }
     if (locked(requester) || locked(target)) return failure(state, "TRANSACTION_BUSY", "One player already has a pending relationship transaction.");
     if (requester.seal) return failure(state, "SEALED", "A sealed Puppet cannot use Puppeteer features.");
     if (target.seal) return failure(state, "TARGET_SEALED", "A sealed Puppet cannot become a Puppeteer.");
@@ -355,6 +361,9 @@
     const puppeteer = state.accounts[puppeteerId];
     const puppet = state.accounts[puppetId];
     if (!puppeteer || !puppet) return failure(world, "ACCOUNT_MISSING", "Both account records are required.");
+    if (puppeteer.blocked || puppet.blocked) {
+      return failure(world, "BLOCKED", "Block Puppeteer prevents swap requests.");
+    }
     if (!activeBond(state, puppeteerId, puppetId)) return failure(world, "NOT_BONDED", "Only an existing Puppeteer can propose a swap with their Puppet.");
     if (puppeteer.seal) return failure(world, "SEALED", "A sealed Puppet cannot use Puppeteer features.");
     if (puppet.seal) return failure(world, "TARGET_SEALED", "The Puppet is sealed and cannot become a Puppeteer.");
@@ -392,6 +401,9 @@
     const found = getTransactionForActor(state, actorRaw, txId);
     if (found.error) return failure(world, found.error, "This player cannot accept that transaction.");
     const { actor, tx } = found;
+    if (state.accounts[actor].blocked) {
+      return failure(world, "BLOCKED", "Block Puppeteer prevents accepting requests.");
+    }
 
     if (tx.kind === "bond") {
       if (actor !== tx.target || tx.phase !== "requested") {
@@ -642,6 +654,66 @@
     return success(state, { released: { puppeteer: sender, puppet: puppetId } });
   }
 
+  function setLocalBlock(world, actorRaw, enabledRaw, now) {
+    const actor = memberNumber(actorRaw);
+    if (!actor || typeof enabledRaw !== "boolean" || !validNow(now)) {
+      return failure(world, "INVALID_ARGUMENT", "A valid member number, boolean state and timestamp are required.");
+    }
+    const state = clone(world);
+    const record = ensureAccount(state, actor);
+    if (record.blocked === enabledRaw) return success(state, { blocked: enabledRaw });
+    if (enabledRaw) {
+      if (locked(record)) return failure(world, "TRANSACTION_BUSY", "Finish or cancel the pending transaction before enabling Block Puppeteer.");
+      if (record.parent || activeChildren(state, actor).length > 0) {
+        return failure(world, "CONNECTED", "Block Puppeteer can be enabled only when you have no active Puppet bonds.");
+      }
+      const liveTransaction = Object.values(state.transactions).some(tx =>
+        tx && tx.phase !== "completed" && tx.phase !== "cancelled" &&
+        (tx.requester === actor || tx.target === actor)
+      );
+      if (liveTransaction) return failure(world, "TRANSACTION_BUSY", "Finish or cancel the pending transaction before enabling Block Puppeteer.");
+    }
+    record.blocked = enabledRaw;
+    record.revision += 1;
+    return success(state, { blocked: enabledRaw });
+  }
+
+  function emergencyRelease(world, actorRaw, now) {
+    const actor = memberNumber(actorRaw);
+    if (!actor || !validNow(now)) return failure(world, "INVALID_ARGUMENT", "A valid member number and timestamp are required.");
+    const state = clone(world);
+    const record = state.accounts[actor];
+    if (!record) return failure(world, "ACCOUNT_MISSING", "The account record is required.");
+    const parentId = record.parent && memberNumber(record.parent.memberNumber);
+    if (!parentId) {
+      return failure(world, "NOT_BONDED", "No active Puppet bond can be released with the Safeword.");
+    }
+    const parent = state.accounts[parentId];
+    if (parent) {
+      removeBondMutable(state, parentId, actor);
+    } else {
+      record.parent = null;
+      record.seal = null;
+    }
+    const cancelledTransactions = [];
+    for (const tx of Object.values(state.transactions)) {
+      if (!tx || tx.phase === "completed" || tx.phase === "cancelled") continue;
+      if (tx.requester !== actor && tx.target !== actor) continue;
+      cancelMutable(state, tx, "SAFEWORD", now);
+      cancelledTransactions.push(tx.id);
+    }
+    record.pendingTransactionId = null;
+    record.pendingTransaction = null;
+    record.pendingBond = null;
+    if (parent) parent.revision += 1;
+    record.revision += 1;
+    return success(state, {
+      released: { puppeteer: parentId, puppet: actor },
+      cancelledTransactions,
+      emergency: true
+    });
+  }
+
   function sealPuppet(world, senderRaw, puppetRaw, now) {
     const sender = memberNumber(senderRaw);
     const puppetId = memberNumber(puppetRaw);
@@ -656,7 +728,8 @@
     const ancestryIssue = ancestryProblem(state, sender, puppetId);
     if (ancestryIssue) return failure(world, ancestryIssue, "The relationship ancestry is not verified; sealing is blocked until reconciliation.");
     if (parent.seal) return failure(world, "SEALED", "A sealed Puppet cannot use Puppeteer features.");
-    if (activeChildren(state, puppetId).length > 0) {
+    if ((Array.isArray(child.children) && child.children.length > 0) ||
+        activeChildren(state, puppetId).length > 0) {
       return failure(world, "PUPPET_HAS_PUPPETS", "This Puppet controls other players. Release those bonds before sealing them.");
     }
     if (child.seal && child.seal.puppeteer !== sender) return failure(world, "ALREADY_SEALED", "This Puppet is already sealed by another relationship.");
@@ -880,6 +953,8 @@
         return cancelTransaction(world, sender, packet.transactionId, now);
       case "release":
         return releaseBond(world, sender, packet.puppet);
+      case "safeword":
+        return emergencyRelease(world, sender, now);
       case "seal":
         return sealPuppet(world, sender, packet.puppet, now);
       default:
@@ -907,6 +982,10 @@
         return failure(state, "DUPLICATE_ACCOUNT_RECORD", "More than one snapshot was supplied for the same account.");
       }
       state.accounts[id] = clone(rawRecord);
+      if (rawRecord.blocked === undefined) state.accounts[id].blocked = false;
+      else if (typeof rawRecord.blocked !== "boolean") {
+        return failure(state, "ACCOUNT_RECORD_INVALID", "An account record has an invalid Block Puppeteer value.");
+      }
     }
 
     // Missing peer snapshots are represented by empty records so reconciliation
@@ -979,6 +1058,8 @@
     cancelTransaction,
     expireTransactions,
     releaseBond,
+    setLocalBlock,
+    emergencyRelease,
     sealPuppet,
     blockPlayer,
     unblockPlayer,

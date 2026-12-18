@@ -1,6 +1,8 @@
 name: Puppet Client core regression tests
 
 on:
+  push:
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -16,5 +18,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Build delivery bundles
+        run: npm run build:bundles
       - name: Run loader and bond-engine regression tests
         run: npm test

@@ -93,6 +93,7 @@
     let unsubscribeTransport = null;
     let stopped = false;
     let sealed = false;
+    let locallyBlocked = false;
     let authorizeParticipant = typeof options.authorizeParticipant === "function"
       ? options.authorizeParticipant : () => false;
     let requestSequence = 0;
@@ -216,6 +217,23 @@
       // Unseal by restoring the normal minimised bubble only on the actual
       // sealed -> unsealed transition. Repeated account saves must not keep
       // collapsing a panel the player has deliberately opened.
+      if (changed) setMinimized(true);
+      renderDashboard();
+      return false;
+    }
+
+    function setBlocked(value) {
+      const nextBlocked = value === true;
+      const changed = locallyBlocked !== nextBlocked;
+      locallyBlocked = nextBlocked;
+      if (locallyBlocked) {
+        minimized = true;
+        selectedId = null;
+        if (panel) panel.hidden = true;
+        if (bubble) bubble.hidden = true;
+        renderDashboard();
+        return true;
+      }
       if (changed) setMinimized(true);
       renderDashboard();
       return false;
@@ -479,6 +497,9 @@
       participantId = selectedId,
       featureId = ""
     ) {
+      if (locallyBlocked) {
+        throw new Error("Block Puppeteer is enabled on this account.");
+      }
       if (sealed) {
         throw new Error("Puppeteer controls are sealed on this account.");
       }
@@ -802,10 +823,11 @@
         const card = text("article", undefined, `pc-peer${selectedId === peer.id ? " selected" : ""}`);
         const row = text("div", undefined, "pc-peer-row");
         const name = text("strong", peer.label || peer.id);
-        row.append(name, text("span", "BONDED", "pc-online"));
+        row.append(name, text("span", peer.bonded ? "ACTIVE" : "RELEASED", "pc-online"));
         card.appendChild(row);
-        card.appendChild(text("p", `ID ${peer.id} · ${peer.lastResponse || "Mutually verified bond"}`, "pc-muted"));
-        const select = text("button", selectedId === peer.id ? "Selected" : "Select", "pc-button");
+        card.appendChild(text("p", `User ID ${peer.id} · ${peer.lastResponse || "Last sync: mutually verified bond"}`, "pc-muted"));
+        const controls = text("div", undefined, "pbd-actions");
+        const select = text("button", selectedId === peer.id ? "Selected" : "View Puppet", "pc-button");
         select.type = "button";
         select.disabled = !peer.bonded || !participantIsAuthorized(peer.id);
         select.addEventListener("click", () => {
@@ -813,7 +835,34 @@
           renderDashboard();
           updateSelectionLabel();
         });
-        card.appendChild(select);
+        const swap = text("button", "Swap Control", "pc-button");
+        swap.type = "button";
+        swap.disabled = !peer.bonded || !participantIsAuthorized(peer.id);
+        swap.addEventListener("click", () => {
+          try {
+            const result = ROOT.PuppetBondSession?.handleAction?.({
+              type: "swap", puppetMemberNumber: Number(peer.id)
+            });
+            if (result && result.ok === false && statusLine) statusLine.textContent = result.message || "Swap Control was rejected.";
+          } catch (error) {
+            console.warn("[Puppet Client] Swap Control failed:", error);
+          }
+        });
+        const release = text("button", "Release", "pc-button");
+        release.type = "button";
+        release.disabled = !peer.bonded || !participantIsAuthorized(peer.id);
+        release.addEventListener("click", () => {
+          try {
+            const result = ROOT.PuppetBondSession?.handleAction?.({
+              type: "release", puppetMemberNumber: Number(peer.id)
+            });
+            if (result && result.ok === false && statusLine) statusLine.textContent = result.message || "Release was rejected.";
+          } catch (error) {
+            console.warn("[Puppet Client] Release failed:", error);
+          }
+        });
+        controls.append(select, swap, release);
+        card.appendChild(controls);
         list.appendChild(card);
       }
       updateSelectionLabel();
@@ -841,7 +890,7 @@
     }
 
     function setMinimized(value) {
-      if (sealed) {
+      if (sealed || locallyBlocked) {
         minimized = true;
         if (panel) panel.hidden = true;
         if (bubble) bubble.hidden = true;
@@ -1189,8 +1238,9 @@
       setUiPositions,
 
       minimize: () => setMinimized(true),
-      restore: () => { if (!sealed) setMinimized(false); },
+      restore: () => { if (!sealed && !locallyBlocked) setMinimized(false); },
       setSealed,
+      setBlocked,
 
       stop,
 

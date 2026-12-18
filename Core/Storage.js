@@ -32,6 +32,7 @@
       children: [],
       seal: null,
       sealedPuppets: [],
+      blocked: false,
       blockedMembers: [],
       cooldowns: {},
       pendingTransactionId: null,
@@ -49,6 +50,7 @@
       (record.parent === null || isObject(record.parent)) &&
       Array.isArray(record.children) &&
       Array.isArray(record.sealedPuppets) &&
+      (record.blocked === undefined || typeof record.blocked === "boolean") &&
       Array.isArray(record.blockedMembers) &&
       isObject(record.cooldowns) &&
       isObject(record.settings);

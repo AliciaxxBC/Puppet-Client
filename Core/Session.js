@@ -448,6 +448,9 @@
         if (!target || target === ownId || !findRoomCharacter(target)) {
           return { ok: false, message: "Select a player in your current room." };
         }
+        if (localRecord()?.blocked) {
+          return { ok: false, message: "Block Puppeteer is enabled. Disable it before sending requests." };
+        }
         if (pendingOutgoing.has(target)) {
           return { ok: false, message: "A request to this player is already pending." };
         }
@@ -524,6 +527,15 @@
         result = Engine.releaseBond(world, ownId, target);
         peerId = target;
         message = { kind: "release", puppet: target };
+      } else if (type === "safeword") {
+        const parentId = localRecord()?.parent && memberNumber(localRecord().parent.memberNumber);
+        if (!parentId) return { ok: false, message: "No active Puppet bond to release." };
+        result = Engine.emergencyRelease(world, ownId, nowValue);
+        peerId = parentId;
+        message = { kind: "safeword" };
+      } else if (type === "localBlock") {
+        result = Engine.setLocalBlock(world, ownId, action.enabled === true, nowValue);
+        peerId = null;
       } else if (type === "seal") {
         const target = id;
         result = Engine.sealPuppet(world, ownId, target, nowValue);
@@ -562,6 +574,15 @@
           }
         }
       }
+      if (type === "safeword" && Array.isArray(result.cancelledTransactions)) {
+        for (const txId of result.cancelledTransactions) {
+          const tx = world.transactions[txId];
+          const peer = tx && (tx.requester === ownId ? tx.target : tx.requester);
+          if (peer && peer !== peerId) {
+            sendToPeer({ kind: "cancel", transactionId: txId, reason: "SAFEWORD" }, peer);
+          }
+        }
+      }
       if (message && peerId) sendToPeer(message, peerId, type === "swap");
       if (type === "confirm" && result.transaction) {
         advanceTransaction(result.transaction.id);
@@ -573,6 +594,10 @@
         if (type === "release") verifiedPeers.delete(peerId);
         notifyChange();
         sendToPeer({ kind: "bond-sync", record: localRecord() }, peerId);
+      }
+      if (type === "safeword" && peerId) {
+        verifiedPeers.delete(peerId);
+        notifyChange();
       }
       return result.transaction && result.transaction.phase === "accepted"
         ? { ok: true, confirmReadyAt: result.transaction.confirmReadyAt }
@@ -770,7 +795,7 @@
         return;
       }
 
-      if (packet.kind === "release" || packet.kind === "seal") {
+      if (packet.kind === "release" || packet.kind === "seal" || packet.kind === "safeword") {
         const result = Engine.receive(world, { sender }, {
           version: VERSION,
           kind: packet.kind,
@@ -778,7 +803,7 @@
         }, now());
         if (!result.ok) return;
         saveWorld(result.state);
-        if (packet.kind === "release") verifiedPeers.delete(sender);
+        if (packet.kind === "release" || packet.kind === "safeword") verifiedPeers.delete(sender);
         else verifiedPeers.add(sender);
         notifyChange();
         sendBeep({ kind: "bond-sync", record: localRecord() }, sender);
@@ -1032,6 +1057,7 @@
       isVerifiedPuppeteer,
       isVerifiedPuppet,
       isSealed: () => !!(localRecord() && localRecord().seal),
+      isLocallyBlocked: () => !!(localRecord() && localRecord().blocked),
       getVerifiedPeers: () => [...verifiedPeers],
       reconcile() {
         try { return reconcileKnownPeers(); }

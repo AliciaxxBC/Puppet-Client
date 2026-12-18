@@ -1,6 +1,7 @@
-/* Adds the same self-profile menu entry for every Puppet Client installation.
- * Hooks follow BCX: build after the game's and BCX's hooks, then resolve click positions
- * against the actual live button array. No game function is overwritten.
+/* Adds the universal Puppet Client profile entry for every player profile.
+ * Own profiles open the dashboard menu; other profiles open the request menu.
+ * Hooks follow BCX: build after the game's and BCX's hooks, then resolve click
+ * positions against the actual live button array. No game function is overwritten.
  */
 (() => {
   "use strict";
@@ -8,7 +9,7 @@
   const ROOT = window;
   const KEY = "__PUPPET_PROFILE_MENU__";
   const BUTTON = "PuppetClient";
-  const TITLE = "Puppeteer";
+  const TITLE = "Puppet Client";
   const ICON_SOURCE = "Icons/Heart.png";
   const ALLOWED_MODES = new Set(["items", "permissions"]);
   const BUILD_HOOK_PRIORITY = 2;  // After Divine (1), BCX (0) and the vanilla build.
@@ -29,19 +30,42 @@
   const removers = [];
   let stopped = false;
 
-  function isOwnProfile(character) {
+  function profileTarget(character) {
     const player = ROOT.Player;
-    if (!character || !player || Number(character.ID) !== 0) return false;
-    const memberNumber = Number(player.MemberNumber);
-    return Number.isSafeInteger(memberNumber) && memberNumber > 0 &&
-      Number(character.MemberNumber) === memberNumber &&
-      !!character.FocusGroup &&
-      ALLOWED_MODES.has(String(ROOT.DialogMenuMode || ""));
+    const ownMember = Number(player?.MemberNumber);
+    const targetMember = Number(character?.MemberNumber);
+    if (!character || !Number.isSafeInteger(ownMember) || ownMember <= 0 ||
+        !Number.isSafeInteger(targetMember) || targetMember <= 0 ||
+        !character.FocusGroup ||
+        !ALLOWED_MODES.has(String(ROOT.DialogMenuMode || ""))) return null;
+    const own = targetMember === ownMember;
+    return {
+      own,
+      memberNumber: targetMember,
+      name: String(character.Nickname || character.Name || (own ? player.Name : "Unknown player")).trim() || "Unknown player"
+    };
+  }
+
+  function isOwnProfile(character) {
+    const target = profileTarget(character);
+    return !!(target && target.own);
+  }
+
+  function isLocallyBlocked() {
+    return ROOT.PuppetBondSession?.isLocallyBlocked?.() === true;
   }
 
   function addButtonAfterExistingMods(character) {
-    if (!isOwnProfile(character)) return;
+    const target = profileTarget(character);
     const buttons = ROOT.DialogMenuButton;
+    if (!target) return;
+    if (isLocallyBlocked()) {
+      if (Array.isArray(buttons)) {
+        const staleIndex = buttons.indexOf(BUTTON);
+        if (staleIndex >= 0) buttons.splice(staleIndex, 1);
+      }
+      return;
+    }
     if (!Array.isArray(buttons)) {
       if (!badButtonArrayReported) {
         badButtonArrayReported = true;
@@ -69,10 +93,16 @@
     console.info("[Puppet Client] Added Puppeteer profile button at live slot",index,"mode",String(ROOT.DialogMenuMode||"unknown"),"x",left+".");
   }
 
-  function openMenu() {
+  function openMenu(character) {
     const dialogs = ROOT.PuppetBondDialogs;
+    const target = profileTarget(character);
+    if (!target) return;
     if (!dialogs || typeof dialogs.showMenu !== "function") {
       console.error("[Puppet Client] Relationship dialogs are not ready.");
+      return;
+    }
+    if (isLocallyBlocked()) {
+      dialogs.showMessage?.("Block Puppeteer", "Block Puppeteer is enabled. Use the local Unblock control to disable it.", true);
       return;
     }
 
@@ -93,15 +123,26 @@
     }
 
     try {
-      dialogs.showMenu({
-        memberNumber,
-        playerName: String(ROOT.Player?.Nickname || ROOT.Player?.Name || "Player"),
-        roomPlayers,
-        record
-      });
-      console.info("[Puppet Client] Opened Puppeteer menu for own profile",memberNumber+".");
+      if (target.own) {
+        dialogs.showMenu({
+          memberNumber,
+          playerName: String(ROOT.Player?.Nickname || ROOT.Player?.Name || "Player"),
+          roomPlayers,
+          record
+        });
+        console.info("[Puppet Client] Opened Puppet Client menu for own profile", memberNumber + ".");
+      } else if (typeof dialogs.showPeerMenu === "function") {
+        dialogs.showPeerMenu({
+          memberNumber,
+          playerName: String(ROOT.Player?.Nickname || ROOT.Player?.Name || "Player"),
+          targetMemberNumber: target.memberNumber,
+          targetName: target.name,
+          record
+        });
+        console.info("[Puppet Client] Opened Puppet Client request menu for profile", target.memberNumber + ".");
+      }
     } catch (error) {
-      console.error("[Puppet Client] Could not open Puppeteer profile menu:",error);
+      console.error("[Puppet Client] Could not open Puppet Client profile menu:",error);
       ROOT.PuppetClientShowError?.("Profile menu failed: "+String(error&&error.message||error));
     }
   }
@@ -120,11 +161,11 @@
     const character = typeof ROOT.CharacterGetCurrent === "function"
       ? ROOT.CharacterGetCurrent()
       : null;
-    if (isOwnProfile(character) && Array.isArray(ROOT.DialogMenuButton)) {
+    if (profileTarget(character) && Array.isArray(ROOT.DialogMenuButton)) {
       const index = ROOT.DialogMenuButton.indexOf(BUTTON);
       if (index >= 0 && typeof ROOT.MouseIn === "function" &&
           ROOT.MouseIn(1885 - index * 110, 15, 90, 90)) {
-        openMenu();
+        openMenu(character);
         return true;
       }
     }
@@ -157,7 +198,8 @@
       if (ROOT[KEY] === api) delete ROOT[KEY];
       if (ROOT.PuppetProfileMenu === api) delete ROOT.PuppetProfileMenu;
     },
-    isOwnProfile
+    isOwnProfile,
+    profileTarget
   });
 
   ROOT[KEY] = api;
