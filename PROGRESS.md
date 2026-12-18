@@ -87,4 +87,6 @@ Branch `tethering-gui-fixes`, created from `main` at `12901f7`.
 - `UI/Tethering-Panel.js`: section redesign, no manual reconcile, Preferences hidden while tethered, accurate relationship labels, clear Block Requests vs Block Dom Client (Block Puppeteer) wording, independent central request popup with both five-second gates and cleanup.
 - `Tests/Core-DomBlock.test.js`, `Tests/Session-Reconcile.test.js` added; `Tests/UI.test.js` rewritten; `Tests/Persistence.test.js` extended.
 - `Puppet-Client.user.js` and `package.json`: version `0.9.0`.
+- PR #3 checks passed; merge into `main`: `43991937c03b4acfbba2df2f7086c738db7994bc` (CI run 50391670749 passed).
+- Docs commit `87c4527f60ad64868f99d64f19a429bc3894eca9`; main CI run 50391704070 passed. Raw main loader and all four dist bundles matched the commit byte-for-byte.
 - Remaining: live Bondage Club verification (G1).

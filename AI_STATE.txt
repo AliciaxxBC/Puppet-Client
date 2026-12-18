@@ -66,7 +66,8 @@ DEPLOYMENT
 - Release version: 0.9.0. Loader channel: main.
 - PR: https://github.com/AliciaxxBC/Puppet-Client/pull/3 (checks passed).
 - Merge to main: 4399193 (merge commit).
-- Main CI/artifacts: recorded in PROGRESS.md after verification.
+- Main CI: run 50391704070 on docs commit 87c4527 passed; merge commit run 50391670749 passed.
+- Raw main artifacts verified at 87c4527: loader 692daab6, bootstrap f8370e09, runtime-1 7eafccc5, runtime-2 6c572e3a, runtime-3 1825fc71 MATCH.
 
 NEXT ACTIONS
 1. Verify final main CI run and raw main artifacts against the merge commit.
