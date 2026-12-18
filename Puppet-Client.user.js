@@ -2,7 +2,7 @@
 // @name         Puppet Client
 // @namespace    https://github.com/AliciaxxBC/Puppet-Client
 // @description  One shared Bondage Club client for Puppeteer/Puppet features.
-// @version      0.1.0
+// @version      0.2.0
 // @include      /^https:\/\/(?:[a-z0-9-]+\.)*(?:bondageprojects\.elementfx\.com|bondage-europe\.com|bondageeurope\.com|bondageprojects\.com|bondage-asia\.com)(?:\/.*)?$/
 // @exclude      *://*/changelog.html*
 // @run-at       document-end
@@ -11,8 +11,8 @@
 // @noframes
 // @grant        none
 // @homepageURL  https://github.com/AliciaxxBC/Puppet-Client
-// @downloadURL  https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/reform/Puppet-Client.user.js
-// @updateURL    https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/reform/Puppet-Client.user.js
+// @downloadURL  https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/main/Puppet-Client.user.js
+// @updateURL    https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/main/Puppet-Client.user.js
 // ==/UserScript==
 
 
@@ -21,7 +21,7 @@
   const ROOT=window;
   const PREFIX="[Puppet Client]";
   const REPOSITORY="AliciaxxBC/Puppet-Client";
-  const CHANNEL="reform";
+  const CHANNEL="main";
   const API_URL="https://api.github.com/repos/"+REPOSITORY+"/git/ref/heads/"+CHANNEL;
   const RAW_BASE="https://raw.githubusercontent.com/"+REPOSITORY;
   const BOOTSTRAP_KEY="__PUPPET_CLIENT_REMOTE_LOADER__";
