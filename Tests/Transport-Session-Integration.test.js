@@ -289,13 +289,18 @@ test("real Transport + Session complete a cross-room bond and route by server se
   }).ok, true);
   assert.equal(b.session.isSealed(), true);
 
-  assert.equal(a.session.handleAction({
+  // Keep the sealed A->B bond intact; release a separate C->A relationship
+  // so release behavior is tested independently of the seal restriction.
+  completeBond(c, a, clock);
+  assert.equal(c.session.handleAction({
     type: "release",
-    memberNumber: "202"
+    memberNumber: "101"
   }).ok, true);
-  assert.equal(a.session.isVerifiedPuppet("202"), false);
-  assert.equal(b.session.isVerifiedPuppeteer("101"), false);
-  assert.equal(Engine.activeBond(a.session.getWorld(), "101", "202"), false);
+  assert.equal(c.session.isVerifiedPuppet("101"), false);
+  assert.equal(a.session.isVerifiedPuppeteer("303"), false);
+  assert.equal(a.session.isVerifiedPuppet("202"), true);
+  assert.equal(Engine.activeBond(a.session.getWorld(), "101", "202"), true);
+  assert.equal(Engine.activeBond(c.session.getWorld(), "303", "101"), false);
   server.stop();
 });
 
