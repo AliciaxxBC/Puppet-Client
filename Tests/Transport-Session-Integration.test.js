@@ -360,6 +360,7 @@ test("real Transport + Session complete a two-party swap after both Accept and C
   const b = clients.get("602");
 
   completeBond(a, b, clock);
+  clock.value += Engine.REQUEST_COOLDOWN_MS + 1;
   const started = a.session.handleAction({ type: "swap", memberNumber: "602" });
   assert.equal(started.ok, true, started.message || "swap request could not be started");
   const transactionId = a.store.getRelationshipRecord().pendingTransactionId;
