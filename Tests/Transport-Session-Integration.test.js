@@ -301,7 +301,16 @@ test("real Transport + Session complete a cross-room bond and route by server se
   }).ok, true);
   assert.equal(c.session.isVerifiedPuppet("101"), false);
   assert.equal(a.session.isVerifiedPuppeteer("303"), false);
-  assert.equal(a.session.isVerifiedPuppet("202"), true);
+  assert.equal(
+    a.session.isVerifiedPuppet("202"),
+    true,
+    "unrelated A->B verification was lost after C->A release: " + JSON.stringify({
+      verifiedPeers: a.session.getVerifiedPeers(),
+      localRecord: a.session.getLocalRecord(),
+      cachedB: a.store.getPeerRecord("202"),
+      activeBond: Engine.activeBond(a.session.getWorld(), "101", "202")
+    })
+  );
   assert.equal(Engine.activeBond(a.session.getWorld(), "101", "202"), true);
   assert.equal(Engine.activeBond(c.session.getWorld(), "303", "101"), false);
   server.stop();
