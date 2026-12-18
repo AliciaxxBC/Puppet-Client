@@ -14,7 +14,13 @@
   const ALLOWED_MODES = new Set(["items", "permissions"]);
   const BUILD_HOOK_PRIORITY = 2;  // After Divine (1), BCX (0) and the vanilla build.
   const CLICK_HOOK_PRIORITY = 4;  // After BCX's click dispatcher (5), before vanilla.
-  let noFreeSlotReported = false;
+  const CELL = 110;
+  const LEFT_MOST_X = 1885;
+  const TOP_Y = 15;
+  const SIZE = 90;
+  const MIN_X = 15;
+  const MAX_RIGHT = 1990;
+  let fallbackReported = false;
   let badButtonArrayReported = false;
   const previous = ROOT[KEY];
   if (previous && typeof previous.stop === "function") {
@@ -55,42 +61,47 @@
     return ROOT.PuppetBondSession?.isLocallyBlocked?.() === true;
   }
 
+  function removeAllCopies(buttons) {
+    for (let index = buttons.length - 1; index >= 0; index -= 1) {
+      if (buttons[index] === BUTTON) buttons.splice(index, 1);
+    }
+  }
+
   function addButtonAfterExistingMods(character) {
     const target = profileTarget(character);
     const buttons = ROOT.DialogMenuButton;
     if (!target) return;
     if (isLocallyBlocked()) {
-      if (Array.isArray(buttons)) {
-        const staleIndex = buttons.indexOf(BUTTON);
-        if (staleIndex >= 0) buttons.splice(staleIndex, 1);
-      }
+      if (Array.isArray(buttons)) removeAllCopies(buttons);
       return;
     }
     if (!Array.isArray(buttons)) {
       if (!badButtonArrayReported) {
         badButtonArrayReported = true;
-        console.warn("[Puppet Client] DialogMenuButtonBuild ran for the self profile, but DialogMenuButton was not an array.");
-        ROOT.PuppetClientShowError?.("The game did not expose its DialogMenuButton array while building your profile menu.");
+        console.warn("[Puppet Client] DialogMenuButtonBuild ran for a profile, but DialogMenuButton was not an array.");
+        ROOT.PuppetClientShowError?.("The game did not expose its DialogMenuButton array while building the profile menu.");
       }
       return;
     }
     if (buttons.includes(BUTTON)) return;
 
-    // The game/BCX click grid is x = 1885 - index*110, y = 15, 90x90.
-    // We append after all post-next hooks, so vanilla, BCX and Divine buttons
-    // already occupy their live indices. Refuse rather than overlap or clip.
-    const index = buttons.length;
-    const left = 1885 - index * 110;
-    if (left < 15 || left + 90 > 1990) {
-      if (!noFreeSlotReported) {
-        noFreeSlotReported = true;
-        console.warn("[Puppet Client] No free profile icon slot for PuppetClient; existing vanilla/BCX buttons were left untouched.", {index,left});
-        ROOT.PuppetClientShowError?.("No free profile icon slot is available. Existing vanilla and BCX icons were left untouched.");
-      }
+    // The live game/BCX click grid is x = 1885 - index*110, y = 15, 90x90.
+    // Preferred: append to the left of the existing row, after vanilla, BCX
+    // and Divine have built their buttons. If that slot would clip outside the
+    // visible canvas, fall back to the top/beginning (index 0) so the entry
+    // stays visible and clickable instead of disappearing.
+    const leftIndex = buttons.length;
+    const left = LEFT_MOST_X - leftIndex * CELL;
+    if (left >= MIN_X && left + SIZE <= MAX_RIGHT) {
+      buttons.push(BUTTON);
+      console.info("[Puppet Client] Added profile button left of the menu at live slot", leftIndex, "mode", String(ROOT.DialogMenuMode || "unknown"), "x", left + ".");
       return;
     }
-    buttons.push(BUTTON);
-    console.info("[Puppet Client] Added Puppeteer profile button at live slot",index,"mode",String(ROOT.DialogMenuMode||"unknown"),"x",left+".");
+    buttons.unshift(BUTTON);
+    if (!fallbackReported) {
+      fallbackReported = true;
+      console.info("[Puppet Client] Left-side profile slot was full; placed the profile button at the start of the menu so it remains visible.");
+    }
   }
 
   function openMenu(character) {
@@ -164,7 +175,7 @@
     if (profileTarget(character) && Array.isArray(ROOT.DialogMenuButton)) {
       const index = ROOT.DialogMenuButton.indexOf(BUTTON);
       if (index >= 0 && typeof ROOT.MouseIn === "function" &&
-          ROOT.MouseIn(1885 - index * 110, 15, 90, 90)) {
+          ROOT.MouseIn(LEFT_MOST_X - index * CELL, TOP_Y, SIZE, SIZE)) {
         openMenu(character);
         return true;
       }

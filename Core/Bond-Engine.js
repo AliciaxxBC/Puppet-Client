@@ -12,6 +12,7 @@
 
   const VERSION = 1;
   const REQUEST_TTL_MS = 60_000;
+  const ACCEPT_DELAY_MS = 5_000;
   const CONFIRM_DELAY_MS = 5_000;
   const REQUEST_COOLDOWN_MS = 15_000;
 
@@ -47,6 +48,7 @@
       seal: null,
       sealedPuppets: [],
       blocked: false,
+      allowRequests: true,
       blockedMembers: [],
       cooldowns: {},
       pendingTransactionId: null,
@@ -272,6 +274,7 @@
       phase: "requested",
       createdAt: now,
       expiresAt: now + REQUEST_TTL_MS,
+      acceptReadyAt: kind === "bond" ? now + ACCEPT_DELAY_MS : now,
       confirmReadyAt: null,
       acceptedBy: [],
       confirmedBy: [],
@@ -314,6 +317,9 @@
     );
     if (cooldown > now) return failure(state, "COOLDOWN", "A request cooldown is still active.");
     if (target.blockedMembers.includes(requesterId)) return failure(state, "BLOCKED", "This player has blocked requests from you.");
+    if (target.allowRequests === false) {
+      return failure(state, "TARGET_REQUESTS_DISABLED", "This player is not accepting tether requests.");
+    }
     return null;
   }
 
@@ -409,6 +415,9 @@
       if (actor !== tx.target || tx.phase !== "requested") {
         return failure(world, "FORBIDDEN", "Only the requested player can accept this request.");
       }
+      if (now < tx.acceptReadyAt) {
+        return failure(world, "ACCEPT_NOT_READY", "The five-second review delay has not finished. You can still decline now.");
+      }
     } else {
       if (tx.phase !== "requested" && tx.phase !== "accepting") {
         return failure(world, "FORBIDDEN", "Both swap participants must accept before confirming.");
@@ -442,6 +451,7 @@
     tx.phase = "accepted";
     tx.acceptedAt = now;
     tx.confirmReadyAt = now + CONFIRM_DELAY_MS;
+    tx.acceptedBy = [...new Set(tx.acceptedBy)];
     tx.expiresAt = now + REQUEST_TTL_MS;
     setPairLocks(state, tx, true);
     return success(state, { transaction: clone(tx), confirmReadyAt: tx.confirmReadyAt });
@@ -676,6 +686,32 @@
     record.blocked = enabledRaw;
     record.revision += 1;
     return success(state, { blocked: enabledRaw });
+  }
+
+  function setAllowRequests(world, actorRaw, enabledRaw, now) {
+    const actor = memberNumber(actorRaw);
+    if (!actor || typeof enabledRaw !== "boolean" || !validNow(now)) {
+      return failure(world, "INVALID_ARGUMENT", "A valid member number, boolean state and timestamp are required.");
+    }
+    const state = clone(world);
+    const record = ensureAccount(state, actor);
+    if (record.allowRequests === enabledRaw) {
+      return success(state, { allowRequests: enabledRaw, cancelledTransactions: [] });
+    }
+    const cancelledTransactions = [];
+    if (!enabledRaw) {
+      // Disabling requests must never leave an incoming request that could be
+      // accepted later. Fail closed and cancel every pending incoming bond.
+      for (const tx of Object.values(state.transactions)) {
+        if (!tx || tx.phase === "completed" || tx.phase === "cancelled") continue;
+        if (tx.kind !== "bond" || tx.target !== actor) continue;
+        cancelMutable(state, tx, "REQUESTS_DISABLED", now);
+        cancelledTransactions.push(tx.id);
+      }
+    }
+    record.allowRequests = enabledRaw;
+    record.revision += 1;
+    return success(state, { allowRequests: enabledRaw, cancelledTransactions });
   }
 
   function emergencyRelease(world, actorRaw, now) {
@@ -986,6 +1022,10 @@
       else if (typeof rawRecord.blocked !== "boolean") {
         return failure(state, "ACCOUNT_RECORD_INVALID", "An account record has an invalid Block Puppeteer value.");
       }
+      if (rawRecord.allowRequests === undefined) state.accounts[id].allowRequests = true;
+      else if (typeof rawRecord.allowRequests !== "boolean") {
+        return failure(state, "ACCOUNT_RECORD_INVALID", "An account record has an invalid Allow Tether Requests value.");
+      }
     }
 
     // Missing peer snapshots are represented by empty records so reconciliation
@@ -1036,6 +1076,7 @@
   return Object.freeze({
     VERSION,
     REQUEST_TTL_MS,
+    ACCEPT_DELAY_MS,
     CONFIRM_DELAY_MS,
     REQUEST_COOLDOWN_MS,
     createWorld,
@@ -1058,6 +1099,7 @@
     cancelTransaction,
     expireTransactions,
     releaseBond,
+    setAllowRequests,
     setLocalBlock,
     emergencyRelease,
     sealPuppet,

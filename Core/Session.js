@@ -63,6 +63,8 @@
       (value.parent === null || (value.parent && typeof value.parent === "object")) &&
       Array.isArray(value.children) &&
       Array.isArray(value.sealedPuppets) &&
+      (value.blocked === undefined || typeof value.blocked === "boolean") &&
+      (value.allowRequests === undefined || typeof value.allowRequests === "boolean") &&
       Array.isArray(value.blockedMembers) &&
       value.cooldowns && typeof value.cooldowns === "object" &&
       value.settings && typeof value.settings === "object";
@@ -343,10 +345,13 @@
     function showIncomingRequest(sender, packet) {
       if (!dialogs) return;
       setName(sender, packet.requesterName || nameFor(sender));
+      const pending = localRecord() && localRecord().pendingTransaction;
       dialogs.showIncomingRequest({
         requesterMemberNumber: Number(sender),
         requesterName: nameFor(sender),
-        transactionId: String(packet.transactionId || "")
+        transactionId: String(packet.transactionId || ""),
+        readyAt: pending && Number.isFinite(pending.acceptReadyAt)
+          ? pending.acceptReadyAt : now() + Engine.ACCEPT_DELAY_MS
       });
     }
 
@@ -492,7 +497,7 @@
         const tx = transactionFor(ownId);
         if (!tx || tx.id !== txId) return { ok: false, message: "That request is no longer pending." };
         result = Engine.acceptRequest(world, ownId, txId, nowValue);
-        if (result.ok && result.transaction) {
+        if (result.ok && result.transaction && !result.expired && !result.cancelled) {
           const peer = result.transaction.requester === ownId
             ? result.transaction.target : result.transaction.requester;
           peerId = peer;
@@ -533,6 +538,10 @@
         result = Engine.emergencyRelease(world, ownId, nowValue);
         peerId = parentId;
         message = { kind: "safeword" };
+      } else if (type === "allowRequests") {
+        if (typeof Engine.setAllowRequests !== "function") return false;
+        result = Engine.setAllowRequests(world, ownId, action.enabled === true, nowValue);
+        peerId = null;
       } else if (type === "localBlock") {
         result = Engine.setLocalBlock(world, ownId, action.enabled === true, nowValue);
         peerId = null;
@@ -574,12 +583,15 @@
           }
         }
       }
-      if (type === "safeword" && Array.isArray(result.cancelledTransactions)) {
-        for (const txId of result.cancelledTransactions) {
-          const tx = world.transactions[txId];
-          const peer = tx && (tx.requester === ownId ? tx.target : tx.requester);
+      if ((type === "safeword" || type === "allowRequests") && Array.isArray(result.cancelledTransactions)) {
+        for (const cancelled of result.cancelledTransactions) {
+          const txId = typeof cancelled === "string" ? cancelled : cancelled && cancelled.transactionId;
+          const tx = txId && world.transactions[txId];
+          const peer = typeof cancelled === "object" && cancelled && cancelled.peer
+            ? cancelled.peer
+            : tx && (tx.requester === ownId ? tx.target : tx.requester);
           if (peer && peer !== peerId) {
-            sendToPeer({ kind: "cancel", transactionId: txId, reason: "SAFEWORD" }, peer);
+            sendToPeer({ kind: "cancel", transactionId: txId, reason: type === "safeword" ? "SAFEWORD" : "REQUESTS_DISABLED" }, peer);
           }
         }
       }
@@ -598,6 +610,15 @@
       if (type === "safeword" && peerId) {
         verifiedPeers.delete(peerId);
         notifyChange();
+      }
+      if ((type === "accept" || type === "confirm") && result.expired) {
+        return { ok: false, message: "This tether request has expired. No tether was created." };
+      }
+      if ((type === "accept" || type === "confirm") && result.cancelled) {
+        return { ok: false, message: "This tether request is no longer valid. No tether was created." };
+      }
+      if (type === "allowRequests" && result.ok && result.state) {
+        return { ok: true, allowRequests: result.allowRequests !== false };
       }
       return result.transaction && result.transaction.phase === "accepted"
         ? { ok: true, confirmReadyAt: result.transaction.confirmReadyAt }
@@ -736,7 +757,18 @@
         pendingOutgoing.delete(sender);
         const cancelled = Engine.cancelTransaction(world, sender, txId, now(), "REQUEST_REJECTED");
         if (cancelled.ok) saveWorld(cancelled.state);
-        showStatus("Request not accepted", "The request was rejected: " + String(packet.reason || "request denied") + ".", true);
+        const reasons = {
+          TARGET_REQUESTS_DISABLED: "This player is not accepting tether requests.",
+          BLOCKED: "This player has blocked tether requests from you.",
+          ALREADY_HAS_PUPPETEER: "This player already has a Puppeteer.",
+          CYCLE: "This tether would create a circular relationship.",
+          COOLDOWN: "A request cooldown is still active.",
+          TRANSACTION_BUSY: "This player already has a pending relationship transaction.",
+          SEALED: "This player cannot accept a new tether right now.",
+          TARGET_SEALED: "This player cannot accept a new tether right now."
+        };
+        showStatus("Request not accepted", reasons[String(packet.reason || "")] ||
+          ("The request was rejected: " + String(packet.reason || "request denied") + "."), true);
         return;
       }
 
@@ -1058,6 +1090,7 @@
       isVerifiedPuppet,
       isSealed: () => !!(localRecord() && localRecord().seal),
       isLocallyBlocked: () => !!(localRecord() && localRecord().blocked),
+      isRequestsAllowed: () => !(localRecord() && localRecord().allowRequests === false),
       getVerifiedPeers: () => [...verifiedPeers],
       reconcile() {
         try { return reconcileKnownPeers(); }

@@ -39,7 +39,7 @@
         return {enabled:value.enabled===true,luck:Number.isFinite(raw)?Math.max(-99,Math.min(10000,Math.trunc(raw))):0};
       }
       function sendState(peer,save=true){
-        if(!peer||!peer.bonded){status.textContent="Select a verified Puppet bond on Dashboard first.";return;}
+        if(!peer||!peer.bonded){status.textContent="Select a verified Puppet tether on Dashboard first.";return;}
         const payload={enabled,luck};
         if(save)context.setSetting("state",payload,peer.id);
         status.textContent="Sending luck settings…";

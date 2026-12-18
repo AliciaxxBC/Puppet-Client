@@ -268,7 +268,7 @@
         const label = String(record.name || record.label || previous?.label || id).trim().slice(0, 80) || id;
         next.set(id, {
           id, label, bonded: true,
-          lastResponse: previous?.lastResponse || "Mutually verified bond",
+          lastResponse: previous?.lastResponse || "Mutually verified tether",
           metadata: { ...(previous?.metadata || {}), role: "puppet" }
         });
       }
@@ -283,7 +283,7 @@
             from: id, to: puppeteerId, requestId,
             feature: request.packet.feature, command: request.packet.command,
             status: "error", result: null,
-            error: { code: "BOND_REVOKED", message: "The mutually verified Puppet bond no longer exists." }
+            error: { code: "BOND_REVOKED", message: "The mutually verified Puppet tether no longer exists." }
           });
         }
         notifyStatus({ ...previous, bonded: false, lastResponse: "Relationship no longer verified" });
@@ -507,12 +507,12 @@
         throw new Error("Select a Puppet before sending a command.");
       }
       if (!participantIsAuthorized(participantId)) {
-        throw new Error("Control is allowed only for a verified Puppet bond.");
+        throw new Error("Control is allowed only for a verified Puppet tether.");
       }
 
       const peer = participants.get(String(participantId));
       if (!peer || !peer.bonded || !participantIsAuthorized(participantId)) {
-        throw new Error("Control is allowed only for a mutually verified Puppet bond.");
+        throw new Error("Control is allowed only for a mutually verified Puppet tether.");
       }
 
       if (typeof command !== "string" || !command.trim()) {
@@ -812,10 +812,10 @@
       const summary = dashboard.querySelector("[data-summary]");
       const list = dashboard.querySelector("[data-participants]");
       if (!summary || !list) return;
-      summary.textContent = total + (total === 1 ? " bonded Puppet" : " bonded Puppets");
+      summary.textContent = total + (total === 1 ? " tethered Puppet" : " tethered Puppets");
       list.replaceChildren();
       if (!total) list.appendChild(text(
-        "p", "No mutually verified Puppet bonds yet. Make a bond from a player's profile.", "pc-muted"
+        "p", "No mutually verified Puppet tethers yet. Send a tether request from a player's profile.", "pc-muted"
       ));
       for (const peer of [...participants.values()].sort((a, b) =>
         String(a.label || a.id).localeCompare(String(b.label || b.id))
@@ -825,7 +825,7 @@
         const name = text("strong", peer.label || peer.id);
         row.append(name, text("span", peer.bonded ? "ACTIVE" : "RELEASED", "pc-online"));
         card.appendChild(row);
-        card.appendChild(text("p", `User ID ${peer.id} · ${peer.lastResponse || "Last sync: mutually verified bond"}`, "pc-muted"));
+        card.appendChild(text("p", `User ID ${peer.id} · ${peer.lastResponse || "Last sync: mutually verified tether"}`, "pc-muted"));
         const controls = text("div", undefined, "pbd-actions");
         const select = text("button", selectedId === peer.id ? "Selected" : "View Puppet", "pc-button");
         select.type = "button";
@@ -885,7 +885,7 @@
       if (!statusLine) return;
 
       statusLine.textContent = transport
-        ? "PUPPET/1 transport ready · bonded Puppet list"
+        ? "PUPPET/1 transport ready · tethered Puppet list"
         : "No transport connected";
     }
 
@@ -1058,7 +1058,7 @@
       dashboard.appendChild(
         text(
           "p",
-          "Mutually verified Puppet bonds and selection.",
+          "Mutually verified Puppet tethers and selection.",
           "pc-muted"
         )
       );
@@ -1089,12 +1089,12 @@
       const participantsCard = text("div", undefined, "pc-card");
 
       participantsCard.appendChild(
-        text("strong", "Bonded Puppets", "pc-title")
+        text("strong", "Tethered Puppets", "pc-title")
       );
 
       const summary = text(
         "p",
-        "0 bonded Puppets",
+        "0 tethered Puppets",
         "pc-muted"
       );
 

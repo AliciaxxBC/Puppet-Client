@@ -526,7 +526,7 @@
         return {enabled:value.enabled===true,luck:Number.isFinite(raw)?Math.max(-99,Math.min(10000,Math.trunc(raw))):0};
       }
       function sendState(peer,save=true){
-        if(!peer||!peer.bonded){status.textContent="Select a verified Puppet bond on Dashboard first.";return;}
+        if(!peer||!peer.bonded){status.textContent="Select a verified Puppet tether on Dashboard first.";return;}
         const payload={enabled,luck};
         if(save)context.setSetting("state",payload,peer.id);
         status.textContent="Sending luck settings…";
@@ -749,7 +749,7 @@
 
       function sendState(peer, save) {
         if (!peer || !peer.bonded) {
-          status.textContent = "Select a verified Puppet bond on Dashboard first.";
+          status.textContent = "Select a verified Puppet tether on Dashboard first.";
           return;
         }
 
@@ -778,7 +778,7 @@
             : "Applying current Sedate settings…";
         } else {
           status.textContent = peer
-            ? "The Puppet bond is not verified. Settings will apply when connected."
+            ? "The Puppet tether is not verified. Settings will apply when connected."
             : "Choose a Puppet to configure Sedate.";
         }
       }
@@ -924,7 +924,7 @@
         const disabled=!p||!p.bonded;for(const c of Object.values(controls))c.disabled=disabled;
       }
       function send(save){
-        const p=context.getSelectedParticipant();if(!p||!p.bonded){status.textContent="Select a verified Puppet bond first.";return;}
+        const p=context.getSelectedParticipant();if(!p||!p.bonded){status.textContent="Select a verified Puppet tether first.";return;}
         if(save)context.setSetting("state",payload(),p.id);
         status.textContent="Sending Blindness settings…";
         try{context.sendCommand("blindness.set",payload(),p.id);}catch(e){status.textContent="Could not send settings: "+(e.message||e);}
@@ -941,7 +941,7 @@
         update();
         refreshPreviews();
         if(p?.bonded){send(false);status.textContent=saved?"Restoring saved Blindness settings…":"Applying current Blindness settings…";}
-        else status.textContent=p?"Puppet bond not verified. Settings will apply when connected.":"Choose a Puppet.";
+        else status.textContent=p?"Puppet tether not verified. Settings will apply when connected.":"Choose a Puppet.";
       }
       const off=context.onSelectionChange(load),offResponse=context.onResponse(m=>{if(m.command==="blindness.set"&&String(m.from)===String(selectedId))status.textContent=m.status==="ok"?"Blindness settings applied on Puppet.":"Could not apply Blindness: "+(m.error?.message||m.status);});
       const offStatus=context.onParticipantStatus(p=>{if(p?.id===selectedId&&!!p.bonded!==lastBonded)load(p);});
@@ -1074,7 +1074,7 @@
       clearButton.type = "button";
       actions.append(sendButton, clearButton);
 
-      const status = make("p", "lt-status", "Choose a verified Puppet bond to begin.");
+      const status = make("p", "lt-status", "Choose a verified Puppet tether to begin.");
       const note = make("p", "lt-note", "The Puppet sees a Puppet Client overlay, not a chat message. Exact matches complete automatically. In normal mode Enter clears the current entry; Strict mode clears it immediately after an incorrect character. You can also clear the whole task here.");
       shell.append(target, compose, actions, status, note);
       workspace.append(style, shell);
@@ -1117,7 +1117,7 @@
       function sendTask() {
         const peer = onlinePeer();
         if (!peer) {
-          status.textContent = "Select a verified Puppet bond on Dashboard first.";
+          status.textContent = "Select a verified Puppet tether on Dashboard first.";
           update();
           return;
         }
@@ -1142,7 +1142,7 @@
       function clearTask() {
         const peer = onlinePeer();
         if (!peer) {
-          status.textContent = "Select a verified Puppet bond on Dashboard first.";
+          status.textContent = "Select a verified Puppet tether on Dashboard first.";
           update();
           return;
         }
@@ -1165,7 +1165,7 @@
         } else if (peer.bonded) {
           status.textContent = "Ready to send a typing task to this Puppet.";
         } else {
-          status.textContent = "The Puppet bond is not verified. Type settings are ready when they reconnect.";
+          status.textContent = "The Puppet tether is not verified. Type settings are ready when they reconnect.";
         }
       }
 
@@ -1318,7 +1318,7 @@
       clearButton.type = "button";
       actions.append(setButton, clearButton);
 
-      const status = make("p", "lw-status", "Choose a verified Puppet bond to begin.");
+      const status = make("p", "lw-status", "Choose a verified Puppet tether to begin.");
       const note = make("p", "lw-note", "Regular chat, whisper text and spoken /me, /action or /do text are counted; utility commands and Puppet Client's hidden control traffic are not. A manual Sedate communication lock remains independent and is not removed when the word counter is cleared.");
       shell.append(target, compose, actions, status, note);
       workspace.append(style, shell);
@@ -1398,7 +1398,7 @@
               : currentWords.remaining + " words remaining.")
             : "Ready to set a word allowance.";
         } else {
-          status.textContent = "The Puppet bond is not verified.";
+          status.textContent = "The Puppet tether is not verified.";
         }
       }
 
@@ -1406,7 +1406,7 @@
         const peer = context.getSelectedParticipant();
         const limit = validLimit();
         if (!peer?.bonded) {
-          status.textContent = "Select a verified Puppet bond on Dashboard first.";
+          status.textContent = "Select a verified Puppet tether on Dashboard first.";
           return;
         }
         if (limit === null) {
@@ -1426,7 +1426,7 @@
       function clearAllowance() {
         const peer = context.getSelectedParticipant();
         if (!peer?.bonded) {
-          status.textContent = "Select a verified Puppet bond on Dashboard first.";
+          status.textContent = "Select a verified Puppet tether on Dashboard first.";
           return;
         }
 
@@ -1852,7 +1852,7 @@
         }
         target.textContent = peer
           ? "Target Puppet: " + (peer.label || peer.id) + " · ID " + peer.id
-          : "No Puppet selected. Select a verified Puppet bond on Dashboard.";
+          : "No Puppet selected. Select a verified Puppet tether on Dashboard.";
         if (!peer) {
           selectedBonded = false;
           status.textContent = "Choose a Puppet to configure Text Overlay.";
@@ -1861,7 +1861,7 @@
         }
         showPeerState(peer, reselect || changed);
         if (!peer.bonded) {
-          status.textContent = "The Puppet bond is not verified. No changes can be sent.";
+          status.textContent = "The Puppet tether is not verified. No changes can be sent.";
         } else if (!remoteKnown) {
           status.textContent = "Waiting for the Puppet's saved overlay state…";
         }
@@ -1870,7 +1870,7 @@
       function send(command, payload, action) {
         const peer = context.getSelectedParticipant();
         if (!peer?.bonded) {
-          status.textContent = "The Puppet bond is not verified. No change was sent.";
+          status.textContent = "The Puppet tether is not verified. No change was sent.";
           return;
         }
         if (pending) {

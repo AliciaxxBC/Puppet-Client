@@ -65,6 +65,8 @@
       (value.parent === null || (value.parent && typeof value.parent === "object")) &&
       Array.isArray(value.children) &&
       Array.isArray(value.sealedPuppets) &&
+      (value.blocked === undefined || typeof value.blocked === "boolean") &&
+      (value.allowRequests === undefined || typeof value.allowRequests === "boolean") &&
       Array.isArray(value.blockedMembers) &&
       value.cooldowns && typeof value.cooldowns === "object" &&
       value.settings && typeof value.settings === "object";
@@ -345,10 +347,13 @@
     function showIncomingRequest(sender, packet) {
       if (!dialogs) return;
       setName(sender, packet.requesterName || nameFor(sender));
+      const pending = localRecord() && localRecord().pendingTransaction;
       dialogs.showIncomingRequest({
         requesterMemberNumber: Number(sender),
         requesterName: nameFor(sender),
-        transactionId: String(packet.transactionId || "")
+        transactionId: String(packet.transactionId || ""),
+        readyAt: pending && Number.isFinite(pending.acceptReadyAt)
+          ? pending.acceptReadyAt : now() + Engine.ACCEPT_DELAY_MS
       });
     }
 
@@ -494,7 +499,7 @@
         const tx = transactionFor(ownId);
         if (!tx || tx.id !== txId) return { ok: false, message: "That request is no longer pending." };
         result = Engine.acceptRequest(world, ownId, txId, nowValue);
-        if (result.ok && result.transaction) {
+        if (result.ok && result.transaction && !result.expired && !result.cancelled) {
           const peer = result.transaction.requester === ownId
             ? result.transaction.target : result.transaction.requester;
           peerId = peer;
@@ -535,6 +540,10 @@
         result = Engine.emergencyRelease(world, ownId, nowValue);
         peerId = parentId;
         message = { kind: "safeword" };
+      } else if (type === "allowRequests") {
+        if (typeof Engine.setAllowRequests !== "function") return false;
+        result = Engine.setAllowRequests(world, ownId, action.enabled === true, nowValue);
+        peerId = null;
       } else if (type === "localBlock") {
         result = Engine.setLocalBlock(world, ownId, action.enabled === true, nowValue);
         peerId = null;
@@ -576,12 +585,15 @@
           }
         }
       }
-      if (type === "safeword" && Array.isArray(result.cancelledTransactions)) {
-        for (const txId of result.cancelledTransactions) {
-          const tx = world.transactions[txId];
-          const peer = tx && (tx.requester === ownId ? tx.target : tx.requester);
+      if ((type === "safeword" || type === "allowRequests") && Array.isArray(result.cancelledTransactions)) {
+        for (const cancelled of result.cancelledTransactions) {
+          const txId = typeof cancelled === "string" ? cancelled : cancelled && cancelled.transactionId;
+          const tx = txId && world.transactions[txId];
+          const peer = typeof cancelled === "object" && cancelled && cancelled.peer
+            ? cancelled.peer
+            : tx && (tx.requester === ownId ? tx.target : tx.requester);
           if (peer && peer !== peerId) {
-            sendToPeer({ kind: "cancel", transactionId: txId, reason: "SAFEWORD" }, peer);
+            sendToPeer({ kind: "cancel", transactionId: txId, reason: type === "safeword" ? "SAFEWORD" : "REQUESTS_DISABLED" }, peer);
           }
         }
       }
@@ -600,6 +612,15 @@
       if (type === "safeword" && peerId) {
         verifiedPeers.delete(peerId);
         notifyChange();
+      }
+      if ((type === "accept" || type === "confirm") && result.expired) {
+        return { ok: false, message: "This tether request has expired. No tether was created." };
+      }
+      if ((type === "accept" || type === "confirm") && result.cancelled) {
+        return { ok: false, message: "This tether request is no longer valid. No tether was created." };
+      }
+      if (type === "allowRequests" && result.ok && result.state) {
+        return { ok: true, allowRequests: result.allowRequests !== false };
       }
       return result.transaction && result.transaction.phase === "accepted"
         ? { ok: true, confirmReadyAt: result.transaction.confirmReadyAt }
@@ -738,7 +759,18 @@
         pendingOutgoing.delete(sender);
         const cancelled = Engine.cancelTransaction(world, sender, txId, now(), "REQUEST_REJECTED");
         if (cancelled.ok) saveWorld(cancelled.state);
-        showStatus("Request not accepted", "The request was rejected: " + String(packet.reason || "request denied") + ".", true);
+        const reasons = {
+          TARGET_REQUESTS_DISABLED: "This player is not accepting tether requests.",
+          BLOCKED: "This player has blocked tether requests from you.",
+          ALREADY_HAS_PUPPETEER: "This player already has a Puppeteer.",
+          CYCLE: "This tether would create a circular relationship.",
+          COOLDOWN: "A request cooldown is still active.",
+          TRANSACTION_BUSY: "This player already has a pending relationship transaction.",
+          SEALED: "This player cannot accept a new tether right now.",
+          TARGET_SEALED: "This player cannot accept a new tether right now."
+        };
+        showStatus("Request not accepted", reasons[String(packet.reason || "")] ||
+          ("The request was rejected: " + String(packet.reason || "request denied") + "."), true);
         return;
       }
 
@@ -1060,6 +1092,7 @@
       isVerifiedPuppet,
       isSealed: () => !!(localRecord() && localRecord().seal),
       isLocallyBlocked: () => !!(localRecord() && localRecord().blocked),
+      isRequestsAllowed: () => !(localRecord() && localRecord().allowRequests === false),
       getVerifiedPeers: () => [...verifiedPeers],
       reconcile() {
         try { return reconcileKnownPeers(); }
@@ -1100,7 +1133,13 @@
   const ALLOWED_MODES = new Set(["items", "permissions"]);
   const BUILD_HOOK_PRIORITY = 2;  // After Divine (1), BCX (0) and the vanilla build.
   const CLICK_HOOK_PRIORITY = 4;  // After BCX's click dispatcher (5), before vanilla.
-  let noFreeSlotReported = false;
+  const CELL = 110;
+  const LEFT_MOST_X = 1885;
+  const TOP_Y = 15;
+  const SIZE = 90;
+  const MIN_X = 15;
+  const MAX_RIGHT = 1990;
+  let fallbackReported = false;
   let badButtonArrayReported = false;
   const previous = ROOT[KEY];
   if (previous && typeof previous.stop === "function") {
@@ -1141,42 +1180,47 @@
     return ROOT.PuppetBondSession?.isLocallyBlocked?.() === true;
   }
 
+  function removeAllCopies(buttons) {
+    for (let index = buttons.length - 1; index >= 0; index -= 1) {
+      if (buttons[index] === BUTTON) buttons.splice(index, 1);
+    }
+  }
+
   function addButtonAfterExistingMods(character) {
     const target = profileTarget(character);
     const buttons = ROOT.DialogMenuButton;
     if (!target) return;
     if (isLocallyBlocked()) {
-      if (Array.isArray(buttons)) {
-        const staleIndex = buttons.indexOf(BUTTON);
-        if (staleIndex >= 0) buttons.splice(staleIndex, 1);
-      }
+      if (Array.isArray(buttons)) removeAllCopies(buttons);
       return;
     }
     if (!Array.isArray(buttons)) {
       if (!badButtonArrayReported) {
         badButtonArrayReported = true;
-        console.warn("[Puppet Client] DialogMenuButtonBuild ran for the self profile, but DialogMenuButton was not an array.");
-        ROOT.PuppetClientShowError?.("The game did not expose its DialogMenuButton array while building your profile menu.");
+        console.warn("[Puppet Client] DialogMenuButtonBuild ran for a profile, but DialogMenuButton was not an array.");
+        ROOT.PuppetClientShowError?.("The game did not expose its DialogMenuButton array while building the profile menu.");
       }
       return;
     }
     if (buttons.includes(BUTTON)) return;
 
-    // The game/BCX click grid is x = 1885 - index*110, y = 15, 90x90.
-    // We append after all post-next hooks, so vanilla, BCX and Divine buttons
-    // already occupy their live indices. Refuse rather than overlap or clip.
-    const index = buttons.length;
-    const left = 1885 - index * 110;
-    if (left < 15 || left + 90 > 1990) {
-      if (!noFreeSlotReported) {
-        noFreeSlotReported = true;
-        console.warn("[Puppet Client] No free profile icon slot for PuppetClient; existing vanilla/BCX buttons were left untouched.", {index,left});
-        ROOT.PuppetClientShowError?.("No free profile icon slot is available. Existing vanilla and BCX icons were left untouched.");
-      }
+    // The live game/BCX click grid is x = 1885 - index*110, y = 15, 90x90.
+    // Preferred: append to the left of the existing row, after vanilla, BCX
+    // and Divine have built their buttons. If that slot would clip outside the
+    // visible canvas, fall back to the top/beginning (index 0) so the entry
+    // stays visible and clickable instead of disappearing.
+    const leftIndex = buttons.length;
+    const left = LEFT_MOST_X - leftIndex * CELL;
+    if (left >= MIN_X && left + SIZE <= MAX_RIGHT) {
+      buttons.push(BUTTON);
+      console.info("[Puppet Client] Added profile button left of the menu at live slot", leftIndex, "mode", String(ROOT.DialogMenuMode || "unknown"), "x", left + ".");
       return;
     }
-    buttons.push(BUTTON);
-    console.info("[Puppet Client] Added Puppeteer profile button at live slot",index,"mode",String(ROOT.DialogMenuMode||"unknown"),"x",left+".");
+    buttons.unshift(BUTTON);
+    if (!fallbackReported) {
+      fallbackReported = true;
+      console.info("[Puppet Client] Left-side profile slot was full; placed the profile button at the start of the menu so it remains visible.");
+    }
   }
 
   function openMenu(character) {
@@ -1250,7 +1294,7 @@
     if (profileTarget(character) && Array.isArray(ROOT.DialogMenuButton)) {
       const index = ROOT.DialogMenuButton.indexOf(BUTTON);
       if (index >= 0 && typeof ROOT.MouseIn === "function" &&
-          ROOT.MouseIn(1885 - index * 110, 15, 90, 90)) {
+          ROOT.MouseIn(LEFT_MOST_X - index * CELL, TOP_Y, SIZE, SIZE)) {
         openMenu(character);
         return true;
       }

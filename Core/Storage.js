@@ -33,6 +33,7 @@
       seal: null,
       sealedPuppets: [],
       blocked: false,
+      allowRequests: true,
       blockedMembers: [],
       cooldowns: {},
       pendingTransactionId: null,
@@ -51,6 +52,7 @@
       Array.isArray(record.children) &&
       Array.isArray(record.sealedPuppets) &&
       (record.blocked === undefined || typeof record.blocked === "boolean") &&
+      (record.allowRequests === undefined || typeof record.allowRequests === "boolean") &&
       Array.isArray(record.blockedMembers) &&
       isObject(record.cooldowns) &&
       isObject(record.settings);
@@ -144,6 +146,15 @@
     }
 
     let migrationChanged = false;
+    // Older records have no Allow Tether Requests field: requests stay enabled.
+    if (data.relationship.allowRequests === undefined) {
+      data.relationship.allowRequests = true;
+      migrationChanged = true;
+    }
+    if (existing != null && data.relationship.blocked === undefined) {
+      data.relationship.blocked = false;
+      migrationChanged = true;
+    }
     if (!data.migrations.textOverlay && !data.features["text-overlay"]) {
       const oldOverlay = cleanTextOverlay(readLegacy(LEGACY_KEY_PREFIX + ".text-overlay.v1." + memberNumber));
       if (oldOverlay) {

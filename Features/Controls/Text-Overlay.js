@@ -362,7 +362,7 @@
         }
         target.textContent = peer
           ? "Target Puppet: " + (peer.label || peer.id) + " · ID " + peer.id
-          : "No Puppet selected. Select a verified Puppet bond on Dashboard.";
+          : "No Puppet selected. Select a verified Puppet tether on Dashboard.";
         if (!peer) {
           selectedBonded = false;
           status.textContent = "Choose a Puppet to configure Text Overlay.";
@@ -371,7 +371,7 @@
         }
         showPeerState(peer, reselect || changed);
         if (!peer.bonded) {
-          status.textContent = "The Puppet bond is not verified. No changes can be sent.";
+          status.textContent = "The Puppet tether is not verified. No changes can be sent.";
         } else if (!remoteKnown) {
           status.textContent = "Waiting for the Puppet's saved overlay state…";
         }
@@ -380,7 +380,7 @@
       function send(command, payload, action) {
         const peer = context.getSelectedParticipant();
         if (!peer?.bonded) {
-          status.textContent = "The Puppet bond is not verified. No change was sent.";
+          status.textContent = "The Puppet tether is not verified. No change was sent.";
           return;
         }
         if (pending) {
