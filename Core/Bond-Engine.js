@@ -48,6 +48,7 @@
       seal: null,
       sealedPuppets: [],
       blocked: false,
+      domBlocked: null,
       allowRequests: true,
       blockedMembers: [],
       cooldowns: {},
@@ -308,6 +309,9 @@
     if (requester.blocked || target.blocked) {
       return failure(state, "BLOCKED", "Block Puppeteer prevents new Puppet bonds.");
     }
+    if (requester.domBlocked) {
+      return failure(state, "DOM_BLOCKED", "Your Puppeteer has blocked your Dom Client. You cannot start new tether requests until it is removed.");
+    }
     if (locked(requester) || locked(target)) return failure(state, "TRANSACTION_BUSY", "One player already has a pending relationship transaction.");
     if (requester.seal) return failure(state, "SEALED", "A sealed Puppet cannot use Puppeteer features.");
     if (target.seal) return failure(state, "TARGET_SEALED", "A sealed Puppet cannot become a Puppeteer.");
@@ -369,6 +373,9 @@
     if (!puppeteer || !puppet) return failure(world, "ACCOUNT_MISSING", "Both account records are required.");
     if (puppeteer.blocked || puppet.blocked) {
       return failure(world, "BLOCKED", "Block Puppeteer prevents swap requests.");
+    }
+    if (puppeteer.domBlocked) {
+      return failure(world, "DOM_BLOCKED", "Your Puppeteer has blocked your Dom Client. You cannot start Swap Control until it is removed.");
     }
     if (!activeBond(state, puppeteerId, puppetId)) return failure(world, "NOT_BONDED", "Only an existing Puppeteer can propose a swap with their Puppet.");
     if (puppeteer.seal) return failure(world, "SEALED", "A sealed Puppet cannot use Puppeteer features.");
@@ -559,6 +566,8 @@
     if (hadParent) puppet.parent = null;
     const hadSeal = puppet.seal && puppet.seal.puppeteer === puppeteerId;
     if (hadSeal) puppet.seal = null;
+    const hadDomBlock = puppet.domBlocked && puppet.domBlocked.by === puppeteerId;
+    if (hadDomBlock) puppet.domBlocked = null;
     puppeteer.sealedPuppets = puppeteer.sealedPuppets.filter(item => item.memberNumber !== puppetId);
     return before !== puppeteer.children.length || !!hadParent || !!hadSeal;
   }
@@ -653,6 +662,7 @@
     if (!parent || !child) return failure(world, "ACCOUNT_MISSING", "Both account records are required.");
     if (locked(parent) || locked(child)) return failure(world, "TRANSACTION_BUSY", "A relationship transaction is pending.");
     if (parent.seal) return failure(world, "SEALED", "A sealed Puppet cannot use Puppeteer features.");
+    if (parent.domBlocked) return failure(world, "DOM_BLOCKED", "Your Puppeteer has blocked your Dom Client. You cannot release Puppets until it is removed.");
     if (!activeBond(state, sender, puppetId)) {
       return failure(world, "NOT_BONDED", "Only the current Puppeteer can release an active bond.");
     }
@@ -724,6 +734,8 @@
     if (!parentId) {
       return failure(world, "NOT_BONDED", "No active Puppet bond can be released with the Safeword.");
     }
+    // Safeword always clears the Dom Client block placed by this Puppeteer.
+    record.domBlocked = null;
     const parent = state.accounts[parentId];
     if (parent) {
       removeBondMutable(state, parentId, actor);
@@ -842,6 +854,7 @@
     const puppet = world.accounts[puppetId];
     if (!puppeteer || !puppet) return failure(world, "ACCOUNT_MISSING", "Both account records are required.");
     if (puppeteer.seal) return failure(world, "SEALED", "A sealed Puppet cannot access Puppeteer features.");
+    if (puppeteer.domBlocked) return failure(world, "DOM_BLOCKED", "Your Puppeteer has blocked your Dom Client.");
     if (locked(puppeteer) || locked(puppet)) return failure(world, "TRANSACTION_BUSY", "Relationship verification is pending.");
     if (!activeBond(world, sender, puppetId)) return failure(world, "NOT_BONDED", "Commands are accepted only from the Puppet's verified Puppeteer.");
     const ancestryIssue = ancestryProblem(world, sender, puppetId);
@@ -882,6 +895,13 @@
         parent.revision += 1;
         child.revision += 1;
         return success(state, { status: "seal_mismatch_cleared" });
+      }
+      if (child.domBlocked && (child.domBlocked.by !== parentId ||
+          (Array.isArray(child.children) && child.children.length > 0))) {
+        child.domBlocked = null;
+        parent.revision += 1;
+        child.revision += 1;
+        return success(state, { status: "dom_block_cleared" });
       }
       return success(state, { status: "matched" });
     }
@@ -956,9 +976,123 @@
         record.revision += 1;
       }
     }
+    const clearedDomBlocks = revalidateDomBlocksMutable(state);
     const consistencyIssue = graphError(state);
     if (consistencyIssue) return failure(state, "RECONCILE_INCOMPLETE", "Relationship reconciliation remains inconsistent: " + consistencyIssue);
-    return success(state, { cleared, cyclesCleared, cancelled, orphanedLocks });
+    return success(state, { cleared, cyclesCleared, cancelled, orphanedLocks, clearedDomBlocks });
+  }
+
+  // A Puppeteer may block a Puppet's Dom Client only while that Puppet has no
+  // active Puppets of their own. The rule is enforced here, rechecked during
+  // reconciliation, and never deletes any relationship.
+  function domBlockEligibility(state, puppeteerId, puppetId) {
+    if (!activeBond(state, puppeteerId, puppetId)) {
+      return failure(state, "NOT_BONDED", "Only the current Puppeteer can block this Puppet's Dom Client.");
+    }
+    const puppet = state.accounts[puppetId];
+    if ((Array.isArray(puppet.children) && puppet.children.length > 0) ||
+        activeChildren(state, puppetId).length > 0) {
+      return failure(state, "TARGET_HAS_PUPPETS",
+        "This Puppet controls one or more Puppets of their own, so their Dom Client cannot be blocked.");
+    }
+    return null;
+  }
+
+  function canBlockDom(world, puppeteerRaw, puppetRaw) {
+    const puppeteerId = memberNumber(puppeteerRaw);
+    const puppetId = memberNumber(puppetRaw);
+    if (!puppeteerId || !puppetId || puppeteerId === puppetId) {
+      return { ok: false, code: "INVALID_ARGUMENT", message: "Valid, different member numbers are required." };
+    }
+    const problem = domBlockEligibility(world, puppeteerId, puppetId);
+    if (problem) return { ok: false, code: problem.code, message: problem.message };
+    return { ok: true, code: "OK", message: "" };
+  }
+
+  function isDomBlocked(world, rawId) {
+    const id = memberNumber(rawId);
+    const record = id ? world && world.accounts[id] : null;
+    return !!(record && record.domBlocked);
+  }
+
+  function revalidateDomBlocksMutable(state) {
+    const cleared = [];
+    for (const [id, record] of Object.entries(state.accounts)) {
+      if (!record || !record.domBlocked) continue;
+      const byId = memberNumber(record.domBlocked.by);
+      const invalid = !byId || !activeBond(state, byId, id) ||
+        (Array.isArray(record.children) && record.children.length > 0) ||
+        activeChildren(state, id).length > 0;
+      if (!invalid) continue;
+      record.domBlocked = null;
+      record.revision += 1;
+      const blocker = byId ? state.accounts[byId] : null;
+      if (blocker) blocker.revision += 1;
+      cleared.push(id);
+    }
+    return cleared;
+  }
+
+  function revalidateDomBlocks(world) {
+    if (!world || !world.accounts) return failure(world, "INVALID_ARGUMENT", "A world state is required.");
+    const state = clone(world);
+    const cleared = revalidateDomBlocksMutable(state);
+    return success(state, { cleared });
+  }
+
+  function setDomBlock(world, actorRaw, puppetRaw, enabledRaw, now) {
+    const actor = memberNumber(actorRaw);
+    const puppetId = memberNumber(puppetRaw);
+    if (!actor || !puppetId || (actor === puppetId && enabledRaw !== false) ||
+        typeof enabledRaw !== "boolean" || !validNow(now)) {
+      return failure(world, "INVALID_ARGUMENT",
+        "Valid, different member numbers, a boolean state and timestamp are required.");
+    }
+    const state = clone(world);
+    const actorRecord = state.accounts[actor];
+    const puppet = state.accounts[puppetId];
+    if (!actorRecord || !puppet) {
+      return failure(world, "ACCOUNT_MISSING", "Both account records are required.");
+    }
+    if (locked(actorRecord) || locked(puppet)) {
+      return failure(world, "TRANSACTION_BUSY",
+        "Finish or cancel the pending relationship transaction before changing a Dom Client block.");
+    }
+
+    if (enabledRaw) {
+      if (actorRecord.blocked) {
+        return failure(world, "BLOCKED", "Block Puppeteer prevents managing Dom Client blocks.");
+      }
+      if (actorRecord.domBlocked) {
+        return failure(world, "DOM_BLOCKED", "Your Puppeteer has blocked your Dom Client.");
+      }
+      const problem = domBlockEligibility(state, actor, puppetId);
+      if (problem) return failure(world, problem.code, problem.message);
+      if (puppet.domBlocked) {
+        if (puppet.domBlocked.by === actor) {
+          return success(state, { domBlocked: clone(puppet.domBlocked), changed: false });
+        }
+        return failure(world, "ALREADY_BLOCKED", "This Puppet's Dom Client is already blocked by another relation.");
+      }
+      puppet.domBlocked = { by: actor, at: now };
+      actorRecord.revision += 1;
+      puppet.revision += 1;
+      return success(state, { domBlocked: clone(puppet.domBlocked), changed: true });
+    }
+
+    if (!puppet.domBlocked) {
+      if (actor !== puppetId && !activeBond(state, actor, puppetId)) {
+        return failure(world, "NOT_BONDED", "Only the blocking Puppeteer can remove this Dom Client block.");
+      }
+      return success(state, { domBlocked: null, changed: false });
+    }
+    if (actor !== puppetId && puppet.domBlocked.by !== actor) {
+      return failure(world, "FORBIDDEN", "Only the blocking Puppeteer or the Puppet can remove this Dom Client block.");
+    }
+    puppet.domBlocked = null;
+    puppet.revision += 1;
+    if (actor !== puppetId) actorRecord.revision += 1;
+    return success(state, { domBlocked: null, changed: true });
   }
 
   function receive(world, envelope, packet, now) {
@@ -993,6 +1127,10 @@
         return emergencyRelease(world, sender, now);
       case "seal":
         return sealPuppet(world, sender, packet.puppet, now);
+      case "dom-block":
+        return setDomBlock(world, sender, packet.puppet, true, now);
+      case "dom-unblock":
+        return setDomBlock(world, sender, packet.puppet, false, now);
       default:
         return failure(world, "UNKNOWN_MESSAGE", "Unsupported relationship message.");
     }
@@ -1021,6 +1159,17 @@
       if (rawRecord.blocked === undefined) state.accounts[id].blocked = false;
       else if (typeof rawRecord.blocked !== "boolean") {
         return failure(state, "ACCOUNT_RECORD_INVALID", "An account record has an invalid Block Puppeteer value.");
+      }
+      if (rawRecord.domBlocked === undefined || rawRecord.domBlocked === null) {
+        state.accounts[id].domBlocked = null;
+      } else if (typeof rawRecord.domBlocked !== "object" ||
+          !memberNumber(rawRecord.domBlocked.by)) {
+        return failure(state, "ACCOUNT_RECORD_INVALID", "An account record has an invalid Dom Client block value.");
+      } else {
+        state.accounts[id].domBlocked = {
+          by: memberNumber(rawRecord.domBlocked.by),
+          at: Number.isFinite(rawRecord.domBlocked.at) ? rawRecord.domBlocked.at : 0
+        };
       }
       if (rawRecord.allowRequests === undefined) state.accounts[id].allowRequests = true;
       else if (typeof rawRecord.allowRequests !== "boolean") {
@@ -1101,6 +1250,10 @@
     releaseBond,
     setAllowRequests,
     setLocalBlock,
+    setDomBlock,
+    canBlockDom,
+    isDomBlocked,
+    revalidateDomBlocks,
     emergencyRelease,
     sealPuppet,
     blockPlayer,

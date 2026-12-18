@@ -14,7 +14,7 @@ Replace the existing Puppet Client entry in Tampermonkey or Violentmonkey rather
 - No third-party `@require`; Mod SDK 1.2.0 is bundled and loaded first.
 - Exactly one branch selector: `CHANNEL = "main"`. The loader resolves its current commit SHA every page load, then requests cache-busted files from that same commit.
 - `@downloadURL` and `@updateURL` both target the main-branch installer.
-- Pre-login panel creation is preserved. The network/account runtime starts only after the SDK and required game/account functions are available.
+- Pre-login panel creation is preserved. The network/account runtime starts only after the SDK and required game/account functions are available. Tethering is a tab inside the panel; there is no profile integration.
 
 ## Startup sequence
 
@@ -23,7 +23,7 @@ Replace the existing Puppet Client entry in Tampermonkey or Violentmonkey rather
 3. Download and execute `dist/Puppet-Client.bootstrap.js` (bundled SDK, then Puppet Client SDK registration).
 4. Verify `window.bcModSdk`, the Puppet Client registration API and the registered `PuppetClient` identity.
 5. Download and execute the three runtime bundles sequentially in dependency order.
-6. Confirm the profile module and floating Puppet Client panel were created.
+6. Confirm the Tethering tab and Puppet Client panel were created.
 7. Start the adaptive account-readiness monitor; it connects storage, relationship session, transports and both local roles after login.
 
 ## Source layout and rebuild

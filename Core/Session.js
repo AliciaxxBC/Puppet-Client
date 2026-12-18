@@ -1,6 +1,6 @@
 /* Puppet Client relationship session.
  * The engine remains pure; this module connects account storage, authenticated
- * transport envelopes and the plain-text relationship dialogs.
+ * transport envelopes and the in-panel Tethering tab.
  */
 (() => {
   "use strict";
@@ -64,6 +64,9 @@
       Array.isArray(value.children) &&
       Array.isArray(value.sealedPuppets) &&
       (value.blocked === undefined || typeof value.blocked === "boolean") &&
+      (value.domBlocked === undefined || value.domBlocked === null ||
+        (!!value.domBlocked && typeof value.domBlocked === "object" &&
+          !!memberNumber(value.domBlocked.by))) &&
       (value.allowRequests === undefined || typeof value.allowRequests === "boolean") &&
       Array.isArray(value.blockedMembers) &&
       value.cooldowns && typeof value.cooldowns === "object" &&
@@ -77,7 +80,6 @@
     const ownId = memberNumber(options.memberNumber || ROOT.Player?.MemberNumber);
     const store = options.store || ROOT.PuppetClientAccountStore;
     const transport = options.transport || ROOT.PuppetClientTransport.createSession();
-    const dialogs = options.dialogs || ROOT.PuppetBondDialogs || null;
     if (!ownId || !store || store.memberNumber !== ownId ||
         typeof transport.subscribe !== "function") {
       throw new TypeError("The relationship session requires the current account store and transport.");
@@ -92,6 +94,7 @@
     const peerNames = new Map();
     const waitingForRecords = new Map();
     const lastPeerSyncAt = new Map();
+    let lastNotice = null;
     let world = null;
     let active = true;
     let timer = null;
@@ -118,7 +121,19 @@
     }
 
     function changeSnapshot() {
-      return { record: getLocalRecord(), verifiedPeers: [...verifiedPeers] };
+      const record = getLocalRecord();
+      return {
+        record,
+        verifiedRecord: getVerifiedRecord(),
+        verifiedPeers: [...verifiedPeers],
+        notice: lastNotice ? { ...lastNotice } : null,
+        domBlocked: !!(record && record.domBlocked),
+        requestsAllowed: !(record && record.allowRequests === false),
+        sealed: !!(record && record.seal),
+        locallyBlocked: !!(record && record.blocked),
+        pendingOutgoing: [...pendingOutgoing.keys()],
+        journal: typeof store.getJournal === "function" ? store.getJournal() : []
+      };
     }
 
     function notifyChange() {
@@ -343,26 +358,13 @@
     }
 
     function showIncomingRequest(sender, packet) {
-      if (!dialogs) return;
       setName(sender, packet.requesterName || nameFor(sender));
-      const pending = localRecord() && localRecord().pendingTransaction;
-      dialogs.showIncomingRequest({
-        requesterMemberNumber: Number(sender),
-        requesterName: nameFor(sender),
-        transactionId: String(packet.transactionId || ""),
-        readyAt: pending && Number.isFinite(pending.acceptReadyAt)
-          ? pending.acceptReadyAt : now() + Engine.ACCEPT_DELAY_MS
-      });
+      if (active) notifyChange();
     }
 
     function showIncomingSwap(sender, packet) {
-      if (!dialogs) return;
       setName(sender, packet.requesterName || nameFor(sender));
-      dialogs.showIncomingSwapRequest({
-        requesterMemberNumber: Number(sender),
-        requesterName: nameFor(sender),
-        transactionId: String(packet.transactionId || "")
-      });
+      if (active) notifyChange();
     }
 
     function transactionSnapshot(tx) {
@@ -370,18 +372,34 @@
     }
 
     function showConfirm(tx, peerId) {
-      if (!dialogs || !tx) return;
-      dialogs.showConfirm({
-        transactionId: tx.id,
-        kind: tx.kind,
-        readyAt: tx.confirmReadyAt,
-        otherName: nameFor(peerId),
-        otherMemberNumber: Number(peerId)
-      });
+      if (active) notifyChange();
     }
 
     function showStatus(title, message, isError = false) {
-      dialogs?.showMessage?.(title, message, isError);
+      lastNotice = {
+        title: String(title || "Puppet Client"),
+        message: String(message || ""),
+        isError: !!isError,
+        at: now()
+      };
+      if (active) notifyChange();
+    }
+
+    function journalEvent(kind, peer, payload, eventId) {
+      if (typeof store.appendJournal !== "function") return null;
+      const id = eventId || generateTransactionId(peer);
+      store.appendJournal({ id, kind, peer: peer || null, createdAt: now(), payload });
+      return id;
+    }
+
+    function retryJournal() {
+      if (!active) return;
+      const entries = typeof store.getJournal === "function" ? store.getJournal() : [];
+      for (const entry of entries) {
+        if (!entry || !entry.peer) continue;
+        const payload = { ...(entry.payload || {}), eventId: entry.id };
+        sendToPeer(payload, entry.peer, true);
+      }
     }
 
     function sendTransactionEvent(kind, peerId, txId, extra = {}) {
@@ -455,6 +473,9 @@
         }
         if (localRecord()?.blocked) {
           return { ok: false, message: "Block Puppeteer is enabled. Disable it before sending requests." };
+        }
+        if (localRecord()?.domBlocked) {
+          return { ok: false, message: "Your Puppeteer has blocked your Dom Client. You cannot send tether requests until it is removed." };
         }
         if (pendingOutgoing.has(target)) {
           return { ok: false, message: "A request to this player is already pending." };
@@ -538,6 +559,12 @@
         result = Engine.emergencyRelease(world, ownId, nowValue);
         peerId = parentId;
         message = { kind: "safeword" };
+      } else if (type === "dom-block" || type === "dom-unblock") {
+        const targetId = memberNumber(action.memberNumber || action.puppetMemberNumber);
+        if (!targetId) return { ok: false, message: "Select one of your Puppets first." };
+        result = Engine.setDomBlock(world, ownId, targetId, type === "dom-block", nowValue);
+        peerId = targetId;
+        message = { kind: type, puppet: targetId };
       } else if (type === "allowRequests") {
         if (typeof Engine.setAllowRequests !== "function") return false;
         result = Engine.setAllowRequests(world, ownId, action.enabled === true, nowValue);
@@ -572,6 +599,13 @@
         return { ok: false, message: result?.message || result?.code || "The relationship action was rejected." };
       }
       saveWorld(result.state);
+      if (message && (type === "release" || type === "safeword" ||
+          type === "dom-block" || type === "dom-unblock")) {
+        const eventId = journalEvent(type, peerId,
+          { kind: type, puppet: type === "safeword" ? undefined : (type === "release" ? id : peerId) },
+          type === "release" ? `rel-${ownId}-${id}-${nowValue.toString(36)}-${Math.random().toString(36).slice(2, 7)}` : null);
+        if (eventId) message.eventId = eventId;
+      }
       if (type === "block" && Array.isArray(result.cancelledTransactions)) {
         for (const cancelled of result.cancelledTransactions) {
           if (cancelled?.transactionId && memberNumber(cancelled.peer)) {
@@ -651,13 +685,14 @@
       const hydrated = Engine.hydrateWorld(records);
       if (!hydrated.ok) return false;
       world = hydrated.state;
+      lastNotice = {
+        title: "Request received",
+        message: "Your request is pending. The other player must still Accept and both players must Confirm.",
+        isError: false,
+        at: now()
+      };
       saveWorld();
       pendingOutgoing.delete(sender);
-      if (dialogs) dialogs.showWaiting(
-        "Request received",
-        "Your request is pending. The other player must still Accept and both players must Confirm.",
-        tx.id
-      );
       return true;
     }
 
@@ -788,25 +823,17 @@
         saveWorld();
         const currentTx = result.transaction ||
           (packet.transactionId && world.transactions[packet.transactionId]);
-        if (packet.kind === "accept" && currentTx) {
-          const peer = currentTx.requester === ownId ? currentTx.target : currentTx.requester;
-          if (currentTx.kind === "swap" && currentTx.acceptedBy.length < 2 && dialogs) {
-            dialogs.showSwapAcceptance({
-              transactionId: currentTx.id,
-              otherName: nameFor(peer),
-              otherMemberNumber: Number(peer)
-            });
-          } else if (currentTx.phase === "accepted") {
-            if (currentTx.kind === "bond" && currentTx.requester === ownId) {
-              dialogs?.showWaiting?.(
-                "Request accepted",
-                "The target has accepted. They must wait five seconds and click Confirm; the bond is not active until the two-account commit completes.",
-                currentTx.id
-              );
-            } else if (currentTx.kind === "swap") {
-              showConfirm(currentTx, peer);
-            }
-          }
+        // The Tethering tab renders the next gate from the persisted pending
+        // transaction; saveWorld() above already notifies change subscribers.
+        if (packet.kind === "accept" && currentTx && currentTx.phase === "accepted" &&
+            currentTx.kind === "bond" && currentTx.requester === ownId) {
+          lastNotice = {
+            title: "Request accepted",
+            message: "The target has accepted. They must wait five seconds and click Confirm; the tether is not active until the two-account commit completes.",
+            isError: false,
+            at: now()
+          };
+          notifyChange();
         }
         if (packet.kind === "decline" || packet.kind === "cancel" ||
             currentTx?.phase === "cancelled") {
@@ -827,7 +854,15 @@
         return;
       }
 
-      if (packet.kind === "release" || packet.kind === "seal" || packet.kind === "safeword") {
+      if (packet.kind === "event-ack") {
+        if (packet.eventId && typeof store.ackJournal === "function") {
+          if (store.ackJournal(String(packet.eventId))) notifyChange();
+        }
+        return;
+      }
+      if (packet.kind === "release" || packet.kind === "seal" ||
+          packet.kind === "safeword" || packet.kind === "dom-block" ||
+          packet.kind === "dom-unblock") {
         const result = Engine.receive(world, { sender }, {
           version: VERSION,
           kind: packet.kind,
@@ -836,8 +871,9 @@
         if (!result.ok) return;
         saveWorld(result.state);
         if (packet.kind === "release" || packet.kind === "safeword") verifiedPeers.delete(sender);
-        else verifiedPeers.add(sender);
+        else if (packet.kind === "seal") verifiedPeers.add(sender);
         notifyChange();
+        if (packet.eventId) sendToPeer({ kind: "event-ack", eventId: packet.eventId }, sender, true);
         sendBeep({ kind: "bond-sync", record: localRecord() }, sender);
         return;
       }
@@ -874,7 +910,8 @@
       waitingForRecords.delete(sender);
       lastPeerSyncAt.set(sender, now());
       if (reconciled.status === "one_sided_bond_cleared" ||
-          reconciled.status === "seal_mismatch_cleared") {
+          reconciled.status === "seal_mismatch_cleared" ||
+          reconciled.status === "dom_block_cleared") {
         sendToPeer({ kind: "bond-sync", record: localRecord() }, sender, true);
       }
       if (packetKind === "bond-active") {
@@ -916,7 +953,7 @@
     function isVerifiedPuppet(id) {
       const peer = memberNumber(id);
       const record = localRecord();
-      return !!(peer && verifiedPeers.has(peer) &&
+      return !!(peer && !record?.domBlocked && verifiedPeers.has(peer) &&
         (record?.children || []).some(child => String(child.memberNumber) === peer) &&
         Engine.activeBond(world, ownId, peer));
     }
@@ -998,6 +1035,7 @@
           requestPeerRecord(peer, current);
         }
       }
+      retryJournal();
     }
 
     function scheduleMaintenance() {
@@ -1052,6 +1090,7 @@
       notifyChange();
       nameRoomPlayers();
       reconcileKnownPeers();
+      retryJournal();
       scheduleMaintenance();
     }
 
@@ -1085,11 +1124,18 @@
       },
       getLocalRecord,
       getVerifiedRecord,
+      getUiSnapshot: changeSnapshot,
       getWorld: () => clone(world),
       isVerifiedPuppeteer,
       isVerifiedPuppet,
       isSealed: () => !!(localRecord() && localRecord().seal),
       isLocallyBlocked: () => !!(localRecord() && localRecord().blocked),
+      isDomBlocked: () => !!(localRecord() && localRecord().domBlocked),
+      canBlockDom: puppetId => {
+        if (!world) return { ok: false, code: "UNAVAILABLE", message: "The relationship state is not ready." };
+        return Engine.canBlockDom(world, ownId, puppetId);
+      },
+      getJournal: () => (typeof store.getJournal === "function" ? store.getJournal() : []),
       isRequestsAllowed: () => !(localRecord() && localRecord().allowRequests === false),
       getVerifiedPeers: () => [...verifiedPeers],
       reconcile() {

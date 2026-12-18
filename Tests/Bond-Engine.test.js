@@ -765,3 +765,97 @@ test("legacy saved records without Allow Tether Requests hydrate as enabled", ()
   assert.equal(restored.ok, true, restored.code);
   assert.equal(restored.state.accounts["1"].allowRequests, true);
 });
+
+test("a tethered Puppet keeps Dom Client by default and can be blocked only when eligible", () => {
+  let state = makeBond(createAccounts("1", "2", "3"), "1", "2", "dom-default", 0);
+  assert.equal(Bond.isDomBlocked(state, "2"), false);
+  assert.equal(Bond.canBlockDom(state, "1", "2").ok, true);
+  state = must(Bond.setDomBlock(state, "1", "2", true, 20_000));
+  assert.equal(Bond.isDomBlocked(state, "2"), true);
+  assert.equal(state.accounts["2"].domBlocked.by, "1");
+  // A blocked Puppet cannot start outgoing tether requests or swaps.
+  mustFail(Bond.requestBond(state, "2", "3", 30_000, "blocked-out"), "DOM_BLOCKED");
+  // Commands sent as a Dom Client are rejected while blocked.
+  state = must(Bond.setDomBlock(state, "1", "2", false, 35_000));
+  assert.equal(Bond.isDomBlocked(state, "2"), false);
+  state = must(Bond.requestBond(state, "2", "3", 50_000, "unblocked-out"));
+  assert.equal(state.transactions["unblocked-out"].phase, "requested");
+});
+
+test("a Puppet with their own Puppets cannot have their Dom Client blocked, even by crafted packet", () => {
+  let state = makeBond(createAccounts("1", "2", "3"), "1", "2", "outer", 0);
+  state = makeBond(state, "2", "3", "inner", 100_000);
+  const check = Bond.canBlockDom(state, "1", "2");
+  assert.equal(check.ok, false);
+  assert.equal(check.code, "TARGET_HAS_PUPPETS");
+  mustFail(Bond.setDomBlock(state, "1", "2", true, 200_000), "TARGET_HAS_PUPPETS");
+  mustFail(Bond.receive(state, { sender: "1" }, {
+    version: Bond.VERSION, kind: "dom-block", puppet: "2"
+  }, 200_000), "TARGET_HAS_PUPPETS");
+  assert.equal(Bond.isDomBlocked(state, "2"), false);
+  assert.equal(Bond.activeBond(state, "2", "3"), true, "the Puppet's own tether is kept");
+  assert.equal(Bond.activeBond(state, "1", "2"), true);
+});
+
+test("Dom Client block packets trust only the server envelope sender", () => {
+  const state = makeBond(createAccounts("1", "2", "3"), "1", "2", "auth-block", 0);
+  // Puppet cannot block their own Dom Client through a packet; only the Puppeteer can.
+  mustFail(Bond.receive(state, { sender: "2" }, {
+    version: Bond.VERSION, kind: "dom-block", puppet: "1", sender: "1"
+  }, 20_000), "NOT_BONDED");
+  mustFail(Bond.receive(state, { sender: "3" }, {
+    version: Bond.VERSION, kind: "dom-block", puppet: "2", sender: "1"
+  }, 20_000), "NOT_BONDED");
+  const blocked = must(Bond.receive(state, { sender: "1" }, {
+    version: Bond.VERSION, kind: "dom-block", puppet: "2"
+  }, 20_000));
+  assert.equal(Bond.isDomBlocked(blocked, "2"), true);
+  // Unblock is accepted from the Puppet (self-recovery) or the blocking Puppeteer, not others.
+  mustFail(Bond.receive(blocked, { sender: "3" }, {
+    version: Bond.VERSION, kind: "dom-unblock", puppet: "2"
+  }, 21_000), "FORBIDDEN");
+  const unblockedBySelf = must(Bond.receive(blocked, { sender: "2" }, {
+    version: Bond.VERSION, kind: "dom-unblock", puppet: "2"
+  }, 21_000));
+  assert.equal(Bond.isDomBlocked(unblockedBySelf, "2"), false);
+});
+
+test("release and Safeword clear a Dom Client block while keeping unrelated relationships", () => {
+  let state = makeBond(createAccounts("1", "2", "3"), "1", "2", "blocked-puppet", 0);
+  state = makeBond(state, "1", "3", "other-puppet", 100_000);
+  state = must(Bond.setDomBlock(state, "1", "2", true, 200_000));
+  const released = must(Bond.releaseBond(state, "1", "2"));
+  assert.equal(Bond.isDomBlocked(released, "2"), false);
+  assert.equal(Bond.activeBond(released, "1", "3"), true);
+  state = must(Bond.setDomBlock(state, "1", "2", true, 200_000));
+  const safe = must(Bond.emergencyRelease(state, "2", 210_000));
+  assert.equal(Bond.isDomBlocked(safe, "2"), false);
+  assert.equal(Bond.activeBond(safe, "1", "3"), true, "Safeword never removes unrelated Puppets");
+});
+
+test("authorizeCommand rejects a Dom action while the sender's Dom Client block is recorded", () => {
+  let state = makeBond(createAccounts("1", "2", "3"), "1", "2", "dom-auth", 0);
+  state = makeBond(state, "2", "3", "dom-child", 100_000);
+  // Simulate inconsistent saved state; reconciliation clears it, but until then
+  // the command path must fail closed and the relationship must remain intact.
+  state.accounts["2"].domBlocked = { by: "1", at: 200_000 };
+  mustFail(Bond.authorizeCommand(state, "2", "3"), "DOM_BLOCKED");
+  assert.equal(Bond.activeBond(state, "2", "3"), true);
+  const healed = must(Bond.revalidateDomBlocks(state));
+  assert.equal(Bond.isDomBlocked(healed, "2"), false);
+  assert.equal(Bond.authorizeCommand(healed, "2", "3").ok, true);
+});
+
+test("nested chains keep unrelated relationships through Swap Control", () => {
+  let setup = createAccounts("1", "2", "3", "4");
+  setup = makeBond(setup, "1", "2", "swap-original", 0);
+  setup = makeBond(setup, "1", "4", "unrelated-puppet", 100_000);
+  setup = makeBond(setup, "2", "3", "nested-puppet", 200_000);
+  const swapped = swapBond(setup, "1", "2", "swap-tx", 300_000);
+  assert.equal(Bond.activeBond(swapped, "2", "1"), true, "new Puppeteer is Bob");
+  assert.equal(Bond.activeBond(swapped, "1", "2"), false, "no reciprocal tether remains");
+  assert.equal(Bond.activeBond(swapped, "2", "3"), true, "Bob keeps Charlie");
+  assert.equal(Bond.activeBond(swapped, "1", "4"), true, "Alice keeps David");
+  // The new Puppet has their own Puppet, so Bob cannot block Alice's Dom Client.
+  assert.equal(Bond.canBlockDom(swapped, "2", "1").code, "TARGET_HAS_PUPPETS");
+});
