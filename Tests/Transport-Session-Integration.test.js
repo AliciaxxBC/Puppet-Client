@@ -45,6 +45,10 @@ class FakeGameServer {
       Player: player,
       ChatRoomCharacter: [],
       ServerSend: (name, payload) => this.serverSend(key, name, payload),
+      ServerPlayerExtensionSettingsSync: keyName => {
+        client.syncCalls = (client.syncCalls || 0) + 1;
+        return true;
+      },
       LucyModSDK: {
         api: {
           hookFunction: (name, priority, callback) => {
