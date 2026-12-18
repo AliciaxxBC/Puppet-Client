@@ -543,9 +543,10 @@
         advanceTransaction(result.transaction.id);
       }
       if ((type === "release" || type === "seal") && peerId) {
-        // The receiver independently applies the same engine operation to its
-        // locally saved reciprocal pair; no UI role or packet-body sender is trusted.
-        verifiedPeers.delete(peerId);
+        // A release removes this account's child relationship. Sealing does
+        // not: the Puppeteer must retain its verified child entry while the
+        // Puppet independently loses its Puppeteer authorization on receipt.
+        if (type === "release") verifiedPeers.delete(peerId);
         notifyChange();
         sendToPeer({ kind: "bond-sync", record: localRecord() }, peerId);
       }
