@@ -1,20 +1,20 @@
-/* Lucy Words executor: count outgoing chat words and coordinate Sedate's communication lock. */
+/* Puppet Client Words executor: count outgoing chat words and coordinate Sedate's communication lock. */
 (() => {
   "use strict";
 
   const ROOT = window;
-  if (!ROOT.LucySUBFeatures) {
-    console.error("[Lucy Words] SUB feature composer is not loaded.");
+  if (!ROOT.PuppetClientPuppetFeatures) {
+    console.error("[Puppet Client Words] Puppet feature composer is not loaded.");
     return;
   }
 
-  ROOT.LucySUBFeatures.registerModule({
+  ROOT.PuppetClientPuppetFeatures.registerModule({
     id: "words",
 
-    register(listener) {
-      const sedate = ROOT.LucySedateIntegration;
+    register(Puppet) {
+      const sedate = ROOT.Puppet ClientSedateIntegration;
       if (!sedate || typeof sedate.setWordsLock !== "function") {
-        throw new Error("Lucy Sedate must be installed before the Words executor.");
+        throw new Error("Puppet Client Sedate must be installed before the Words executor.");
       }
 
       let enabled = false;
@@ -66,7 +66,7 @@
 
         const playerName = typeof ROOT.CharacterNickname === "function"
           ? ROOT.CharacterNickname(ROOT.Player)
-          : String(ROOT.Player.Name || ROOT.Player.Nickname || "Listener");
+          : String(ROOT.Player.Name || ROOT.Player.Nickname || "Puppet");
 
         try {
           // Reuse Sedate's BCX-style Action message format. Type "Action"
@@ -90,7 +90,7 @@
           exhaustionAnnounced = true;
           return true;
         } catch (error) {
-          console.warn("[Lucy Words] Could not announce word exhaustion:", error);
+          console.warn("[Puppet Client Words] Could not announce word exhaustion:", error);
           return false;
         }
       }
@@ -98,9 +98,9 @@
       function publishStatus() {
         if (!controllerId || closed) return false;
         try {
-          return listener.announce({ words: snapshot() }, controllerId);
+          return Puppet.announce({ words: snapshot() }, controllerId);
         } catch (error) {
-          console.warn("[Lucy Words] Could not publish word count:", error);
+          console.warn("[Puppet Client Words] Could not publish word count:", error);
           return false;
         }
       }
@@ -176,10 +176,10 @@
       }
 
       const counterApi = Object.freeze({ onChatSent });
-      ROOT.LucyWordsCounter = counterApi;
+      ROOT.Puppet ClientWordsCounter = counterApi;
 
-      const unregisterSet = listener.registerCommand("words.set", setAllowance);
-      const unregisterClear = listener.registerCommand("words.clear", clearAllowance);
+      const unregisterSet = Puppet.registerCommand("words.set", setAllowance);
+      const unregisterClear = Puppet.registerCommand("words.clear", clearAllowance);
 
       return () => {
         closed = true;
@@ -187,15 +187,15 @@
         total = 0;
         remaining = 0;
         exhaustionAnnounced = false;
-        if (ROOT.LucyWordsCounter === counterApi) delete ROOT.LucyWordsCounter;
+        if (ROOT.Puppet ClientWordsCounter === counterApi) delete ROOT.Puppet ClientWordsCounter;
         // Sedate's own cleanup resets the shared automatic lock when the
-        // listener addon is stopped; this is also safe for isolated removal.
-        ROOT.LucySedateIntegration?.setWordsLock(false);
+        // Puppet addon is stopped; this is also safe for isolated removal.
+        ROOT.Puppet ClientSedateIntegration?.setWordsLock(false);
         unregisterSet?.();
         unregisterClear?.();
       };
     }
   });
 
-  console.info("[Lucy Words] SUB executor registered.");
+  console.info("[Puppet Client Words] Puppet executor registered.");
 })();

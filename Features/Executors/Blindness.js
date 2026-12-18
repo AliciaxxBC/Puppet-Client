@@ -1,11 +1,11 @@
-/* Lucy Blindness executor: persistent, click-through screen overlays. */
+/* Puppet Client Blindness executor: persistent, click-through screen overlays. */
 (() => {
   "use strict";
   const ROOT=window;
-  if(!ROOT.LucySUBFeatures){console.error("[Lucy Blindness] SUB composer unavailable.");return;}
-  ROOT.LucySUBFeatures.registerModule({
+  if(!ROOT.PuppetClientPuppetFeatures){console.error("[Puppet Client Blindness] Puppet composer unavailable.");return;}
+  ROOT.PuppetClientPuppetFeatures.registerModule({
     id:"blindness",
-    register(listener){
+    register(Puppet){
       let state={blurEnabled:false,blackoutEnabled:false,blurCoverage:"room",blackoutCoverage:"room",blurStrength:50,blackoutOpacity:100};
       let style=null,blurLayer=null,blackoutLayer=null,closed=false,unregister=null;
       const validCoverage=v=>["room","chat","both"].includes(v)?v:"room";
@@ -28,9 +28,9 @@
       }
       function mount(){
         if(blurLayer)return;
-        style=document.createElement("style");style.textContent="#lucy-blindness-blur,#lucy-blindness-blackout{position:fixed;display:none;pointer-events:none!important;z-index:2147483000;box-sizing:border-box;}#lucy-blindness-blur{backdrop-filter:blur(0);-webkit-backdrop-filter:blur(0);transition:backdrop-filter .08s;}#lucy-blindness-blackout{transition:background-color .08s;}";
-        blurLayer=document.createElement("div");blurLayer.id="lucy-blindness-blur";
-        blackoutLayer=document.createElement("div");blackoutLayer.id="lucy-blindness-blackout";
+        style=document.createElement("style");style.textContent="#pc-blindness-blur,#pc-blindness-blackout{position:fixed;display:none;pointer-events:none!important;z-index:2147483000;box-sizing:border-box;}#pc-blindness-blur{backdrop-filter:blur(0);-webkit-backdrop-filter:blur(0);transition:backdrop-filter .08s;}#pc-blindness-blackout{transition:background-color .08s;}";
+        blurLayer=document.createElement("div");blurLayer.id="pc-blindness-blur";
+        blackoutLayer=document.createElement("div");blackoutLayer.id="pc-blindness-blackout";
         document.documentElement.append(style,blurLayer,blackoutLayer);
         window.addEventListener("resize",render,true);
       }
@@ -39,7 +39,7 @@
         blurLayer?.remove();blackoutLayer?.remove();style?.remove();
         blurLayer=blackoutLayer=style=null;
       }
-      unregister=listener.registerCommand("blindness.set",payload=>{
+      unregister=Puppet.registerCommand("blindness.set",payload=>{
         if(!payload||typeof payload!=="object"||Array.isArray(payload))throw new TypeError("Blindness settings must be an object.");
         if(typeof payload.blurEnabled!=="boolean"||typeof payload.blackoutEnabled!=="boolean")throw new TypeError("Effect toggles must be boolean.");
         const num=(v,name)=>{const n=Number(v);if(!Number.isFinite(n))throw new TypeError(name+" must be a number.");return Math.max(0,Math.min(100,Math.round(n)));};
@@ -50,5 +50,5 @@
       return()=>{closed=true;unregister?.();unmount();};
     }
   });
-  console.info("[Lucy Blindness] SUB executor registered.");
+  console.info("[Puppet Client Blindness] Puppet executor registered.");
 })();

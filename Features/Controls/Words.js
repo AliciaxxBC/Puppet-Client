@@ -1,17 +1,17 @@
-/* Lucy Words control: configure a listener's chat word allowance. */
+/* Puppet Client Words control: configure a Puppet's chat word allowance. */
 (() => {
   "use strict";
 
   const ROOT = window;
-  if (!ROOT.LucyControlPanel) {
-    console.error("[Lucy Words] Control panel is not loaded.");
+  if (!ROOT.PuppetClientControlPanel) {
+    console.error("[Puppet Client Words] Control panel is not loaded.");
     return;
   }
 
-  ROOT.LucyControlPanel.registerControl({
+  ROOT.PuppetClientControlPanel.registerControl({
     id: "words",
     title: "Words",
-    description: "Set and monitor the listener's remaining chat word allowance.",
+    description: "Set and monitor the Puppet's remaining chat word allowance.",
     keywords: ["words", "word count", "allowance", "chat", "communication", "limit"],
 
     mount(context, workspace) {
@@ -28,7 +28,7 @@
 
       const style = make("style");
       style.textContent = [
-        ".lucy-words{display:grid;gap:12px;color:#f8eaf2}",
+        ".pc-words{display:grid;gap:12px;color:#f8eaf2}",
         ".lw-card{display:grid;gap:11px;padding:14px;background:#171019;border:1px solid #63334f;border-radius:11px}",
         ".lw-heading{font-size:14px;font-weight:800;color:#ff9bcc}",
         ".lw-intro{font-size:11px;line-height:1.55;color:#bba5b3;margin:0}",
@@ -54,12 +54,12 @@
         "@media(max-width:420px){.lw-actions{grid-template-columns:1fr}}"
       ].join("");
 
-      const shell = make("div", "lucy-words");
-      const target = make("div", "lucy-control-target", "No listener selected.");
+      const shell = make("div", "pc-words");
+      const target = make("div", "pc-control-target", "No Puppet selected.");
       const compose = make("section", "lw-card");
       compose.append(
         make("div", "lw-heading", "Word allowance"),
-        make("p", "lw-intro", "Set how many words the listener may send in chat. Regular messages, whispers, and spoken /me, /action or /do text are counted once. When the allowance reaches zero, Lucy automatically activates Sedate's existing Block outgoing communication restriction.")
+        make("p", "lw-intro", "Set how many words the Puppet may send in chat. Regular messages, whispers, and spoken /me, /action or /do text are counted once. When the allowance reaches zero, Puppet Client automatically activates Sedate's existing Block outgoing communication restriction.")
       );
 
       const field = make("label", "lw-field");
@@ -99,7 +99,7 @@
       actions.append(setButton, clearButton);
 
       const status = make("p", "lw-status", "Choose a verified Puppet bond to begin.");
-      const note = make("p", "lw-note", "Regular chat, whisper text and spoken /me, /action or /do text are counted; utility commands and Lucy's hidden control traffic are not. A manual Sedate communication lock remains independent and is not removed when the word counter is cleared.");
+      const note = make("p", "lw-note", "Regular chat, whisper text and spoken /me, /action or /do text are counted; utility commands and Puppet Client's hidden control traffic are not. A manual Sedate communication lock remains independent and is not removed when the word counter is cleared.");
       shell.append(target, compose, actions, status, note);
       workspace.append(style, shell);
 
@@ -164,13 +164,13 @@
         selectedId = peer?.id || null;
         selectedBonded = !!peer?.bonded;
         target.textContent = peer
-          ? "Target listener: " + (peer.label || peer.id) + " · ID " + peer.id
-          : "No listener selected. Choose one on Dashboard.";
+          ? "Target Puppet: " + (peer.label || peer.id) + " · ID " + peer.id
+          : "No Puppet selected. Choose one on Dashboard.";
         renderPeer(peer);
         updateButtons();
 
         if (!peer) {
-          status.textContent = "Choose a listener to configure Words.";
+          status.textContent = "Choose a Puppet to configure Words.";
         } else if (peer.bonded) {
           status.textContent = currentWords?.enabled
             ? (currentWords.locked || currentWords.remaining === 0
@@ -234,7 +234,7 @@
                 : message.result.remaining + " words remaining.")
               : "Word counter cleared. Any manual Sedate lock is unchanged.";
           } else {
-            status.textContent = "Listener could not update Words: " +
+            status.textContent = "Puppet could not update Words: " +
               (message.error?.message || message.status || "unknown error");
           }
         }
@@ -270,5 +270,5 @@
     }
   });
 
-  console.info("[Lucy Words] DOM control registered.");
+  console.info("[Puppet Client Words] browser interface control registered.");
 })();

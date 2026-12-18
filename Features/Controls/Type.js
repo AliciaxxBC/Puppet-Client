@@ -1,17 +1,17 @@
-/* Lucy Type control: private on-screen typing task for the selected listener. */
+/* Puppet Client Type control: private on-screen typing task for the selected Puppet. */
 (() => {
   "use strict";
 
   const ROOT = window;
-  if (!ROOT.LucyControlPanel) {
-    console.error("[Lucy Type] Control panel is not loaded.");
+  if (!ROOT.PuppetClientControlPanel) {
+    console.error("[Puppet Client Type] Control panel is not loaded.");
     return;
   }
 
-  ROOT.LucyControlPanel.registerControl({
+  ROOT.PuppetClientControlPanel.registerControl({
     id: "type",
     title: "Type",
-    description: "Send a private on-screen sentence that the listener must type repeatedly.",
+    description: "Send a private on-screen sentence that the Puppet must type repeatedly.",
     keywords: ["type", "typing", "sentence", "repeat", "blackout", "screen", "task", "strict"],
 
     mount(context, workspace) {
@@ -28,7 +28,7 @@
 
       const style = make("style");
       style.textContent = [
-        ".lucy-type{display:grid;gap:12px;color:#f8eaf2}",
+        ".pc-type{display:grid;gap:12px;color:#f8eaf2}",
         ".lt-card{display:grid;gap:10px;padding:14px;background:#171019;border:1px solid #63334f;border-radius:11px}",
         ".lt-heading{font-size:14px;font-weight:800;color:#ff9bcc}",
         ".lt-intro{font-size:11px;line-height:1.55;color:#bba5b3;margin:0}",
@@ -54,12 +54,12 @@
         "@media(max-width:420px){.lt-actions{grid-template-columns:1fr}.lt-number{width:88px}}"
       ].join("");
 
-      const shell = make("div", "lucy-type");
-      const target = make("div", "lucy-control-target", "No listener selected.");
+      const shell = make("div", "pc-type");
+      const target = make("div", "pc-control-target", "No Puppet selected.");
       const compose = make("section", "lt-card");
       compose.append(
         make("div", "lt-heading", "Typing task"),
-        make("p", "lt-intro", "Enter the sentence exactly as you want it displayed. Completion is detected automatically as the listener types; the sentence is never sent to game chat.")
+        make("p", "lt-intro", "Enter the sentence exactly as you want it displayed. Completion is detected automatically as the Puppet types; the sentence is never sent to game chat.")
       );
 
       const sentenceField = make("label", "lt-field");
@@ -68,7 +68,7 @@
       sentence.rows = 3;
       sentence.maxLength = 2000;
       sentence.placeholder = "Write the sentence here…";
-      sentence.setAttribute("aria-label", "Sentence the listener must type");
+      sentence.setAttribute("aria-label", "Sentence the Puppet must type");
       sentence.spellcheck = false;
       sentenceField.appendChild(sentence);
 
@@ -103,7 +103,7 @@
       const strictCopy = make("span", "lt-toggle-copy");
       strictCopy.append(
         make("span", "lt-toggle-title", "Strict mode"),
-        make("span", "lt-toggle-description", "One incorrect character immediately clears the listener's entry.")
+        make("span", "lt-toggle-description", "One incorrect character immediately clears the Puppet's entry.")
       );
       const strictMode = make("input", "lt-toggle");
       strictMode.type = "checkbox";
@@ -120,7 +120,7 @@
       actions.append(sendButton, clearButton);
 
       const status = make("p", "lt-status", "Choose a verified Puppet bond to begin.");
-      const note = make("p", "lt-note", "The listener sees a Lucy overlay, not a chat message. Exact matches complete automatically. In normal mode Enter clears the current entry; Strict mode clears it immediately after an incorrect character. You can also clear the whole task here.");
+      const note = make("p", "lt-note", "The Puppet sees a Puppet Client overlay, not a chat message. Exact matches complete automatically. In normal mode Enter clears the current entry; Strict mode clears it immediately after an incorrect character. You can also clear the whole task here.");
       shell.append(target, compose, actions, status, note);
       workspace.append(style, shell);
 
@@ -132,8 +132,8 @@
       function update() {
         const peer = context.getSelectedParticipant();
         target.textContent = peer
-          ? "Target listener: " + (peer.label || peer.id) + " · ID " + peer.id
-          : "No listener selected. Choose one on Dashboard.";
+          ? "Target Puppet: " + (peer.label || peer.id) + " · ID " + peer.id
+          : "No Puppet selected. Choose one on Dashboard.";
 
         sendButton.disabled = !peer?.bonded || !sentence.value.trim();
         clearButton.disabled = !peer?.bonded;
@@ -206,9 +206,9 @@
         update();
 
         if (!peer) {
-          status.textContent = "Choose a listener to configure Type.";
+          status.textContent = "Choose a Puppet to configure Type.";
         } else if (peer.bonded) {
-          status.textContent = "Ready to send a typing task to this listener.";
+          status.textContent = "Ready to send a typing task to this Puppet.";
         } else {
           status.textContent = "The Puppet bond is not verified. Type settings are ready when they reconnect.";
         }
@@ -231,13 +231,13 @@
         if (String(message.from) !== String(selectedId)) return;
         if (message.command === "type.set") {
           status.textContent = message.status === "ok"
-            ? "Typing task is active on the listener's screen."
-            : "Listener could not start the task: " +
+            ? "Typing task is active on the Puppet's screen."
+            : "Puppet could not start the task: " +
               (message.error?.message || message.status || "unknown error");
         } else if (message.command === "type.clear") {
           status.textContent = message.status === "ok"
-            ? "Typing task cleared on the listener's screen."
-            : "Listener could not clear the task: " +
+            ? "Typing task cleared on the Puppet's screen."
+            : "Puppet could not clear the task: " +
               (message.error?.message || message.status || "unknown error");
         }
       });
@@ -261,5 +261,5 @@
     }
   });
 
-  console.info("[Lucy Type] DOM control registered.");
+  console.info("[Puppet Client Type] browser interface control registered.");
 })();

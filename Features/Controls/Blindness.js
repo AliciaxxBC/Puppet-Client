@@ -1,17 +1,17 @@
-/* Lucy Blindness control: persistent overlay settings for the selected listener. */
+/* Puppet Client Blindness control: persistent overlay settings for the selected Puppet. */
 (() => {
   "use strict";
   const ROOT=window;
-  if(!ROOT.LucyControlPanel){console.error("[Lucy Blindness] Control panel unavailable.");return;}
-  ROOT.LucyControlPanel.registerControl({
+  if(!ROOT.PuppetClientControlPanel){console.error("[Puppet Client Blindness] Control panel unavailable.");return;}
+  ROOT.PuppetClientControlPanel.registerControl({
     id:"blindness",title:"Blindness",
-    description:"Apply persistent blur and blackout overlays to the listener's room and/or chat.",
+    description:"Apply persistent blur and blackout overlays to the Puppet's room and/or chat.",
     keywords:["blindness","blur","blackout","overlay","opacity","obscure","screen"],
     mount(context,workspace){
       const state={blurEnabled:false,blackoutEnabled:false,blurCoverage:"room",blackoutCoverage:"room",blurStrength:50,blackoutOpacity:100};
       let selectedId=null,lastBonded=false;
       const el=(tag,cls,txt)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=txt;return n;};
-      const root=el("div","lucy-blindness"),target=el("div","lucy-control-target","No listener selected."),status=el("p","lucy-control-state","Choose a listener.");
+      const root=el("div","pc-blindness"),target=el("div","pc-control-target","No Puppet selected."),status=el("p","pc-control-state","Choose a Puppet.");
       const controls={};
       const previews={};
       const previewBase="https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/reform/Features/Controls/assets/";
@@ -36,7 +36,7 @@
       }
       const style=el("style");
       style.textContent=`
-        .lucy-blindness{display:grid;gap:12px;color:#f8eaf2}
+        .pc-blindness{display:grid;gap:12px;color:#f8eaf2}
         .lb-card{background:#171019;border:1px solid #63334f;border-radius:10px;padding:13px;display:grid;gap:10px}
         .lb-heading{font-size:14px;font-weight:800;color:#ff9bcc}
         .lb-toggle-row,.lb-value-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
@@ -79,9 +79,9 @@
       }
       const blur=el("section","lb-card");blur.append(el("div","lb-heading","Blur"),makeToggle("blurEnabled","Enable blur","Applies a backdrop blur to the selected area."),field("Coverage",makeCoverage("blurCoverage")),makePercent("blurStrength","Blur strength"));
       const previewSection=el("section","lb-card lb-preview-section");
-      previewSection.append(el("div","lb-heading","What the listener sees"));
+      previewSection.append(el("div","lb-heading","What the Puppet sees"));
       const previewGrid=el("div","lb-preview-grid");
-      for(const [area,label,file] of [["room","ROOM","lucy-blindness-room.webp"],["chat","CHAT","lucy-blindness-chat.webp"]]){
+      for(const [area,label,file] of [["room","ROOM","pc-blindness-room.webp"],["chat","CHAT","pc-blindness-chat.webp"]]){
         const card=el("div","lb-preview-card");
         const image=el("img","lb-preview-image");
         image.src=previewBase+file;
@@ -95,14 +95,14 @@
         previewGrid.append(card);
         previews[area]={card,image,blur,darken};
       }
-      previewSection.append(previewGrid,el("div","lb-caption","These previews mirror the selected listener's Room and Chat blur and blackout settings."));
+      previewSection.append(previewGrid,el("div","lb-caption","These previews mirror the selected Puppet's Room and Chat blur and blackout settings."));
       const blackout=el("section","lb-card");blackout.append(el("div","lb-heading","Blackout"),makeToggle("blackoutEnabled","Enable blackout","Adds a black overlay; percentage controls its opacity."),field("Coverage",makeCoverage("blackoutCoverage")),makePercent("blackoutOpacity","Blackout opacity"));
-      root.append(target,blur,previewSection,blackout,status,el("p","lb-caption","Effects remain active on the listener until changed or disabled by the controller. Overlays are click-through. Room/chat bounds use a fixed 50/50 screen split."));
+      root.append(target,blur,previewSection,blackout,status,el("p","lb-caption","Effects remain active on the Puppet until changed or disabled by the Puppeteer. Overlays are click-through. Room/chat bounds use a fixed 50/50 screen split."));
       workspace.append(style,root);
       refreshPreviews();
       function payload(){return {...state};}
       function update(){
-        const p=context.getSelectedParticipant();target.textContent=p?"Controlling: "+(p.label||p.id)+" · ID "+p.id:"No listener selected.";
+        const p=context.getSelectedParticipant();target.textContent=p?"Controlling: "+(p.label||p.id)+" · ID "+p.id:"No Puppet selected.";
         const disabled=!p||!p.bonded;for(const c of Object.values(controls))c.disabled=disabled;
       }
       function send(save){
@@ -122,13 +122,13 @@
         update();
         refreshPreviews();
         if(p?.bonded){send(false);status.textContent=saved?"Restoring saved Blindness settings…":"Applying current Blindness settings…";}
-        else status.textContent=p?"Puppet bond not verified. Settings will apply when connected.":"Choose a listener.";
+        else status.textContent=p?"Puppet bond not verified. Settings will apply when connected.":"Choose a Puppet.";
       }
-      const off=context.onSelectionChange(load),offResponse=context.onResponse(m=>{if(m.command==="blindness.set"&&String(m.from)===String(selectedId))status.textContent=m.status==="ok"?"Blindness settings applied on listener.":"Could not apply Blindness: "+(m.error?.message||m.status);});
+      const off=context.onSelectionChange(load),offResponse=context.onResponse(m=>{if(m.command==="blindness.set"&&String(m.from)===String(selectedId))status.textContent=m.status==="ok"?"Blindness settings applied on Puppet.":"Could not apply Blindness: "+(m.error?.message||m.status);});
       load(context.getSelectedParticipant());
       const timer=setInterval(()=>{const p=context.getSelectedParticipant();if((p?.id||null)!==selectedId||!!p?.bonded!==lastBonded)load(p);},1000);
       return()=>{clearInterval(timer);off?.();offResponse?.();style.remove();};
     }
   });
-  console.info("[Lucy Blindness] DOM control registered.");
+  console.info("[Puppet Client Blindness] browser interface control registered.");
 })();

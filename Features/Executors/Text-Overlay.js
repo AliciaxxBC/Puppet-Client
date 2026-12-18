@@ -1,10 +1,10 @@
-/* Lucy Text Overlay executor: per-account persistent, click-through text. */
+/* Puppet Client Text Overlay executor: per-account persistent, click-through text. */
 (() => {
   "use strict";
 
   const ROOT = window;
-  if (!ROOT.LucySUBFeatures) {
-    console.error("[Puppet Client Text Overlay] SUB composer is unavailable.");
+  if (!ROOT.PuppetClientPuppetFeatures) {
+    console.error("[Puppet Client Text Overlay] Puppet composer is unavailable.");
     return;
   }
 
@@ -130,10 +130,10 @@
     return next;
   }
 
-  ROOT.LucySUBFeatures.registerModule({
+  ROOT.PuppetClientPuppetFeatures.registerModule({
     id: "text-overlay",
 
-    register(listener) {
+    register(Puppet) {
       const accountStore = ROOT.PuppetClientAccountStore;
       if (!accountStore || typeof accountStore.getFeatureState !== "function" ||
           typeof accountStore.setFeatureState !== "function") {
@@ -191,7 +191,7 @@
 
         if (!layer) {
           layer = document.createElement("div");
-          layer.id = "lucy-text-overlay";
+          layer.id = "pc-text-overlay";
           layer.setAttribute("aria-hidden", "true");
           Object.assign(layer.style, {
             position: "fixed",
@@ -202,7 +202,7 @@
           });
 
           textNode = document.createElement("div");
-          textNode.id = "lucy-text-overlay-text";
+          textNode.id = "pc-text-overlay-text";
           Object.assign(textNode.style, {
             position: "absolute",
             maxWidth: "90vw",
@@ -243,20 +243,20 @@
         return snapshot();
       }
 
-      const unregisterSet = listener.registerCommand("textOverlay.set", payload => {
+      const unregisterSet = Puppet.registerCommand("textOverlay.set", payload => {
         if (closed) throw new Error("Text Overlay is unavailable.");
         return apply(validateCommand(payload));
       });
 
-      const unregisterClear = listener.registerCommand("textOverlay.clear", () => {
+      const unregisterClear = Puppet.registerCommand("textOverlay.clear", () => {
         if (closed) throw new Error("Text Overlay is unavailable.");
         return apply(defaults());
       });
 
-      const unregisterGet = listener.registerCommand("textOverlay.get", () => snapshot());
+      const unregisterGet = Puppet.registerCommand("textOverlay.get", () => snapshot());
 
       const presenceProvider = () => ({ textOverlay: snapshot() });
-      const unregisterPresence = listener.registerPresenceProvider(presenceProvider);
+      const unregisterPresence = Puppet.registerPresenceProvider(presenceProvider);
 
       if (state.enabled) render();
 
@@ -271,5 +271,5 @@
     }
   });
 
-  console.info("[Puppet Client Text Overlay] SUB executor registered.");
+  console.info("[Puppet Client Text Overlay] Puppet executor registered.");
 })();

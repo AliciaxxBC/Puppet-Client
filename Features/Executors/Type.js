@@ -1,17 +1,17 @@
-/* Lucy Type executor: private full-screen typing task overlay. */
+/* Puppet Client Type executor: private full-screen typing task overlay. */
 (() => {
   "use strict";
 
   const ROOT = window;
-  if (!ROOT.LucySUBFeatures) {
-    console.error("[Lucy Type] SUB composer unavailable.");
+  if (!ROOT.PuppetClientPuppetFeatures) {
+    console.error("[Puppet Client Type] Puppet composer unavailable.");
     return;
   }
 
-  ROOT.LucySUBFeatures.registerModule({
+  ROOT.PuppetClientPuppetFeatures.registerModule({
     id: "type",
 
-    register(listener) {
+    register(Puppet) {
       let activeTask = null;
       let overlay = null;
       let style = null;
@@ -145,9 +145,9 @@
 
         style = make("style");
         style.textContent = [
-          "#lucy-type-overlay{position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;box-sizing:border-box;padding:24px;overflow:auto;background:rgba(12,7,15,.82);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);pointer-events:auto;font-family:Arial,Helvetica,sans-serif;color:#fff1f8}",
-          "#lucy-type-overlay.lt-blackout{background:#000;backdrop-filter:none;-webkit-backdrop-filter:none}",
-          "#lucy-type-overlay *{box-sizing:border-box}",
+          "#pc-type-overlay{position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;box-sizing:border-box;padding:24px;overflow:auto;background:rgba(12,7,15,.82);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);pointer-events:auto;font-family:Arial,Helvetica,sans-serif;color:#fff1f8}",
+          "#pc-type-overlay.lt-blackout{background:#000;backdrop-filter:none;-webkit-backdrop-filter:none}",
+          "#pc-type-overlay *{box-sizing:border-box}",
           ".lt-panel{width:min(660px,100%);padding:clamp(22px,4vw,38px);border:1px solid rgba(255,164,211,.62);border-radius:26px;background:linear-gradient(145deg,rgba(49,20,43,.98),rgba(22,12,25,.99));box-shadow:0 24px 90px rgba(0,0,0,.62),0 0 42px rgba(226,91,157,.16);text-align:center}",
           ".lt-bubble{display:inline-flex;align-items:center;gap:8px;margin:0 auto 15px;padding:7px 13px;border:1px solid rgba(255,178,218,.35);border-radius:999px;background:rgba(236,115,177,.13);color:#ffc1df;font-size:11px;font-weight:800;letter-spacing:1.7px;text-transform:uppercase}",
           ".lt-title{margin:0 0 9px;color:#ffb1d5;font-size:clamp(25px,4vw,36px);font-weight:900;letter-spacing:-.7px;text-shadow:0 2px 18px rgba(255,117,185,.24)}",
@@ -161,15 +161,15 @@
           ".lt-progress-fill{height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,#d65b9d,#ffb2d8);box-shadow:0 0 14px rgba(255,132,191,.45);transition:width .18s ease}",
           ".lt-feedback{min-height:20px;margin:13px 0 0;color:#ffcae4;font-size:12px;font-weight:700}",
           ".lt-feedback-error{color:#ff9fbd}",
-          "@media(max-width:480px){#lucy-type-overlay{padding:12px}.lt-panel{border-radius:19px;padding:22px 16px}.lt-prompt{padding:16px;font-size:18px}}"
+          "@media(max-width:480px){#pc-type-overlay{padding:12px}.lt-panel{border-radius:19px;padding:22px 16px}.lt-prompt{padding:16px;font-size:18px}}"
         ].join("");
 
         overlay = make("div", "");
-        overlay.id = "lucy-type-overlay";
+        overlay.id = "pc-type-overlay";
         if (activeTask.blackout) overlay.classList.add("lt-blackout");
 
         const panel = make("section", "lt-panel");
-        const bubble = make("div", "lt-bubble", "Lucy · Typing task");
+        const bubble = make("div", "lt-bubble", "Puppet Client · Typing task");
         const title = make("h1", "lt-title", "Type this sentence");
         const description = make("p", "lt-description", activeTask.strict
           ? "Every character must match in order. One incorrect character clears your entry immediately."
@@ -261,8 +261,8 @@
         return { cleared: true };
       }
 
-      unregisterSet = listener.registerCommand("type.set", setTask);
-      unregisterClear = listener.registerCommand("type.clear", clearTask);
+      unregisterSet = Puppet.registerCommand("type.set", setTask);
+      unregisterClear = Puppet.registerCommand("type.clear", clearTask);
 
       return () => {
         closed = true;
@@ -274,5 +274,5 @@
     }
   });
 
-  console.info("[Lucy Type] SUB executor registered.");
+  console.info("[Puppet Client Type] Puppet executor registered.");
 })();

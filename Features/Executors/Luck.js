@@ -1,20 +1,20 @@
-/* Lucy Luck executor: SDK hook for this listener's outgoing ActionDice messages. */
+/* Puppet Client Luck executor: SDK hook for this Puppet's outgoing ActionDice messages. */
 (() => {
   "use strict";
 
   const ROOT = window;
-  if (!ROOT.LucySUBFeatures) {
-    console.error("[Lucy Luck] SUB feature composer is not loaded.");
+  if (!ROOT.PuppetClientPuppetFeatures) {
+    console.error("[Puppet Client Luck] Puppet feature composer is not loaded.");
     return;
   }
 
-  ROOT.LucySUBFeatures.registerModule({
+  ROOT.PuppetClientPuppetFeatures.registerModule({
     id: "luck",
 
-    register(listener) {
-      const modApi = ROOT.LucyModSDK?.api;
+    register(Puppet) {
+      const modApi = ROOT.PuppetClientModSDK?.api;
       if (!modApi || typeof modApi.hookFunction !== "function") {
-        throw new Error("Lucy Mod SDK is unavailable; Luck cannot install its ServerSend hook.");
+        throw new Error("Puppet Client Mod SDK is unavailable; Luck cannot install its ServerSend hook.");
       }
 
       let enabled = false;
@@ -66,12 +66,12 @@
         try {
           modifyDice(args[0], args[1]);
         } catch (error) {
-          console.error("[Lucy Luck]", error);
+          console.error("[Puppet Client Luck]", error);
         }
         return next(args);
       });
 
-      const unregister = listener.registerCommand("luck.set", payload => {
+      const unregister = Puppet.registerCommand("luck.set", payload => {
         if (!payload || typeof payload.enabled !== "boolean") {
           throw new TypeError("Luck enabled state must be true or false.");
         }
@@ -95,5 +95,5 @@
     }
   });
 
-  console.info("[Lucy Luck] SUB executor registered.");
+  console.info("[Puppet Client Luck] Puppet executor registered.");
 })();

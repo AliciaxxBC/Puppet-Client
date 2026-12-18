@@ -1,20 +1,20 @@
-/* Lucy Sedate executor: reversible listener-side restrictions using BC Mod SDK hooks. */
+/* Puppet Client Sedate executor: reversible Puppet-side restrictions using BC Mod SDK hooks. */
 (() => {
   "use strict";
 
   const ROOT = window;
-  if (!ROOT.LucySUBFeatures) {
-    console.error("[Lucy Sedate] SUB feature composer is not loaded.");
+  if (!ROOT.PuppetClientPuppetFeatures) {
+    console.error("[Puppet Client Sedate] Puppet feature composer is not loaded.");
     return;
   }
 
-  ROOT.LucySUBFeatures.registerModule({
+  ROOT.PuppetClientPuppetFeatures.registerModule({
     id: "sedate",
 
-    register(listener) {
-      const modApi = ROOT.LucyModSDK?.api;
+    register(Puppet) {
+      const modApi = ROOT.PuppetClientModSDK?.api;
       if (!modApi || typeof modApi.hookFunction !== "function") {
-        throw new Error("Lucy Mod SDK is unavailable; Sedate hooks cannot be installed.");
+        throw new Error("Puppet Client Mod SDK is unavailable; Sedate hooks cannot be installed.");
       }
 
       let blockSelfEscape = false;
@@ -42,13 +42,13 @@
         },
         isCommunicationBlocked
       });
-      ROOT.LucySedateIntegration = integration;
+      ROOT.Puppet ClientSedateIntegration = integration;
 
       const disabledButtons = new Map([
-        ["Remove", "Lucy_RemoveDisabled"],
-        ["Struggle", "Lucy_StruggleDisabled"],
-        ["Dismount", "Lucy_DismountDisabled"],
-        ["Escape", "Lucy_EscapeDisabled"]
+        ["Remove", "Puppet Client_RemoveDisabled"],
+        ["Struggle", "Puppet Client_StruggleDisabled"],
+        ["Dismount", "Puppet Client_DismountDisabled"],
+        ["Escape", "Puppet Client_EscapeDisabled"]
       ]);
       const disabledButtonNames = new Set([
         ...disabledButtons.values(),
@@ -58,10 +58,10 @@
         "BCX_EscapeDisabled"
       ]);
       const disabledImageRedirects = new Map([
-        ["Icons/Lucy_Remove.png", "Icons/Remove.png"],
-        ["Icons/Lucy_Struggle.png", "Icons/Struggle.png"],
-        ["Icons/Lucy_Dismount.png", "Icons/Dismount.png"],
-        ["Icons/Lucy_Escape.png", "Icons/Escape.png"]
+        ["Icons/Puppet Client_Remove.png", "Icons/Remove.png"],
+        ["Icons/Puppet Client_Struggle.png", "Icons/Struggle.png"],
+        ["Icons/Puppet Client_Dismount.png", "Icons/Dismount.png"],
+        ["Icons/Puppet Client_Escape.png", "Icons/Escape.png"]
       ]);
 
       function notify(action) {
@@ -74,7 +74,7 @@
             !ROOT.Player ||
             typeof ROOT.Player.MemberNumber !== "number"
           ) {
-            console.info("[Lucy Sedate] Blocked:", action);
+            console.info("[Puppet Client Sedate] Blocked:", action);
             return;
           }
 
@@ -89,7 +89,7 @@
             Dictionary: [
               {
                 Tag: 'MISSING TEXT IN "Interface.csv": BCX_PLAYER_CUSTOM_DIALOG',
-                Text: `Silly SourceCharacter Lucy forbids ${action} :3`
+                Text: `Silly SourceCharacter Puppet Client forbids ${action} :3`
               },
               {
                 Tag: "SourceCharacter",
@@ -99,7 +99,7 @@
             ]
           });
         } catch (error) {
-          console.warn("[Lucy Sedate] Could not display blocked-action feedback:", error);
+          console.warn("[Puppet Client Sedate] Could not display blocked-action feedback:", error);
         }
       }
 
@@ -159,8 +159,8 @@
         blockCommunication = false;
         wordsCommunicationLock = false;
 
-        if (ROOT.LucySedateIntegration === integration) {
-          delete ROOT.LucySedateIntegration;
+        if (ROOT.Puppet ClientSedateIntegration === integration) {
+          delete ROOT.Puppet ClientSedateIntegration;
         }
 
         unregisterCommand?.();
@@ -181,7 +181,7 @@
           try {
             hookRemovers[index]();
           } catch (error) {
-            console.warn("[Lucy Sedate] Hook cleanup failed:", error);
+            console.warn("[Puppet Client Sedate] Hook cleanup failed:", error);
           }
         }
 
@@ -192,8 +192,8 @@
         // button name, its own tooltip text, and the normal icon as the base art.
         hook("InterfaceTextGet", 100, (args, next) => {
           const key = String(args[0] ?? "");
-          if (key.startsWith("DialogMenuLucy_") && key.endsWith("Disabled")) {
-            return "Usage blocked by Lucy";
+          if (key.startsWith("DialogMenuPuppet Client_") && key.endsWith("Disabled")) {
+            return "Usage blocked by Puppet Client";
           }
           return next(args);
         });
@@ -281,10 +281,10 @@
         // BCX uses clickStatusCallbacks to disable item-use buttons for a target.
         sedateStatusCallback = function (character, currentItem, equippedItem) {
           if (blockTyingOthers && isOtherCharacter(character)) {
-            return "Restricted by Lucy Sedate";
+            return "Restricted by Puppet Client Sedate";
           }
           if (isBlockedSelfSwap(character, currentItem, equippedItem)) {
-            return "Restricted by Lucy Sedate";
+            return "Restricted by Puppet Client Sedate";
           }
           if (typeof previousStatusCallback === "function") {
             return previousStatusCallback.apply(this, arguments);
@@ -329,7 +329,7 @@
         });
 
         // Block public chat, commands, emotes, whispers and outgoing beeps.
-        // Lucy's hidden DOM/SUB transport uses ServerSend directly and remains
+        // Puppet Client's hidden browser interface/Puppet transport uses ServerSend directly and remains
         // untouched by these user-facing send hooks.
         const blockSpeech = (args, next) => {
           if (isCommunicationBlocked()) {
@@ -398,7 +398,7 @@
             Promise.resolve().then(reset);
           }
 
-          ROOT.LucyWordsCounter?.onChatSent?.(text);
+          ROOT.Puppet ClientWordsCounter?.onChatSent?.(text);
         }
 
         // Capture submitted text before the game clears its shared chat input.
@@ -416,7 +416,7 @@
             try {
               countSubmittedDraft(draft);
             } catch (error) {
-              console.error("[Lucy Sedate] Word counter callback failed:", error);
+              console.error("[Puppet Client Sedate] Word counter callback failed:", error);
             }
           }
 
@@ -443,7 +443,7 @@
             try {
               countSubmittedDraft(draft);
             } catch (error) {
-              console.error("[Lucy Sedate] Word counter callback failed:", error);
+              console.error("[Puppet Client Sedate] Word counter callback failed:", error);
             }
           }
 
@@ -452,7 +452,7 @@
 
         hook("ServerSendBeepMessage", 100, blockSpeech);
 
-        unregisterCommand = listener.registerCommand("sedate.set", payload => {
+        unregisterCommand = Puppet.registerCommand("sedate.set", payload => {
           if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
             throw new TypeError("Sedate settings must be an object.");
           }
@@ -486,5 +486,5 @@
     }
   });
 
-  console.info("[Lucy Sedate] SUB executor registered.");
+  console.info("[Puppet Client Sedate] Puppet executor registered.");
 })();

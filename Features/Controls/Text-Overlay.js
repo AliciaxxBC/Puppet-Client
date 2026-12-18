@@ -1,10 +1,10 @@
-/* Lucy Text Overlay control: compose locally and apply only after explicit confirmation. */
+/* Puppet Client Text Overlay control: compose locally and apply only after explicit confirmation. */
 (() => {
   "use strict";
 
   const ROOT = window;
-  if (!ROOT.LucyControlPanel) {
-    console.error("[Lucy Text Overlay] Control panel is unavailable.");
+  if (!ROOT.PuppetClientControlPanel) {
+    console.error("[Puppet Client Text Overlay] Control panel is unavailable.");
     return;
   }
 
@@ -83,10 +83,10 @@
     };
   }
 
-  ROOT.LucyControlPanel.registerControl({
+  ROOT.PuppetClientControlPanel.registerControl({
     id: "text-overlay",
     title: "Text Overlay",
-    description: "Design a message and display it on the selected Sub's screen.",
+    description: "Design a message and display it on the selected Puppet's screen.",
     keywords: ["text", "overlay", "screen", "message", "font", "colour", "color", "position"],
 
     mount(context, workspace) {
@@ -107,7 +107,7 @@
 
       const style = make("style");
       style.textContent = [
-        ".lucy-text-overlay-control{display:grid;gap:11px;color:#f8eaf2}",
+        ".pc-text-overlay-control{display:grid;gap:11px;color:#f8eaf2}",
         ".lto-card{display:grid;gap:9px;padding:12px;background:#171019;border:1px solid #63334f;border-radius:10px}",
         ".lto-heading{font-size:13px;font-weight:800;color:#ff9bcc}",
         ".lto-caption{font-size:10px;line-height:1.45;color:#a9909e;margin:0}",
@@ -134,12 +134,12 @@
         "@media(max-width:420px){.lto-fields{grid-template-columns:1fr}.lto-actions{grid-template-columns:1fr 1fr}.lto-card{padding:10px}}"
       ].join("");
 
-      const shell = make("div", "lucy-text-overlay-control");
-      const target = make("div", "lucy-control-target", "No listener selected.");
+      const shell = make("div", "pc-text-overlay-control");
+      const target = make("div", "pc-control-target", "No Puppet selected.");
       const compose = make("section", "lto-card");
       compose.append(
         make("div", "lto-heading", "Message"),
-        make("p", "lto-caption", "Write and design the text here. The preview is local; nothing is sent to the Sub until you turn the overlay on or press Apply.")
+        make("p", "lto-caption", "Write and design the text here. The preview is local; nothing is sent to the Puppet until you turn the overlay on or press Apply.")
       );
 
       const textField = make("label", "lto-field");
@@ -147,7 +147,7 @@
       const textInput = make("textarea", "lto-text");
       textInput.rows = 3;
       textInput.maxLength = MAX_TEXT_CHARS;
-      textInput.placeholder = "Write the text to display on the Sub's screen…";
+      textInput.placeholder = "Write the text to display on the Puppet's screen…";
       textInput.setAttribute("aria-label", "Text Overlay message");
       textField.appendChild(textInput);
       const counter = make("span", "lto-caption", "0 / " + MAX_TEXT_CHARS);
@@ -234,12 +234,12 @@
       const preview = make("div", "lto-preview");
       const previewText = make("div", "lto-preview-text");
       preview.appendChild(previewText);
-      previewCard.append(preview, make("p", "lto-caption", "Black 16:9 screen preview. The text is scaled to the preview and mirrors the Sub's screen-relative size and placement."));
+      previewCard.append(preview, make("p", "lto-caption", "Black 16:9 screen preview. The text is scaled to the preview and mirrors the Puppet's screen-relative size and placement."));
       
       const liveRow = make("label", "lto-toggle-row");
       const liveCopy = make("span", "lto-toggle-copy");
-      liveCopy.append(make("span", "lto-toggle-title", "Overlay on Sub"));
-      liveCopy.append(make("span", "lto-caption", "The switch changes only after the Sub confirms it."));
+      liveCopy.append(make("span", "lto-toggle-title", "Overlay on Puppet"));
+      liveCopy.append(make("span", "lto-caption", "The switch changes only after the Puppet confirms it."));
       const liveToggle = make("input", "lto-toggle");
       liveToggle.type = "checkbox";
       liveToggle.setAttribute("aria-label", "Turn Text Overlay on or off");
@@ -252,8 +252,8 @@
       clearButton.type = "button";
       actions.append(applyButton, clearButton);
 
-      const confirmedLabel = make("div", "lto-confirmed", "Sub state has not been received yet.");
-      const status = make("p", "lto-status", "Choose an online Sub to synchronise Text Overlay.");
+      const confirmedLabel = make("div", "lto-confirmed", "Puppet state has not been received yet.");
+      const status = make("p", "lto-status", "Choose an online Puppet to synchronise Text Overlay.");
       shell.append(target, compose, previewCard, liveRow, actions, confirmedLabel, status);
       workspace.append(style, shell);
 
@@ -286,11 +286,11 @@
 
       function renderConfirmed() {
         if (!remoteKnown) {
-          confirmedLabel.textContent = "Sub state has not been received yet.";
+          confirmedLabel.textContent = "Puppet state has not been received yet.";
         } else {
           confirmedLabel.textContent = confirmed.enabled
-            ? "Sub confirmed: overlay ON · " + Array.from(confirmed.text).length + " characters."
-            : "Sub confirmed: overlay OFF.";
+            ? "Puppet confirmed: overlay ON · " + Array.from(confirmed.text).length + " characters."
+            : "Puppet confirmed: overlay OFF.";
         }
         liveToggle.checked = confirmed.enabled;
         renderButtons();
@@ -397,7 +397,7 @@
         try {
           const requestId = context.sendCommand(command, nextPayload, peer.id);
           pending = { requestId: String(requestId), action, peerId: String(peer.id) };
-          status.textContent = "Waiting for Sub confirmation…";
+          status.textContent = "Waiting for Puppet confirmation…";
           renderButtons();
         } catch (error) {
           status.textContent = "The Puppet did not confirm the change: " +
@@ -414,7 +414,7 @@
           pending = { requestId: String(requestId), action: "sync", peerId: String(peer.id) };
           renderButtons();
         } catch (error) {
-          status.textContent = "Sub is online but its Text Overlay state could not be requested: " +
+          status.textContent = "Puppet is online but its Text Overlay state could not be requested: " +
             (error && error.message ? error.message : "send failed");
         }
       }
@@ -422,7 +422,7 @@
       function sendToggle() {
         const enabled = !confirmed.enabled;
         // Turning on applies the local draft. Turning off changes only the
-        // last Sub-confirmed state; un-applied edits require the Apply button.
+        // last Puppet-confirmed state; un-applied edits require the Apply button.
         const next = enabled
           ? { ...draft, enabled: true }
           : { ...confirmed, enabled: false };
@@ -454,8 +454,8 @@
 
         if (message.status !== "ok") {
           status.textContent = message.status === "timeout"
-            ? "No confirmation from the Sub (request timed out). The last confirmed state is unchanged."
-            : "The Sub could not update Text Overlay: " +
+            ? "No confirmation from the Puppet (request timed out). The last confirmed state is unchanged."
+            : "The Puppet could not update Text Overlay: " +
               (message.error?.message || message.status || "unknown error");
           renderConfirmed();
           updateAvailability(context.getSelectedParticipant());
@@ -464,7 +464,7 @@
 
         const next = normalise(message.result);
         if (!next) {
-          status.textContent = "The Sub replied, but its Text Overlay state was invalid. The last confirmed state is unchanged.";
+          status.textContent = "The Puppet replied, but its Text Overlay state was invalid. The last confirmed state is unchanged.";
           renderConfirmed();
           updateAvailability(context.getSelectedParticipant());
           return;
@@ -482,14 +482,14 @@
         renderPreview();
         renderConfirmed();
         status.textContent = action === "clear"
-          ? "Sub confirmed: text cleared and overlay turned off."
+          ? "Puppet confirmed: text cleared and overlay turned off."
           : action === "off"
-            ? "Sub confirmed: Text Overlay turned off."
+            ? "Puppet confirmed: Text Overlay turned off."
             : action === "on"
-              ? "Sub confirmed: Text Overlay turned on."
+              ? "Puppet confirmed: Text Overlay turned on."
               : action === "sync"
-                ? "Received the Sub's current Text Overlay state."
-                : "Sub confirmed: Text Overlay changes applied.";
+                ? "Received the Puppet's current Text Overlay state."
+                : "Puppet confirmed: Text Overlay changes applied.";
         updateAvailability(peer);
       }
 
@@ -528,5 +528,5 @@
     }
   });
 
-  console.info("[Lucy Text Overlay] DOM control registered.");
+  console.info("[Puppet Client Text Overlay] browser interface control registered.");
 })();
