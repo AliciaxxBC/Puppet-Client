@@ -73,6 +73,8 @@
     }
   }
 
+  ROOT.PuppetClientShowError = showErrorBadge;
+
   async function resolveChannelCommit(){
     try{
       const response=await fetch(API_URL+"?puppetFresh="+Date.now(),{
