@@ -2,7 +2,7 @@
 // @name         Puppet Client
 // @namespace    https://github.com/AliciaxxBC/Puppet-Client
 // @description  One shared Bondage Club client for Puppeteer/Puppet features.
-// @version      0.10.0
+// @version      0.10.1
 // @include      /^https:\/\/(?:[a-z0-9-]+\.)*(?:bondageprojects\.elementfx\.com|bondage-europe\.com|bondageeurope\.com|bondageprojects\.com|bondage-asia\.com)(?:\/.*)?$/
 // @exclude      *://*/changelog.html*
 // @run-at       document-end
@@ -25,7 +25,7 @@
   const API_URL="https://api.github.com/repos/"+REPOSITORY+"/git/ref/heads/"+CHANNEL;
   const RAW_BASE="https://raw.githubusercontent.com/"+REPOSITORY;
   const BOOTSTRAP_KEY="__PUPPET_CLIENT_REMOTE_LOADER__";
-  const LOADER_VERSION="0.10.0";
+  const LOADER_VERSION="0.10.1";
   const MANIFEST_PATH="dist/manifest.json";
   const MANIFEST_VERSION=1;
   const ALLOWED_BUNDLES=["dist/Puppet-Client.bootstrap.js","dist/Puppet-Client.runtime-1.js","dist/Puppet-Client.runtime-2.js","dist/Puppet-Client.runtime-3.js"];
@@ -168,8 +168,20 @@
     return validateManifest(parsed);
   }
 
+  function getUtf8Encoder(){
+    const Encoder=ROOT.TextEncoder||(typeof TextEncoder==="function"?TextEncoder:null);
+    if(typeof Encoder!=="function")return null;
+    try{
+      const instance=new Encoder();
+      return instance&&typeof instance.encode==="function"?instance:null;
+    }catch(error){
+      warn("TextEncoder could not be constructed.",error);
+      return null;
+    }
+  }
+
   async function sha256Hex(text){
-    const encoder=ROOT.TextEncoder||(typeof TextEncoder==="function"?TextEncoder:null);
+    const encoder=getUtf8Encoder();
     const subtle=ROOT.crypto&&ROOT.crypto.subtle;
     if(!encoder||!subtle||typeof subtle.digest!=="function")throw new Error("SHA-256 integrity verification is unavailable in this browser context.");
     const bytes=encoder.encode(text);
@@ -183,8 +195,9 @@
     return fetchWithRetry(url,async response=>{
       const source=await response.text();
       const trimmed=source.trimStart().toLowerCase();
-      const encoder=ROOT.TextEncoder||(typeof TextEncoder==="function"?TextEncoder:null);
-      const byteLength=encoder?encoder.encode(source).length:source.length;
+      const encoder=getUtf8Encoder();
+      if(!encoder)throw new Error("UTF-8 encoding is unavailable in this browser context; cannot verify "+entry.path+" size.");
+      const byteLength=encoder.encode(source).length;
       if(byteLength!==entry.bytes)throw new Error(entry.path+" size "+byteLength+" does not match manifest size "+entry.bytes+".");
       if(source.length<MIN_SOURCE_LENGTH)throw new Error(entry.path+" is unexpectedly small ("+source.length+" characters).");
       if(trimmed.startsWith("<!doctype html")||trimmed.startsWith("<html"))throw new Error(entry.path+" returned HTML instead of JavaScript.");
