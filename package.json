@@ -1,10 +1,10 @@
 {
   "name": "puppet-client",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Bondage Club Puppet Client",
   "scripts": {
-    "test": "node --test Tests/*.test.js",
+    "test": "node --test Tests/Bond-Engine.test.js Tests/Loader.test.js",
     "test:bond-engine": "node --test Tests/Bond-Engine.test.js"
   },
   "engines": {
