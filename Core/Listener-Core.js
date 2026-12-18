@@ -1,13 +1,13 @@
 
 
-/* Lucy SUB Core: generic listener, command registry and request/response handling.
+/* Puppet Client Puppet Core: generic listener, command registry and request/response handling.
  * Load before SUB-Executors.js. Supply a transport implementing send/subscribe.
  */
 (() => {
   "use strict";
 
   const ROOT = typeof window !== "undefined" ? window : globalThis;
-  const PROTOCOL = "LUCY/1";
+  const PROTOCOL = "PUPPET/1";
 
   function create(options = {}) {
     const listenerId = String(
@@ -24,6 +24,16 @@
     let unsubscribe = null;
     let heartbeat = null;
     let active = true;
+    const authorizeController = typeof options.authorizeController === "function"
+      ? options.authorizeController : () => false;
+
+    function controllerIsAuthorized(memberNumber) {
+      try { return authorizeController(String(memberNumber)) === true; }
+      catch (error) {
+        console.warn("[Puppet Client] Controller authorization check failed closed.", error);
+        return false;
+      }
+    }
 
     const heartbeatMs = Math.max(1000, Number(options.heartbeatMs) || 10000);
     const controllerTimeoutMs = Math.max(
@@ -46,7 +56,7 @@
           sentAt: Date.now()
         });
       } catch (error) {
-        console.warn("[Lucy SUB] Transport send failed:", error);
+        console.warn("[Puppet Client Puppet] Transport send failed:", error);
         return false;
       }
     }
@@ -67,7 +77,7 @@
             Object.assign(metadata, value);
           }
         } catch (error) {
-          console.warn("[Lucy SUB] Presence metadata provider failed:", error);
+          console.warn("[Puppet Client Puppet] Presence metadata provider failed:", error);
         }
       }
       return metadata;
@@ -110,7 +120,7 @@
       const handler = commands.get(command);
       const controller = controllers.get(sender);
 
-      if (!controller) return;
+      if (!controller || !controllerIsAuthorized(sender)) return;
 
       if (!handler) {
         const reply = createResponse(
@@ -157,6 +167,16 @@
 
       try {
         const value = await handler(packet.payload ?? {}, context);
+        try {
+          persistCommandState(command, packet.payload ?? {});
+        } catch (error) {
+          respond("error", null, {
+            code: "PERSISTENCE_FAILED",
+            message: "The command ran, but its settings could not be saved to the Puppet account."
+          });
+          console.error("[Puppet Client] Feature-state persistence failed.", error);
+          return;
+        }
 
         // A handler may respond manually. Do not send a second response.
         if (!responded) {
@@ -189,7 +209,10 @@
       if (!requestId) return;
 
       const sender = String(packet.from || "");
-      if (!sender || !controllers.has(sender)) return;
+      if (!sender || !controllers.has(sender) || !controllerIsAuthorized(sender)) {
+        if (sender) controllers.delete(sender);
+        return;
+      }
 
       const cacheKey = `${sender}:${requestId}`;
 
@@ -212,7 +235,7 @@
       try {
         await task;
       } catch (error) {
-        console.error("[Lucy SUB] Unexpected command processing error:", error);
+        console.error("[Puppet Client Puppet] Unexpected command processing error:", error);
       } finally {
         if (inFlight.get(cacheKey) === task) {
           inFlight.delete(cacheKey);
@@ -250,11 +273,11 @@
         send({
           kind: "hello",
           to: sender,
-          label: options.label || "Lucy Listener",
+          label: options.label || "Puppet",
           metadata: {
             ...(options.metadata || {}),
             ...getPresenceMetadata(),
-            role: "listener"
+            role: "puppet"
           }
         });
 
@@ -290,7 +313,8 @@
 
       if (
         packet.kind === "command" &&
-        controllers.has(sender)
+        controllers.has(sender) &&
+        controllerIsAuthorized(sender)
       ) {
         void runCommand(packet);
       }
@@ -354,7 +378,7 @@
         try {
           unsubscribe();
         } catch (error) {
-          console.warn("[Lucy SUB] Previous transport unsubscribe failed:", error);
+          console.warn("[Puppet Client Puppet] Previous transport unsubscribe failed:", error);
         }
       }
 
@@ -364,11 +388,11 @@
       if (transport) {
         send({
           kind: "hello",
-          label: options.label || "Lucy Listener",
+          label: options.label || "Puppet",
           metadata: {
             ...(options.metadata || {}),
             ...getPresenceMetadata(),
-            role: "listener"
+            role: "puppet"
           }
         });
 
@@ -405,6 +429,57 @@
       return commands.delete(String(name));
     }
 
+    function persistCommandState(command, payload) {
+      const store = ROOT.PuppetClientAccountStore;
+      if (!store) return;
+      const featureId = String(command).split(".")[0];
+      if (!featureId || featureId === "textOverlay") return;
+      if (String(command).endsWith(".set")) {
+        store.setFeatureState(featureId, {
+          command: String(command),
+          payload
+        });
+      } else if (String(command).endsWith(".clear")) {
+        store.removeFeatureState(featureId);
+      }
+    }
+
+    async function restorePersistedCommands() {
+      const store = ROOT.PuppetClientAccountStore;
+      if (!store || typeof store.getSnapshot !== "function") return [];
+      const features = store.getSnapshot().features || {};
+      const restored = [];
+      for (const [featureId, saved] of Object.entries(features)) {
+        if (featureId === "text-overlay" || !saved ||
+            typeof saved.command !== "string" ||
+            !commands.has(saved.command) ||
+            !saved.command.endsWith(".set")) continue;
+        const handler = commands.get(saved.command);
+        const context = Object.freeze({
+          controllerId: null,
+          listenerId,
+          feature: featureId,
+          command: saved.command,
+          requestId: "restore",
+          metadata: {},
+          isRestore: true,
+          respond: () => false
+        });
+        try {
+          await handler(clonePayload(saved.payload), context);
+          restored.push(featureId);
+        } catch (error) {
+          console.warn("[Puppet Client] Could not restore Puppet feature state '" + featureId + "'.", error);
+        }
+      }
+      return restored;
+    }
+
+    function clonePayload(value) {
+      try { return JSON.parse(JSON.stringify(value)); }
+      catch { return null; }
+    }
+
     function announce(extraMetadata = {}, targetControllerId = null) {
       if (
         !extraMetadata ||
@@ -423,9 +498,9 @@
       return send({
         kind: "presence",
         ...(target ? { to: target } : {}),
-        label: options.label || "Lucy Listener",
+        label: options.label || "Puppet",
         metadata: {
-          role: "listener",
+          role: "puppet",
           ...(options.metadata || {}),
           ...extraMetadata
         }
@@ -438,7 +513,7 @@
       // Send goodbye while the transport is still active.
       send({
         kind: "goodbye",
-        metadata: { role: "listener" }
+        metadata: { role: "puppet" }
       });
 
       active = false;
@@ -449,7 +524,7 @@
         try {
           unsubscribe();
         } catch (error) {
-          console.warn("[Lucy SUB] Transport unsubscribe failed:", error);
+          console.warn("[Puppet Client Puppet] Transport unsubscribe failed:", error);
         }
       }
 
@@ -481,6 +556,7 @@
         })),
       attachTransport,
       announce,
+      restorePersistedCommands,
       stop
     });
 

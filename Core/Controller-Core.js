@@ -6,7 +6,7 @@
   "use strict";
 
   const ROOT = typeof window !== "undefined" ? window : globalThis;
-  const PROTOCOL = "LUCY/1";
+  const PROTOCOL = "PUPPET/1";
   const own = (value, key) =>
     Object.prototype.hasOwnProperty.call(value, key);
 
@@ -35,7 +35,7 @@
                 try {
                   listener(copy);
                 } catch (error) {
-                  console.error("[Lucy] Memory transport listener error:", error);
+                  console.error("[Puppet Client Puppeteer] Memory transport listener error:", error);
                 }
               }
             }
@@ -102,6 +102,8 @@
     let unsubscribeTransport = null;
     let heartbeatTimer = null;
     let stopped = false;
+    let authorizeParticipant = typeof options.authorizeParticipant === "function"
+      ? options.authorizeParticipant : () => false;
     let requestSequence = 0;
 
     let panel;
@@ -172,7 +174,7 @@
       try {
         fn(value);
       } catch (error) {
-        console.error("[Lucy] Listener error:", error);
+        console.error("[Puppet Client Puppeteer] Listener error:", error);
       }
     };
 
@@ -183,6 +185,29 @@
     };
 
     const idFor = value => String(value);
+
+    function participantIsAuthorized(memberNumber) {
+      try { return authorizeParticipant(String(memberNumber)) === true; }
+      catch (error) {
+        console.warn("[Puppet Client] Puppet authorization check failed closed.", error);
+        return false;
+      }
+    }
+
+    function setAuthorization(callback) {
+      if (typeof callback !== "function") {
+        throw new TypeError("Participant authorisation must be a function.");
+      }
+      authorizeParticipant = callback;
+      for (const id of [...participants.keys()]) {
+        if (!participantIsAuthorized(id)) {
+          participants.delete(id);
+          if (selectedId === id) setSelected(null);
+        }
+      }
+      renderDashboard();
+      return true;
+    }
 
     const text = (tag, value, className) => {
       const node = document.createElement(tag);
@@ -322,8 +347,8 @@
       }
 
       if (packet.kind === "hello" || packet.kind === "presence") {
-        // Only register clients explicitly identifying as Lucy listeners.
-        if (packet.metadata?.role !== "listener") return;
+        // A server-authenticated Puppet is still ignored unless the local bond authorises it.
+        if (packet.metadata?.role !== "puppet" || !participantIsAuthorized(sender)) return;
 
         updateParticipant(sender, {
           online: true,
@@ -336,8 +361,8 @@
           sendPacket({
             kind: "presence",
             to: sender,
-            label: options.label || "Lucy Controller",
-            metadata: { role: "controller" }
+            label: options.label || "Puppeteer",
+            metadata: { role: "puppeteer" }
           });
         }
 
@@ -394,7 +419,7 @@
           sentAt: Date.now()
         });
       } catch (error) {
-        console.error("[Lucy] Transport send failed:", error);
+        console.error("[Puppet Client Puppeteer] Transport send failed:", error);
         return false;
       }
     }
@@ -426,8 +451,8 @@
 
         sendPacket({
           kind: "presence",
-          label: options.label || "Lucy Controller",
-          metadata: { role: "controller" }
+          label: options.label || "Puppeteer",
+          metadata: { role: "puppeteer" }
         });
       }, heartbeatMs);
     }
@@ -487,7 +512,7 @@
         try {
           unsubscribeTransport();
         } catch (error) {
-          console.warn("[Lucy] Previous transport cleanup failed:", error);
+          console.warn("[Puppet Client Puppeteer] Previous transport cleanup failed:", error);
         }
       }
 
@@ -497,8 +522,8 @@
       if (transport) {
         sendPacket({
           kind: "hello",
-          label: options.label || "Lucy Controller",
-          metadata: { role: "controller" }
+          label: options.label || "Puppeteer",
+          metadata: { role: "puppeteer" }
         });
 
         for (const peer of participants.values()) {
@@ -507,8 +532,8 @@
           sendPacket({
             kind: "presence",
             to: peer.id,
-            label: options.label || "Lucy Controller",
-            metadata: { role: "controller" }
+            label: options.label || "Puppeteer",
+            metadata: { role: "puppeteer" }
           });
         }
 
@@ -526,7 +551,10 @@
       featureId = ""
     ) {
       if (!participantId) {
-        throw new Error("Select a participant before sending a command.");
+        throw new Error("Select a Puppet before sending a command.");
+      }
+      if (!participantIsAuthorized(participantId)) {
+        throw new Error("Control is allowed only for a verified Puppet bond.");
       }
 
       const peer = participants.get(String(participantId));
@@ -822,7 +850,7 @@
       try {
         entry.unmount?.();
       } catch (error) {
-        console.error("[Lucy] Feature cleanup failed:", error);
+        console.error("[Puppet Client Puppeteer] Feature cleanup failed:", error);
       }
 
       entry.nav.remove();
@@ -1190,7 +1218,7 @@
           sendPacket({
             kind: "goodbye",
             to: item.id,
-            metadata: { role: "controller" }
+            metadata: { role: "puppeteer" }
           });
         }
       }
@@ -1203,7 +1231,7 @@
         try {
           unsubscribeTransport();
         } catch (error) {
-          console.warn("[Lucy] Transport cleanup failed:", error);
+          console.warn("[Puppet Client Puppeteer] Transport cleanup failed:", error);
         }
       }
 
@@ -1224,7 +1252,7 @@
         try {
           cleanup();
         } catch (error) {
-          console.warn("[Lucy] UI cleanup failed:", error);
+          console.warn("[Puppet Client Puppeteer] UI cleanup failed:", error);
         }
       }
 
@@ -1267,7 +1295,7 @@
         const key = String(id);
         const item = participants.get(key);
 
-        if (!item || !item.online) return false;
+        if (!item || !item.online || !participantIsAuthorized(key)) return false;
 
         setSelected(key);
         renderDashboard();
@@ -1289,6 +1317,7 @@
       attachTransport: setTransport,
       getTransport: () => transport,
       setIdentity,
+      setAuthorization,
       setUiPositions,
 
       minimize: () => setMinimized(true),
