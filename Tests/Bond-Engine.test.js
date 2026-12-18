@@ -52,7 +52,8 @@ function finishHandshake(world, puppeteer, puppet, transactionId, readyAt) {
 function swapBond(world, puppeteer, puppet, transactionId, now) {
   let state = must(Bond.requestSwap(world, puppeteer, puppet, now, transactionId));
   state = must(Bond.acceptRequest(state, puppet, transactionId, now + 1));
-  return finishHandshake(state, puppeteer, puppet, transactionId, now + 1 + Bond.CONFIRM_DELAY_MS);
+  state = must(Bond.acceptRequest(state, puppeteer, transactionId, now + 2));
+  return finishHandshake(state, puppeteer, puppet, transactionId, now + 2 + Bond.CONFIRM_DELAY_MS);
 }
 
 test("normal bond needs target acceptance, both five-second confirmations and both finalizations", () => {
@@ -224,7 +225,8 @@ test("cancelled or offline swap keeps the original bond and drops the reverse pr
   let state = makeBond(createAccounts("1", "2"), "1", "2", "original", 0);
   state = must(Bond.requestSwap(state, "1", "2", 20_000, "swap-cancel"));
   state = must(Bond.acceptRequest(state, "2", "swap-cancel", 20_001));
-  const readyAt = 20_001 + Bond.CONFIRM_DELAY_MS;
+  state = must(Bond.acceptRequest(state, "1", "swap-cancel", 20_002));
+  const readyAt = 20_002 + Bond.CONFIRM_DELAY_MS;
   state = must(Bond.confirmTransaction(state, "1", "swap-cancel", readyAt));
   state = must(Bond.confirmTransaction(state, "2", "swap-cancel", readyAt));
   state = must(Bond.prepareTransaction(state, "1", "swap-cancel", readyAt + 1));
@@ -234,6 +236,21 @@ test("cancelled or offline swap keeps the original bond and drops the reverse pr
   assert.equal(state.transactions["swap-cancel"].phase, "cancelled");
   assert.equal(Bond.activeBond(state, "1", "2"), true);
   assert.equal(Bond.activeBond(state, "2", "1"), false);
+});
+
+test("swap requires Accept from both players before the five-second Confirm countdown", () => {
+  let state = makeBond(createAccounts("1", "2"), "1", "2", "swap-base", 0);
+  state = must(Bond.requestSwap(state, "1", "2", 20_000, "swap-two-accepts"));
+  state = must(Bond.acceptRequest(state, "2", "swap-two-accepts", 20_001));
+  assert.equal(state.transactions["swap-two-accepts"].phase, "accepting");
+  mustFail(Bond.confirmTransaction(state, "1", "swap-two-accepts", 30_000), "NOT_ACCEPTED");
+  mustFail(Bond.acceptRequest(state, "2", "swap-two-accepts", 20_002), "ALREADY_ACCEPTED");
+  state = must(Bond.acceptRequest(state, "1", "swap-two-accepts", 20_002));
+  const readyAt = 20_002 + Bond.CONFIRM_DELAY_MS;
+  mustFail(Bond.confirmTransaction(state, "1", "swap-two-accepts", readyAt - 1), "CONFIRM_NOT_READY");
+  state = must(Bond.confirmTransaction(state, "1", "swap-two-accepts", readyAt));
+  state = must(Bond.confirmTransaction(state, "2", "swap-two-accepts", readyAt));
+  assert.equal(state.transactions["swap-two-accepts"].phase, "confirmed");
 });
 
 test("successful swap validates the projected graph and atomically reverses the bond", () => {

@@ -218,6 +218,7 @@
       createdAt: now,
       expiresAt: now + REQUEST_TTL_MS,
       confirmReadyAt: null,
+      acceptedBy: [],
       confirmedBy: [],
       preparedBy: [],
       finalizedBy: [],
@@ -336,7 +337,17 @@
     const found = getTransactionForActor(state, actorRaw, txId);
     if (found.error) return failure(world, found.error, "This player cannot accept that transaction.");
     const { actor, tx } = found;
-    if (actor !== tx.target || tx.phase !== "requested") return failure(world, "FORBIDDEN", "Only the requested player can accept this request.");
+
+    if (tx.kind === "bond") {
+      if (actor !== tx.target || tx.phase !== "requested") {
+        return failure(world, "FORBIDDEN", "Only the requested player can accept this request.");
+      }
+    } else {
+      if (tx.phase !== "requested" && tx.phase !== "accepting") {
+        return failure(world, "FORBIDDEN", "Both swap participants must accept before confirming.");
+      }
+    }
+
     if (now >= tx.expiresAt) {
       cancelMutable(state, tx, "EXPIRED", now);
       return success(state, { expired: true, transaction: clone(tx) });
@@ -345,6 +356,21 @@
       cancelMutable(state, tx, "STALE_REVISION", now);
       return success(state, { cancelled: true, transaction: clone(tx) });
     }
+    if (tx.acceptedBy.includes(actor)) {
+      return failure(world, "ALREADY_ACCEPTED", "This player has already accepted.");
+    }
+
+    tx.acceptedBy.push(actor);
+    tx.acceptedBy.sort((a, b) => Number(a) - Number(b));
+    const requiredAcceptances = tx.kind === "swap" ? 2 : 1;
+    if (tx.acceptedBy.length < requiredAcceptances) {
+      tx.phase = "accepting";
+      return success(state, {
+        transaction: clone(tx),
+        awaitingAcceptanceFrom: tx.requester
+      });
+    }
+
     tx.phase = "accepted";
     tx.acceptedAt = now;
     tx.confirmReadyAt = now + CONFIRM_DELAY_MS;
