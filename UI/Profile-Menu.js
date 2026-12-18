@@ -46,6 +46,7 @@
       if (!badButtonArrayReported) {
         badButtonArrayReported = true;
         console.warn("[Puppet Client] DialogMenuButtonBuild ran for the self profile, but DialogMenuButton was not an array.");
+        ROOT.PuppetClientShowError?.("The game did not expose its DialogMenuButton array while building your profile menu.");
       }
       return;
     }
@@ -60,6 +61,7 @@
       if (!noFreeSlotReported) {
         noFreeSlotReported = true;
         console.warn("[Puppet Client] No free profile icon slot for PuppetClient; existing vanilla/BCX buttons were left untouched.", {index,left});
+        ROOT.PuppetClientShowError?.("No free profile icon slot is available. Existing vanilla and BCX icons were left untouched.");
       }
       return;
     }
