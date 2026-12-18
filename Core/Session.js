@@ -639,8 +639,8 @@
               ? "No answer arrived before the request expired. No bond was created."
               : "The request or transaction was cancelled. No new bond was created.");
         }
-        if (currentTx && currentTx.phase === "confirmed") advanceTransaction(currentTx.id);
-        if (currentTx && (currentTx.phase === "prepared" || currentTx.phase === "finalizing")) {
+        if (currentTx && (currentTx.phase === "confirmed" || currentTx.phase === "preparing" ||
+            currentTx.phase === "prepared" || currentTx.phase === "finalizing")) {
           advanceTransaction(currentTx.id);
         }
         if (currentTx && currentTx.phase === "completed") {
