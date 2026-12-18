@@ -61,11 +61,13 @@ KNOWN ISSUES / LIMITATIONS
 - Client-side limits: each player controls their own browser; per-account writes are not atomic; peer snapshots are not server-signed; disabled script cannot receive live messages.
 
 DEPLOYMENT
-- Development branch: tethering-gui-fixes.
-- Implementation commits: de4e4e6 (session/storage), be19bfc (core/UI), ffe49b0 (tests/version), ac0a436 (bundles).
+- Development branch: tethering-gui-fixes (pushed).
+- Implementation commits: de4e4e6 (session/storage), be19bfc (core/UI), ffe49b0 (tests/version), ac0a436 (bundles), 3315c8d (docs).
 - Release version: 0.9.0. Loader channel: main.
-- Merge to main and CI status to be recorded after PR merge.
+- PR: https://github.com/AliciaxxBC/Puppet-Client/pull/3 (checks passed).
+- Merge to main: 4399193 (merge commit).
+- Main CI/artifacts: recorded in PROGRESS.md after verification.
 
 NEXT ACTIONS
-1. Open PR from tethering-gui-fixes to main, verify checks, merge and verify main CI/artifacts.
+1. Verify final main CI run and raw main artifacts against the merge commit.
 2. Run live-game checklist G1 on two or three accounts, then record exact observations here.

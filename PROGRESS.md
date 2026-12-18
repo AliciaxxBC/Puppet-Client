@@ -77,7 +77,7 @@ Branch `tethering-gui-fixes`, created from `main` at `12901f7`.
 | 2 — Core/UI permissions, popup and menu cleanup | Complete | `be19bfc` | `npm test` pass | Dom Client block now immediately hides Dashboard/Control nav and workspaces, clears Dom dashboard rows, rejects stale navigation and commands, and restores on unblock. Simplified Tethering sections; removed Reconcile Now; hidden Allow Requests while tethered; added accurate statuses; added independent centered request popup with request and confirm five-second gates. |
 | 3 — Focused tests and version | Complete | `ffe49b0` | `npm test`: 76 pass, 0 fail | Added Core-DomBlock, Session-Reconcile tests and new UI/Persistence coverage; version bumped to 0.9.0. |
 | 4 — Distribution build | Complete | `ac0a436` | `npm run build:bundles` pass | Rebuilt four dist bundles. |
-| 5 — Docs and release | In progress | see next commit | `npm test`: 76 pass, 0 fail | Updated AI_STATE, PROGRESS, TETHERING_SPEC, PROJECT_SPEC, README, FILE_INVENTORY. PR/merge/CI to be recorded. |
+| 5 — Docs and release | Complete | `3315c8d`, merge `4399193` | `npm test`: 76 pass, 0 fail; PR #3 checks pass | Updated AI_STATE, PROGRESS, TETHERING_SPEC, PROJECT_SPEC, README, FILE_INVENTORY. Pushed `tethering-gui-fixes`, opened PR #3, checks passed, merged into `main` as `4399193`. |
 
 ### Task 2 changes
 
