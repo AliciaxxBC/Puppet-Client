@@ -811,9 +811,12 @@
     function requestPeerRecord(peerId, current = now()) {
       const peer = memberNumber(peerId);
       if (!peer || waitingForRecords.has(peer)) return false;
-      sendToPeer({ kind: "record-request", record: localRecord() }, peer, true);
+      // Register before sending: transports/tests may deliver a response
+      // synchronously from inside send(), and it must not look unsolicited.
       waitingForRecords.set(peer, current + RECORD_RESPONSE_TIMEOUT_MS);
-      return true;
+      const sent = sendToPeer({ kind: "record-request", record: localRecord() }, peer, true);
+      if (!sent) waitingForRecords.delete(peer);
+      return sent;
     }
 
     function reconcileKnownPeers() {

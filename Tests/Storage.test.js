@@ -126,7 +126,7 @@ test("all six Puppet feature states, blocks and cooldowns restore from account s
   assert.equal(account.saveRelationshipRecord(relationship), true);
 
   const persisted = JSON.parse(JSON.stringify(env.window.Player.ExtensionSettings.PuppetClient));
-  const reload = makeEnvironment(persisted);
+  const reload = makeEnvironment({ saved: persisted });
   const restored = reload.window.PuppetClientStorage.create().create(123);
   for (const [featureId, value] of Object.entries(states)) {
     assert.deepEqual(restored.getFeatureState(featureId), value, featureId + " feature state");
