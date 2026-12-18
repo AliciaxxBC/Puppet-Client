@@ -9,6 +9,8 @@
   const KEY = "PuppetBondSession";
   const VERSION = Engine && Engine.VERSION;
   const MAX_PEERS = 24;
+  const RECORD_REVALIDATE_MS = 60000;
+  const RECORD_RESPONSE_TIMEOUT_MS = 15000;
 
   function memberNumber(value) {
     const n = Number(value);
@@ -17,6 +19,23 @@
 
   function clone(value) {
     return value == null ? value : JSON.parse(JSON.stringify(value));
+  }
+
+  function canonical(value) {
+    if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
+    if (value && typeof value === "object") {
+      return "{" + Object.keys(value).sort().map(key =>
+        JSON.stringify(key) + ":" + canonical(value[key])
+      ).join(",") + "}";
+    }
+    return JSON.stringify(value);
+  }
+
+  function isStaleOrConflictingRecord(incoming, known) {
+    if (!known || !validAccountRecord(known, incoming.memberNumber)) return false;
+    if (incoming.revision < known.revision) return true;
+    return incoming.revision === known.revision &&
+      canonical(incoming) !== canonical(known);
   }
 
   function validAccountRecord(value, expectedId = null) {
@@ -54,6 +73,7 @@
     const pendingOutgoing = new Map();
     const peerNames = new Map();
     const waitingForRecords = new Map();
+    const lastPeerSyncAt = new Map();
     let world = null;
     let active = true;
     let timer = null;
@@ -173,6 +193,21 @@
       return null;
     }
 
+    function relationPairFromSnapshot(peerId, peerRecord) {
+      const current = relationPairFor(peerId);
+      if (current) return current;
+      if (peerRecord?.parent &&
+          String(peerRecord.parent.memberNumber) === ownId) {
+        return [ownId, String(peerId)];
+      }
+      if ((peerRecord?.children || []).some(item =>
+        String(item.memberNumber) === ownId
+      )) {
+        return [String(peerId), ownId];
+      }
+      return null;
+    }
+
     function syncSealedState() {
       const sealed = !!(localRecord() && localRecord().seal);
       try { ROOT.LucyDOM?.setSealed?.(sealed); }
@@ -236,11 +271,16 @@
       );
       if (!senderRecord) return null;
       const previouslyKnown = store.getPeerRecord(sender);
-      if (previouslyKnown && validAccountRecord(previouslyKnown, sender) &&
-          senderRecord.revision < previouslyKnown.revision) return null;
+      if (isStaleOrConflictingRecord(senderRecord, previouslyKnown)) return null;
+      const seenRemote = new Set();
+      for (const record of remote) {
+        if (!validAccountRecord(record) || seenRemote.has(record.memberNumber)) return null;
+        seenRemote.add(record.memberNumber);
+        const known = records.find(item => item.memberNumber === record.memberNumber);
+        if (isStaleOrConflictingRecord(record, known)) return null;
+      }
       const combined = records.filter(record => record.memberNumber !== sender);
       for (const record of remote) {
-        if (!validAccountRecord(record)) continue;
         if (record.memberNumber === sender || combined.some(item => item.memberNumber === record.memberNumber)) {
           const index = combined.findIndex(item => item.memberNumber === record.memberNumber);
           if (index >= 0) combined.splice(index, 1);
@@ -255,6 +295,9 @@
 
     function applySnapshot(peerId, peerRecord) {
       if (!validAccountRecord(peerRecord, peerId)) return { ok: false, code: "INVALID_PEER_RECORD" };
+      if (isStaleOrConflictingRecord(peerRecord, store.getPeerRecord(peerId))) {
+        return { ok: false, code: "STALE_OR_CONFLICTING_PEER_RECORD" };
+      }
       const records = store.getAllRecords().filter(record =>
         validAccountRecord(record) && record.memberNumber !== peerId
       );
@@ -573,9 +616,10 @@
           !active) return;
 
       if (packet.kind === "record-request") {
-        sendBeep({ kind: "record-response", record: localRecord() }, sender);
+        sendToPeer({ kind: "record-response", record: localRecord() }, sender, true);
         return;
       }
+      if (packet.kind === "record-response" && !waitingForRecords.has(sender)) return;
       if (packet.kind === "record-response" || packet.kind === "bond-active" ||
           packet.kind === "bond-sync") {
         if (packet.kind === "bond-active") {
@@ -584,26 +628,34 @@
         }
         const record = packet.record;
         if (!validAccountRecord(record, sender)) return;
-        waitingForRecords.delete(sender);
-        const pair = relationPairFor(sender);
+        const pair = relationPairFromSnapshot(sender, record);
         if (!pair && packet.kind !== "record-response") return;
+        if (!pair) {
+          const changed = verifiedPeers.delete(sender);
+          waitingForRecords.delete(sender);
+          lastPeerSyncAt.set(sender, now());
+          if (changed) notifyChange();
+          return;
+        }
         const applied = applySnapshot(sender, record);
         if (!applied.ok) return;
-        if (pair) {
-          const reconciled = Engine.reconcilePair(world, pair[0], pair[1]);
-          if (reconciled.ok) {
-            world = reconciled.state;
-            if (reconciled.status === "matched" &&
-                Engine.activeBond(world, pair[0], pair[1])) {
-              verifiedPeers.add(sender);
-            } else {
-              verifiedPeers.delete(sender);
-            }
-            saveWorld();
-          }
+        const reconciled = Engine.reconcilePair(world, pair[0], pair[1]);
+        if (!reconciled.ok) return;
+        world = reconciled.state;
+        if (reconciled.status === "matched" &&
+            Engine.activeBond(world, pair[0], pair[1])) {
+          verifiedPeers.add(sender);
+        } else {
+          verifiedPeers.delete(sender);
+        }
+        saveWorld();
+        waitingForRecords.delete(sender);
+        lastPeerSyncAt.set(sender, now());
+        if (reconciled.status !== "matched") {
+          sendToPeer({ kind: "bond-sync", record: localRecord() }, sender, true);
         }
         if (packet.kind === "bond-active") {
-          sendBeep({ kind: "record-response", record: localRecord() }, sender);
+          sendToPeer({ kind: "record-response", record: localRecord() }, sender, true);
         }
         return;
       }
@@ -731,13 +783,27 @@
         Engine.activeBond(world, ownId, peer));
     }
 
+    function reconciliationPeerIds() {
+      const ids = new Set(directPeerIds());
+      for (const record of baseRecords()) {
+        const peer = memberNumber(record.memberNumber);
+        if (peer && peer !== ownId) ids.add(peer);
+      }
+      return [...ids].slice(0, MAX_PEERS);
+    }
+
+    function requestPeerRecord(peerId, current = now()) {
+      const peer = memberNumber(peerId);
+      if (!peer || waitingForRecords.has(peer)) return false;
+      sendToPeer({ kind: "record-request" }, peer, true);
+      waitingForRecords.set(peer, current + RECORD_RESPONSE_TIMEOUT_MS);
+      return true;
+    }
+
     function reconcileKnownPeers() {
       if (!active) return;
       nameRoomPlayers();
-      for (const peer of directPeerIds()) {
-        sendBeep({ kind: "record-request" }, peer);
-        waitingForRecords.set(peer, now() + 15000);
-      }
+      for (const peer of reconciliationPeerIds()) requestPeerRecord(peer, now());
     }
 
     function expireAndRetry() {
@@ -758,6 +824,7 @@
       for (const [peer, expiry] of waitingForRecords) {
         if (current >= expiry) {
           waitingForRecords.delete(peer);
+          lastPeerSyncAt.delete(peer);
           verificationChanged = verifiedPeers.delete(peer) || verificationChanged;
         }
       }
@@ -768,10 +835,12 @@
           showStatus("Request expired", "No answer arrived within 60 seconds. No bond was created.");
         }
       }
-      for (const peer of directPeerIds()) {
-        if (!verifiedPeers.has(peer) && !waitingForRecords.has(peer)) {
-          sendBeep({ kind: "record-request" }, peer);
-          waitingForRecords.set(peer, current + 15000);
+      for (const peer of reconciliationPeerIds()) {
+        const lastSync = lastPeerSyncAt.get(peer) || 0;
+        const revalidationDue = current - lastSync >= RECORD_REVALIDATE_MS;
+        if ((!verifiedPeers.has(peer) || revalidationDue) &&
+            !waitingForRecords.has(peer)) {
+          requestPeerRecord(peer, current);
         }
       }
     }
@@ -803,6 +872,7 @@
       changeListeners.clear();
       pendingOutgoing.clear();
       waitingForRecords.clear();
+      lastPeerSyncAt.clear();
       if (ROOT[KEY] === api) delete ROOT[KEY];
       if (ROOT.PuppetBondSession === api) delete ROOT.PuppetBondSession;
     }
