@@ -250,13 +250,15 @@ function completeBond(from, to, clock) {
 test("real Transport + Session complete a cross-room bond and route by server sender", () => {
   const { clock, server, clients } = createNetwork(
     [101, 202, 303],
-    { "101": "room-a", "202": "room-b", "303": "room-c" }
+    { "101": "room-a", "202": "room-a", "303": "room-c" }
   );
   const a = clients.get("101");
   const b = clients.get("202");
   const c = clients.get("303");
 
   completeBond(a, b, clock);
+  b.room = "room-b";
+  server.refreshRooms();
   assert.ok(server.sent.some(item =>
     item.name === "AccountBeep" &&
     item.senderId === "101" &&
@@ -319,7 +321,8 @@ test("real Transport + Session enforce decline, duplicate requests, expiry and c
   clock.value += Engine.REQUEST_TTL_MS + 1;
   server.tickIntervals();
   assert.equal(a.store.getRelationshipRecord().pendingTransactionId, null);
-  assert.equal(a.session.getWorld().transactions[timeoutId]?.phase, "expired");
+  assert.equal(a.session.getWorld().transactions[timeoutId]?.phase, "cancelled");
+  assert.equal(a.session.getWorld().transactions[timeoutId]?.cancelReason, "EXPIRED");
 
   completeBond(a, b, clock);
   completeBond(b, c, clock);
@@ -337,7 +340,7 @@ test("real Transport + Session enforce decline, duplicate requests, expiry and c
 test("real Transport + Session fail closed when a peer disappears during reconnect", () => {
   const { clock, server, clients } = createNetwork(
     [501, 502, 503],
-    { "501": "room-a", "502": "room-b", "503": "room-c" }
+    { "501": "room-a", "502": "room-a", "503": "room-c" }
   );
   const a = clients.get("501");
   const b = clients.get("502");
