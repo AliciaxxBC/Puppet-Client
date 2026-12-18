@@ -37,7 +37,10 @@ test("room transport replaces packet-body sender with ChatRoomMessage.Sender", (
     Dictionary: { protocol: "PUPPET/1", kind: "hello", from: "999", role: "puppeteer" }
   }], () => { throw new Error("The hidden message should be consumed."); });
   assert.equal(received.from, "100");
+  assert.equal(received.sender, undefined);
   assert.equal(received.role, "puppeteer");
+  assert.equal(received.protocol, "PUPPET/1");
+  assert.equal(received.version, 1);
   transport.close();
 });
 
@@ -58,10 +61,12 @@ test("account beep sender comes from ServerAccountBeep.MemberNumber", () => {
   session.subscribe(message => { received = message; });
   env.hooks.get("ServerAccountBeep").callback([{
     BeepType: "BCX", MemberNumber: 321,
-    Message: { PuppetClient: { protocol: "PUPPET/1", kind: "reconcile-response", from: "654" } }
+    Message: { PuppetClient: { protocol: "PUPPET/1", version: 1, kind: "reconcile-response", from: "654", sender: "999" } }
   }], () => { throw new Error("The private account message should be consumed."); });
   assert.equal(received.sender, "321");
   assert.equal(received.packet.from, "321");
+  assert.equal(received.packet.sender, undefined);
+  assert.equal(received.packet.version, 1);
   assert.equal(received.channel, "beep");
   session.close();
 });
@@ -76,8 +81,35 @@ test("outgoing room and account messages use distinct Puppet Client envelopes", 
   assert.equal(env.sent[0].payload.Type, "Hidden");
   assert.equal(env.sent[0].payload.Target, 456);
   assert.equal(env.sent[0].payload.Dictionary.protocol, "PUPPET/1");
+  assert.equal(env.sent[0].payload.Dictionary.version, 1);
+  assert.equal(env.sent[0].payload.Dictionary.from, undefined);
   assert.equal(env.sent[1].name, "AccountBeep");
   assert.equal(env.sent[1].payload.MemberNumber, 789);
   assert.equal(env.sent[1].payload.Message.PuppetClient.protocol, "PUPPET/1");
+  assert.equal(env.sent[1].payload.Message.PuppetClient.version, 1);
+  assert.equal(env.sent[1].payload.Message.PuppetClient.from, undefined);
+  session.close();
+});
+
+test("transport rejects legacy, unversioned and unsupported protocol packets", () => {
+  const env = setup();
+  const session = env.window.PuppetClientTransport.createSession();
+  const received = [];
+  session.subscribe(message => received.push(message));
+  const hook = env.hooks.get("ChatRoomMessage").callback;
+  const packets = [
+    { protocol: "LUCY/1", version: 1, kind: "hello" },
+    { protocol: "LUCY3", version: 1, kind: "hello" },
+    { protocol: "PUPPET/1", kind: "hello" },
+    { protocol: "PUPPET/1", version: 2, kind: "hello" }
+  ];
+  for (const packet of packets) {
+    hook([{
+      Content: "PuppetClient", Type: "Hidden", Sender: 100, Dictionary: packet
+    }], () => undefined);
+  }
+  assert.equal(received.length, 0);
+  assert.equal(env.window.LucyBCV3Transport, undefined);
+  assert.equal(env.window.PuppetClientTransport.version, 1);
   session.close();
 });

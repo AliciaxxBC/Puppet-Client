@@ -5,6 +5,7 @@
   "use strict";
   const ROOT = window;
   const PROTOCOL = "PUPPET/1";
+  const MESSAGE_VERSION = 1;
   const ROOM_CONTENT = "PuppetClient";
   const BEEP_NAMESPACE = "PuppetClient";
   const listeners = new Set();
@@ -20,11 +21,17 @@
 
   function dispatch(senderRaw, packet, channel) {
     const sender = memberNumber(senderRaw);
-    if (!sender || !packet || typeof packet !== "object" || packet.protocol !== PROTOCOL) return;
+    if (!sender || !packet || typeof packet !== "object" || Array.isArray(packet) ||
+        packet.protocol !== PROTOCOL || packet.version !== MESSAGE_VERSION) return;
+    const receivedPacket = { ...packet };
+    // These packet-body fields are never identity authorities. The transport
+    // removes any claims and injects only the sender supplied by the game.
+    delete receivedPacket.sender;
+    receivedPacket.from = sender;
     const message = {
       sender,
       channel,
-      packet: { ...packet, from: sender }
+      packet: receivedPacket
     };
     for (const handler of [...listeners]) {
       try { handler(message); }
@@ -89,9 +96,22 @@
     return () => listeners.delete(wrapped);
   }
 
+  function packetBody(packet) {
+    if (!packet || typeof packet !== "object" || Array.isArray(packet)) return null;
+    const body = { ...packet };
+    // Outbound packets do not claim a sender. Bondage Club supplies that on
+    // delivery, and dispatch derives the receive-side identity from its envelope.
+    delete body.from;
+    delete body.sender;
+    body.protocol = PROTOCOL;
+    body.version = MESSAGE_VERSION;
+    return body;
+  }
+
   function sendRoom(packet, targetRaw = null) {
     if (typeof ROOT.ServerSend !== "function") return false;
-    const body = { ...packet, protocol: PROTOCOL };
+    const body = packetBody(packet);
+    if (!body) return false;
     const target = targetRaw == null ? null : Number(targetRaw);
     if (targetRaw != null && (!Number.isSafeInteger(target) || target <= 0)) return false;
     try {
@@ -113,7 +133,8 @@
     if (typeof ROOT.ServerSend !== "function") return false;
     const target = Number(targetRaw);
     if (!Number.isSafeInteger(target) || target <= 0) return false;
-    const body = { ...packet, protocol: PROTOCOL };
+    const body = packetBody(packet);
+    if (!body) return false;
     if (JSON.stringify(body).length > 900) {
       console.warn("[Puppet Client Transport] Account-beep packet is too large; send refused.");
       return false;
@@ -140,6 +161,7 @@
     const subscriptions = new Set();
     return Object.freeze({
       protocol: PROTOCOL,
+      version: MESSAGE_VERSION,
       role,
       send(packet) {
         if (!active || !packet || typeof packet !== "object") return false;
@@ -211,7 +233,6 @@
     }
   });
   ROOT.PuppetClientTransport = api;
-  ROOT.LucyBCV3Transport = api;
   installHooks();
   console.info("[Puppet Client Transport] PUPPET/1 room and account message hooks installed.");
 })();
