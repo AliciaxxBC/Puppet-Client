@@ -10,8 +10,14 @@
   const Engine = ROOT.PuppetBondEngine;
   const KEY = "PuppetBondSession";
   const VERSION = Engine && Engine.VERSION;
-  const MAX_PEERS = 24;
-  const MAX_GRAPH_BUNDLE_RECORDS = MAX_PEERS + 1;
+  // Network flow control only: no peer is ever silently dropped or truncated.
+  const RECONCILE_BATCH_SIZE = 8;
+  const JOURNAL_RETRY_BATCH_SIZE = 16;
+  const JOURNAL_RETRY_MS = 5000;
+  const ROOM_SCAN_MS = 2000;
+  const PEER_REQUEST_COOLDOWN_MS = 4000;
+  // Explicit safety limit for one ancestry bundle, not for saved peers.
+  const MAX_GRAPH_BUNDLE_RECORDS = 64;
   const RECORD_REVALIDATE_MS = 60000;
   const RECORD_RESPONSE_TIMEOUT_MS = 15000;
   const IDLE_MAINTENANCE_MS = 15000;
@@ -100,7 +106,12 @@
     let world = null;
     let active = true;
     let timer = null;
+    let roomTimer = null;
     let unsubscribe = null;
+    let reconcileCursor = 0;
+    let journalCursor = 0;
+    let lastJournalRetryAt = 0;
+    const lastRequestAt = new Map();
 
     function baseRecords() {
       return store.getAllRecords().filter(record =>
@@ -134,7 +145,12 @@
         sealed: !!(record && record.seal),
         locallyBlocked: !!(record && record.blocked),
         pendingOutgoing: [...pendingOutgoing.keys()],
-        journal: typeof store.getJournal === "function" ? store.getJournal() : []
+        syncingPeers: [...waitingForRecords.keys()],
+        names: Object.fromEntries(peerNames),
+        journal: typeof store.getJournal === "function" ? store.getJournal() : [],
+        journalHealth: typeof store.getJournalHealth === "function"
+          ? store.getJournalHealth()
+          : { count: 0, softLimit: 80, healthy: true }
       };
     }
 
@@ -159,9 +175,9 @@
         throw new Error("Cannot save a relationship graph without this account's record.");
       }
       const own = Engine.snapshot(nextWorld, ownId);
+      // Persist every valid peer snapshot. Never truncate saved relationships.
       const peers = Object.values(nextWorld.accounts)
-        .filter(record => record && record.memberNumber !== ownId)
-        .slice(0, MAX_PEERS);
+        .filter(record => record && record.memberNumber !== ownId);
       store.saveWorldRecords(own, peers);
       world = nextWorld;
       syncSealedState();
@@ -394,14 +410,25 @@
       return id;
     }
 
-    function retryJournal() {
+    function retryJournal(force = false) {
       if (!active) return;
+      const current = now();
+      if (!force && current - lastJournalRetryAt < JOURNAL_RETRY_MS) return;
       const entries = typeof store.getJournal === "function" ? store.getJournal() : [];
-      for (const entry of entries) {
-        if (!entry || !entry.peer) continue;
+      const pending = entries.filter(entry => entry && entry.peer);
+      if (!pending.length) {
+        journalCursor = 0;
+        lastJournalRetryAt = current;
+        return;
+      }
+      lastJournalRetryAt = current;
+      const count = Math.min(JOURNAL_RETRY_BATCH_SIZE, pending.length);
+      for (let index = 0; index < count; index += 1) {
+        const entry = pending[(journalCursor + index) % pending.length];
         const payload = { ...(entry.payload || {}), eventId: entry.id };
         sendToPeer(payload, entry.peer, true);
       }
+      journalCursor = (journalCursor + count) % pending.length;
     }
 
     function sendTransactionEvent(kind, peerId, txId, extra = {}) {
@@ -975,29 +1002,78 @@
     }
 
     function reconciliationPeerIds() {
-      const ids = new Set(directPeerIds());
+      const direct = new Set(directPeerIds());
+      const ids = new Set(direct);
       for (const record of baseRecords()) {
         const peer = memberNumber(record.memberNumber);
         if (peer && peer !== ownId) ids.add(peer);
       }
-      return [...ids].slice(0, MAX_PEERS);
+      const room = new Set(roomCharacters().map(character =>
+        memberNumber(character && character.MemberNumber)
+      ).filter(Boolean));
+      // Direct tether peers and players present in the room are reconciled
+      // first; all other saved peers follow without any truncation.
+      return [...ids].sort((a, b) => {
+        const score = id => (direct.has(id) ? 0 : 2) + (room.has(id) ? 0 : 1);
+        return score(a) - score(b) || Number(a) - Number(b);
+      });
     }
 
     function requestPeerRecord(peerId, current = now()) {
       const peer = memberNumber(peerId);
       if (!peer || waitingForRecords.has(peer)) return false;
+      if (current - (lastRequestAt.get(peer) || 0) < PEER_REQUEST_COOLDOWN_MS) return false;
       // Register before sending: transports/tests may deliver a response
       // synchronously from inside send(), and it must not look unsolicited.
       waitingForRecords.set(peer, current + RECORD_RESPONSE_TIMEOUT_MS);
+      lastRequestAt.set(peer, current);
       const sent = sendToPeer({ kind: "record-request", record: localRecord() }, peer, true);
-      if (!sent) waitingForRecords.delete(peer);
+      if (!sent) {
+        waitingForRecords.delete(peer);
+        lastRequestAt.delete(peer);
+      }
       return sent;
     }
 
     function reconcileKnownPeers() {
       if (!active) return;
       nameRoomPlayers();
-      for (const peer of reconciliationPeerIds()) requestPeerRecord(peer, now());
+      const current = now();
+      const candidates = reconciliationPeerIds();
+      if (!candidates.length) return;
+      let sent = 0;
+      let scanned = 0;
+      let index = reconcileCursor % candidates.length;
+      while (scanned < candidates.length && sent < RECONCILE_BATCH_SIZE) {
+        const peer = candidates[index];
+        index = (index + 1) % candidates.length;
+        scanned += 1;
+        if (waitingForRecords.has(peer)) continue;
+        const lastSync = lastPeerSyncAt.get(peer) || 0;
+        const needsSync = !verifiedPeers.has(peer) ||
+          current - lastSync >= RECORD_REVALIDATE_MS;
+        if (!needsSync) continue;
+        if (requestPeerRecord(peer, current)) sent += 1;
+      }
+      reconcileCursor = index;
+    }
+
+    function scanRoomPresence() {
+      if (!active || !world) return;
+      nameRoomPlayers();
+      // A known peer who appears in the room triggers reconciliation right away.
+      reconcileKnownPeers();
+    }
+
+    function scheduleRoomScan() {
+      if (!active || !world) return;
+      if (roomTimer !== null) clearTimeoutFn(roomTimer);
+      roomTimer = setTimeoutFn(() => {
+        roomTimer = null;
+        try { scanRoomPresence(); }
+        catch (error) { console.error("[Puppet Client] Room reconciliation scan failed.", error); }
+        scheduleRoomScan();
+      }, ROOM_SCAN_MS);
     }
 
     function expireAndRetry() {
@@ -1029,14 +1105,7 @@
           showStatus("Request expired", "No answer arrived within 60 seconds. No bond was created.");
         }
       }
-      for (const peer of reconciliationPeerIds()) {
-        const lastSync = lastPeerSyncAt.get(peer) || 0;
-        const revalidationDue = current - lastSync >= RECORD_REVALIDATE_MS;
-        if ((!verifiedPeers.has(peer) || revalidationDue) &&
-            !waitingForRecords.has(peer)) {
-          requestPeerRecord(peer, current);
-        }
-      }
+      reconcileKnownPeers();
       retryJournal();
     }
 
@@ -1092,8 +1161,9 @@
       notifyChange();
       nameRoomPlayers();
       reconcileKnownPeers();
-      retryJournal();
+      retryJournal(true);
       scheduleMaintenance();
+      scheduleRoomScan();
     }
 
     function stop() {
@@ -1101,6 +1171,8 @@
       active = false;
       if (timer !== null) clearTimeoutFn(timer);
       timer = null;
+      if (roomTimer !== null) clearTimeoutFn(roomTimer);
+      roomTimer = null;
       if (unsubscribe) {
         try { unsubscribe(); } catch {}
         unsubscribe = null;
@@ -1111,6 +1183,7 @@
       pendingOutgoing.clear();
       waitingForRecords.clear();
       lastPeerSyncAt.clear();
+      lastRequestAt.clear();
       if (ROOT[KEY] === api) delete ROOT[KEY];
       if (ROOT.PuppetBondSession === api) delete ROOT.PuppetBondSession;
     }
@@ -1164,13 +1237,15 @@
 
 /* ===== Puppet Client source: UI/Tethering-Panel.js ===== */
 /* Puppet Client Tethering tab: the complete tethering interface inside the
- * existing Puppet Client panel. No Bondage Club profile hooks or popups are
- * used. All player text is rendered with textContent.
+ * existing Puppet Client panel, plus an independent centered request popup.
+ * No Bondage Club profile hooks are used. All player text is written with
+ * textContent only.
  */
 (() => {
   "use strict";
   const ROOT = window;
   const STYLE_ID = "pc-tethering-style";
+  const POPUP_STYLE_ID = "pc-tethering-popup-style";
   const puppeteer = ROOT.PuppetClientPuppeteer;
 
   function memberNumber(value) {
@@ -1194,23 +1269,165 @@
     return;
   }
 
-  const mountedControllers = new Set();
+  function currentSession() {
+    return ROOT.PuppetBondSession || null;
+  }
 
-  function mount(api, workspace) {
+  function ownIdNow() {
+    return memberNumber(currentSession()?.memberNumber || ROOT.Player?.MemberNumber);
+  }
+
+  function readSnapshot() {
+    const current = currentSession();
+    if (!current) {
+      return {
+        record: null, verifiedRecord: null, verifiedPeers: [], notice: null,
+        domBlocked: false, requestsAllowed: true, pendingOutgoing: [],
+        syncingPeers: [], names: {}, journal: [], journalHealth: null
+      };
+    }
+    if (typeof current.getUiSnapshot === "function") return current.getUiSnapshot();
+    return {
+      record: typeof current.getLocalRecord === "function" ? current.getLocalRecord() : null,
+      verifiedRecord: typeof current.getVerifiedRecord === "function" ? current.getVerifiedRecord() : null,
+      verifiedPeers: typeof current.getVerifiedPeers === "function" ? current.getVerifiedPeers() : [],
+      notice: null,
+      domBlocked: typeof current.isDomBlocked === "function" ? current.isDomBlocked() : false,
+      requestsAllowed: typeof current.isRequestsAllowed === "function" ? current.isRequestsAllowed() : true,
+      pendingOutgoing: [], syncingPeers: [], names: {}, journal: [], journalHealth: null
+    };
+  }
+
+  function roomPlayersList() {
+    const own = ownIdNow();
+    const seen = new Set();
+    const list = [];
+    const characters = Array.isArray(ROOT.ChatRoomCharacter) ? ROOT.ChatRoomCharacter : [];
+    for (const character of characters) {
+      const id = memberNumber(character && character.MemberNumber);
+      if (!id || id === own || seen.has(id)) continue;
+      seen.add(id);
+      list.push({
+        memberNumber: Number(id),
+        name: String(character.Nickname || character.Name || "Unknown player").trim() || "Unknown player"
+      });
+    }
+    list.sort((a, b) => a.name.localeCompare(b.name) || a.memberNumber - b.memberNumber);
+    return list;
+  }
+
+  function nameForPlayer(id, fallbackRecord) {
+    const peer = memberNumber(id);
+    if (!peer) return "Unknown player";
+    const fromRoom = roomPlayersList().find(player => String(player.memberNumber) === peer);
+    if (fromRoom && fromRoom.name) return fromRoom.name;
+    const names = readSnapshot()?.names || {};
+    if (names[peer]) return String(names[peer]);
+    if (fallbackRecord && fallbackRecord.name) return String(fallbackRecord.name);
+    return "Player " + peer;
+  }
+
+  function currentPending(snapshot, own) {
+    const record = snapshot?.record;
+    const tx = record?.pendingTransaction;
+    if (!tx || !tx.id || record.pendingTransactionId !== tx.id) return null;
+    if (tx.phase === "completed" || tx.phase === "cancelled") return null;
+    if (String(tx.requester) !== own && String(tx.target) !== own) return null;
+    return tx;
+  }
+
+  function computePopupView(snapshot, own) {
+    const tx = currentPending(snapshot, own);
+    if (!tx) return null;
+    if (Number.isFinite(tx.expiresAt) && tx.expiresAt <= Date.now()) return null;
+    const acceptedBy = Array.isArray(tx.acceptedBy) ? tx.acceptedBy.map(String) : [];
+    const confirmedBy = Array.isArray(tx.confirmedBy) ? tx.confirmedBy.map(String) : [];
+    if (tx.phase === "requested" && String(tx.target) === own) {
+      return { type: "request", tx };
+    }
+    if (tx.kind === "swap" && tx.phase === "accepting" && !acceptedBy.includes(own)) {
+      return { type: "request", tx, accepting: true };
+    }
+    if ((tx.phase === "accepted" || tx.phase === "confirming") &&
+        !confirmedBy.includes(own)) {
+      if (tx.kind === "bond" && String(tx.target) !== own) return null;
+      return { type: "confirm", tx };
+    }
+    return null;
+  }
+
+  function applyGate(button, label, readyAt, countdown, waitingText, readyText) {
+    if (!button || !countdown) return;
+    const ready = Number.isFinite(readyAt) ? readyAt : 0;
+    const remaining = Math.max(0, ready - Date.now());
+    if (remaining > 0) {
+      const seconds = Math.ceil(remaining / 1000);
+      button.disabled = true;
+      button.textContent = label + " (" + seconds + ")";
+      countdown.textContent = waitingText + " " + seconds + " seconds";
+    } else {
+      button.disabled = false;
+      button.textContent = label;
+      countdown.textContent = readyText;
+    }
+  }
+
+  function popupRunAction(action) {
+    const current = currentSession();
+    if (!current || typeof current.handleAction !== "function") {
+      return { ok: false, message: "The relationship service is not ready." };
+    }
+    try {
+      const result = current.handleAction(action);
+      if (result === false || (result && result.ok === false)) {
+        return { ok: false, message: (result && result.message) || "The relationship engine rejected this action." };
+      }
+      return { ok: true, result: result || true };
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  // Independent centered request popup. It is attached to the page body,
+  // above the Puppet Client panel, and works while any menu or screen is open.
+  function createPopupController() {
     let stopped = false;
-    let snapshot = null;
-    let feedback = null;
-    let selectedTarget = "";
-    let confirmTxId = null;
-    let gates = [];
-    let countdownTimer = null;
-    let roomTimer = null;
-    let roomSignature = "";
-    let changeOff = null;
     let boundSession = null;
+    let changeOff = null;
+    let tickTimer = null;
+    let lastKey = "";
+    let lastError = "";
+    let refs = null;
+    let styleNode = null;
+    const root = make("div", "pc-tether-popup");
+    root.id = "pc-tether-popup";
+    root.setAttribute("role", "dialog");
+    root.setAttribute("aria-label", "Incoming tether request");
+    root.hidden = true;
+
+    function ensureStyleAndDom() {
+      if (!styleNode) {
+        styleNode = make("style");
+        styleNode.id = POPUP_STYLE_ID;
+        styleNode.textContent = `
+          .pc-tether-popup{position:fixed;z-index:2147483200;left:50%;top:50%;transform:translate(-50%,-50%);width:min(340px,92vw);max-height:88vh;overflow:auto;box-sizing:border-box;background:#100b11;color:#f8eaf2;border:1px solid #e85a9e;border-radius:14px;padding:16px;box-shadow:0 12px 50px #000c,0 0 28px #e85a9e44;font:14px/1.45 system-ui,Segoe UI,sans-serif}
+          .pc-tether-popup[hidden]{display:none}
+          .pc-tether-popup *{box-sizing:border-box}
+          .pc-tether-popup h2{font-size:16px;color:#ff9bcc;margin:0 0 8px}
+          .pc-tether-popup p{font-size:12px;color:#d9c4d1;margin:6px 0;line-height:1.5}
+          .pc-tether-popup .pc-tether-name{font-weight:800;color:#ffe4f1;overflow-wrap:anywhere}
+          .pc-tether-popup .pc-tether-countdown{font-size:12px;font-weight:800;color:#ffd2e8;margin:10px 0}
+          .pc-tether-popup .pc-tether-actions{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 0}
+          .pc-tether-popup .pc-tether-error{color:#ffb5c2;font-size:12px;margin:8px 0 0}
+        `;
+        (document.head || document.body).appendChild(styleNode);
+        document.body.appendChild(root);
+      }
+      return root;
+    }
 
     function bindSession() {
-      const current = session();
+      const current = currentSession();
       if (current === boundSession) return;
       try { changeOff?.(); } catch {}
       changeOff = null;
@@ -1221,6 +1438,208 @@
         } catch {}
       }
     }
+
+    function rebuild(view, own, snapshot) {
+      const tx = view.tx;
+      const requesterId = String(tx.requester);
+      const requesterName = nameForPlayer(requesterId, null);
+      refs = { key: lastKey, yes: null, no: null, confirm: null, cancel: null, countdown: null, error: null };
+      root.replaceChildren();
+      if (view.type === "request") {
+        root.appendChild(make("h2", "", tx.kind === "swap" ? "Incoming Swap Control Request" : "Incoming Tether Request"));
+        root.appendChild(make("div", "pc-tether-name", playerLabel(requesterName, requesterId)));
+        root.appendChild(make("p", "",
+          tx.kind === "swap"
+            ? requesterName + " (" + requesterId + ") wants to swap control with you. Your current tether stays active unless both players Accept and Confirm."
+            : requesterName + " (" + requesterId + ") wants to become your sole Puppeteer."));
+        root.appendChild(make("p", "",
+          "No is available immediately. Yes stays disabled for five seconds and opens a separate confirmation step with its own five-second countdown."));
+        const countdown = make("div", "pc-tether-countdown", "");
+        root.appendChild(countdown);
+        const actions = make("div", "pc-tether-actions");
+        if (!view.accepting) {
+          const no = make("button", "pc-button", tx.kind === "swap" ? "Decline" : "No");
+          no.type = "button";
+          no.addEventListener("click", () => {
+            const result = popupRunAction({ type: "decline", transactionId: tx.id });
+            lastError = result.ok ? "" : result.message;
+            render();
+          });
+          actions.appendChild(no);
+          refs.no = no;
+        }
+        const yes = make("button", "pc-button", tx.kind === "swap" ? "Accept" : "Yes");
+        yes.type = "button";
+        yes.addEventListener("click", () => {
+          if (yes.disabled) return;
+          const result = popupRunAction({ type: "accept", transactionId: tx.id });
+          lastError = result.ok ? "" : result.message;
+          render();
+        });
+        actions.appendChild(yes);
+        root.appendChild(actions);
+        refs.yes = yes;
+        refs.countdown = countdown;
+        root.appendChild(make("div", "pc-tether-error", ""));
+        refs.error = root.children[root.children.length - 1];
+      } else {
+        root.appendChild(make("h2", "", tx.kind === "swap" ? "Confirm Control Swap" : "Confirm Tether"));
+        root.appendChild(make("p", "",
+          tx.kind === "swap"
+            ? requesterName + " (" + requesterId + ") and you are swapping control. Unrelated relationships are kept."
+            : requesterName + " (" + requesterId + ") will become your sole Puppeteer."));
+        root.appendChild(make("p", "",
+          "This is a separate confirmation screen. Confirm stays disabled for five seconds and needs a deliberate click. No automatic confirmation is possible."));
+        const countdown = make("div", "pc-tether-countdown", "");
+        root.appendChild(countdown);
+        const actions = make("div", "pc-tether-actions");
+        const confirm = make("button", "pc-button", "Confirm");
+        confirm.type = "button";
+        confirm.addEventListener("click", () => {
+          if (confirm.disabled) return;
+          const result = popupRunAction({ type: "confirm", transactionId: tx.id });
+          lastError = result.ok ? "" : result.message;
+          render();
+        });
+        const cancel = make("button", "pc-button", "Cancel");
+        cancel.type = "button";
+        const confirmed = Array.isArray(tx.confirmedBy) && tx.confirmedBy.map(String).includes(own);
+        cancel.disabled = !!confirmed;
+        cancel.addEventListener("click", () => {
+          const result = popupRunAction({ type: "cancel", transactionId: tx.id, reason: "USER_CANCELLED" });
+          lastError = result.ok ? "" : result.message;
+          render();
+        });
+        actions.append(confirm, cancel);
+        root.appendChild(actions);
+        refs.confirm = confirm;
+        refs.cancel = cancel;
+        refs.countdown = countdown;
+        root.appendChild(make("div", "pc-tether-error", ""));
+        refs.error = root.children[root.children.length - 1];
+      }
+    }
+
+    function render() {
+      if (stopped) return;
+      bindSession();
+      const snapshot = readSnapshot();
+      const own = ownIdNow();
+      const view = computePopupView(snapshot, own);
+      if (!view) {
+        root.hidden = true;
+        lastKey = "";
+        refs = null;
+        lastError = "";
+        if (root.children.length) root.replaceChildren();
+        return;
+      }
+      ensureStyleAndDom();
+      const tx = view.tx;
+      const key = [view.type, tx.id, tx.phase, tx.kind, own].join("|");
+      if (lastKey !== key || !refs) {
+        lastKey = key;
+        rebuild(view, own, snapshot);
+      }
+      root.hidden = false;
+      if (refs.error) {
+        refs.error.textContent = lastError || "";
+        refs.error.hidden = !lastError;
+      }
+      if (view.type === "request") {
+        const readyAt = Number.isFinite(tx.acceptReadyAt) ? tx.acceptReadyAt : Date.now();
+        applyGate(refs.yes, tx.kind === "swap" ? "Accept" : "Yes", readyAt,
+          refs.countdown,
+          tx.kind === "swap" ? "Accept available in" : "Yes available in",
+          tx.kind === "swap"
+            ? "You may now Accept or Decline."
+            : "You may now choose Yes or No. Yes opens the separate confirmation screen.");
+      } else {
+        const readyAt = Number.isFinite(tx.confirmReadyAt) ? tx.confirmReadyAt : Date.now() + 5000;
+        applyGate(refs.confirm, "Confirm", readyAt, refs.countdown,
+          "Confirm available in",
+          "You may now confirm. A separate click is required.");
+      }
+    }
+
+    function start() {
+      if (stopped) return;
+      ensureStyleAndDom();
+      bindSession();
+      if (tickTimer === null) {
+        const interval = typeof setInterval === "function" ? setInterval : null;
+        if (interval) {
+          tickTimer = interval(() => {
+            if (!stopped) {
+              bindSession();
+              render();
+            }
+          }, 200);
+        }
+      }
+      render();
+    }
+
+    function stop() {
+      if (stopped) return;
+      stopped = true;
+      if (tickTimer !== null) {
+        const clear = typeof clearInterval === "function" ? clearInterval : null;
+        if (clear) clear(tickTimer);
+        tickTimer = null;
+      }
+      try { changeOff?.(); } catch {}
+      changeOff = null;
+      boundSession = null;
+      root.remove();
+      styleNode?.remove();
+      styleNode = null;
+      refs = null;
+    }
+
+    return { start, stop, render };
+  }
+
+  let popupController = null;
+  function ensurePopup() {
+    if (!popupController) popupController = createPopupController();
+    popupController.start();
+    return popupController;
+  }
+
+  const mountedControllers = new Set();
+
+  function mount(api, workspace) {
+    let stopped = false;
+    let snapshot = null;
+    let feedback = null;
+    let selectedTarget = "";
+    let gates = [];
+    let countdownTimer = null;
+    let roomTimer = null;
+    let roomSignature = "";
+    let changeOff = null;
+    let boundSession = null;
+
+    function bindSession() {
+      const current = currentSession();
+      if (current === boundSession) return;
+      try { changeOff?.(); } catch {}
+      changeOff = null;
+      boundSession = current;
+      if (current && typeof current.subscribeChanges === "function") {
+        try {
+          changeOff = current.subscribeChanges(() => {
+            if (!stopped) {
+              render();
+              popupController?.render();
+            }
+          });
+        } catch {}
+      }
+    }
+
+    ensurePopup();
 
     const style = make("style");
     style.id = STYLE_ID;
@@ -1233,8 +1652,9 @@
       .pc-tether-notice[hidden]{display:none}
       .pc-tether-section{background:#151017;border:1px solid #48273b;border-radius:11px;padding:13px}
       .pc-tether-section h3{font-size:13px;color:#ff9bcc;letter-spacing:.4px;margin:0 0 8px}
-      .pc-tether-row{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:9px 0;border-top:1px solid #33202d}
+      .pc-tether-row{display:grid;grid-template-columns:1fr auto;align-items:start;gap:8px 10px;padding:9px 0;border-top:1px solid #33202d}
       .pc-tether-row:first-of-type{border-top:0;padding-top:0}
+      .pc-tether-row .pc-tether-actions{grid-column:1 / -1}
       .pc-tether-name{font-weight:700;overflow-wrap:anywhere}
       .pc-tether-meta{font-size:11px;color:#bba5b3;line-height:1.5;margin:3px 0 0}
       .pc-tether-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
@@ -1246,9 +1666,8 @@
       .pc-tether-select{width:100%;box-sizing:border-box;background:#100c11;color:#ffe4f1;border:1px solid #68415a;border-radius:8px;padding:9px 10px;font:inherit;margin:4px 0 8px}
       .pc-tether-safety{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
       .pc-tether-safety .pc-button{background:#492b42;border-color:#9c638d}
-      .pc-tether-confirm{background:#1b121b;border:1px solid #824365;border-radius:11px;padding:14px}
-      .pc-tether-confirm h3{font-size:15px;color:#ff9bcc;margin:0 0 8px}
-      @media(max-width:460px){.pc-tether-row{flex-direction:column}}
+      .pc-tether-sub{margin-top:10px;padding-top:10px;border-top:1px solid #33202d}
+      @media(max-width:460px){.pc-tether-row{grid-template-columns:1fr}}
     `;
 
     const root = make("div", "pc-tether");
@@ -1261,55 +1680,11 @@
     const notice = make("div", "pc-tether-notice");
     notice.hidden = true;
     const mainView = make("div", "pc-tether-main");
-    const confirmView = make("div", "pc-tether-confirm");
-    confirmView.hidden = true;
-    root.append(header, notice, mainView, confirmView);
+    root.append(header, notice, mainView);
     workspace.append(style, root);
 
-    function session() {
-      return ROOT.PuppetBondSession || null;
-    }
-
-    function ownId() {
-      return memberNumber(session()?.memberNumber || ROOT.Player?.MemberNumber);
-    }
-
-    function readSnapshot() {
-      const current = session();
-      if (!current) {
-        return {
-          record: null, verifiedRecord: null, verifiedPeers: [], notice: null,
-          domBlocked: false, requestsAllowed: true, pendingOutgoing: [], journal: []
-        };
-      }
-      if (typeof current.getUiSnapshot === "function") return current.getUiSnapshot();
-      return {
-        record: typeof current.getLocalRecord === "function" ? current.getLocalRecord() : null,
-        verifiedRecord: typeof current.getVerifiedRecord === "function" ? current.getVerifiedRecord() : null,
-        verifiedPeers: typeof current.getVerifiedPeers === "function" ? current.getVerifiedPeers() : [],
-        notice: null,
-        domBlocked: typeof current.isDomBlocked === "function" ? current.isDomBlocked() : false,
-        requestsAllowed: typeof current.isRequestsAllowed === "function" ? current.isRequestsAllowed() : true,
-        pendingOutgoing: [], journal: []
-      };
-    }
-
     function roomPlayers() {
-      const own = ownId();
-      const seen = new Set();
-      const list = [];
-      const characters = Array.isArray(ROOT.ChatRoomCharacter) ? ROOT.ChatRoomCharacter : [];
-      for (const character of characters) {
-        const id = memberNumber(character && character.MemberNumber);
-        if (!id || id === own || seen.has(id)) continue;
-        seen.add(id);
-        list.push({
-          memberNumber: Number(id),
-          name: String(character.Nickname || character.Name || "Unknown player").trim() || "Unknown player"
-        });
-      }
-      list.sort((a, b) => a.name.localeCompare(b.name) || a.memberNumber - b.memberNumber);
-      return list;
+      return roomPlayersList();
     }
 
     function currentRoomSignature() {
@@ -1322,7 +1697,7 @@
     }
 
     function act(action, successFeedback) {
-      const current = session();
+      const current = currentSession();
       if (!current || typeof current.handleAction !== "function") {
         setFeedback("Not connected", "The account relationship service is not ready. Reconnect and try again.", true);
         return null;
@@ -1341,6 +1716,7 @@
       if (successFeedback) feedback = successFeedback;
       api.setStatus && api.setStatus(typeof result === "object" && result && result.message ? result.message : "Tethering action completed.");
       render();
+      popupController?.render();
       return result || true;
     }
 
@@ -1412,208 +1788,137 @@
       const peer = memberNumber(id);
       const verified = (snapshot?.verifiedPeers || []).map(String).includes(peer);
       if (verified) return { text: "Connected", kind: "" };
+      const syncing = (snapshot?.syncingPeers || []).map(String).includes(peer);
+      if (syncing) return { text: "Connecting", kind: "pending" };
       const inRoom = roomPlayers().some(player => String(player.memberNumber) === peer);
-      if (inRoom) return { text: "Awaiting reconciliation", kind: "pending" };
+      if (inRoom) return { text: "Awaiting verification", kind: "pending" };
       return { text: "Offline", kind: "offline" };
     }
 
-    function findPending(record, own) {
-      const tx = record?.pendingTransaction;
-      if (!tx || !tx.id || record.pendingTransactionId !== tx.id) return null;
-      if (String(tx.requester) !== own && String(tx.target) !== own) return null;
-      if (tx.phase === "completed" || tx.phase === "cancelled") return null;
-      return tx;
+    function relationshipMeta(id, roleLabel) {
+      const conn = connectionFor(id);
+      return {
+        conn,
+        text: (conn.text === "Connected" ? "Active tether" : "Saved relationship") + " · " + roleLabel
+      };
     }
 
-    function needsConfirmView(tx, own) {
-      if (!tx) return false;
-      if (tx.phase === "requested") return false;
-      const accepted = Array.isArray(tx.acceptedBy) && tx.acceptedBy.map(String).includes(own);
-      const confirmed = Array.isArray(tx.confirmedBy) && tx.confirmedBy.map(String).includes(own);
-      if (tx.phase === "accepting") return !accepted;
-      if (tx.phase === "accepted" || tx.phase === "confirming") {
-        return !confirmed;
-      }
-      if (tx.phase === "confirmed" || tx.phase === "preparing" ||
-          tx.phase === "prepared" || tx.phase === "finalizing") return true;
-      return false;
-    }
-
-    function renderConfirm(tx, own) {
-      const record = snapshot?.record || {};
-      const players = roomPlayers();
-      const otherId = String(tx.requester) === own ? String(tx.target) : String(tx.requester);
-      const otherRecord = record?.children?.find(c => String(c.memberNumber) === otherId) ||
-        (record?.parent && String(record.parent.memberNumber) === otherId ? record.parent : null);
-      const otherName = players.find(p => String(p.memberNumber) === otherId)?.name ||
-        otherRecord?.name || ("Player " + otherId);
-      const kind = tx.kind === "swap" ? "swap" : "bond";
-      const confirmed = Array.isArray(tx.confirmedBy) && tx.confirmedBy.map(String).includes(own);
-      const accepted = Array.isArray(tx.acceptedBy) && tx.acceptedBy.map(String).includes(own);
-
-      confirmView.replaceChildren();
-      if (kind === "swap" && tx.phase === "accepting" && !accepted) {
-        confirmView.appendChild(make("h3", "", "Swap Control Requested"));
-        confirmView.appendChild(make("p", "pc-tether-meta",
-          otherName + " (" + otherId + ") wants to swap control with you. Your current tether stays active unless both players Accept and Confirm."));
-        confirmView.appendChild(make("p", "pc-tether-meta",
-          "If both confirm, " + otherName + " becomes your Puppet and you become their Puppeteer. Unrelated relationships are kept."));
-        const actions = make("div", "pc-tether-actions");
-        const decline = make("button", "pc-button", "Decline");
-        decline.type = "button";
-        decline.addEventListener("click", () => {
-          act({ type: "decline", transactionId: tx.id }, {
-            title: "Swap declined", message: "Your original tether is unchanged.", isError: false
-          });
-        });
-        const accept = make("button", "pc-button", "Accept");
-        accept.type = "button";
-        accept.addEventListener("click", () => {
-          act({ type: "accept", transactionId: tx.id });
-        });
-        actions.append(decline, accept);
-        confirmView.appendChild(actions);
-        return true;
-      }
-
-      if (confirmed || tx.phase === "confirmed" || tx.phase === "preparing" ||
-          tx.phase === "prepared" || tx.phase === "finalizing") {
-        confirmView.appendChild(make("h3", "", kind === "swap" ? "Finalizing Swap Control" : "Finalizing Tether"));
-        confirmView.appendChild(make("p", "pc-tether-meta", confirmed
-          ? "Your Confirm is recorded. The two-account commit is being completed."
-          : "Both players have confirmed. The two-account commit is being completed."));
-        const actions = make("div", "pc-tether-actions");
-        const cancel = make("button", "pc-button", "Cancel Transaction");
-        cancel.type = "button";
-        cancel.disabled = !!confirmed;
-        cancel.addEventListener("click", () => {
-          act({ type: "cancel", transactionId: tx.id, reason: "USER_CANCELLED" },
-            { title: "Cancelled", message: "The pending transaction was cancelled. No new tether or swap is active.", isError: false });
-        });
-        actions.appendChild(cancel);
-        confirmView.appendChild(actions);
-        return true;
-      }
-
-      if (tx.phase !== "accepted" && tx.phase !== "confirming") return false;
-
-      confirmView.appendChild(make("h3", "", kind === "swap" ? "Confirm Control Swap" : "Confirm Tether"));
-      confirmView.appendChild(make("p", "pc-tether-meta",
-        kind === "swap"
-          ? otherName + " (" + otherId + ") wants to swap control with you. If you confirm, " + otherName + " becomes your Puppet and you become their Puppeteer."
-          : otherName + " (" + otherId + ") will become your sole Puppeteer."));
-      confirmView.appendChild(make("p", "pc-tether-meta",
-        "This is a separate confirmation screen. Confirm stays disabled for five seconds and needs a deliberate click. No automatic confirmation is possible."));
-      const countdown = make("div", "pc-tether-countdown", "");
-      confirmView.appendChild(countdown);
-      const actions = make("div", "pc-tether-actions");
-      const confirm = make("button", "pc-button", "Confirm");
-      confirm.type = "button";
-      confirm.addEventListener("click", () => {
-        if (confirm.disabled) return;
-        act({ type: "confirm", transactionId: tx.id });
-      });
-      const cancel = make("button", "pc-button", "Cancel");
-      cancel.type = "button";
-      cancel.addEventListener("click", () => {
-        act({ type: "cancel", transactionId: tx.id, reason: "USER_CANCELLED" },
-          { title: "Cancelled", message: "The pending transaction was cancelled. No tether or swap is active.", isError: false });
-      });
-      actions.append(confirm, cancel);
-      confirmView.appendChild(actions);
-      const readyAt = Number.isFinite(tx.confirmReadyAt) ? tx.confirmReadyAt : Date.now() + 5000;
-      registerGate({
-        button: confirm,
-        label: "Confirm",
-        readyAt,
-        countdown,
-        waitingText: "Confirm available in",
-        readyText: "You may now confirm. A separate click is required."
-      });
-      return true;
+    function addRow(container, info, badge, actions) {
+      const row = make("div", "pc-tether-row");
+      row.appendChild(info);
+      if (badge) row.appendChild(badge);
+      else row.appendChild(make("span"));
+      if (actions) row.appendChild(actions);
+      container.appendChild(row);
     }
 
     function renderMain() {
-      const current = session();
-      const own = ownId();
+      const current = currentSession();
+      const own = ownIdNow();
       const record = snapshot?.record || null;
-      const pending = findPending(record, own);
+      const pending = currentPending(snapshot, own);
       const players = roomPlayers();
-      const inRoom = new Set(players.map(player => String(player.memberNumber)));
+      const blocked = !!snapshot?.domBlocked || !!record?.domBlocked;
+      const ownName = String(ROOT.Player?.Nickname || ROOT.Player?.Name || "Player");
       mainView.replaceChildren();
 
-      // Incoming bond request with the two consent gates.
-      if (pending && pending.kind === "bond" && pending.phase === "requested" &&
-          String(pending.target) === own) {
-        const requesterId = String(pending.requester);
-        const requester = players.find(player => String(player.memberNumber) === requesterId);
-        const requesterName = requester?.name || ("Player " + requesterId);
-        const card = section("Incoming Tether Request");
-        card.appendChild(make("div", "pc-tether-name", playerLabel(requesterName, requesterId)));
-        card.appendChild(make("p", "pc-tether-meta",
-          requesterName + " (" + requesterId + ") wants to become your sole Puppeteer."));
-        card.appendChild(make("p", "pc-tether-meta",
-          "No is available immediately. Yes stays disabled for five seconds. Yes opens a separate confirmation screen with its own five-second countdown."));
-        const countdown = make("div", "pc-tether-countdown", "");
-        card.appendChild(countdown);
-        const actions = make("div", "pc-tether-actions");
-        const no = make("button", "pc-button", "No");
-        no.type = "button";
-        no.addEventListener("click", () => {
-          act({ type: "decline", transactionId: pending.id },
-            { title: "Request declined", message: "No tether was created.", isError: false });
+      // Your relationship status.
+      const status = section("Your Relationship Status");
+      const roleBits = [];
+      if (record?.parent) roleBits.push("Puppet");
+      if ((record?.children || []).length) roleBits.push("Puppeteer");
+      const statusInfo = make("div");
+      statusInfo.append(
+        make("div", "pc-tether-name", playerLabel(ownName, own)),
+        make("p", "pc-tether-meta",
+          "Role: " + (roleBits.length ? roleBits.join(" and ") : "Not tethered") +
+          " · Tether requests: " + (snapshot?.requestsAllowed === false ? "Disabled" : "Enabled"))
+      );
+      if (blocked) {
+        statusInfo.appendChild(make("p", "pc-tether-meta",
+          "Your Puppeteer has blocked your Dom Client. Dom-side controls are removed. Your Puppet-side interface and Safeword stay available."));
+      }
+      if (record?.parent) {
+        const parentId = String(record.parent.memberNumber);
+        const parentMeta = relationshipMeta(parentId, "Puppeteer");
+        statusInfo.appendChild(make("p", "pc-tether-meta",
+          "Your Puppeteer: " + parentMeta.conn.text));
+      }
+      if ((record?.children || []).length) {
+        const connected = (record.children || []).filter(child =>
+          (snapshot?.verifiedPeers || []).map(String).includes(String(child.memberNumber))
+        ).length;
+        statusInfo.appendChild(make("p", "pc-tether-meta",
+          "Your Puppets: " + record.children.length + " (" + connected + " connected)"));
+      }
+      if (!record?.parent && !(record?.children || []).length) {
+        statusInfo.appendChild(make("p", "pc-tether-empty", "You are not tethered to a Puppeteer."));
+      }
+      if (record?.seal) {
+        statusInfo.appendChild(make("p", "pc-tether-meta",
+          "Puppeteer access is currently restricted for this tether."));
+      }
+      status.appendChild(statusInfo);
+      mainView.appendChild(status);
+
+      // Your Puppeteer section (always Puppet-side).
+      const puppeteerSection = section("Your Puppeteer");
+      if (record?.parent) {
+        const parentId = String(record.parent.memberNumber);
+        const parentName = nameForPlayer(parentId, record.parent);
+        const meta = relationshipMeta(parentId, "Puppeteer");
+        const info = make("div");
+        info.append(
+          make("div", "pc-tether-name", playerLabel(parentName, parentId)),
+          make("p", "pc-tether-meta", meta.text),
+          make("p", "pc-tether-meta",
+            "This player controls your Puppet Client. Only your Puppeteer can Release this tether. Safeword is your emergency escape.")
+        );
+        addRow(puppeteerSection, info, statusBadge(meta.conn.text, meta.conn.kind));
+      } else {
+        puppeteerSection.appendChild(make("p", "pc-tether-empty", "You are not tethered to a Puppeteer."));
+      }
+      mainView.appendChild(puppeteerSection);
+
+      if (blocked) {
+        // Only Puppet-side status, Puppeteer information and emergency safety remain.
+        const safetyBlocked = section("Safety");
+        safetyBlocked.appendChild(make("p", "pc-tether-meta",
+          "Safeword is an emergency escape. It clears your tether and the Dom Client block immediately, even if your Puppeteer is offline."));
+        const actions = make("div", "pc-tether-safety");
+        const safeword = make("button", "pc-button", "Safeword");
+        safeword.type = "button";
+        safeword.disabled = !record?.parent;
+        safeword.title = "Emergency release from your current Puppeteer tether";
+        safeword.addEventListener("click", () => {
+          act({ type: "safeword" }, {
+            title: "Safeword used",
+            message: "Your tether and Dom Client block were cleared locally. The other client will reconcile the release when it is online.",
+            isError: false
+          });
         });
-        const yes = make("button", "pc-button", "Yes");
-        yes.type = "button";
-        yes.addEventListener("click", () => {
-          if (yes.disabled) return;
-          const result = act({ type: "accept", transactionId: pending.id });
-          if (result) confirmTxId = pending.id;
-        });
-        actions.append(no, yes);
-        card.appendChild(actions);
-        mainView.appendChild(card);
-        const readyAt = Number.isFinite(pending.acceptReadyAt) ? pending.acceptReadyAt : Date.now() + 5000;
-        registerGate({
-          button: yes, label: "Yes", readyAt, countdown,
-          waitingText: "Yes available in",
-          readyText: "You may now choose Yes or No. Yes opens the separate confirmation screen."
-        });
+        actions.appendChild(safeword);
+        safetyBlocked.appendChild(actions);
+        mainView.appendChild(safetyBlocked);
+        return;
       }
 
-      // Incoming swap request.
-      if (pending && pending.kind === "swap" && pending.phase === "requested" &&
-          String(pending.target) === own) {
+      // Incoming request is shown in the centered popup; no duplicate controls here.
+      if (pending && (String(pending.target) === own && pending.phase === "requested" ||
+          (pending.kind === "swap" && pending.phase === "accepting" &&
+            !(pending.acceptedBy || []).map(String).includes(own)))) {
+        const incoming = section("Incoming Request");
         const requesterId = String(pending.requester);
-        const requester = players.find(player => String(player.memberNumber) === requesterId);
-        const requesterName = requester?.name || ("Player " + requesterId);
-        const card = section("Swap Control Request");
-        card.appendChild(make("div", "pc-tether-name", playerLabel(requesterName, requesterId)));
-        card.appendChild(make("p", "pc-tether-meta",
-          requesterName + " proposes a control swap. Your current tether stays active unless both players Accept and Confirm."));
-        const actions = make("div", "pc-tether-actions");
-        const decline = make("button", "pc-button", "Decline");
-        decline.type = "button";
-        decline.addEventListener("click", () => {
-          act({ type: "decline", transactionId: pending.id },
-            { title: "Swap declined", message: "Your original tether is unchanged.", isError: false });
-        });
-        const accept = make("button", "pc-button", "Accept");
-        accept.type = "button";
-        accept.addEventListener("click", () => { act({ type: "accept", transactionId: pending.id }); });
-        actions.append(decline, accept);
-        card.appendChild(actions);
-        mainView.appendChild(card);
-      }
-
-      // Pending outgoing or waiting transaction.
-      if (pending && !(pending.kind === "bond" && pending.phase === "requested" && String(pending.target) === own) &&
-          !(pending.kind === "swap" && pending.phase === "requested" && String(pending.target) === own)) {
+        incoming.appendChild(make("p", "pc-tether-meta",
+          "A request from " + playerLabel(nameForPlayer(requesterId, null), requesterId) +
+          " is open in the center popup."));
+        mainView.appendChild(incoming);
+      } else if (pending) {
         const otherId = String(pending.requester) === own ? String(pending.target) : String(pending.requester);
-        const other = players.find(player => String(player.memberNumber) === otherId);
         const card = section("Pending Transaction");
         card.appendChild(make("div", "pc-tether-name",
-          (pending.kind === "swap" ? "Swap Control" : "Tether Request") + " with " + playerLabel(other?.name || ("Player " + otherId), otherId)));
+          (pending.kind === "swap" ? "Swap Control" : "Tether Request") + " with " +
+          playerLabel(nameForPlayer(otherId, null), otherId)));
         card.appendChild(make("p", "pc-tether-meta", "Phase: " + String(pending.phase || "pending")));
         card.appendChild(make("p", "pc-tether-meta",
           "No relationship change is active until both accounts complete the two-sided commit. You can cancel this transaction at any time."));
@@ -1629,83 +1934,10 @@
         mainView.appendChild(card);
       }
 
-      // Your status.
-      const ownName = String(ROOT.Player?.Nickname || ROOT.Player?.Name || "Player");
-      const status = section("Your Status");
-      const roleBits = [];
-      if (record?.parent) roleBits.push("Puppet");
-      if ((record?.children || []).length) roleBits.push("Puppeteer");
-      status.appendChild(make("div", "pc-tether-name", playerLabel(ownName, own)));
-      status.appendChild(make("p", "pc-tether-meta",
-        "Role: " + (roleBits.length ? roleBits.join(" and ") : "Not tethered") +
-        " · Tether requests: " + (snapshot?.requestsAllowed === false ? "Disabled" : "Enabled")));
-      if (snapshot?.domBlocked) {
-        status.appendChild(make("p", "pc-tether-meta",
-          "Your Puppeteer has blocked your Dom Client. You keep your Puppet-side controls and safety actions. You cannot manage outgoing Puppets until the block is removed."));
-      }
-      if (record?.seal) {
-        status.appendChild(make("p", "pc-tether-meta",
-          "Puppeteer access is currently blocked for this tether by your Puppeteer."));
-      }
-      if (!record?.parent && !pending) {
-        status.appendChild(make("p", "pc-tether-empty", "You are not tethered to a Puppeteer."));
-      }
-      const safety = make("div", "pc-tether-safety");
-      if (record?.parent) {
-        const parentId = String(record.parent.memberNumber);
-        const parent = players.find(player => String(player.memberNumber) === parentId);
-        const parentName = parent?.name || record.parent.name || ("Player " + parentId);
-        const parentCard = section("Tethered By");
-        const conn = connectionFor(parentId);
-        const row = make("div", "pc-tether-row");
-        const info = make("div");
-        info.append(
-          make("div", "pc-tether-name", playerLabel(parentName, parentId)),
-          make("p", "pc-tether-meta", "This player controls your Puppet Client. Only your Puppeteer can normally Release this tether. Safeword stays available for emergencies.")
-        );
-        row.append(info, statusBadge(conn.text, conn.kind));
-        parentCard.appendChild(row);
-        mainView.appendChild(parentCard);
-      }
-      const safeword = make("button", "pc-button", "Safeword");
-      safeword.type = "button";
-      safeword.disabled = !record?.parent;
-      safeword.title = "Emergency release from your current Puppeteer tether";
-      safeword.addEventListener("click", () => {
-        act({ type: "safeword" }, {
-          title: "Safeword used",
-          message: "Your tether was cleared locally. The other client will reconcile the release when it is online.",
-          isError: false
-        });
-      });
-      safety.appendChild(safeword);
-      const allow = make("button", "pc-button",
-        snapshot?.requestsAllowed === false ? "Enable Tether Requests" : "Disable Tether Requests");
-      allow.type = "button";
-      allow.addEventListener("click", () => {
-        const next = snapshot?.requestsAllowed === false;
-        act({ type: "allowRequests", enabled: next }, {
-          title: "Allow Tether Requests",
-          message: next ? "Tether requests are now enabled." : "Tether requests are now disabled. Pending incoming requests were cancelled.",
-          isError: false
-        });
-      });
-      safety.appendChild(allow);
-      const reconcile = make("button", "pc-button", "Reconcile Now");
-      reconcile.type = "button";
-      reconcile.addEventListener("click", () => {
-        try { session()?.reconcile?.(); } catch (error) {
-          setFeedback("Reconcile failed", error instanceof Error ? error.message : String(error), true);
-          return;
-        }
-        setFeedback("Reconciliation requested", "Saved relationships are checked with online accounts. Unverified entries stay marked until the other client answers.", false);
-      });
-      safety.appendChild(reconcile);
-      status.appendChild(safety);
-      mainView.appendChild(status);
-
       // Your Puppets.
       const puppetsSection = section("Your Puppets");
+      puppetsSection.appendChild(make("p", "pc-tether-meta",
+        "Block Dom Client (also called Block Puppeteer) stops this Puppet from using Dom-side controls. It is allowed only while that Puppet has no Puppets of their own."));
       const puppets = Array.isArray(record?.children) ? record.children : [];
       const world = typeof current?.getWorld === "function" ? current.getWorld() : null;
       if (!puppets.length) {
@@ -1714,14 +1946,12 @@
       }
       for (const puppet of puppets) {
         const puppetId = String(puppet.memberNumber);
-        const roomPlayer = players.find(player => String(player.memberNumber) === puppetId);
-        const name = roomPlayer?.name || puppet.name || ("Player " + puppetId);
-        const conn = connectionFor(puppetId);
-        const row = make("div", "pc-tether-row");
+        const name = nameForPlayer(puppetId, puppet);
+        const meta = relationshipMeta(puppetId, "Puppet");
         const info = make("div");
         info.append(
           make("div", "pc-tether-name", playerLabel(name, puppetId)),
-          make("p", "pc-tether-meta", "Verified tether · Puppet")
+          make("p", "pc-tether-meta", meta.text)
         );
         const peerRecord = world?.accounts?.[puppetId] || null;
         const blockedBy = peerRecord?.domBlocked?.by ? String(peerRecord.domBlocked.by) : null;
@@ -1730,7 +1960,7 @@
           ? current.canBlockDom(puppetId)
           : { ok: false, message: "Block eligibility is unavailable." };
         if (blockedBy === own) {
-          info.appendChild(make("p", "pc-tether-meta", "Dom Client blocked by you. The Puppet keeps their Puppet-side controls and Safeword."));
+          info.appendChild(make("p", "pc-tether-meta", "Dom Client blocked by you (Block Puppeteer active). The Puppet keeps their Puppet-side controls and Safeword."));
         } else if (blockedBy) {
           info.appendChild(make("p", "pc-tether-meta", "Dom Client blocked by another relation."));
         } else if (ownPuppets > 0) {
@@ -1738,11 +1968,12 @@
             "Dom Client cannot be blocked: this Puppet controls " + ownPuppets + " of their own. Their Dom Client stays enabled."));
         }
         const actions = make("div", "pc-tether-actions");
+        const connected = meta.conn.text === "Connected";
         const view = make("button", "pc-button", "View Controls");
         view.type = "button";
         const selectable = (ROOT.PuppetClientPuppeteer?.getParticipants?.() || [])
           .some(item => String(item.id) === puppetId && item.bonded);
-        view.disabled = !!snapshot?.domBlocked || conn.text !== "Connected" || !selectable;
+        view.disabled = !connected || !selectable;
         view.addEventListener("click", () => {
           ROOT.PuppetClientPuppeteer?.selectParticipant?.(puppetId);
           api.setStatus && api.setStatus("Selected " + playerLabel(name, puppetId) + " in the Control tab.");
@@ -1752,7 +1983,7 @@
 
         const swap = make("button", "pc-button", "Swap Control");
         swap.type = "button";
-        swap.disabled = !!snapshot?.domBlocked || conn.text !== "Connected" || !!pending;
+        swap.disabled = !connected || !!pending;
         swap.addEventListener("click", () => {
           const result = act({ type: "swap", puppetMemberNumber: Number(puppetId) });
           if (result) {
@@ -1764,10 +1995,10 @@
 
         const release = make("button", "pc-button", "Release");
         release.type = "button";
-        release.disabled = !!snapshot?.domBlocked || conn.text !== "Connected" || !!pending;
+        release.disabled = !connected || !!pending;
         release.addEventListener("click", () => {
           act({ type: "release", puppetMemberNumber: Number(puppetId) },
-            { title: "Tether released", message: "Released " + playerLabel(name, puppetId) + ". Unrelated relationships and settings are kept.", isError: false });
+            { title: "Tether released", message: "Released " + playerLabel(name, puppetId) + ". The Puppet does not need to accept. Unrelated relationships and settings are kept.", isError: false });
         });
         actions.appendChild(release);
 
@@ -1779,32 +2010,26 @@
               { title: "Dom Client unblocked", message: "Dom Client access is restored for " + playerLabel(name, puppetId) + ". Saved settings and relationships are kept.", isError: false });
           });
         } else {
-          block.disabled = !!blockedBy || !blockCheck.ok || conn.text !== "Connected";
+          block.disabled = !!blockedBy || !blockCheck.ok || !connected;
           block.title = blockedBy ? "Already blocked by another relation." :
-            (!blockCheck.ok ? blockCheck.message : "Block this Puppet's Dom Client. Allowed only while they have no Puppets of their own.");
+            (!blockCheck.ok ? blockCheck.message : "Block this Puppet's Dom Client (Block Puppeteer). Allowed only while they have no Puppets of their own.");
           block.addEventListener("click", () => {
             act({ type: "dom-block", puppetMemberNumber: Number(puppetId) },
-              { title: "Dom Client blocked", message: "Dom Client controls are disabled for " + playerLabel(name, puppetId) + ". Their Puppet-side controls and Safeword stay available.", isError: false });
+              { title: "Dom Client blocked", message: "Dom-side controls are removed for " + playerLabel(name, puppetId) + " immediately. Their Puppet-side controls and Safeword stay available.", isError: false });
           });
         }
         actions.appendChild(block);
 
-        row.append(info, actions);
-        row.appendChild(statusBadge(conn.text, conn.kind));
-        puppetsSection.appendChild(row);
+        addRow(puppetsSection, info, statusBadge(meta.conn.text, meta.conn.kind), actions);
       }
       mainView.appendChild(puppetsSection);
 
-      // Request Tether from room players.
-      const requestSection = section("Request Tether");
-      requestSection.appendChild(make("p", "pc-tether-meta",
-        "Choose a player in your current room. You ask to become their sole Puppeteer. Both players must stay in the same room to send and answer."));
-      if (snapshot?.domBlocked) {
-        requestSection.appendChild(make("p", "pc-tether-meta",
-          "Your Dom Client is blocked, so outgoing tether requests are disabled. Release or unblock first."));
-      }
+      // Manage Tethers.
+      const manageSection = section("Manage Tethers");
+      manageSection.appendChild(make("p", "pc-tether-meta",
+        "Choose a player in your current room. Request Tether asks to become their sole Puppeteer. Both players must stay in the same room to send and answer."));
       if (!players.length) {
-        requestSection.appendChild(make("p", "pc-tether-empty",
+        manageSection.appendChild(make("p", "pc-tether-empty",
           "No other players are in this room right now."));
       } else {
         const select = make("select", "pc-tether-select");
@@ -1825,11 +2050,11 @@
           selectedTarget = String(select.value || "");
           render();
         });
-        requestSection.appendChild(select);
+        manageSection.appendChild(select);
         const actions = make("div", "pc-tether-actions");
         const request = make("button", "pc-button", "Request Tether");
         request.type = "button";
-        request.disabled = !selectedTarget || !!snapshot?.domBlocked || !!pending;
+        request.disabled = !selectedTarget || !!pending;
         request.addEventListener("click", () => {
           const player = players.find(item => String(item.memberNumber) === selectedTarget);
           if (!player) return;
@@ -1845,7 +2070,16 @@
           }
         });
         actions.appendChild(request);
+        manageSection.appendChild(actions);
         if (selectedTarget) {
+          const selectedPlayer = players.find(player => String(player.memberNumber) === selectedTarget);
+          const selectedName = selectedPlayer?.name || ("Player " + selectedTarget);
+          const management = make("div", "pc-tether-sub");
+          management.appendChild(make("h3", "", "Selected Player Management"));
+          management.appendChild(make("div", "pc-tether-name", playerLabel(selectedName, selectedTarget)));
+          management.appendChild(make("p", "pc-tether-meta",
+            "Block Requests stops new tether requests from " + selectedName +
+            ". It does not release a tether, block a Dom Client or change current control."));
           const blockedMembers = (record?.blockedMembers || []).map(String);
           const isBlocked = blockedMembers.includes(selectedTarget);
           const toggle = make("button", "pc-button", isBlocked ? "Unblock Requests" : "Block Requests");
@@ -1853,33 +2087,84 @@
           toggle.addEventListener("click", () => {
             act({ type: isBlocked ? "unblock" : "block", memberNumber: Number(selectedTarget) },
               { title: isBlocked ? "Requests unblocked" : "Requests blocked",
-                message: isBlocked ? "This player can request a tether again." : "Requests from this player are blocked on your account.",
+                message: isBlocked ? "This player can request a tether again." : "Requests from this player are blocked on your account. No tether or Dom Client change was made.",
                 isError: false });
           });
-          actions.appendChild(toggle);
+          management.appendChild(toggle);
+          manageSection.appendChild(management);
         }
-        requestSection.appendChild(actions);
       }
-      mainView.appendChild(requestSection);
+      mainView.appendChild(manageSection);
 
-      // Durable outbox / recovery information.
-      const journal = Array.isArray(snapshot?.journal) ? snapshot.journal : [];
-      if (journal.length) {
-        const recovery = section("Pending Synchronisation");
-        recovery.appendChild(make("p", "pc-tether-meta",
-          journal.length + " relationship event" + (journal.length === 1 ? "" : "s") +
-          " waiting for confirmation from the other account. They are saved and retried automatically when the player is available."));
-        mainView.appendChild(recovery);
+      // Preferences: hidden entirely while the player has an active Puppeteer.
+      if (!record?.parent) {
+        const preferences = section("Preferences");
+        preferences.appendChild(make("p", "pc-tether-meta",
+          "Allow other players to send you tether requests. Your saved preference is kept when you become tethered and restored when you are free again."));
+        const actions = make("div", "pc-tether-actions");
+        const allow = make("button", "pc-button",
+          snapshot?.requestsAllowed === false ? "Enable Tether Requests" : "Disable Tether Requests");
+        allow.type = "button";
+        allow.addEventListener("click", () => {
+          const next = snapshot?.requestsAllowed === false;
+          act({ type: "allowRequests", enabled: next }, {
+            title: "Allow Tether Requests",
+            message: next ? "Tether requests are now enabled." : "Tether requests are now disabled. Pending incoming requests were cancelled.",
+            isError: false
+          });
+        });
+        actions.appendChild(allow);
+        preferences.appendChild(actions);
+        mainView.appendChild(preferences);
       }
+
+      // Safety: always separate and always available while tethered.
+      const safety = section("Safety");
+      safety.appendChild(make("p", "pc-tether-meta",
+        "Safeword is an emergency escape from your current Puppeteer. It clears your tether and Dom Client block immediately, even if they are offline."));
+      const safetyActions = make("div", "pc-tether-safety");
+      const safeword = make("button", "pc-button", "Safeword");
+      safeword.type = "button";
+      safeword.disabled = !record?.parent;
+      safeword.title = "Emergency release from your current Puppeteer tether";
+      safeword.addEventListener("click", () => {
+        act({ type: "safeword" }, {
+          title: "Safeword used",
+          message: "Your tether and Dom Client block were cleared locally. The other client will reconcile the release when it is online.",
+          isError: false
+        });
+      });
+      safetyActions.appendChild(safeword);
+      safety.appendChild(safetyActions);
+      mainView.appendChild(safety);
+
+      // Synchronisation status only. There is no manual Reconcile button.
+      const journal = Array.isArray(snapshot?.journal) ? snapshot.journal : [];
+      const syncing = Array.isArray(snapshot?.syncingPeers) ? snapshot.syncingPeers : [];
+      const health = snapshot?.journalHealth;
+      const sync = section("Synchronisation");
+      sync.appendChild(make("p", "pc-tether-meta",
+        "Saved relationships are checked automatically when a known player enters your room. No manual action is needed."));
+      if (syncing.length) {
+        sync.appendChild(make("p", "pc-tether-meta",
+          "Connecting to " + syncing.map(id => playerLabel(nameForPlayer(id, null), id)).join(", ") + "."));
+      }
+      if (journal.length) {
+        sync.appendChild(make("p", "pc-tether-meta",
+          journal.length + " relationship event" + (journal.length === 1 ? "" : "s") +
+          " waiting for confirmation. " + (health && health.healthy === false
+            ? "Synchronisation error: the pending event queue is larger than the soft limit. No event was deleted."
+            : "They are saved and retried automatically when the other account is available.")));
+      }
+      mainView.appendChild(sync);
     }
 
     function render() {
       if (stopped) return;
       stopCountdown();
       snapshot = readSnapshot();
-      const own = ownId();
+      const own = ownIdNow();
       const record = snapshot?.record || null;
-      const pending = findPending(record, own);
 
       if (feedback) {
         notice.hidden = false;
@@ -1894,21 +2179,8 @@
         notice.textContent = "";
       }
 
-      let showingConfirm = false;
-      if (pending && needsConfirmView(pending, own)) {
-        confirmView.replaceChildren();
-        showingConfirm = renderConfirm(pending, own);
-      }
-      if (!pending) confirmTxId = null;
-
-      if (showingConfirm) {
-        mainView.hidden = true;
-        confirmView.hidden = false;
-      } else {
-        confirmView.hidden = true;
-        mainView.hidden = false;
-        renderMain();
-      }
+      mainView.hidden = false;
+      renderMain();
       startCountdown();
     }
 
@@ -1921,17 +2193,19 @@
       if (next !== roomSignature) {
         roomSignature = next;
         render();
+        popupController?.render();
       }
     }, 2000);
 
     render();
     const apiState = {
       featureId: "tethering",
-      hasActionHandler: () => typeof session()?.handleAction === "function",
+      hasActionHandler: () => typeof currentSession()?.handleAction === "function",
       getSnapshot: () => readSnapshot(),
       refresh() {
         bindSession();
         render();
+        popupController?.render();
       },
       stop() {
         if (stopped) return;
@@ -1949,7 +2223,14 @@
       }
     };
     mountedControllers.add(apiState);
-    return () => { mountedControllers.delete(apiState); apiState.stop(); };
+    return () => {
+      mountedControllers.delete(apiState);
+      apiState.stop();
+      if (mountedControllers.size === 0 && popupController) {
+        popupController.stop();
+        popupController = null;
+      }
+    };
   }
 
   const registered = puppeteer.registerFeature({
@@ -1961,16 +2242,26 @@
   ROOT.PuppetClientTethering = Object.freeze({
     featureId: "tethering",
     refresh() {
+      bindCurrentPopup();
       for (const controller of [...mountedControllers]) controller.refresh();
     },
     stop() {
       try { registered(); } catch {}
+      if (popupController) {
+        popupController.stop();
+        popupController = null;
+      }
       if (ROOT.PuppetClientTethering) {
         try { delete ROOT.PuppetClientTethering; } catch {}
       }
     }
   });
-  console.info("[Puppet Client Tethering] Tethering tab registered in the Puppet Client panel.");
+
+  function bindCurrentPopup() {
+    if (popupController) popupController.start();
+  }
+
+  console.info("[Puppet Client Tethering] Tethering tab and request popup registered in the Puppet Client panel.");
 })();
 
 /* ===== Puppet Client source: Core/Puppeteer-Features.js ===== */

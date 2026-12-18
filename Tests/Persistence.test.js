@@ -219,6 +219,47 @@ test("relationships survive reload and offline changes reconcile without destroy
   assert.equal(Bond.activeBond(finalReload, "1", "3"), true);
 });
 
+test("journal never silently drops unacknowledged events when it grows past the soft limit", () => {
+  const env = loadStorage("1");
+  const store = env.create();
+  for (let i = 0; i < 100; i += 1) {
+    store.appendJournal({
+      id: "ev-" + i, kind: i % 2 ? "dom-block" : "release",
+      peer: String(2 + (i % 5)), createdAt: i, payload: { kind: "release", puppet: "2" }
+    });
+  }
+  assert.equal(store.getJournal().length, 100, "no unacknowledged event is truncated");
+  assert.equal(store.getJournalHealth().healthy, false, "oversized queue is reported as unhealthy");
+  const reloaded = env.create();
+  assert.equal(reloaded.getJournal().length, 100, "all pending events survive reload");
+  assert.equal(reloaded.ackJournal("ev-0"), true);
+  assert.equal(reloaded.getJournal().length, 99);
+  // An acknowledged event ID is not re-added by a replay.
+  reloaded.appendJournal({
+    id: "ev-0", kind: "release", peer: "2", createdAt: 0, payload: { kind: "release", puppet: "2" }
+  });
+  assert.equal(reloaded.getJournal().length, 99);
+});
+
+test("all saved peer records are preserved without a 24-peer truncation", () => {
+  const members = ["1"];
+  for (let i = 2; i <= 31; i += 1) members.push(String(i));
+  let world = Bond.createWorld(members);
+  for (const id of members.slice(1)) {
+    world = makeBond(world, "1", id, "tether-" + id, Number(id) * 100_000);
+  }
+  const env = loadStorage("1");
+  const store = env.create();
+  saveWorld(store, world, "1");
+  assert.equal(Object.keys(store.getSnapshot().peers).length, 30);
+  const reloaded = loadStorage("1", plain(env.player.ExtensionSettings.PuppetClient)).create();
+  assert.equal(reloaded.getAllRecords().length, 31);
+  assert.ok(reloaded.getPeerRecord("31"));
+  const hydrated = Bond.hydrateWorld(reloaded.getAllRecords());
+  assert.equal(hydrated.ok, true, hydrated.code + ": " + hydrated.message);
+  assert.equal(Bond.activeBond(hydrated.state, "1", "31"), true);
+});
+
 test("dom block state persists and reconciliation invalidates a block when the Puppet has own Puppets", () => {
   let world = Bond.createWorld(["1", "2", "3"]);
   world = makeBond(world, "1", "2", "tether-12", 0);

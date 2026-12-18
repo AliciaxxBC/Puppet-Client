@@ -10,6 +10,7 @@
   const RELATIONSHIP_SCHEMA = 1;
   const MAX_RECORD_CHARS = 200000;
   const MAX_JOURNAL_ENTRIES = 80;
+  const MAX_ACKNOWLEDGED_IDS = 256;
   const SYNC_ATTEMPTS = 3;
   const LEGACY_KEY_PREFIX = String.fromCharCode(108, 117, 99, 121);
 
@@ -151,6 +152,7 @@
         controlSettings: {},
         panelPositions: null,
         journal: [],
+        journalAcked: [],
         migrations: { textOverlay: false, panelPositions: false, schema: VERSION }
       };
     } else {
@@ -165,8 +167,15 @@
       data = clone(existing);
       data.controlSettings = isObject(data.controlSettings) ? data.controlSettings : {};
       data.panelPositions = cleanPositions(data.panelPositions);
+      // Never silently discard durable journal entries on load. Every entry
+      // in the journal is unacknowledged critical relationship state.
       data.journal = Array.isArray(data.journal)
-        ? data.journal.filter(validJournalEntry).slice(-MAX_JOURNAL_ENTRIES) : [];
+        ? data.journal.filter(validJournalEntry) : [];
+      data.journalAcked = Array.isArray(data.journalAcked)
+        ? data.journalAcked
+          .filter(id => typeof id === "string" && /^[A-Za-z0-9._:-]{1,160}$/.test(id))
+          .slice(-MAX_ACKNOWLEDGED_IDS)
+        : [];
     }
 
     let migrationChanged = false;
@@ -175,9 +184,12 @@
     if (data.schemaVersion !== VERSION) {
       data.schemaVersion = VERSION;
       data.journal = [];
+      data.journalAcked = [];
       data.migrations.schema = VERSION;
       migrationChanged = true;
     }
+    if (!Array.isArray(data.journal)) data.journal = [];
+    if (!Array.isArray(data.journalAcked)) data.journalAcked = [];
     if (data.relationship.domBlocked === undefined) {
       data.relationship.domBlocked = null;
       migrationChanged = true;
@@ -353,14 +365,16 @@
         if (!validJournalEntry(entry)) {
           throw new TypeError("A durable relationship event needs a valid id, kind and peer.");
         }
+        let changed = false;
         mutate(next => {
           if (!Array.isArray(next.journal)) next.journal = [];
-          if (!next.journal.some(item => item.id === entry.id)) {
-            next.journal.push(clone(entry));
-          }
-          if (next.journal.length > MAX_JOURNAL_ENTRIES) {
-            next.journal = next.journal.slice(-MAX_JOURNAL_ENTRIES);
-          }
+          if (!Array.isArray(next.journalAcked)) next.journalAcked = [];
+          const id = String(entry.id);
+          // Already pending or already acknowledged: replay is idempotent.
+          if (next.journal.some(item => item.id === id) ||
+              next.journalAcked.includes(id)) return;
+          next.journal.push(clone(entry));
+          changed = true;
         });
         return true;
       },
@@ -372,8 +386,23 @@
           const before = Array.isArray(next.journal) ? next.journal.length : 0;
           next.journal = (next.journal || []).filter(item => !remove.has(String(item.id)));
           removed = next.journal.length !== before;
+          if (removed) {
+            const acked = Array.isArray(next.journalAcked) ? next.journalAcked : [];
+            for (const id of remove) {
+              if (!acked.includes(id)) acked.push(id);
+            }
+            next.journalAcked = acked.slice(-MAX_ACKNOWLEDGED_IDS);
+          }
         });
         return removed;
+      },
+      getJournalHealth() {
+        const count = Array.isArray(data.journal) ? data.journal.length : 0;
+        return {
+          count,
+          softLimit: MAX_JOURNAL_ENTRIES,
+          healthy: count <= MAX_JOURNAL_ENTRIES
+        };
       },
       getPanelPositions: () => clone(data.panelPositions),
       setPanelPositions(value) {

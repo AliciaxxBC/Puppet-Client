@@ -2,68 +2,70 @@ PROJECT IDENTITY
 - Project: Puppet Client.
 - Repository: https://github.com/AliciaxxBC/Puppet-Client
 - Release branch: main.
-- Development branch: tethering-gui-persistence.
-- Current userscript: Puppet-Client.user.js (version 0.8.0, CHANNEL = "main").
+- Development branch: tethering-gui-fixes.
+- Current userscript: Puppet-Client.user.js (version 0.9.0, CHANNEL = "main").
 - Installation URL: https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/main/Puppet-Client.user.js
 
 ARCHITECTURE
 - One shared userscript and four ordered dist bundles. No separate Puppeteer/Puppet installers.
-- Core/Bond-Engine.js: pure relationship state machine. No DOM, game, network, timers or storage. Enforces consent gates (5s Accept, 5s Confirm), expiry, cooldowns, one Puppeteer per Puppet, multiple Puppets, nested chains, cycle rejection, Swap Control, Release, Safeword, Allow Tether Requests, legacy Block Puppeteer, Dom Client blocking (Puppeteer-driven, blocked only while the Puppet has no Puppets of their own), reconnect reconciliation.
-- Core/Storage.js: Player.ExtensionSettings.PuppetClient schema version 2. Additive migration from schema 1 keeps relationships, peers, features, control settings and positions; domBlocked defaults null; journal starts empty. Write read-back verification with retries and rollback; durable idempotent journal API.
-- Core/Transport.js: unchanged PUPPET/1 room hidden messages and account beeps. Sender identity comes only from game envelope.
-- Core/Session.js: storage/transport/engine orchestration; allowRequests, dom-block/dom-unblock, journal retry and event-ack; in-panel tab reads snapshots and notices. No dialogs or profile dependencies.
-- Core/Puppeteer-Core.js: existing panel with Dashboard and feature tabs. setDomBlocked disables Dom actions while keeping panel/Puppet interface.
-- UI/Tethering-Panel.js: Tethering tab registered as feature id "tethering" inside the Puppet Client panel. Contains all relationship UI, room-player selector, two consent gates, separate Confirm screen, Safeword, Allow Tether Requests, Swap Control, Release, Block/Unblock Dom Client, pending transactions, journal/recovery.
-- UI/Control-Panel.js: existing searchable controls workspace.
-- Features/Controls and Features/Executors: Luck, Blindness, Sedate, Type, Words, Text Overlay unchanged. Sedate executor keeps its unrelated game item-menu restriction hooks.
+- Core/Bond-Engine.js: unchanged pure relationship state machine. Enforces consent gates (5s Accept, 5s Confirm), expiry, cooldowns, one Puppeteer per Puppet, multiple Puppets, nested chains, cycle rejection, Swap Control, Puppeteer-only Release, Safeword, Allow Tether Requests, legacy Block Puppeteer, Puppet-driven Dom Client blocking (only while the Puppet has no Puppets of their own), reconnect reconciliation.
+- Core/Storage.js: Player.ExtensionSettings.PuppetClient schema version 2. Additive migration from schema 1. Added journalAcked bounded replay-memory; journal never truncates unacknowledged entries; soft limit 80 reports health instead of deleting; all peers persisted; getJournalHealth(). Write read-back verification, retries and rollback kept.
+- Core/Session.js: storage/transport/engine orchestration. Automatic room-presence reconciliation: 2s room scan, room-aware record requests, startup/maintenance batch reconciliation, duplicate handshake prevention via waiting/cooldown maps, bounded batches without truncating peers. Journal retry in bounded batches. Snapshot includes syncingPeers, names and journalHealth. Puppeteer-only release journaled and delivered without Puppet acceptance. Removed peer truncation.
+- Core/Puppeteer-Core.js: applyDomBlockVisibility hides Dashboard and all Dom-only features/nav (only Tethering remains), clears dashboard rows, guards activateFeature against stale references, blocks Dom commands with DOM_BLOCKED; unblock restores views immediately without reload.
+- UI/Tethering-Panel.js: simplified Tethering tab with sections Your Relationship Status, Your Puppeteer, Your Puppets, Manage Tethers (with Selected Player Management for Block Requests), Preferences (hidden while tethered), Safety, Synchronisation (no Reconcile Now). Accurate statuses (Connected, Connecting, Awaiting verification, Offline, Saved relationship, Synchronisation error). Independent centered request popup attached to document.body above the panel; works with menu closed or another section open; request Yes gate and separate Confirm gate with countdowns; cleanup of timers/listeners.
+- UI/Control-Panel.js: unchanged searchable controls workspace; hidden by Core when Dom Client is blocked.
+- Features/Controls and Features/Executors unchanged.
 
 REMOVED
-- UI/Profile-Menu.js deleted. No DialogMenuButtonBuild/Click profile hooks, no profile entry, no profile-specific code in Core/UI.
-- UI/Bond-Dialogs.js deleted. No separate overlay/popups or floating safety dock.
+- Manual Reconcile Now button and manual reconciliation text.
+- Disable/Enable Tether Requests control while the player has an active Puppeteer (preference kept and restored when untethered).
+- Dom-side navigation, dashboard and control views while Dom Client is blocked.
+- Profile integration remains removed.
 
 RELATIONSHIP RULES
 - One Puppeteer per Puppet. Multiple Puppets per Puppeteer. A player can be both. Cycles rejected; unrelated relationships preserved.
-- Only verified Puppeteer can normally Release. Safeword is the emergency escape and clears local tether plus Dom block first, then reconciles.
-- A Puppet keeps Dom Client by default. Puppeteer can block a Puppet's Dom Client only if that Puppet has no active/child Puppets. Engine and reconciliation clear invalid blocks and keep the Puppet's relationship; crafted packets rejected. Blocked Puppet cannot request/swap/release/use Dom commands; Puppet interface and Safeword remain.
+- Normal Release is Puppeteer-only and immediate; the Puppet does not accept or confirm. Offline release is journaled and reconciled on return. Safeword is the separate emergency escape.
+- Dom Client block applies immediately on the target client. Only allowed when the Puppet has no Puppets of their own (engine and transport enforced). Unblock restores GUI immediately. Release and Safeword clear the block.
+- Block Requests (blockedMembers) only stops new tether requests from one selected player. It does not release a tether, block a Dom Client or change control.
 - Swap Control requires both Accept, five-second gate, both Confirm and atomic two-account commit; rollback on failure/expiry.
-- Allow Tether Requests default true; disabling cancels pending incoming bond requests, does not block outgoing.
 
 DECISIONS
 - Keep raw-GitHub loader on main; dist bundles generated by npm run build:bundles.
 - Server envelope sender is trusted; packet-body sender claims ignored.
-- Normal relationship record schema remains 1; storage data schema is 2.
-- Legacy seal and Block Puppeteer flag remain engine-compatible for saved data; new UI uses Dom Client blocking.
+- Relationship record schema remains 1; storage data schema remains 2; journalAcked is additive.
+- Pending journal entries are never dropped. The 80-event limit is a health warning threshold; acknowledged IDs are remembered to keep replay idempotent.
+- Network flow control uses bounded batches and per-peer cooldowns; no saved peer relationship is truncated.
 
 ACTIVE GOALS
-- G1: Real-game verification of the rebuilt GUI tethering.
+- G1: Real-game verification of the fixed Tethering GUI.
   Status: BLOCKED. No live Bondage Club session, test accounts or BCX/Divine environment available.
-  Acceptance: Tethering tab is visible and usable in the real panel; no profile hook dependency; room player request; incoming two gates; separate Confirm; persistence across reload and userscript disable/enable; room reconciliation; Swap Control; Dom Client block/unblock with nested Puppet rule; Release; Safeword; existing controls.
+  Acceptance: Tethering tab layout in real browser; central popup visible with menu closed and over other sections; automatic reconciliation on room entry after userscript disable/re-enable; Puppeteer Release with offline Puppet; instant Dom Client block/unblock GUI change; Disable Requests hidden while tethered; status labels accurate; Swap Control; Safeword; existing controls.
   Owner: Manager/User.
 
 VERIFIED TESTS
-- `npm test`: PASS 70 tests, 0 fail, 0 skipped.
-  - Bond-Engine.test.js: 57 engine/protocol tests including nested chains, swap preservation, Dom Client block rules, forged packet rejection, reconciliation invalidation.
+- `npm test`: PASS 76 tests, 0 fail, 0 skipped.
+  - Bond-Engine.test.js: 57 engine/protocol tests.
   - Loader.test.js: 4 loader/bundle/no-profile-remnant tests.
-  - UI.test.js: 4 VM DOM tests for the Tethering tab (room selector, actions, two gates, separate Confirm, dom-blocked state, saved-record display).
-  - Persistence.test.js: 5 tests (schema migration, journal, write retries/rollback, offline reconcile, dom block persistence/invalidation).
+  - UI.test.js: 6 VM DOM tests (simplified tab/no Reconcile, Preferences visibility, central popup gates, Dom-blocked removal, status labels, journal health).
+  - Persistence.test.js: 7 tests (migration, journal, retries/rollback, offline reconcile, journal overflow preservation, 31-peer preservation, dom block invalidation).
+  - Core-DomBlock.test.js: 1 VM DOM test for immediate Dom nav/dashboard/control removal, stale navigation guard, command rejection and unblock restoration.
+  - Session-Reconcile.test.js: 1 test for automatic room-triggered reconciliation, duplicate handshake prevention, verification and Puppeteer-only release without Puppet acceptance.
 - `npm run build:bundles`: PASS, four bundles generated.
-- `node --check` loader, changed sources and all dist bundles: PASS.
 - Real Bondage Club testing: NOT TESTED.
 - Browser visual review: NOT TESTED.
 
 KNOWN ISSUES / LIMITATIONS
-- High: Live game behaviour unverified: panel layout in real browser, live room/beep delivery, ExtensionSettings server sync, real multi-account flows.
+- High: Live game behaviour unverified: real browser layout, live room/beep delivery, ExtensionSettings server sync, real multi-account flows.
 - Low: VM DOM harness is not a browser.
 - Low: Legacy seal can still hide the panel for old saved data; new UI does not create seals.
 - Client-side limits: each player controls their own browser; per-account writes are not atomic; peer snapshots are not server-signed; disabled script cannot receive live messages.
 
 DEPLOYMENT
-- PR: https://github.com/AliciaxxBC/Puppet-Client/pull/2 (merged).
-- Feature commit: ce608ee; docs commit: b2cf3df; merge to main: cd64ee31883876bcfe6704e01a176048b3ed09e9.
-- Release version: 0.8.0. Loader channel: main.
-- PR checks: tests pass. Main CI: run 50387411746 on merge cd64ee3 (verify final status in GitHub Actions).
-- Raw main artifacts verified against merge commit cd64ee3: Puppet-Client.user.js 593d4b7b, bootstrap f8370e09, runtime-1 150b30c7, runtime-2 647cb0ee, runtime-3 1825fc71 MATCH.
+- Development branch: tethering-gui-fixes.
+- Implementation commits: de4e4e6 (session/storage), be19bfc (core/UI), ffe49b0 (tests/version), ac0a436 (bundles).
+- Release version: 0.9.0. Loader channel: main.
+- Merge to main and CI status to be recorded after PR merge.
 
 NEXT ACTIONS
-1. Run live-game checklist G1 on two or three accounts, then record exact observations here.
-2. Fix any live-only layout, delivery or reconciliation issues found.
+1. Open PR from tethering-gui-fixes to main, verify checks, merge and verify main CI/artifacts.
+2. Run live-game checklist G1 on two or three accounts, then record exact observations here.

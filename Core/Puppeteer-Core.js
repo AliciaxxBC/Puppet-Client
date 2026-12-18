@@ -103,6 +103,7 @@
     let bubble;
     let workspaceHost;
     let navHost;
+    let navHome;
     let dashboard;
     let statusLine;
 
@@ -228,12 +229,59 @@
       const changed = domBlocked !== nextBlocked;
       domBlocked = nextBlocked;
       if (domBlocked) {
-        selectedId = null;
+        if (selectedId !== null) setSelected(null);
         for (const request of pending.values()) clearTimeout(request.timer);
         pending.clear();
       }
+      applyDomBlockVisibility();
       renderDashboard();
       return changed;
+    }
+
+    // A Dom Client block removes all Dom-side navigation and workspaces.
+    // Only the Puppet-side Tethering tab stays visible until the block clears.
+    function applyDomBlockVisibility() {
+      if (!dashboard) return;
+      if (domBlocked) {
+        let active = activeFeature;
+        const tether = features.get("tethering");
+        if (tether) {
+          active = "tethering";
+        } else if (active !== "tethering") {
+          active = "dashboard";
+        }
+        activeFeature = active;
+        if (navHost) {
+          for (const button of navHost.querySelectorAll("button[data-feature]")) {
+            const featureId = button.dataset.feature;
+            button.hidden = featureId !== "tethering";
+            button.classList.toggle("active", featureId === active);
+          }
+        }
+        dashboard.hidden = true;
+        for (const feature of features.values()) {
+          if (feature.id === "tethering") {
+            feature.nav.hidden = false;
+            feature.workspace.hidden = false;
+          } else {
+            feature.nav.hidden = true;
+            feature.workspace.hidden = true;
+          }
+        }
+        return;
+      }
+      if (navHome) navHome.hidden = false;
+      if (navHost) {
+        for (const button of navHost.querySelectorAll("button[data-feature]")) {
+          button.hidden = false;
+          button.classList.toggle("active", button.dataset.feature === activeFeature);
+        }
+      }
+      dashboard.hidden = activeFeature !== "dashboard";
+      for (const feature of features.values()) {
+        feature.nav.hidden = false;
+        feature.workspace.hidden = feature.id !== activeFeature;
+      }
     }
 
     function setBlocked(value) {
@@ -710,19 +758,25 @@
     }
 
     function activateFeature(id) {
-      activeFeature = id;
+      let target = id;
+      if (domBlocked && target !== "tethering") {
+        // Stale navigation references cannot reopen Dom-only views.
+        target = features.has("tethering") ? "tethering" : "dashboard";
+      }
+      activeFeature = target;
 
       for (const button of navHost.querySelectorAll("button[data-feature]")) {
         button.classList.toggle(
           "active",
-          button.dataset.feature === id
+          button.dataset.feature === target
         );
       }
 
-      dashboard.hidden = id !== "dashboard";
+      dashboard.hidden = target !== "dashboard" || domBlocked;
 
       for (const feature of features.values()) {
-        feature.workspace.hidden = feature.id !== id;
+        const domOnlyHidden = domBlocked && feature.id !== "tethering";
+        feature.workspace.hidden = domOnlyHidden || feature.id !== target;
       }
     }
 
@@ -796,6 +850,11 @@
       }
 
       workspace.hidden = activeFeature !== definition.id;
+      if (domBlocked && definition.id !== "tethering") {
+        nav.hidden = true;
+        workspace.hidden = true;
+        applyDomBlockVisibility();
+      }
 
       return () => unregisterFeature(definition.id);
     }
@@ -817,8 +876,9 @@
       features.delete(key);
 
       if (activeFeature === key) {
-        activateFeature("dashboard");
+        activateFeature(domBlocked ? "tethering" : "dashboard");
       }
+      if (domBlocked) applyDomBlockVisibility();
 
       return true;
     }
@@ -829,13 +889,17 @@
       const summary = dashboard.querySelector("[data-summary]");
       const list = dashboard.querySelector("[data-participants]");
       if (!summary || !list) return;
+      if (domBlocked) {
+        // The whole Dom dashboard is hidden while blocked. Clear stale rows
+        // so no Dom controls remain in the DOM or through old references.
+        summary.textContent = "Dom Client blocked by your Puppeteer";
+        list.replaceChildren();
+        if (selectedId !== null) setSelected(null);
+        return;
+      }
       summary.textContent = total + (total === 1 ? " tethered Puppet" : " tethered Puppets");
       list.replaceChildren();
-      if (domBlocked) {
-        list.appendChild(text(
-          "p", "Your Puppeteer has blocked your Dom Client. Your Puppets and settings are kept, but Dom controls are disabled until the block is removed.", "pc-muted"
-        ));
-      } else if (!total) list.appendChild(text(
+      if (!total) list.appendChild(text(
         "p", "No mutually verified Puppet tethers yet. Open the Tethering tab to send a tether request.", "pc-muted"
       ));
       for (const peer of [...participants.values()].sort((a, b) =>
@@ -1012,7 +1076,7 @@
 
       style.textContent = `
         #pc-puppeteer{position:fixed;z-index:2147483000;left:50%;top:10vh;transform:translateX(-50%);width:min(760px,94vw);height:min(760px,82vh);min-height:360px;display:flex;flex-direction:column;overflow:hidden;background:#0b080c;color:#f8eaf2;border:1px solid #e85a9e;border-radius:16px;box-shadow:0 12px 50px #000b,0 0 28px #e85a9e33;font:14px/1.45 system-ui,Segoe UI,sans-serif}
-        #pc-puppeteer[hidden],#pc-bubble[hidden]{display:none}#pc-puppeteer *{box-sizing:border-box}#pc-head{display:flex;align-items:center;justify-content:space-between;padding:13px 16px;background:#160e16;border-bottom:1px solid #48243a;cursor:move;touch-action:none;user-select:none}#pc-brand{font-weight:800;letter-spacing:2px;color:#ff8fc6}#pc-subtitle{font-size:11px;color:#a9909e}#pc-main{min-height:0;flex:1;display:grid;grid-template-columns:170px 1fr}#pc-nav{padding:12px 9px;background:#100b11;border-right:1px solid #382132;overflow:auto}.pc-nav-button{width:100%;text-align:left;background:transparent;color:#cbb6c3;border:1px solid transparent;border-radius:8px;padding:9px 10px;margin:2px 0;cursor:pointer}.pc-nav-button:hover,.pc-nav-button.active{color:#ffd2e8;background:#2a1423;border-color:#824365}.pc-nav-button.active{box-shadow:inset 2px 0 #ff77ba}#pc-stage{min-width:0;overflow:auto;padding:17px;scrollbar-color:#884365 #120d12}.pc-workspace[hidden]{display:none}.pc-card{background:#151017;border:1px solid #48273b;border-radius:12px;padding:14px;margin-bottom:12px}.pc-title{font-size:18px;color:#ff9bcc;margin:0 0 8px}.pc-muted{color:#bba5b3;font-size:12px;margin:5px 0}.pc-status{color:#ffb5d8;font-size:11px;padding:8px 14px;border-top:1px solid #382132}.pc-peer{background:#1b121b;border:1px solid #48273b;border-radius:10px;padding:12px;margin:8px 0}.pc-peer.selected{border-color:#f47cb6;background:#271522}.pc-peer-row{display:flex;justify-content:space-between;align-items:center;gap:8px}.pc-online{color:#ff8fc6;font-size:10px;font-weight:800}.pc-offline{color:#92818b;font-size:10px;font-weight:800}.pc-button{background:#291522;color:#ffc1df;border:1px solid #985075;border-radius:7px;padding:8px 11px;cursor:pointer;font-weight:700}.pc-button:hover:not(:disabled){background:#451b33;border-color:#ff8fc6}.pc-button:disabled{opacity:.45;cursor:not-allowed}.pc-field{display:grid;gap:6px;margin:12px 0}.pc-field input,.pc-field textarea{background:#100c11;color:#ffe4f1;border:1px solid #68415a;border-radius:7px;padding:8px}.pc-result{white-space:pre-wrap;overflow-wrap:anywhere;color:#f7d8e8;background:#100b11;border-radius:7px;padding:10px;min-height:38px}#pc-bubble{position:fixed;z-index:2147483001;right:26px;bottom:26px;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:#100b11;border:2px solid #f47cb6;color:#ff8fc6;font:bold 21px system-ui;box-shadow:0 0 22px #ef6da555;cursor:grab;touch-action:none;user-select:none}@media(max-width:560px){#pc-main{grid-template-columns:112px 1fr}#pc-stage{padding:10px}#pc-head{padding:10px}}
+        #pc-puppeteer[hidden],#pc-bubble[hidden],#pc-puppeteer [hidden]{display:none}#pc-puppeteer *{box-sizing:border-box}#pc-head{display:flex;align-items:center;justify-content:space-between;padding:13px 16px;background:#160e16;border-bottom:1px solid #48243a;cursor:move;touch-action:none;user-select:none}#pc-brand{font-weight:800;letter-spacing:2px;color:#ff8fc6}#pc-subtitle{font-size:11px;color:#a9909e}#pc-main{min-height:0;flex:1;display:grid;grid-template-columns:170px 1fr}#pc-nav{padding:12px 9px;background:#100b11;border-right:1px solid #382132;overflow:auto}.pc-nav-button{width:100%;text-align:left;background:transparent;color:#cbb6c3;border:1px solid transparent;border-radius:8px;padding:9px 10px;margin:2px 0;cursor:pointer}.pc-nav-button:hover,.pc-nav-button.active{color:#ffd2e8;background:#2a1423;border-color:#824365}.pc-nav-button.active{box-shadow:inset 2px 0 #ff77ba}#pc-stage{min-width:0;overflow:auto;padding:17px;scrollbar-color:#884365 #120d12}.pc-workspace[hidden]{display:none}.pc-card{background:#151017;border:1px solid #48273b;border-radius:12px;padding:14px;margin-bottom:12px}.pc-title{font-size:18px;color:#ff9bcc;margin:0 0 8px}.pc-muted{color:#bba5b3;font-size:12px;margin:5px 0}.pc-status{color:#ffb5d8;font-size:11px;padding:8px 14px;border-top:1px solid #382132}.pc-peer{background:#1b121b;border:1px solid #48273b;border-radius:10px;padding:12px;margin:8px 0}.pc-peer.selected{border-color:#f47cb6;background:#271522}.pc-peer-row{display:flex;justify-content:space-between;align-items:center;gap:8px}.pc-online{color:#ff8fc6;font-size:10px;font-weight:800}.pc-offline{color:#92818b;font-size:10px;font-weight:800}.pc-button{background:#291522;color:#ffc1df;border:1px solid #985075;border-radius:7px;padding:8px 11px;cursor:pointer;font-weight:700}.pc-button:hover:not(:disabled){background:#451b33;border-color:#ff8fc6}.pc-button:disabled{opacity:.45;cursor:not-allowed}.pc-field{display:grid;gap:6px;margin:12px 0}.pc-field input,.pc-field textarea{background:#100c11;color:#ffe4f1;border:1px solid #68415a;border-radius:7px;padding:8px}.pc-result{white-space:pre-wrap;overflow-wrap:anywhere;color:#f7d8e8;background:#100b11;border-radius:7px;padding:10px;min-height:38px}#pc-bubble{position:fixed;z-index:2147483001;right:26px;bottom:26px;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:#100b11;border:2px solid #f47cb6;color:#ff8fc6;font:bold 21px system-ui;box-shadow:0 0 22px #ef6da555;cursor:grab;touch-action:none;user-select:none}@media(max-width:560px){#pc-main{grid-template-columns:112px 1fr}#pc-stage{padding:10px}#pc-head{padding:10px}}
       `;
 
       document.head.appendChild(style);
@@ -1063,6 +1127,7 @@
       home.addEventListener("click", () => {
         activateFeature("dashboard");
       });
+      navHome = home;
 
       navHost.appendChild(home);
 

@@ -64,9 +64,7 @@ function createHarness() {
       return node;
     }
     replaceChildren(...nodes) {
-      for (const child of [...this.children]) {
-        child.parent = null;
-      }
+      for (const child of [...this.children]) child.parent = null;
       this.children = [];
       for (const node of nodes) this.appendChild(node);
     }
@@ -96,7 +94,7 @@ function createHarness() {
   function setIntervalFn(fn, delay) {
     const id = ++timerId;
     const step = Math.max(1, Number(delay) || 1);
-    timers.set(id, { at: clock.now + step, fn, repeat: step, next: clock.now + step });
+    timers.set(id, { at: clock.now + step, fn, repeat: step });
     return id;
   }
   function clearTimerFn(id) { timers.delete(id); }
@@ -162,8 +160,8 @@ function createHarness() {
       node.tagName === "BUTTON" && (label === undefined || node.textContent === label)
     );
   }
-  function button(label) {
-    const found = buttons(label);
+  function button(label, scope = workspace) {
+    const found = buttons(label, scope);
     assert.ok(found.length > 0, "button not found: " + label);
     return found[0];
   }
@@ -179,11 +177,12 @@ function createHarness() {
     const unmount = feature.mount(featureApi, workspace);
     return { unmount, featureApi };
   }
-  function hasTimer() { return timers.size > 0; }
-
+  function popupRoot() {
+    return document.body.children.find(node => node.id === "pc-tether-popup") || null;
+  }
   return {
     window, document, workspace, clock, advance, buttons, button, allTexts,
-    mount, hasTimer, statuses,
+    mount, statuses, popupRoot,
     get feature() { return feature; },
     tethering: window.PuppetClientTethering
   };
@@ -196,12 +195,12 @@ function createFakeSession(options = {}) {
       pendingTransactionId: null, allowRequests: true, blocked: false, domBlocked: null, seal: null
     },
     verifiedRecord: null, verifiedPeers: [], notice: null, domBlocked: false,
-    requestsAllowed: true, pendingOutgoing: [], journal: []
+    requestsAllowed: true, pendingOutgoing: [], syncingPeers: [], names: {},
+    journal: [], journalHealth: { count: 0, softLimit: 80, healthy: true }
   });
   const actions = [];
   const listeners = new Set();
   let world = plain(options.world || { accounts: {} });
-  let reconcileCalls = 0;
   const api = {
     memberNumber: options.memberNumber || "1",
     subscribeChanges(handler) {
@@ -226,34 +225,42 @@ function createFakeSession(options = {}) {
         if (result !== undefined) return result;
       }
       return { ok: true };
-    },
-    reconcile() { reconcileCalls += 1; },
-    getReconcileCalls: () => reconcileCalls
+    }
   };
   return { api, actions, listeners, setWorld(next) { world = plain(next); } };
 }
 
-test("Tethering tab registers inside the existing panel and renders status, Puppets and room selection", () => {
+function baseSnapshot(recordOverrides = {}, overrides = {}) {
+  return {
+    record: {
+      parent: null, children: [], blockedMembers: [], pendingTransaction: null,
+      pendingTransactionId: null, allowRequests: true, blocked: false, domBlocked: null, seal: null,
+      ...recordOverrides
+    },
+    verifiedRecord: null,
+    verifiedPeers: [],
+    notice: null,
+    domBlocked: false,
+    requestsAllowed: true,
+    pendingOutgoing: [],
+    syncingPeers: [],
+    names: {},
+    journal: [],
+    journalHealth: { count: 0, softLimit: 80, healthy: true },
+    ...overrides
+  };
+}
+
+test("Tethering tab is simplified, has no manual reconcile, and wires release and management actions", () => {
   const env = createHarness();
   const session = createFakeSession({
-    snapshot: {
-      record: {
-        parent: { memberNumber: "2", name: "Alice" },
-        children: [
-          { memberNumber: "3", name: "Bob" },
-          { memberNumber: "4", name: "Cara" }
-        ],
-        blockedMembers: [], pendingTransaction: null, pendingTransactionId: null,
-        allowRequests: true, blocked: false, domBlocked: null, seal: null
-      },
-      verifiedPeers: ["2", "3"],
-      verifiedRecord: null,
-      notice: null,
-      domBlocked: false,
-      requestsAllowed: true,
-      pendingOutgoing: [],
-      journal: []
-    },
+    snapshot: baseSnapshot({
+      parent: { memberNumber: "2", name: "Alice" },
+      children: [
+        { memberNumber: "3", name: "Bob" },
+        { memberNumber: "4", name: "Cara" }
+      ]
+    }, { verifiedPeers: ["2", "3"] }),
     world: {
       accounts: {
         "3": { children: [], domBlocked: null },
@@ -267,16 +274,26 @@ test("Tethering tab registers inside the existing panel and renders status, Pupp
     }
   });
   env.window.PuppetBondSession = session.api;
-  assert.equal(env.feature.id, "tethering");
-  assert.equal(env.feature.title, "Tethering");
   const mounted = env.mount();
   const texts = env.allTexts();
+
+  assert.equal(env.feature.id, "tethering");
   assert.ok(texts.includes("Tethering"));
-  assert.ok(texts.includes("Tethered By"));
+  assert.ok(texts.includes("Your Relationship Status"));
+  assert.ok(texts.includes("Your Puppeteer"));
   assert.ok(texts.includes("Your Puppets"));
+  assert.ok(texts.includes("Manage Tethers"));
+  assert.ok(texts.includes("Safety"));
+  assert.ok(texts.includes("Synchronisation"));
+  assert.ok(!texts.some(text => /reconcile/i.test(text)), "no manual reconcile text or button");
+  assert.equal(env.buttons("Reconcile Now", env.document.body).length, 0);
   assert.ok(texts.some(text => text.includes("Alice")));
   assert.ok(texts.some(text => text.includes("Connected")));
-  assert.ok(texts.some(text => text.includes("Awaiting reconciliation")) || texts.some(text => text.includes("Offline")));
+
+  // A tethered player must not see Disable/Enable Tether Requests.
+  assert.equal(env.buttons("Disable Tether Requests").length, 0);
+  assert.equal(env.buttons("Enable Tether Requests").length, 0);
+  assert.equal(texts.includes("Preferences"), false);
 
   // Blocking Dom Client is offered only for a Puppet with no own Puppets.
   const blockButtons = env.buttons("Block Dom Client");
@@ -287,24 +304,17 @@ test("Tethering tab registers inside the existing panel and renders status, Pupp
   blockButtons[0].click();
   assert.deepEqual(session.actions.at(-1), { type: "dom-block", puppetMemberNumber: 3 });
 
-  // Release and Swap Control are wired to the engine action handler.
+  // Puppeteer-only Release, Swap Control and Safeword are wired.
   env.button("Release").click();
   assert.deepEqual(session.actions.at(-1), { type: "release", puppetMemberNumber: 3 });
   env.button("Swap Control").click();
   assert.deepEqual(session.actions.at(-1), { type: "swap", puppetMemberNumber: 3 });
-
-  // Allow Tether Requests toggle.
-  env.button("Disable Tether Requests").click();
-  const lastAllow = session.actions.filter(action => action.type === "allowRequests").at(-1);
-  assert.deepEqual(lastAllow, { type: "allowRequests", enabled: false });
-
-  // Safeword is available while tethered to a Puppeteer.
   const safeword = env.button("Safeword");
   assert.equal(safeword.disabled, false);
   safeword.click();
   assert.deepEqual(session.actions.at(-1), { type: "safeword" });
 
-  // Room player selection uses stable member numbers, not names.
+  // Room player selection uses stable member numbers; Block Requests is in management area.
   const select = collect(env.workspace).find(node => node.tagName === "SELECT");
   assert.ok(select);
   assert.ok(!collect(select).some(option => option.value === "1"), "own account must not be selectable");
@@ -316,161 +326,183 @@ test("Tethering tab registers inside the existing panel and renders status, Pupp
   assert.deepEqual(session.actions.at(-1), {
     type: "request", targetMemberNumber: 5, targetName: "Dan"
   });
-
-  // Block Requests toggles through the existing block action.
-  select.value = "5";
-  select.dispatch("change");
+  assert.ok(env.allTexts().some(text => text.includes("Block Requests stops new tether requests")));
   env.button("Block Requests").click();
   assert.deepEqual(session.actions.at(-1), { type: "block", memberNumber: 5 });
 
   mounted.unmount();
-  assert.equal(session.listeners.size, 0, "change subscription must be removed on cleanup");
+  assert.equal(session.listeners.size, 0, "all change subscriptions must be removed on cleanup");
   assert.equal(env.workspace.children.length, 0, "panel content must be removed on cleanup");
+  assert.equal(env.popupRoot(), null, "popup is removed on cleanup");
 });
 
-test("incoming request enforces both five-second gates and uses a separate confirm screen", () => {
+test("an untethered player sees Preferences and can toggle requests", () => {
   const env = createHarness();
   const session = createFakeSession();
   env.window.PuppetBondSession = session.api;
   const mounted = env.mount();
+  assert.ok(env.allTexts().includes("Preferences"));
+  env.button("Disable Tether Requests").click();
+  assert.deepEqual(session.actions.at(-1), { type: "allowRequests", enabled: false });
+  mounted.unmount();
+});
+
+test("incoming request popup is centered, independent of the menu, and enforces both five-second gates", () => {
+  const env = createHarness();
+  const session = createFakeSession();
+  env.window.PuppetBondSession = session.api;
+  const mounted = env.mount();
+  // Simulate the Tethering menu closed and another section active.
+  env.workspace.hidden = true;
 
   const start = env.clock.now;
   const pending = {
     id: "tx-1", kind: "bond", requester: "2", target: "1", phase: "requested",
-    acceptReadyAt: start + 5000, confirmReadyAt: null, acceptedBy: [], confirmedBy: []
+    acceptReadyAt: start + 5000, confirmReadyAt: null, acceptedBy: [], confirmedBy: [],
+    expiresAt: start + 60000
   };
-  session.api.emit({
-    record: {
-      parent: null, children: [], blockedMembers: [], pendingTransaction: pending,
-      pendingTransactionId: "tx-1", allowRequests: true, blocked: false, domBlocked: null, seal: null
-    },
-    verifiedPeers: [], notice: null, domBlocked: false, requestsAllowed: true,
-    pendingOutgoing: [], journal: []
-  });
-  const texts = env.allTexts();
-  assert.ok(texts.includes("Incoming Tether Request"));
-  assert.ok(texts.some(text => text.includes("Alice (2) wants to become your sole Puppeteer.")));
+  session.api.emit(baseSnapshot({
+    pendingTransaction: pending,
+    pendingTransactionId: "tx-1"
+  }));
 
-  const no = env.button("No");
-  const yes = env.button("Yes (5)");
-  assert.equal(no.disabled, false, "No must be available immediately");
-  assert.equal(yes.disabled, true, "Yes must be disabled during the five-second gate");
+  const popup = env.popupRoot();
+  assert.ok(popup, "popup is mounted on the page body");
+  assert.equal(popup.hidden, false);
+  assert.ok(popup.parent === env.document.body, "popup is not hidden inside a menu workspace");
+  const popupStyle = env.document.head.children.find(node => node.id === "pc-tethering-popup-style");
+  assert.ok(popupStyle && popupStyle.textContent.includes("z-index:2147483200"), "popup sits above the panel");
+  const texts = env.allTexts(popup);
+  assert.ok(texts.includes("Incoming Tether Request"));
+  assert.ok(texts.some(text => text.includes("Alice (2)")));
+  assert.ok(texts.some(text => text.includes("2")), "stable requester ID is shown");
+
+  const no = env.button("No", popup);
+  const yes = env.button("Yes (5)", popup);
+  assert.equal(no.disabled, false, "No is available immediately");
+  assert.equal(yes.disabled, true, "Yes is disabled during the five-second gate");
   yes.click();
   assert.equal(session.actions.length, 0, "a disabled Yes must not call the engine");
 
   env.advance(4999);
-  assert.equal(env.buttons("Yes").length, 0);
-  const almost = env.button("Yes (1)");
-  assert.equal(almost.disabled, true);
+  assert.equal(env.buttons("Yes", popup).length, 0);
+  assert.equal(env.button("Yes (1)", popup).disabled, true);
   env.advance(1);
-  const readyYes = env.button("Yes");
+  const readyYes = env.button("Yes", popup);
   assert.equal(readyYes.disabled, false);
   readyYes.click();
   assert.deepEqual(session.actions.at(-1), { type: "accept", transactionId: "tx-1" });
 
-  // The engine now exposes the separate confirmation gate.
+  // Separate confirmation screen inside the popup with its own five-second gate.
   const confirmReadyAt = env.clock.now + 5000;
-  session.api.emit({
-    record: {
-      parent: null, children: [], blockedMembers: [],
-      pendingTransaction: { ...pending, phase: "accepted", acceptReadyAt: start + 5000, confirmReadyAt },
-      pendingTransactionId: "tx-1", allowRequests: true, blocked: false, domBlocked: null, seal: null
-    },
-    verifiedPeers: [], notice: null, domBlocked: false, requestsAllowed: true,
-    pendingOutgoing: [], journal: []
-  });
-  assert.ok(env.allTexts().some(text => text.includes("Confirm Tether")));
-  const mainView = collect(env.workspace).find(node => node.className === "pc-tether-main");
-  const confirmView = collect(env.workspace).find(node => node.className === "pc-tether-confirm");
-  assert.equal(mainView.hidden, true, "confirm screen replaces the main tethering view");
-  assert.equal(confirmView.hidden, false);
-  const confirm = env.button("Confirm (5)");
-  assert.equal(confirm.disabled, true, "Confirm must be disabled for its own five seconds");
+  session.api.emit(baseSnapshot({
+    pendingTransaction: { ...pending, phase: "accepted", confirmReadyAt },
+    pendingTransactionId: "tx-1"
+  }));
+  const confirmPopup = env.popupRoot();
+  assert.equal(confirmPopup.hidden, false);
+  assert.ok(env.allTexts(confirmPopup).includes("Confirm Tether"));
+  const confirm = env.button("Confirm (5)", confirmPopup);
+  assert.equal(confirm.disabled, true);
   confirm.click();
-  assert.equal(session.actions.length, 1, "a disabled Confirm must not call the engine");
+  assert.equal(session.actions.length, 1, "disabled Confirm must not call the engine");
   env.advance(4999);
-  assert.equal(env.buttons("Confirm").length, 0);
+  assert.equal(env.buttons("Confirm", confirmPopup).length, 0);
   env.advance(1);
-  const readyConfirm = env.button("Confirm");
+  const readyConfirm = env.button("Confirm", confirmPopup);
   assert.equal(readyConfirm.disabled, false);
   readyConfirm.click();
   assert.deepEqual(session.actions.at(-1), { type: "confirm", transactionId: "tx-1" });
 
-  // No must always be able to decline in the incoming view.
-  session.api.emit({
-    record: {
-      parent: null, children: [], blockedMembers: [],
-      pendingTransaction: { ...pending, id: "tx-2" },
-      pendingTransactionId: "tx-2", allowRequests: true, blocked: false, domBlocked: null, seal: null
-    },
-    verifiedPeers: [], notice: null, domBlocked: false, requestsAllowed: true,
-    pendingOutgoing: [], journal: []
-  });
-  env.button("No").click();
+  // Decline path removes the popup.
+  session.api.emit(baseSnapshot({
+    pendingTransaction: { ...pending, id: "tx-2" },
+    pendingTransactionId: "tx-2"
+  }));
+  assert.equal(env.popupRoot().hidden, false);
+  env.button("No", env.popupRoot()).click();
   assert.deepEqual(session.actions.at(-1), { type: "decline", transactionId: "tx-2" });
+  session.api.emit(baseSnapshot());
+  assert.equal(env.popupRoot().hidden, true, "popup hides when no valid request remains");
 
   mounted.unmount();
 });
 
-test("Dom Client blocked state disables Dom actions while keeping safeword and Puppet interface", () => {
+test("Dom Client blocked state removes all Dom-side controls while keeping the Puppet interface and Safeword", () => {
   const env = createHarness();
   const session = createFakeSession({
-    snapshot: {
-      record: {
-        parent: { memberNumber: "2", name: "Alice" },
-        children: [{ memberNumber: "3", name: "Bob" }],
-        blockedMembers: [], pendingTransaction: null, pendingTransactionId: null,
-        allowRequests: true, blocked: false, domBlocked: { by: "2", at: 10 }, seal: null
-      },
-      verifiedPeers: ["2", "3"],
-      verifiedRecord: null,
-      notice: null,
-      domBlocked: true,
-      requestsAllowed: true,
-      pendingOutgoing: [],
-      journal: []
-    },
-    world: { accounts: { "3": { children: [], domBlocked: { by: "1", at: 20 } } } }
-  });
-  env.window.PuppetBondSession = session.api;
-  env.mount();
-  const texts = env.allTexts();
-  assert.ok(texts.some(text => text.includes("blocked your Dom Client")));
-  assert.equal(env.button("Swap Control").disabled, true);
-  assert.equal(env.button("Request Tether").disabled, true);
-  assert.equal(env.button("Safeword").disabled, false, "Safeword stays available");
-  assert.equal(env.button("Unblock Dom Client").disabled, false);
-  env.button("Unblock Dom Client").click();
-  assert.deepEqual(session.actions.at(-1), { type: "dom-unblock", puppetMemberNumber: 3 });
-});
-
-test("saved relationships show immediately from saved records and mark unverified peers", () => {
-  const env = createHarness();
-  const session = createFakeSession({
-    snapshot: {
-      record: {
-        parent: { memberNumber: "2", name: "Alice" },
-        children: [{ memberNumber: "3", name: "Bob" }],
-        blockedMembers: [], pendingTransaction: null, pendingTransactionId: null,
-        allowRequests: true, blocked: false, domBlocked: null, seal: null
-      },
-      verifiedPeers: [],
-      verifiedRecord: { parent: null, children: [] },
-      notice: null,
-      domBlocked: false,
-      requestsAllowed: true,
-      pendingOutgoing: [],
-      journal: [{ id: "ev-1", kind: "release", peer: "3", createdAt: 1, payload: { kind: "release", puppet: "3" } }]
-    },
+    snapshot: baseSnapshot({
+      parent: { memberNumber: "2", name: "Alice" },
+      children: [{ memberNumber: "3", name: "Bob" }],
+      domBlocked: { by: "2", at: 10 }
+    }, { verifiedPeers: ["2", "3"], domBlocked: true }),
     world: { accounts: { "3": { children: [], domBlocked: null } } }
   });
   env.window.PuppetBondSession = session.api;
-  env.mount();
+  const mounted = env.mount();
   const texts = env.allTexts();
-  assert.ok(texts.some(text => text.includes("Alice")), "saved Puppeteer appears before reconciliation");
-  assert.ok(texts.some(text => text.includes("Bob")), "saved Puppet appears before reconciliation");
-  assert.ok(texts.some(text => text.includes("Awaiting reconciliation")));
-  assert.ok(texts.some(text => text.includes("Pending Synchronisation")));
-  env.button("Reconcile Now").click();
-  assert.equal(session.api.getReconcileCalls(), 1);
+  assert.ok(texts.some(text => text.includes("blocked your Dom Client")));
+  assert.ok(texts.includes("Your Puppeteer"));
+  assert.ok(texts.some(text => text.includes("Alice")));
+  for (const label of [
+    "Swap Control", "Request Tether", "Release", "Block Dom Client",
+    "Unblock Dom Client", "View Controls", "Disable Tether Requests", "Enable Tether Requests"
+  ]) {
+    assert.equal(env.buttons(label).length, 0, label + " must be removed while blocked");
+  }
+  assert.equal(collect(env.workspace).some(node => node.tagName === "SELECT"), false, "no player selection while blocked");
+  assert.equal(texts.includes("Your Puppets"), false, "no outgoing Puppet management while blocked");
+  assert.equal(texts.includes("Manage Tethers"), false);
+  const safeword = env.button("Safeword");
+  assert.equal(safeword.disabled, false, "Safeword stays available");
+  safeword.click();
+  assert.deepEqual(session.actions.at(-1), { type: "safeword" });
+  mounted.unmount();
+});
+
+test("saved relationships are not labelled verified until the peer is actually verified", () => {
+  const env = createHarness();
+  const session = createFakeSession({
+    snapshot: baseSnapshot({
+      parent: { memberNumber: "2", name: "Alice" },
+      children: [{ memberNumber: "3", name: "Bob" }]
+    }, { verifiedPeers: [] }),
+    world: { accounts: { "3": { children: [], domBlocked: null } } }
+  });
+  env.window.PuppetBondSession = session.api;
+  const mounted = env.mount();
+  const texts = env.allTexts();
+  assert.ok(texts.some(text => text.includes("Alice")));
+  assert.ok(texts.some(text => text.includes("Bob")));
+  assert.ok(texts.some(text => text.includes("Awaiting verification")) || texts.some(text => text.includes("Offline")));
+  assert.ok(texts.some(text => text.includes("Saved relationship · Puppet")));
+  assert.equal(texts.some(text => text.includes("Verified tether")), false);
+  assert.equal(texts.some(text => text.includes("Active tether")), false);
+
+  // Once both peers are verified, labels switch to Connected and Active tether.
+  session.api.emit(baseSnapshot({
+    parent: { memberNumber: "2", name: "Alice" },
+    children: [{ memberNumber: "3", name: "Bob" }]
+  }, { verifiedPeers: ["2", "3"] }));
+  const nextTexts = env.allTexts();
+  assert.ok(nextTexts.includes("Connected"));
+  assert.ok(nextTexts.some(text => text.includes("Active tether · Puppet")));
+  mounted.unmount();
+});
+
+test("journal health warning is shown without deleting events or exposing a manual button", () => {
+  const env = createHarness();
+  const session = createFakeSession({
+    snapshot: baseSnapshot({}, {
+      journal: [{ id: "ev-1", kind: "release", peer: "3", createdAt: 1, payload: { kind: "release", puppet: "3" } }],
+      journalHealth: { count: 81, softLimit: 80, healthy: false }
+    })
+  });
+  env.window.PuppetBondSession = session.api;
+  const mounted = env.mount();
+  const texts = env.allTexts();
+  assert.ok(texts.some(text => text.includes("Synchronisation error")));
+  assert.ok(texts.some(text => text.includes("No event was deleted")));
+  assert.equal(env.buttons("Reconcile Now").length, 0);
+  mounted.unmount();
 });

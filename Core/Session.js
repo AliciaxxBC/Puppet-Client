@@ -8,8 +8,14 @@
   const Engine = ROOT.PuppetBondEngine;
   const KEY = "PuppetBondSession";
   const VERSION = Engine && Engine.VERSION;
-  const MAX_PEERS = 24;
-  const MAX_GRAPH_BUNDLE_RECORDS = MAX_PEERS + 1;
+  // Network flow control only: no peer is ever silently dropped or truncated.
+  const RECONCILE_BATCH_SIZE = 8;
+  const JOURNAL_RETRY_BATCH_SIZE = 16;
+  const JOURNAL_RETRY_MS = 5000;
+  const ROOM_SCAN_MS = 2000;
+  const PEER_REQUEST_COOLDOWN_MS = 4000;
+  // Explicit safety limit for one ancestry bundle, not for saved peers.
+  const MAX_GRAPH_BUNDLE_RECORDS = 64;
   const RECORD_REVALIDATE_MS = 60000;
   const RECORD_RESPONSE_TIMEOUT_MS = 15000;
   const IDLE_MAINTENANCE_MS = 15000;
@@ -98,7 +104,12 @@
     let world = null;
     let active = true;
     let timer = null;
+    let roomTimer = null;
     let unsubscribe = null;
+    let reconcileCursor = 0;
+    let journalCursor = 0;
+    let lastJournalRetryAt = 0;
+    const lastRequestAt = new Map();
 
     function baseRecords() {
       return store.getAllRecords().filter(record =>
@@ -132,7 +143,12 @@
         sealed: !!(record && record.seal),
         locallyBlocked: !!(record && record.blocked),
         pendingOutgoing: [...pendingOutgoing.keys()],
-        journal: typeof store.getJournal === "function" ? store.getJournal() : []
+        syncingPeers: [...waitingForRecords.keys()],
+        names: Object.fromEntries(peerNames),
+        journal: typeof store.getJournal === "function" ? store.getJournal() : [],
+        journalHealth: typeof store.getJournalHealth === "function"
+          ? store.getJournalHealth()
+          : { count: 0, softLimit: 80, healthy: true }
       };
     }
 
@@ -157,9 +173,9 @@
         throw new Error("Cannot save a relationship graph without this account's record.");
       }
       const own = Engine.snapshot(nextWorld, ownId);
+      // Persist every valid peer snapshot. Never truncate saved relationships.
       const peers = Object.values(nextWorld.accounts)
-        .filter(record => record && record.memberNumber !== ownId)
-        .slice(0, MAX_PEERS);
+        .filter(record => record && record.memberNumber !== ownId);
       store.saveWorldRecords(own, peers);
       world = nextWorld;
       syncSealedState();
@@ -392,14 +408,25 @@
       return id;
     }
 
-    function retryJournal() {
+    function retryJournal(force = false) {
       if (!active) return;
+      const current = now();
+      if (!force && current - lastJournalRetryAt < JOURNAL_RETRY_MS) return;
       const entries = typeof store.getJournal === "function" ? store.getJournal() : [];
-      for (const entry of entries) {
-        if (!entry || !entry.peer) continue;
+      const pending = entries.filter(entry => entry && entry.peer);
+      if (!pending.length) {
+        journalCursor = 0;
+        lastJournalRetryAt = current;
+        return;
+      }
+      lastJournalRetryAt = current;
+      const count = Math.min(JOURNAL_RETRY_BATCH_SIZE, pending.length);
+      for (let index = 0; index < count; index += 1) {
+        const entry = pending[(journalCursor + index) % pending.length];
         const payload = { ...(entry.payload || {}), eventId: entry.id };
         sendToPeer(payload, entry.peer, true);
       }
+      journalCursor = (journalCursor + count) % pending.length;
     }
 
     function sendTransactionEvent(kind, peerId, txId, extra = {}) {
@@ -973,29 +1000,78 @@
     }
 
     function reconciliationPeerIds() {
-      const ids = new Set(directPeerIds());
+      const direct = new Set(directPeerIds());
+      const ids = new Set(direct);
       for (const record of baseRecords()) {
         const peer = memberNumber(record.memberNumber);
         if (peer && peer !== ownId) ids.add(peer);
       }
-      return [...ids].slice(0, MAX_PEERS);
+      const room = new Set(roomCharacters().map(character =>
+        memberNumber(character && character.MemberNumber)
+      ).filter(Boolean));
+      // Direct tether peers and players present in the room are reconciled
+      // first; all other saved peers follow without any truncation.
+      return [...ids].sort((a, b) => {
+        const score = id => (direct.has(id) ? 0 : 2) + (room.has(id) ? 0 : 1);
+        return score(a) - score(b) || Number(a) - Number(b);
+      });
     }
 
     function requestPeerRecord(peerId, current = now()) {
       const peer = memberNumber(peerId);
       if (!peer || waitingForRecords.has(peer)) return false;
+      if (current - (lastRequestAt.get(peer) || 0) < PEER_REQUEST_COOLDOWN_MS) return false;
       // Register before sending: transports/tests may deliver a response
       // synchronously from inside send(), and it must not look unsolicited.
       waitingForRecords.set(peer, current + RECORD_RESPONSE_TIMEOUT_MS);
+      lastRequestAt.set(peer, current);
       const sent = sendToPeer({ kind: "record-request", record: localRecord() }, peer, true);
-      if (!sent) waitingForRecords.delete(peer);
+      if (!sent) {
+        waitingForRecords.delete(peer);
+        lastRequestAt.delete(peer);
+      }
       return sent;
     }
 
     function reconcileKnownPeers() {
       if (!active) return;
       nameRoomPlayers();
-      for (const peer of reconciliationPeerIds()) requestPeerRecord(peer, now());
+      const current = now();
+      const candidates = reconciliationPeerIds();
+      if (!candidates.length) return;
+      let sent = 0;
+      let scanned = 0;
+      let index = reconcileCursor % candidates.length;
+      while (scanned < candidates.length && sent < RECONCILE_BATCH_SIZE) {
+        const peer = candidates[index];
+        index = (index + 1) % candidates.length;
+        scanned += 1;
+        if (waitingForRecords.has(peer)) continue;
+        const lastSync = lastPeerSyncAt.get(peer) || 0;
+        const needsSync = !verifiedPeers.has(peer) ||
+          current - lastSync >= RECORD_REVALIDATE_MS;
+        if (!needsSync) continue;
+        if (requestPeerRecord(peer, current)) sent += 1;
+      }
+      reconcileCursor = index;
+    }
+
+    function scanRoomPresence() {
+      if (!active || !world) return;
+      nameRoomPlayers();
+      // A known peer who appears in the room triggers reconciliation right away.
+      reconcileKnownPeers();
+    }
+
+    function scheduleRoomScan() {
+      if (!active || !world) return;
+      if (roomTimer !== null) clearTimeoutFn(roomTimer);
+      roomTimer = setTimeoutFn(() => {
+        roomTimer = null;
+        try { scanRoomPresence(); }
+        catch (error) { console.error("[Puppet Client] Room reconciliation scan failed.", error); }
+        scheduleRoomScan();
+      }, ROOM_SCAN_MS);
     }
 
     function expireAndRetry() {
@@ -1027,14 +1103,7 @@
           showStatus("Request expired", "No answer arrived within 60 seconds. No bond was created.");
         }
       }
-      for (const peer of reconciliationPeerIds()) {
-        const lastSync = lastPeerSyncAt.get(peer) || 0;
-        const revalidationDue = current - lastSync >= RECORD_REVALIDATE_MS;
-        if ((!verifiedPeers.has(peer) || revalidationDue) &&
-            !waitingForRecords.has(peer)) {
-          requestPeerRecord(peer, current);
-        }
-      }
+      reconcileKnownPeers();
       retryJournal();
     }
 
@@ -1090,8 +1159,9 @@
       notifyChange();
       nameRoomPlayers();
       reconcileKnownPeers();
-      retryJournal();
+      retryJournal(true);
       scheduleMaintenance();
+      scheduleRoomScan();
     }
 
     function stop() {
@@ -1099,6 +1169,8 @@
       active = false;
       if (timer !== null) clearTimeoutFn(timer);
       timer = null;
+      if (roomTimer !== null) clearTimeoutFn(roomTimer);
+      roomTimer = null;
       if (unsubscribe) {
         try { unsubscribe(); } catch {}
         unsubscribe = null;
@@ -1109,6 +1181,7 @@
       pendingOutgoing.clear();
       waitingForRecords.clear();
       lastPeerSyncAt.clear();
+      lastRequestAt.clear();
       if (ROOT[KEY] === api) delete ROOT[KEY];
       if (ROOT.PuppetBondSession === api) delete ROOT.PuppetBondSession;
     }
