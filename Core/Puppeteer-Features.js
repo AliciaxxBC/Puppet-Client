@@ -1,15 +1,15 @@
 
-/* Lucy DOM Features: central feature composer and module registry.
+/* Puppet Client Puppeteer UI Features: central feature composer and module registry.
  *
  * Load order:
- *   1. Core/DOM-Core.js
- *   2. Features/DOM-Features.js
- *   3. Individual Features/DOM-*.js files
+ *   1. Core/Puppeteer UI-Core.js
+ *   2. Features/Puppeteer UI-Features.js
+ *   3. Individual Features/Puppeteer UI-*.js files
  *
  * Each feature module registers itself through:
- *   window.LucyDOMFeatures.registerModule({
+ *   window.PuppetClientPuppeteerFeatures.registerModule({
  *     id: "example",
- *     register(DOM) { ... }
+ *     register(Puppeteer UI) { ... }
  *   });
  */
 (() => {
@@ -23,17 +23,17 @@
   let activeController = null;
 
   function getController(controller) {
-    const target = controller || ROOT.LucyDOM;
+    const target = controller || ROOT.PuppetClientPuppeteer;
 
     if (!target) {
-      throw new Error("A Lucy DOM controller is required.");
+      throw new Error("A Puppet Client Puppeteer UI controller is required.");
     }
 
     if (
       typeof target.registerFeature !== "function" ||
       typeof target.getFeatureIds !== "function"
     ) {
-      throw new TypeError("The supplied controller is not a valid Lucy DOM instance.");
+      throw new TypeError("The supplied controller is not a valid Puppet Client Puppeteer UI instance.");
     }
 
     return target;
@@ -41,7 +41,7 @@
 
   function reportError(moduleId, error) {
     console.error(
-      `[Lucy Features] Failed to install '${moduleId}':`,
+      `[Puppet Client Features] Failed to install '${moduleId}':`,
       error
     );
   }
@@ -57,7 +57,7 @@
       installation.cleanup?.();
     } catch (error) {
       console.error(
-        `[Lucy Features] Failed to clean up '${moduleId}':`,
+        `[Puppet Client Features] Failed to clean up '${moduleId}':`,
         error
       );
     }
@@ -83,7 +83,7 @@
     // Avoid registering a feature twice if it was installed independently.
     if (controller.getFeatureIds().includes(moduleId)) {
       console.warn(
-        `[Lucy Features] '${moduleId}' is already registered outside the composer.`
+        `[Puppet Client Features] '${moduleId}' is already registered outside the composer.`
       );
 
       installations.set(moduleId, {
@@ -112,7 +112,7 @@
         externallyRegistered: false
       });
 
-      console.info(`[Lucy Features] Installed '${moduleId}'.`);
+      console.info(`[Puppet Client Features] Installed '${moduleId}'.`);
 
       return true;
     } catch (error) {
@@ -162,7 +162,7 @@
     uninstallModule(id);
     modules.delete(id);
 
-    console.info(`[Lucy Features] Unregistered '${id}'.`);
+    console.info(`[Puppet Client Features] Unregistered '${id}'.`);
 
     return true;
   }
@@ -235,12 +235,12 @@
     stop
   });
 
-  ROOT.LucyDOMFeatures = moduleApi;
+  ROOT.PuppetClientPuppeteerFeatures = moduleApi;
 
   // Automatically install any modules already registered.
-  if (ROOT.LucyDOM) {
-    compose(ROOT.LucyDOM);
+  if (ROOT.PuppetClientPuppeteer) {
+    compose(ROOT.PuppetClientPuppeteer);
   }
 
-  console.info("[Lucy Features] Composer ready.");
+  console.info("[Puppet Client Features] Composer ready.");
 })();

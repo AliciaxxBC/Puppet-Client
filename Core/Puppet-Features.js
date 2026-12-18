@@ -1,10 +1,10 @@
-/* Lucy SUB Features: central listener-side feature composer.
+/* Puppet Client PUPPET Features: central puppet-side feature composer.
  *
- * Load after SUB/Core/SUB-Core.js and before individual SUB feature modules.
+ * Load after PUPPET/Core/PUPPET-Core.js and before individual PUPPET feature modules.
  * Modules register with:
- *   window.LucySUBFeatures.registerModule({
+ *   window.PuppetClientPuppetFeatures.registerModule({
  *     id: "example",
- *     register(listener) { return listener.registerCommand(...); }
+ *     register(puppet) { return puppet.registerCommand(...); }
  *   });
  */
 (() => {
@@ -15,10 +15,10 @@
   const installations = new Map();
   let activeListener = null;
 
-  function getListener(listener) {
-    const target = listener || ROOT.LucySUB;
+  function getListener(puppet) {
+    const target = puppet || ROOT.PuppetClientPuppet;
     if (!target || typeof target.registerCommand !== "function") {
-      throw new Error("A valid Lucy SUB listener is required.");
+      throw new Error("A valid Puppet Client PUPPET puppet is required.");
     }
     return target;
   }
@@ -31,21 +31,21 @@
     try {
       installed.cleanup?.();
     } catch (error) {
-      console.error(`[Lucy SUB Features] Cleanup failed for '${id}':`, error);
+      console.error(`[Puppet Client PUPPET Features] Cleanup failed for '${id}':`, error);
     }
     return true;
   }
 
-  function installModule(id, listener) {
+  function installModule(id, puppet) {
     const definition = modules.get(id);
     if (!definition) return false;
 
     const current = installations.get(id);
-    if (current?.listener === listener) return true;
+    if (current?.puppet === puppet) return true;
     if (current) uninstallModule(id);
 
     try {
-      const result = definition.register(listener);
+      const result = definition.register(puppet);
       let cleanup = null;
 
       if (typeof result === "function") {
@@ -54,11 +54,11 @@
         cleanup = () => result.unmount();
       }
 
-      installations.set(id, { listener, cleanup });
-      console.info(`[Lucy SUB Features] Installed '${id}'.`);
+      installations.set(id, { puppet, cleanup });
+      console.info(`[Puppet Client PUPPET Features] Installed '${id}'.`);
       return true;
     } catch (error) {
-      console.error(`[Lucy SUB Features] Failed to install '${id}':`, error);
+      console.error(`[Puppet Client PUPPET Features] Failed to install '${id}':`, error);
       return false;
     }
   }
@@ -69,7 +69,7 @@
       throw new TypeError("Feature module requires a valid id.");
     }
     if (typeof definition.register !== "function") {
-      throw new TypeError("Feature module must provide register(listener).");
+      throw new TypeError("Feature module must provide register(puppet).");
     }
     if (modules.has(definition.id)) {
       throw new Error(`Feature module already exists: ${definition.id}`);
@@ -88,8 +88,8 @@
     return true;
   }
 
-  function compose(listener) {
-    const target = getListener(listener);
+  function compose(puppet) {
+    const target = getListener(puppet);
 
     if (activeListener && activeListener !== target) {
       for (const id of [...installations.keys()]) uninstallModule(id);
@@ -107,7 +107,7 @@
     activeListener = null;
   }
 
-  ROOT.LucySUBFeatures = Object.freeze({
+  ROOT.PuppetClientPuppetFeatures = Object.freeze({
     registerModule,
     unregisterModule,
     compose,
@@ -116,5 +116,5 @@
     stop
   });
 
-  console.info("[Lucy SUB Features] Composer ready.");
+  console.info("[Puppet Client PUPPET Features] Composer ready.");
 })();

@@ -43,7 +43,7 @@
 
   function installHooks() {
     if (installed) return;
-    const api = ROOT.LucyModSDK && ROOT.LucyModSDK.api;
+    const api = ROOT.PuppetClientModSDK && ROOT.PuppetClientModSDK.api;
     if (!api || typeof api.hookFunction !== "function") {
       console.error("[Puppet Client Transport] Mod SDK hook API is unavailable.");
       return;

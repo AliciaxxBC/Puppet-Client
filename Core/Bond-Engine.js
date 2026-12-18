@@ -1,5 +1,5 @@
 /* Puppet Client relationship engine.
- * Pure state transitions only: no DOM, Bondage Club globals, network, timers or storage.
+ * Pure state transitions only: no Puppeteer UI, Bondage Club globals, network, timers or storage.
  * Every mutating operation returns a new JSON state plus an explicit result.
  */
 (function (root, factory) {

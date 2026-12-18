@@ -223,7 +223,7 @@
 
     function syncSealedState() {
       const sealed = !!(localRecord() && localRecord().seal);
-      try { ROOT.LucyDOM?.setSealed?.(sealed); }
+      try { ROOT.PuppetClientPuppeteer?.setSealed?.(sealed); }
       catch (error) { console.warn("[Puppet Client] Could not update sealed controls.", error); }
     }
 

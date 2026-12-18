@@ -1,7 +1,7 @@
 
 
-/* Puppet Client Puppet Core: generic listener, command registry and request/response handling.
- * Load before SUB-Executors.js. Supply a transport implementing send/subscribe.
+/* Puppet Client Puppet Core: generic puppet, command registry and request/response handling.
+ * Load before PUPPET-Executors.js. Supply a transport implementing send/subscribe.
  */
 (() => {
   "use strict";
@@ -12,7 +12,7 @@
 
   function create(options = {}) {
     const listenerId = String(
-      options.id || `listener-${Math.random().toString(36).slice(2, 9)}`
+      options.id || `puppet-${Math.random().toString(36).slice(2, 9)}`
     );
 
     const commands = new Map();
@@ -348,7 +348,7 @@
       controllers.clear();
       responseCache.clear();
       inFlight.clear();
-      if (ROOT.LucySUB === api) delete ROOT.LucySUB;
+      if (ROOT.PuppetClientPuppet === api) delete ROOT.PuppetClientPuppet;
     }
 
     const api = Object.freeze({
@@ -374,7 +374,7 @@
     return api;
   }
 
-  ROOT.LucySUBCore = Object.freeze({
+  ROOT.PuppetClientPuppetCore = Object.freeze({
     create,
     protocol: PROTOCOL
   });

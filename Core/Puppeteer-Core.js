@@ -1,6 +1,6 @@
 
-/* Lucy DOM Core: generic controller UI, feature registry and transport protocol.
- * Load before DOM-Features.js. No platform-specific APIs are used here.
+/* Puppet Client Puppeteer UI Core: generic controller UI, feature registry and transport protocol.
+ * Load before Puppeteer UI-Features.js. No platform-specific APIs are used here.
  */
 (() => {
   "use strict";
@@ -32,11 +32,11 @@
 
           queueMicrotask(() => {
             if (!other.closed) {
-              for (const listener of [...other.listeners]) {
+              for (const puppet of [...other.listeners]) {
                 try {
-                  listener(copy);
+                  puppet(copy);
                 } catch (error) {
-                  console.error("[Puppet Client Puppeteer] Memory transport listener error:", error);
+                  console.error("[Puppet Client Puppeteer] Memory transport puppet error:", error);
                 }
               }
             }
@@ -45,13 +45,13 @@
           return true;
         },
 
-        subscribe(listener) {
-          if (typeof listener !== "function") {
-            throw new TypeError("Transport listener must be a function.");
+        subscribe(puppet) {
+          if (typeof puppet !== "function") {
+            throw new TypeError("Transport puppet must be a function.");
           }
 
-          listeners.add(listener);
-          return () => listeners.delete(listener);
+          listeners.add(puppet);
+          return () => listeners.delete(puppet);
         },
 
         close() {
@@ -67,7 +67,7 @@
 
     return {
       controller: endpoints[0],
-      listener: endpoints[1]
+      puppet: endpoints[1]
     };
   }
 
@@ -165,7 +165,7 @@
       try {
         fn(value);
       } catch (error) {
-        console.error("[Puppet Client Puppeteer] Listener error:", error);
+        console.error("[Puppet Client Puppeteer] Puppet error:", error);
       }
     };
 
@@ -415,7 +415,7 @@
 
     function setTransport(nextTransport) {
       if (stopped) {
-        throw new Error("Cannot attach a transport to a stopped Lucy controller.");
+        throw new Error("Cannot attach a transport to a stopped Puppet Client controller.");
       }
 
       // Validate the replacement before changing the current connection.
@@ -607,7 +607,7 @@
 
         onResponse: callback => {
           if (typeof callback !== "function") {
-            throw new TypeError("Response listener must be a function.");
+            throw new TypeError("Response puppet must be a function.");
           }
 
           return onResponse(message => {
@@ -640,7 +640,7 @@
 
     function onResponse(callback) {
       if (typeof callback !== "function") {
-        throw new TypeError("Response listener must be a function.");
+        throw new TypeError("Response puppet must be a function.");
       }
 
       responseListeners.add(callback);
@@ -649,7 +649,7 @@
 
     function onParticipantStatus(callback) {
       if (typeof callback !== "function") {
-        throw new TypeError("Status listener must be a function.");
+        throw new TypeError("Status puppet must be a function.");
       }
 
       statusListeners.add(callback);
@@ -658,7 +658,7 @@
 
     function onSelectionChange(callback) {
       if (typeof callback !== "function") {
-        throw new TypeError("Selection listener must be a function.");
+        throw new TypeError("Selection puppet must be a function.");
       }
 
       selectionListeners.add(callback);
@@ -701,8 +701,8 @@
         throw new TypeError("Feature must provide mount(api, workspace).");
       }
 
-      const workspace = text("section", undefined, "lucy-workspace");
-      workspace.id = `lucy-workspace-${definition.id}`;
+      const workspace = text("section", undefined, "pc-workspace");
+      workspace.id = `pc-workspace-${definition.id}`;
       workspace.setAttribute(
         "aria-label",
         definition.title || definition.id
@@ -711,7 +711,7 @@
       const nav = text(
         "button",
         definition.title || definition.id,
-        "lucy-nav-button"
+        "pc-nav-button"
       );
 
       nav.type = "button";
@@ -788,18 +788,18 @@
       summary.textContent = total + (total === 1 ? " bonded Puppet" : " bonded Puppets");
       list.replaceChildren();
       if (!total) list.appendChild(text(
-        "p", "No mutually verified Puppet bonds yet. Make a bond from a player's profile.", "lucy-muted"
+        "p", "No mutually verified Puppet bonds yet. Make a bond from a player's profile.", "pc-muted"
       ));
       for (const peer of [...participants.values()].sort((a, b) =>
         String(a.label || a.id).localeCompare(String(b.label || b.id))
       )) {
-        const card = text("article", undefined, `lucy-peer${selectedId === peer.id ? " selected" : ""}`);
-        const row = text("div", undefined, "lucy-peer-row");
+        const card = text("article", undefined, `pc-peer${selectedId === peer.id ? " selected" : ""}`);
+        const row = text("div", undefined, "pc-peer-row");
         const name = text("strong", peer.label || peer.id);
-        row.append(name, text("span", "BONDED", "lucy-online"));
+        row.append(name, text("span", "BONDED", "pc-online"));
         card.appendChild(row);
-        card.appendChild(text("p", `ID ${peer.id} · ${peer.lastResponse || "Mutually verified bond"}`, "lucy-muted"));
-        const select = text("button", selectedId === peer.id ? "Selected" : "Select", "lucy-button");
+        card.appendChild(text("p", `ID ${peer.id} · ${peer.lastResponse || "Mutually verified bond"}`, "pc-muted"));
+        const select = text("button", selectedId === peer.id ? "Selected" : "Select", "pc-button");
         select.type = "button";
         select.disabled = !peer.bonded || !participantIsAuthorized(peer.id);
         select.addEventListener("click", () => {
@@ -932,37 +932,37 @@
 
     function buildUI() {
       const style = text("style");
-      style.id = "lucy-core-style";
+      style.id = "pc-core-style";
 
       style.textContent = `
-        #lucy-controller{position:fixed;z-index:2147483000;left:50%;top:10vh;transform:translateX(-50%);width:min(760px,94vw);height:min(760px,82vh);min-height:360px;display:flex;flex-direction:column;overflow:hidden;background:#0b080c;color:#f8eaf2;border:1px solid #e85a9e;border-radius:16px;box-shadow:0 12px 50px #000b,0 0 28px #e85a9e33;font:14px/1.45 system-ui,Segoe UI,sans-serif}
-        #lucy-controller[hidden],#lucy-bubble[hidden]{display:none}#lucy-controller *{box-sizing:border-box}#lucy-head{display:flex;align-items:center;justify-content:space-between;padding:13px 16px;background:#160e16;border-bottom:1px solid #48243a;cursor:move;touch-action:none;user-select:none}#lucy-brand{font-weight:800;letter-spacing:2px;color:#ff8fc6}#lucy-subtitle{font-size:11px;color:#a9909e}#lucy-main{min-height:0;flex:1;display:grid;grid-template-columns:170px 1fr}#lucy-nav{padding:12px 9px;background:#100b11;border-right:1px solid #382132;overflow:auto}.lucy-nav-button{width:100%;text-align:left;background:transparent;color:#cbb6c3;border:1px solid transparent;border-radius:8px;padding:9px 10px;margin:2px 0;cursor:pointer}.lucy-nav-button:hover,.lucy-nav-button.active{color:#ffd2e8;background:#2a1423;border-color:#824365}.lucy-nav-button.active{box-shadow:inset 2px 0 #ff77ba}#lucy-stage{min-width:0;overflow:auto;padding:17px;scrollbar-color:#884365 #120d12}.lucy-workspace[hidden]{display:none}.lucy-card{background:#151017;border:1px solid #48273b;border-radius:12px;padding:14px;margin-bottom:12px}.lucy-title{font-size:18px;color:#ff9bcc;margin:0 0 8px}.lucy-muted{color:#bba5b3;font-size:12px;margin:5px 0}.lucy-status{color:#ffb5d8;font-size:11px;padding:8px 14px;border-top:1px solid #382132}.lucy-peer{background:#1b121b;border:1px solid #48273b;border-radius:10px;padding:12px;margin:8px 0}.lucy-peer.selected{border-color:#f47cb6;background:#271522}.lucy-peer-row{display:flex;justify-content:space-between;align-items:center;gap:8px}.lucy-online{color:#ff8fc6;font-size:10px;font-weight:800}.lucy-offline{color:#92818b;font-size:10px;font-weight:800}.lucy-button{background:#291522;color:#ffc1df;border:1px solid #985075;border-radius:7px;padding:8px 11px;cursor:pointer;font-weight:700}.lucy-button:hover:not(:disabled){background:#451b33;border-color:#ff8fc6}.lucy-button:disabled{opacity:.45;cursor:not-allowed}.lucy-field{display:grid;gap:6px;margin:12px 0}.lucy-field input,.lucy-field textarea{background:#100c11;color:#ffe4f1;border:1px solid #68415a;border-radius:7px;padding:8px}.lucy-result{white-space:pre-wrap;overflow-wrap:anywhere;color:#f7d8e8;background:#100b11;border-radius:7px;padding:10px;min-height:38px}#lucy-bubble{position:fixed;z-index:2147483001;right:26px;bottom:26px;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:#100b11;border:2px solid #f47cb6;color:#ff8fc6;font:bold 21px system-ui;box-shadow:0 0 22px #ef6da555;cursor:grab;touch-action:none;user-select:none}@media(max-width:560px){#lucy-main{grid-template-columns:112px 1fr}#lucy-stage{padding:10px}#lucy-head{padding:10px}}
+        #pc-controller{position:fixed;z-index:2147483000;left:50%;top:10vh;transform:translateX(-50%);width:min(760px,94vw);height:min(760px,82vh);min-height:360px;display:flex;flex-direction:column;overflow:hidden;background:#0b080c;color:#f8eaf2;border:1px solid #e85a9e;border-radius:16px;box-shadow:0 12px 50px #000b,0 0 28px #e85a9e33;font:14px/1.45 system-ui,Segoe UI,sans-serif}
+        #pc-controller[hidden],#pc-bubble[hidden]{display:none}#pc-controller *{box-sizing:border-box}#pc-head{display:flex;align-items:center;justify-content:space-between;padding:13px 16px;background:#160e16;border-bottom:1px solid #48243a;cursor:move;touch-action:none;user-select:none}#pc-brand{font-weight:800;letter-spacing:2px;color:#ff8fc6}#pc-subtitle{font-size:11px;color:#a9909e}#pc-main{min-height:0;flex:1;display:grid;grid-template-columns:170px 1fr}#pc-nav{padding:12px 9px;background:#100b11;border-right:1px solid #382132;overflow:auto}.pc-nav-button{width:100%;text-align:left;background:transparent;color:#cbb6c3;border:1px solid transparent;border-radius:8px;padding:9px 10px;margin:2px 0;cursor:pointer}.pc-nav-button:hover,.pc-nav-button.active{color:#ffd2e8;background:#2a1423;border-color:#824365}.pc-nav-button.active{box-shadow:inset 2px 0 #ff77ba}#pc-stage{min-width:0;overflow:auto;padding:17px;scrollbar-color:#884365 #120d12}.pc-workspace[hidden]{display:none}.pc-card{background:#151017;border:1px solid #48273b;border-radius:12px;padding:14px;margin-bottom:12px}.pc-title{font-size:18px;color:#ff9bcc;margin:0 0 8px}.pc-muted{color:#bba5b3;font-size:12px;margin:5px 0}.pc-status{color:#ffb5d8;font-size:11px;padding:8px 14px;border-top:1px solid #382132}.pc-peer{background:#1b121b;border:1px solid #48273b;border-radius:10px;padding:12px;margin:8px 0}.pc-peer.selected{border-color:#f47cb6;background:#271522}.pc-peer-row{display:flex;justify-content:space-between;align-items:center;gap:8px}.pc-online{color:#ff8fc6;font-size:10px;font-weight:800}.pc-offline{color:#92818b;font-size:10px;font-weight:800}.pc-button{background:#291522;color:#ffc1df;border:1px solid #985075;border-radius:7px;padding:8px 11px;cursor:pointer;font-weight:700}.pc-button:hover:not(:disabled){background:#451b33;border-color:#ff8fc6}.pc-button:disabled{opacity:.45;cursor:not-allowed}.pc-field{display:grid;gap:6px;margin:12px 0}.pc-field input,.pc-field textarea{background:#100c11;color:#ffe4f1;border:1px solid #68415a;border-radius:7px;padding:8px}.pc-result{white-space:pre-wrap;overflow-wrap:anywhere;color:#f7d8e8;background:#100b11;border-radius:7px;padding:10px;min-height:38px}#pc-bubble{position:fixed;z-index:2147483001;right:26px;bottom:26px;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:#100b11;border:2px solid #f47cb6;color:#ff8fc6;font:bold 21px system-ui;box-shadow:0 0 22px #ef6da555;cursor:grab;touch-action:none;user-select:none}@media(max-width:560px){#pc-main{grid-template-columns:112px 1fr}#pc-stage{padding:10px}#pc-head{padding:10px}}
       `;
 
       document.head.appendChild(style);
 
       panel = text("div");
-      panel.id = "lucy-controller";
+      panel.id = "pc-controller";
       panel.tabIndex = -1;
 
       const header = text("header");
-      header.id = "lucy-head";
+      header.id = "pc-head";
 
       const brand = document.createElement("div");
 
       brand.append(
-        text("div", options.title || "LUCY · CONTROLLER", "")
+        text("div", options.title || "PUPPET CLIENT · CONTROLLER", "")
       );
 
-      brand.firstChild.id = "lucy-brand";
+      brand.firstChild.id = "pc-brand";
 
       brand.appendChild(
         text("div", options.subtitle || "MODULAR CLIENT FRAMEWORK", "")
       );
 
-      brand.lastChild.id = "lucy-subtitle";
+      brand.lastChild.id = "pc-subtitle";
 
-      const minimize = text("button", "—", "lucy-button");
+      const minimize = text("button", "—", "pc-button");
       minimize.type = "button";
       minimize.title = "Minimize";
       minimize.addEventListener("click", () => setMinimized(true));
@@ -970,16 +970,16 @@
       header.append(brand, minimize);
 
       const main = text("div");
-      main.id = "lucy-main";
+      main.id = "pc-main";
 
       navHost = text("nav");
-      navHost.id = "lucy-nav";
+      navHost.id = "pc-nav";
       navHost.setAttribute("aria-label", "Feature navigation");
 
       const home = text(
         "button",
         "Dashboard",
-        "lucy-nav-button active"
+        "pc-nav-button active"
       );
 
       home.type = "button";
@@ -991,56 +991,56 @@
       navHost.appendChild(home);
 
       const stage = text("div");
-      stage.id = "lucy-stage";
+      stage.id = "pc-stage";
 
-      dashboard = text("section", undefined, "lucy-workspace");
+      dashboard = text("section", undefined, "pc-workspace");
       dashboard.setAttribute("aria-label", "Dashboard");
 
       dashboard.appendChild(
-        text("h1", "Dashboard", "lucy-title")
+        text("h1", "Dashboard", "pc-title")
       );
 
       dashboard.appendChild(
         text(
           "p",
           "Mutually verified Puppet bonds and selection.",
-          "lucy-muted"
+          "pc-muted"
         )
       );
 
-      const connection = text("div", undefined, "lucy-card");
+      const connection = text("div", undefined, "pc-card");
       connection.appendChild(text("strong", "Connection"));
 
       statusLine = text(
         "p",
         "No transport connected",
-        "lucy-muted"
+        "pc-muted"
       );
 
       statusLine.dataset.connectionStatus = "";
       connection.appendChild(statusLine);
       dashboard.appendChild(connection);
 
-      const selection = text("div", undefined, "lucy-card");
+      const selection = text("div", undefined, "pc-card");
       selection.appendChild(text("strong", "Selected participant"));
 
       selection.appendChild(
-        text("p", "No Puppet selected", "lucy-muted")
+        text("p", "No Puppet selected", "pc-muted")
       );
 
       selection.lastChild.dataset.selection = "";
       dashboard.appendChild(selection);
 
-      const participantsCard = text("div", undefined, "lucy-card");
+      const participantsCard = text("div", undefined, "pc-card");
 
       participantsCard.appendChild(
-        text("strong", "Bonded Puppets", "lucy-title")
+        text("strong", "Bonded Puppets", "pc-title")
       );
 
       const summary = text(
         "p",
         "0 bonded Puppets",
-        "lucy-muted"
+        "pc-muted"
       );
 
       summary.dataset.summary = "";
@@ -1059,14 +1059,14 @@
       panel.append(
         header,
         main,
-        text("div", "Ready", "lucy-status")
+        text("div", "Ready", "pc-status")
       );
 
       bubble = text("button", "L");
-      bubble.id = "lucy-bubble";
+      bubble.id = "pc-bubble";
       bubble.type = "button";
-      bubble.title = "Restore Lucy";
-      bubble.setAttribute("aria-label", "Restore Lucy window");
+      bubble.title = "Restore Puppet Client";
+      bubble.setAttribute("aria-label", "Restore Puppet Client window");
       bubble.hidden = true;
 
       document.body.append(panel, bubble);
@@ -1121,7 +1121,7 @@
 
       panel?.remove();
       bubble?.remove();
-      document.getElementById("lucy-core-style")?.remove();
+      document.getElementById("pc-core-style")?.remove();
 
       responseListeners.clear();
       statusListeners.clear();
@@ -1130,8 +1130,8 @@
       participants.clear();
       selectedId = null;
 
-      if (ROOT.LucyDOM === api) {
-        delete ROOT.LucyDOM;
+      if (ROOT.PuppetClientPuppeteer === api) {
+        delete ROOT.PuppetClientPuppeteer;
       }
     }
 
@@ -1201,14 +1201,14 @@
     return api;
   }
 
-  ROOT.LucyDOMCore = Object.freeze({
+  ROOT.PuppetClientPuppeteerCore = Object.freeze({
     create,
     createMemoryTransportPair,
     protocol: PROTOCOL
   });
 
   // Preserve the existing automatic controller creation behavior.
-  if (typeof document !== "undefined" && !ROOT.LucyDOM) {
-    ROOT.LucyDOM = create();
+  if (typeof document !== "undefined" && !ROOT.PuppetClientPuppeteer) {
+    ROOT.PuppetClientPuppeteer = create();
   }
 })();

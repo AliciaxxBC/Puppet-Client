@@ -1,28 +1,28 @@
-/* Lucy Mod SDK bootstrap.
- * Loaded by the SUB userscript before the listener runtime and before account login.
+/* Puppet Client Mod SDK bootstrap.
+ * Loaded by the PUPPET userscript before the puppet runtime and before account login.
  * Keep one Mod SDK identity for the whole addon; feature modules must reuse this API.
  */
 (() => {
   "use strict";
 
   const ROOT = window;
-  const REGISTRATION_KEY = "__LUCY_MOD_SDK_REGISTRATION__";
+  const REGISTRATION_KEY = "__PUPPET_CLIENT_MOD_SDK_REGISTRATION__";
   const IDENTITY = Object.freeze({
-    name: "LucySUB",
-    fullName: "Lucy SUB Addon",
+    name: "PuppetClient",
+    fullName: "Puppet Client",
     version: "1.30.0",
-    repository: "https://github.com/AliciaxxBC/Lucy-s-Sub-Addon"
+    repository: "https://github.com/AliciaxxBC/Puppet-Client"
   });
 
   const previous = ROOT[REGISTRATION_KEY];
   if (previous?.api) {
-    ROOT.LucyModSDK = previous;
+    ROOT.PuppetClientModSDK = previous;
     return;
   }
 
   const sdk = ROOT.bcModSdk;
   if (!sdk || typeof sdk.registerMod !== "function") {
-    console.error("[Lucy Mod SDK] Bondage Club Mod SDK 1.2.0 is unavailable.");
+    console.error("[Puppet Client Mod SDK] Bondage Club Mod SDK 1.2.0 is unavailable.");
     return;
   }
 
@@ -32,7 +32,7 @@
       : [];
     if (registeredMods.some(mod => mod && mod.name === IDENTITY.name)) {
       console.error(
-        "[Lucy Mod SDK] The LucySUB identity is already registered outside this loader; " +
+        "[Puppet Client Mod SDK] The PuppetClientPuppet identity is already registered outside this loader; " +
         "refusing to register a duplicate instance."
       );
       return;
@@ -45,13 +45,13 @@
 
     const registration = Object.freeze({ api, identity: IDENTITY });
     ROOT[REGISTRATION_KEY] = registration;
-    ROOT.LucyModSDK = registration;
+    ROOT.PuppetClientModSDK = registration;
 
     console.info(
-      "[Lucy Mod SDK] Registered " + IDENTITY.fullName +
+      "[Puppet Client Mod SDK] Registered " + IDENTITY.fullName +
       " v" + IDENTITY.version + " before account login."
     );
   } catch (error) {
-    console.error("[Lucy Mod SDK] Registration failed:", error);
+    console.error("[Puppet Client Mod SDK] Registration failed:", error);
   }
 })();
