@@ -105,8 +105,7 @@ test("feature state is cloned and bounded", () => {
 
 test("all six Puppet feature states, blocks and cooldowns restore from account settings", () => {
   const env = makeEnvironment();
-  const store = env.window.PuppetClientStorage.create();
-  const account = store.create(123);
+  const account = env.window.PuppetClientStorage.create(123);
   const states = {
     blindness: { enabled: true, strength: 4 },
     luck: { value: 25 },
