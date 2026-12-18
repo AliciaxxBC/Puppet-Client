@@ -1,13 +1,13 @@
 GOAL
-Reform Puppet Client into one install-once Bondage Club userscript. Every account can be a Puppeteer, Puppet or both through mutually confirmed, persisted bonds. Test on reform; merge to main only after Phase F MANAGER PASS.
+Reform Puppet Client into one install-once Bondage Club userscript. Every account can be a Puppeteer, Puppet or both through consented, persisted bonds. Test on reform; move the loader to main and merge only after the Phase F MANAGER pass.
 
 GLOSSARY & DESIGN RULES
 - Puppeteer: account holding the verified control relationship. Puppet: account granting one Puppeteer access. Strings: the mutually verified bond. Take the Strings: request sole-Puppeteer status. Cut the Strings: release by the active Puppeteer only. Trade the Strings: mutual swap. Seal the Stage: hide a bonded Puppet's Puppeteer controls.
 - One userscript/loader; @grant none, document-end, page injection, no @require. Resolve the latest commit of the selected branch on every page load. No separate controller/listener installers.
 - All accounts run the same client and get the same self-profile menu. Keep the pre-login panel indicator and minimized floating panel with all six feature workspaces.
 - A Puppet has at most one Puppeteer; a Puppeteer may have multiple Puppets. Reject self-bonds, cycles of any length and mutual bonds. Only the current Puppeteer can release.
-- Bond request requires target Accept and separate five-second Confirm clicks from both accounts. Swap uses the same explicit consent/confirm flow; the original bond remains until mutual finalization. Expiry, decline, cancel, offline delivery or graph invalidation fail closed.
-- Seal only when the Puppet has no Puppets of their own; the Puppet's controls disappear until release clears the seal.
+- New bond consent: target sees requester name/member number, chooses Accept/Decline, waits five seconds and explicitly clicks Confirm. Requester waits; only target Confirm is allowed. Activation still requires both accounts to prepare/finalize the commit. Swap requires both accounts to Accept and independently Confirm after five seconds; original bond remains until mutual finalization. Expiry, decline, cancel, offline delivery or graph invalidation fail closed.
+- Seal only when the Puppet has no Puppets of their own; Puppeteer access/panel disappears until release clears the seal.
 - Trust only game-envelope sender IDs: ChatRoomMessage.Sender and ServerAccountBeep.MemberNumber. Never trust sender/role claims in packet bodies.
 - Validate protocol version, sender, recipient, transaction and account records. Deduplicate pending work; enforce 60-second expiry, cooldowns and per-account blocks. Reconcile reconnect state; clear mismatched one-sided bonds/seals.
 - Persist relationships, peer snapshots, seals, settings, blocklists and panel positions in Player.ExtensionSettings.PuppetClient via ServerPlayerExtensionSettingsSync. Separate account writes are not atomic.
@@ -15,7 +15,7 @@ GLOSSARY & DESIGN RULES
 - Preserve Luck, Blindness, Sedate, Type, Words and Text Overlay. Keep read-only references untouched.
 
 ARCHITECTURE
-- Puppet-Client.user.js: only installer/loader; CHANNEL is reform for testing and changes to main only at Phase F.
+- Puppet-Client.user.js: only installer/loader; CHANNEL is reform for testing and changes to main for release.
 - dist/: four ordered SDK/runtime delivery bundles. scripts/build-bundles.js regenerates them from maintained source.
 - Core/Bond-Engine.js: pure account/transaction state machine, isolated from browser UI, game globals, network, timers and storage.
 - Core/Transport.js: versioned room/account-beep transport; unwraps authoritative server sender identity.
@@ -23,27 +23,27 @@ ARCHITECTURE
 - Core/Session.js: protocol/session orchestration, transaction expiry, peer verification and reconnect reconciliation.
 - Core/Puppeteer-Core.js and Core/Puppet-Core.js: local UI and Puppet-side executor; role composers install six controls/effects.
 - UI/Profile-Menu.js: own-profile button via Mod SDK hooks and live DialogMenuButton array. UI/Bond-Dialogs.js: request/consent/confirm/swap/release/seal/block screens, pending transaction re-entry. UI/Control-Panel.js: existing searchable floating feature panel.
-- Features/Controls/ and Features/Executors/: retained six features. README and Documentation describe architecture/install. Target has no PROJECT_KNOWLEDGE.txt.
+- Features/Controls/ and Features/Executors/: retained six features. Target has no PROJECT_KNOWLEDGE.txt.
 
 PROGRESS
-- Phase A: DONE — target non-empty; source/docs and read-only legacy, BCX and SDK references reviewed; plan approved. Base: 03a856d915ac6caa402806119080e7d482141df7. Plan commit: 2122dcd4a56835ffadd9a8d31e47c100c18e776b.
-- Phase B: DONE — reform installer/CHANNEL and both update URLs now target reform; SDK-first registration, four-bundle order, pre-login panel and six features preserved. Docs aligned; MANAGER PASS. Code: d30ecf8697b626b988e4f28c0eeea3551112ac20.
-- Phase C: DONE — pure engine/session hardened for active-child Seal, orphan-seal reconciliation, block/transaction coordination, bounded full ancestry, idempotent duplicate requests, strict target and denial sender validation, known-peer-only record replies, and correct Seal-vs-Release verification. Runtime-1/runtime-2 regenerated; MANAGER PASS (source review). Code: cf562a463677e806e0583e7aa0ea950889377cd4.
-- Phase D: DONE — profile menu exposes reopen/review/cancel for persisted pending transactions; sealed users see access state and cannot request another Puppeteer; either swap participant can decline before mutual Confirm; duplicate local Confirm screen removed. Existing live-array profile hook and floating panel retained; two affected bundles regenerated. MANAGER PASS (source review). Code: fb961f8ba8402ac09bba1724910bb1a7027452c6.
-- Phase E: DONE — repository-wide whole-word audit across maintained source, loader, generated bundles, docs, package metadata and retained test files found no visible legacy role/product terms. Replaced the old restore-bubble letter, removed a stale executor filename comment and clarified the browser-UI isolation note; runtime-1 regenerated. Only known previous-install UI settings are read through the narrowly scoped legacy migration and copied into the Puppet Client account store. MANAGER PASS (source/diff review). Code: a95593df4eca6bcf62f4f4aa99c4d88a9c43b69a.
-- Phase F: TODO — rule-by-rule MANAGER audit, reform-to-main merge and release links.
-- No tests will be added or run. All live-game behavior remains NOT TESTED until a user performs the two/three-account checks.
+- Phase A: DONE — target populated; source/docs and read-only legacy, BCX and SDK references reviewed; plan approved. Base: 03a856d915ac6caa402806119080e7d482141df7. Plan commit: 2122dcd4a56835ffadd9a8d31e47c100c18e776b.
+- Phase B: DONE — one reform loader, both update metadata URLs, SDK-first registration, four-bundle order, pre-login panel and six feature sources preserved. Docs aligned; MANAGER PASS. Code: d30ecf8697b626b988e4f28c0eeea3551112ac20.
+- Phase C: DONE — engine/session hardened for active-child Seal, orphan-seal reconciliation, block/transaction coordination, bounded ancestry, idempotent duplicates, strict target/denial validation, known-peer-only record replies and Seal-vs-Release verification. MANAGER PASS. Code: cf562a463677e806e0583e7aa0ea950889377cd4.
+- Phase D: DONE — pending transactions can be reopened/reviewed/cancelled; sealed state is shown; swap requester can decline after the other Accepts; duplicate Confirm UI removed. MANAGER PASS. Code: fb961f8ba8402ac09bba1724910bb1a7027452c6.
+- Phase E: DONE — whole-word review of source, loader, bundles, docs and retained tests found no visible legacy role/product identifiers. Bubble mark and stale executor comment cleaned; known legacy settings remain read-only migration inputs. MANAGER PASS. Code: a95593df4eca6bcf62f4f4aa99c4d88a9c43b69a.
+- Phase F: IN PROGRESS — final static audit corrected new-bond consent to target-only Accept + five-second Confirm while preserving two-sided account commit; swap remains two-sided Accept + Confirm. Automatic test workflow triggers changed to manual-only. No tests run. Code correction is being committed.
+- No tests will be added or run. All real-game behavior remains NOT TESTED.
 
 ASSUMPTIONS & OPEN QUESTIONS
 - Existing ExtensionSettings records are canonical persisted state; peer records are snapshots trusted only after mutual record reconciliation.
 - Import the previous member-scoped Text Overlay value and known panel/bubble positions only. Previous per-target controller presets referenced generated listener IDs and cannot be safely assigned to member accounts; unverified presence messages did not prove bonds. Those presets and assumed relationships are not migrated.
-- Current raw Bondage Club Dialog source was not retrievable from the public GitLab host during Phase A. BCX source confirms hook priorities and live button-array coordinate approach; actual current-game placement still requires in-game observation.
+- Current raw Bondage Club Dialog source was not retrievable from the public GitLab host during Phase A. BCX source confirms hook priorities/live button-array approach; actual current-game placement needs in-game observation.
 - Account snapshots exchanged by clients are not server-signed. Server envelopes authenticate sender identity, but a modified client can misrepresent its own stored graph; true server-enforced bonds are outside this client-only design.
-- No additional user decision is needed before continuing; preserve these rules.
+- Cross-account writes cannot be atomic. Userscript controls are client-side and can be disabled or modified by a player.
 
 KNOWN ISSUES
 - Real Bondage Club boot, login mod listing, profile button display/click, BCX coexistence, panel/dialog rendering, CSP behavior, room/account-beep delivery, ExtensionSettings sync, room/relog behavior and two/three-account flows are NOT TESTED.
-- Client-side consent/authorization is not a server-enforced security boundary; an offline or modified client can ignore local rules. Cross-account writes cannot be atomic.
+- The legacy storage reader still derives the previous-install key prefix from character codes solely to import known per-account Text Overlay and panel-position settings. No legacy relationship or per-target preset is imported.
 
 NEXT STEP
-Phase F: inspect the final reform tree and source/bundle alignment, confirm exactly one loader branch constant and both metadata URLs, review each Section 2 design rule and mark PASS or NOT TESTED with concrete evidence. Keep real-game behavior NOT TESTED. Only after the MANAGER final pass, fast-forward reform into main without force and publish the main install link plus the reform test link.
+Finish Phase F: manager-review actual source diffs and source-to-bundle alignment; audit every Section 2 rule with PASS or NOT TESTED evidence. Then switch loader metadata/CHANNEL to main, fast-forward main without force, update release docs/state, and publish the install link.

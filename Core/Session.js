@@ -471,7 +471,7 @@
           if (rollback.ok) saveWorld(rollback.state);
           return { ok: false, message: "The request could not be sent in this room." };
         }
-        return { ok: true, message: "Request sent. It creates no bond unless the other player Accepts and both players Confirm." };
+        return { ok: true, message: "Request sent. It creates no bond unless the target Accepts, waits five seconds and clicks Confirm." };
       }
 
       if (type === "block") {
@@ -740,7 +740,15 @@
               otherMemberNumber: Number(peer)
             });
           } else if (currentTx.phase === "accepted") {
-            showConfirm(currentTx, peer);
+            if (currentTx.kind === "bond" && currentTx.requester === ownId) {
+              dialogs?.showWaiting?.(
+                "Request accepted",
+                "The target has accepted. They must wait five seconds and click Confirm; the bond is not active until the two-account commit completes.",
+                currentTx.id
+              );
+            } else if (currentTx.kind === "swap") {
+              showConfirm(currentTx, peer);
+            }
           }
         }
         if (packet.kind === "decline" || packet.kind === "cancel" ||

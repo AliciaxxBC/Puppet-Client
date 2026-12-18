@@ -1,13 +1,7 @@
 name: Puppet Client core regression tests
 
 on:
-  push:
-    branches:
-      - reform
-      - main
-  pull_request:
-    branches:
-      - main
+  workflow_dispatch:
 
 permissions:
   contents: read

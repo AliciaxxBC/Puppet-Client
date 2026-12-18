@@ -229,9 +229,23 @@
         otherName, otherMemberNumber: Number(otherId), transactionId: tx.id
       });
     }
-    if (phase === "accepted" || phase === "confirming") {
+    if (kind === "bond" && (phase === "accepted" || phase === "confirming")) {
+      if (requesterId === String(ownId)) {
+        return showWaiting("Request accepted",
+          "The target has accepted. They must wait five seconds and click Confirm; the two-account commit will then complete on both sides.",
+          tx.id);
+      }
+      return confirmed
+        ? showWaiting("Confirmation sent",
+          "Your Confirm is recorded. The two-account commit is being completed.", tx.id)
+        : showConfirm({
+          transactionId: tx.id, kind, readyAt: tx.confirmReadyAt,
+          otherName, otherMemberNumber: Number(otherId)
+        });
+    }
+    if ((kind === "swap" && (phase === "accepted" || phase === "confirming"))) {
       if (confirmed) {
-        return showWaiting(kind === "swap" ? "Trade confirmation sent" : "Bond confirmation sent",
+        return showWaiting("Trade confirmation sent",
           "Your Confirm has been recorded. Waiting for the other account.", tx.id);
       }
       return showConfirm({
@@ -241,9 +255,12 @@
     }
     if (phase === "confirmed" || phase === "preparing" ||
         phase === "prepared" || phase === "finalizing") {
-      return showWaiting("Finalizing " + (kind === "swap" ? "trade" : "bond"),
-        "Both players have confirmed. The two-sided account commit is still being completed; no new relationship is active until it finishes.",
-        tx.id);
+      const message = kind === "bond"
+        ? (targetId === String(ownId)
+          ? "Your Confirm is recorded. The two accounts are completing the bond commit."
+          : "The target's Confirm is recorded. The two accounts are completing the bond commit.")
+        : "Both players have confirmed. The two-sided account commit is being completed.";
+      return showWaiting("Finalizing " + (kind === "swap" ? "trade" : "bond"), message, tx.id);
     }
     return showWaiting("Relationship transaction pending",
       "This transaction has not reached a completed state yet.", tx.id);
@@ -342,7 +359,7 @@
               targetMemberNumber: player.memberNumber,
               targetName: player.name
             });
-            if (result !== false) setStatus("Request handed to the relationship service. It is not a bond until both players complete the confirmation steps.");
+            if (result !== false) setStatus("Request sent. It is not a bond until the target Accepts and clicks Confirm after five seconds.");
           }, "primary", !actionHandler || !!record?.seal)
         );
         row.appendChild(actions);
@@ -363,7 +380,7 @@
     const details = section("Request details");
     details.appendChild(make("h3", "pbd-name", memberLabel(requesterName, requesterId)));
     details.appendChild(make("p", "", requesterName + " (" + requesterId + ") wants to become your sole and only Puppeteer."));
-    details.appendChild(make("p", "pbd-meta", "Accepting alone does not create a bond. Both players must separately confirm after the five-second delay."));
+    details.appendChild(make("p", "pbd-meta", "After you Accept, wait five seconds and click Confirm. Your Puppeteer does not become active until the two-account commit completes."));
     const actions = make("div", "pbd-footer");
     actions.append(
       button("Decline", () => {
@@ -380,7 +397,7 @@
             otherName: requesterName, otherMemberNumber: requesterId
           });
         } else {
-          showWaiting("Acceptance sent", "Waiting for the relationship service to prepare both confirmation screens.", txId);
+          showWaiting("Acceptance sent", "Your Accept was received. Wait five seconds, then click Confirm when the button becomes available.", txId);
         }
       }, "primary", !actionHandler)
     );

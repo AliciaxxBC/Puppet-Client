@@ -453,7 +453,10 @@
     if (found.error) return failure(world, found.error, "This player cannot confirm that transaction.");
     const { actor, tx } = found;
     if (tx.phase !== "accepted" && tx.phase !== "confirming") {
-      return failure(world, "NOT_ACCEPTED", "Both players must accept the request before confirming.");
+      return failure(world, "NOT_ACCEPTED", "The required acceptance step is not complete.");
+    }
+    if (tx.kind === "bond" && actor !== tx.target) {
+      return failure(world, "FORBIDDEN", "Only the requested player can confirm a new bond.");
     }
     if (now >= tx.expiresAt) {
       cancelMutable(state, tx, "EXPIRED", now);
@@ -469,7 +472,8 @@
     }
     tx.confirmedBy.push(actor);
     tx.confirmedBy.sort((a, b) => Number(a) - Number(b));
-    tx.phase = tx.confirmedBy.length === 2 ? "confirmed" : "confirming";
+    tx.phase = tx.kind === "bond" || tx.confirmedBy.length === 2
+      ? "confirmed" : "confirming";
     setPairLocks(state, tx, true);
     return success(state, { transaction: clone(tx) });
   }

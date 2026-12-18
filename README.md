@@ -30,7 +30,7 @@ The four shipped bundles under `dist/` are regenerated from source using `npm ru
 
 - Pre-login floating Puppeteer panel, minimized by default.
 - Self-profile menu for bond requests, requests received, relationship management, release, seal, swap and blocking.
-- Sole-Puppeteer relationship rules, two-account confirmation, cycle prevention, swap finalisation and reconnect reconciliation.
+- Sole-Puppeteer relationship rules, target-side Accept and five-second Confirm for new bonds, two-sided swap confirmation, cycle prevention and reconnect reconciliation.
 - Luck, Blindness, Sedate, Type, Words and Text Overlay.
 
 ## Persistence and migration
