@@ -10,7 +10,7 @@ const source = fs.readFileSync(require.resolve("../Core/Listener-Core.js"), "utf
 function makeListener(allowed) {
   const window = {};
   vm.runInNewContext(source, {
-    window, console, setInterval, clearInterval, setTimeout, clearTimeout,
+    window, console, setInterval: () => 1, clearInterval: () => {}, setTimeout, clearTimeout,
     Promise, Map, Set, Object, String, Number, Math, Date, JSON, TypeError, Error
   });
   let receive;
