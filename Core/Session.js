@@ -31,11 +31,24 @@
     return JSON.stringify(value);
   }
 
+  function relationshipFingerprint(record) {
+    // revision versions relationship/security state. Cooldowns and in-flight
+    // transaction fields are deliberately transient: they can change without
+    // changing the relationship graph, and different peers may not observe
+    // every request addressed to a third account.
+    const stable = clone(record);
+    delete stable.cooldowns;
+    delete stable.pendingTransactionId;
+    delete stable.pendingTransaction;
+    delete stable.pendingBond;
+    return canonical(stable);
+  }
+
   function isStaleOrConflictingRecord(incoming, known) {
     if (!known || !validAccountRecord(known, incoming.memberNumber)) return false;
     if (incoming.revision < known.revision) return true;
     return incoming.revision === known.revision &&
-      canonical(incoming) !== canonical(known);
+      relationshipFingerprint(incoming) !== relationshipFingerprint(known);
   }
 
   function validAccountRecord(value, expectedId = null) {
