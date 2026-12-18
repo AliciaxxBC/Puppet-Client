@@ -125,9 +125,9 @@
         else status.textContent=p?"Puppet bond not verified. Settings will apply when connected.":"Choose a Puppet.";
       }
       const off=context.onSelectionChange(load),offResponse=context.onResponse(m=>{if(m.command==="blindness.set"&&String(m.from)===String(selectedId))status.textContent=m.status==="ok"?"Blindness settings applied on Puppet.":"Could not apply Blindness: "+(m.error?.message||m.status);});
+      const offStatus=context.onParticipantStatus(p=>{if(p?.id===selectedId&&!!p.bonded!==lastBonded)load(p);});
       load(context.getSelectedParticipant());
-      const timer=setInterval(()=>{const p=context.getSelectedParticipant();if((p?.id||null)!==selectedId||!!p?.bonded!==lastBonded)load(p);},1000);
-      return()=>{clearInterval(timer);off?.();offResponse?.();style.remove();};
+      return()=>{offStatus?.();off?.();offResponse?.();style.remove();};
     }
   });
   console.info("[Puppet Client Blindness] browser interface control registered.");

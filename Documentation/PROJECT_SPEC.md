@@ -6,16 +6,16 @@ One shared Bondage Club userscript for all players. Any player may be a Puppetee
 
 ## Loader and SDK
 
-`Puppet-Client.user.js` is the only installer. Its header uses `@grant none`, `@run-at document-end`, `.user.js` download/update URLs, and no `@require`. The loader waits for `document.body`, downloads the pinned `main` source set, and executes modules sequentially. `Core/Vendor-Mod-SDK.js` contains Mod SDK 1.2.0 with its upstream MIT licence notice; it reuses a compatible `window.bcModSdk` or exports the SDK global itself. `Core/Mod-SDK.js` registers Puppet Client before the remaining modules execute and verifies the registered identity through `getModsInfo()`.
+`Puppet-Client.user.js` is the only installer. Its header uses `@grant none`, `@run-at document-end`, `.user.js` download/update URLs, and no `@require`. The loader waits for `document.body` and resolves the latest `main` commit on every load. It downloads four ordered bundles rather than 25 individual modules: the SDK bootstrap, then three runtime bundles. The SDK identity is verified before runtime code executes. `Core/Vendor-Mod-SDK.js` contains Mod SDK 1.2.0 with its upstream MIT licence notice; `Core/Mod-SDK.js` registers Puppet Client and verifies the identity through `getModsInfo()`. Source modules remain independently maintained; regenerate `dist/` with `npm run build:bundles` after source edits.
 
 Startup stages, module execution, SDK registration, profile hook installation, game readiness, panel creation and failures are logged with `[Puppet Client]`. Fatal errors and profile placement failures use a dismissible on-screen badge.
 
 ## Runtime
 
 - `Core/Bond-Engine.js`: pure relationship state machine. Covers request/Accept/Decline/Confirm, five-second Confirm, sole-Puppeteer rules, multiple Puppets, cycle checks, release, seal, block/cooldown, two-party swap, preparation/finalisation and reconnect reconciliation.
-- `Core/Storage.js`: member-scoped `Player.ExtensionSettings.PuppetClient` persistence, safe migrations and synchronisation through `ServerPlayerExtensionSettingsSync`.
+- `Core/Storage.js`: member-scoped `Player.ExtensionSettings.PuppetClient` persistence, safe migrations and synchronisation through `ServerPlayerExtensionSettingsSync`; per-Puppet control presets are account-scoped here, not browser localStorage.
 - `Core/Transport.js`: targeted PUPPET/1 room and AccountBeep messages. Inbound sender identity is taken from the server envelope, never packet body fields.
-- `Core/Session.js`: joins storage, transport and engine; handles transactions and verified relationship snapshots.
+- `Core/Session.js`: joins storage, transport and engine; schedules expiry/revalidation with one deadline timer and a 15-second room-discovery fallback rather than a 1-second polling loop.
 - `Core/Puppeteer-Core.js` / `Core/Puppet-Core.js`: local role runtimes.
 - `Core/Puppeteer-Features.js` / `Core/Puppet-Features.js`: feature composers.
 - `Features/Controls/` and `Features/Executors/`: Luck, Blindness, Sedate, Type, Words and Text Overlay.

@@ -124,6 +124,7 @@
         relationship: emptyRelationship(memberNumber),
         peers: {},
         features: {},
+        controlSettings: {},
         panelPositions: null,
         migrations: { textOverlay: false, panelPositions: false }
       };
@@ -136,6 +137,7 @@
         throw new Error("Saved Puppet Client account data is invalid or from an unsupported version. It was left untouched.");
       }
       data = clone(existing);
+      data.controlSettings = isObject(data.controlSettings) ? data.controlSettings : {};
       data.panelPositions = cleanPositions(data.panelPositions);
     }
 
@@ -256,6 +258,29 @@
         const key = String(featureId || "");
         if (!key || !Object.prototype.hasOwnProperty.call(data.features, key)) return false;
         mutate(next => { delete next.features[key]; });
+        return true;
+      },
+      getControlSettings(featureId, participantRaw) {
+        const key = String(featureId || "");
+        const participant = validMember(participantRaw);
+        if (!/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(key) || !participant || participant === memberNumber) return {};
+        return clone(data.controlSettings?.[key]?.[participant] || {});
+      },
+      setControlSettings(featureId, participantRaw, settings) {
+        const key = String(featureId || "");
+        const participant = validMember(participantRaw);
+        if (!/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(key) || !participant || participant === memberNumber) {
+          throw new TypeError("Control settings require a valid feature and a different participant account.");
+        }
+        const copy = clone(settings);
+        if (!isObject(copy) || JSON.stringify(copy).length > 12000) {
+          throw new TypeError("Control settings must be a small plain object.");
+        }
+        mutate(next => {
+          if (!isObject(next.controlSettings)) next.controlSettings = {};
+          if (!isObject(next.controlSettings[key])) next.controlSettings[key] = {};
+          next.controlSettings[key][participant] = copy;
+        });
         return true;
       },
       getPanelPositions: () => clone(data.panelPositions),

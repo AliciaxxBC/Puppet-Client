@@ -242,27 +242,20 @@
 
       loadFor(context.getSelectedParticipant());
 
-      // Match the established controls' lightweight fallback refresh. This
-      // uses only the stable context API, so Words still mounts with an older
-      // cached Control-Panel.js. It also picks up changing word metadata.
-      const refreshTimer = setInterval(() => {
-        const peer = context.getSelectedParticipant();
+      const offStatus = context.onParticipantStatus(peer => {
         const peerId = peer?.id || null;
-        const online = !!peer?.bonded;
-
-        if (peerId !== selectedId || online !== selectedBonded) {
+        if (peerId !== selectedId || !!peer?.bonded !== selectedBonded) {
           loadFor(peer);
           return;
         }
-
         if (peer) {
           renderPeer(peer);
           updateButtons();
         }
-      }, 1000);
+      });
 
       return () => {
-        clearInterval(refreshTimer);
+        offStatus?.();
         offSelection?.();
         offResponse?.();
         style.remove();

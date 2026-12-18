@@ -1,0 +1,2015 @@
+
+/* ===== Puppet Client source: Features/Executors/Words.js ===== */
+/* Puppet Client Words executor: count outgoing chat words and coordinate Sedate's communication lock. */
+(() => {
+  "use strict";
+
+  const ROOT = window;
+  if (!ROOT.PuppetClientPuppetFeatures) {
+    console.error("[Puppet Client Words] Puppet feature composer is not loaded.");
+    return;
+  }
+
+  ROOT.PuppetClientPuppetFeatures.registerModule({
+    id: "words",
+
+    register(Puppet) {
+      const sedate = ROOT.Puppet ClientSedateIntegration;
+      if (!sedate || typeof sedate.setWordsLock !== "function") {
+        throw new Error("Puppet Client Sedate must be installed before the Words executor.");
+      }
+
+      let enabled = false;
+      let total = 0;
+      let remaining = 0;
+      let controllerId = null;
+      let closed = false;
+      let exhaustionAnnounced = false;
+
+      function snapshot() {
+        return {
+          enabled,
+          total,
+          remaining,
+          locked: enabled && remaining === 0
+        };
+      }
+
+      const whitespaceCharacter = /\s/u;
+      function countWords(text) {
+        let count = 0;
+        let insideWord = false;
+        for (const character of text) {
+          if (whitespaceCharacter.test(character)) {
+            insideWord = false;
+          } else if (!insideWord) {
+            count += 1;
+            insideWord = true;
+          }
+        }
+        return count;
+      }
+
+      function applyLock() {
+        const locked = enabled && remaining === 0;
+        sedate.setWordsLock(locked);
+        return locked;
+      }
+
+      function notifyExhausted() {
+        if (exhaustionAnnounced) return false;
+        if (
+          typeof ROOT.ServerSend !== "function" ||
+          !ROOT.Player ||
+          typeof ROOT.Player.MemberNumber !== "number"
+        ) {
+          return false;
+        }
+
+        const playerName = typeof ROOT.CharacterNickname === "function"
+          ? ROOT.CharacterNickname(ROOT.Player)
+          : String(ROOT.Player.Name || ROOT.Player.Nickname || "Puppet");
+
+        try {
+          // Reuse Sedate's BCX-style Action message format. Type "Action"
+          // makes the game display this as a parenthesised room action.
+          ROOT.ServerSend("ChatRoomChat", {
+            Content: "BCX_PLAYER_CUSTOM_DIALOG",
+            Type: "Action",
+            Target: undefined,
+            Dictionary: [
+              {
+                Tag: 'MISSING TEXT IN "Interface.csv": BCX_PLAYER_CUSTOM_DIALOG',
+                Text: "SourceCharacter Has Ran Out Of Words"
+              },
+              {
+                Tag: "SourceCharacter",
+                MemberNumber: ROOT.Player.MemberNumber,
+                Text: playerName
+              }
+            ]
+          });
+          exhaustionAnnounced = true;
+          return true;
+        } catch (error) {
+          console.warn("[Puppet Client Words] Could not announce word exhaustion:", error);
+          return false;
+        }
+      }
+
+      function publishStatus() {
+        if (!controllerId || closed) return false;
+        try {
+          return Puppet.announce({ words: snapshot() }, controllerId);
+        } catch (error) {
+          console.warn("[Puppet Client Words] Could not publish word count:", error);
+          return false;
+        }
+      }
+
+      function setAllowance(payload, context) {
+        if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+          throw new TypeError("Word allowance must be an object.");
+        }
+
+        const limit = Number(payload.limit);
+        if (!Number.isSafeInteger(limit) || limit < 0 || limit > 1000000) {
+          throw new RangeError("Word allowance must be a whole number from 0 to 1,000,000.");
+        }
+
+        enabled = true;
+        total = limit;
+        remaining = limit;
+        controllerId = String(context.controllerId);
+        exhaustionAnnounced = false;
+
+        const locked = applyLock();
+        if (locked) notifyExhausted();
+        publishStatus();
+
+        return { ...snapshot(), locked };
+      }
+
+      function clearAllowance(payload, context) {
+        controllerId = String(context.controllerId);
+        enabled = false;
+        total = 0;
+        remaining = 0;
+        exhaustionAnnounced = false;
+        applyLock();
+        publishStatus();
+        return snapshot();
+      }
+
+      function onChatSent(message) {
+        if (!enabled || remaining <= 0 || closed) return;
+
+        const rawText = typeof message === "string" ? message.trim() : "";
+        if (!rawText) return;
+
+        // Chat text, whisper text, and the spoken body of /me, /action and /do
+        // all count. Other slash commands are controls rather than spoken words.
+        const lower = rawText.toLowerCase();
+        let text = rawText;
+        if (lower.startsWith("/me ") || lower.startsWith("/action ") || lower.startsWith("/do ")) {
+          text = rawText.slice(rawText.indexOf(" ") + 1).trim();
+        } else if (rawText.startsWith("/")) {
+          return;
+        } else if (rawText.startsWith("*")) {
+          text = rawText.replace(/^\*+\s*/, "").trim();
+        }
+
+        if (!text) return;
+
+        // Count whitespace-separated words once per submitted chat message.
+        // This runs only after ChatRoomSendChat has passed Sedate's block hook.
+        const wordCount = countWords(text);
+        if (wordCount <= 0) return;
+
+        const previousRemaining = remaining;
+        remaining = Math.max(0, remaining - wordCount);
+        const locked = applyLock();
+
+        if (previousRemaining > 0 && remaining === 0) {
+          notifyExhausted();
+        }
+
+        publishStatus();
+      }
+
+      const counterApi = Object.freeze({ onChatSent });
+      ROOT.Puppet ClientWordsCounter = counterApi;
+
+      const unregisterSet = Puppet.registerCommand("words.set", setAllowance);
+      const unregisterClear = Puppet.registerCommand("words.clear", clearAllowance);
+
+      return () => {
+        closed = true;
+        enabled = false;
+        total = 0;
+        remaining = 0;
+        exhaustionAnnounced = false;
+        if (ROOT.Puppet ClientWordsCounter === counterApi) delete ROOT.Puppet ClientWordsCounter;
+        // Sedate's own cleanup resets the shared automatic lock when the
+        // Puppet addon is stopped; this is also safe for isolated removal.
+        ROOT.Puppet ClientSedateIntegration?.setWordsLock(false);
+        unregisterSet?.();
+        unregisterClear?.();
+      };
+    }
+  });
+
+  console.info("[Puppet Client Words] Puppet executor registered.");
+})();
+
+/* ===== Puppet Client source: Features/Executors/Text-Overlay.js ===== */
+/* Puppet Client Text Overlay executor: per-account persistent, click-through text. */
+(() => {
+  "use strict";
+
+  const ROOT = window;
+  if (!ROOT.PuppetClientPuppetFeatures) {
+    console.error("[Puppet Client Text Overlay] Puppet composer is unavailable.");
+    return;
+  }
+
+  const MAX_TEXT_CHARS = 280;
+  const FONTS = Object.freeze({
+    system: "system-ui, -apple-system, Segoe UI, sans-serif",
+    arial: "Arial, Helvetica, sans-serif",
+    serif: 'Georgia, "Times New Roman", serif',
+    mono: '"Courier New", monospace',
+    rounded: '"Trebuchet MS", Arial, sans-serif'
+  });
+  const POSITIONS = Object.freeze({
+    "top-left": [7, 7],
+    "top-center": [50, 7],
+    "top-right": [93, 7],
+    "middle-left": [7, 50],
+    center: [50, 50],
+    "middle-right": [93, 50],
+    "bottom-left": [7, 93],
+    "bottom-center": [50, 93],
+    "bottom-right": [93, 93]
+  });
+
+  function defaults() {
+    return {
+      enabled: false,
+      text: "",
+      color: "#ffffff",
+      font: "system",
+      fontSize: 4,
+      position: "center",
+      offsetX: 0,
+      offsetY: 0
+    };
+  }
+
+  function sanitiseStored(value) {
+    const fallback = defaults();
+    if (!value || typeof value !== "object" || Array.isArray(value)) return fallback;
+
+    const text = typeof value.text === "string" && Array.from(value.text).length <= MAX_TEXT_CHARS
+      ? value.text
+      : "";
+    const color = typeof value.color === "string" && /^#[0-9a-f]{6}$/i.test(value.color)
+      ? value.color.toLowerCase()
+      : fallback.color;
+    const font = Object.prototype.hasOwnProperty.call(FONTS, value.font)
+      ? value.font
+      : fallback.font;
+    const fontSize = typeof value.fontSize === "number" && Number.isFinite(value.fontSize)
+      ? Math.max(1, Math.min(10, value.fontSize))
+      : fallback.fontSize;
+    const position = Object.prototype.hasOwnProperty.call(POSITIONS, value.position)
+      ? value.position
+      : fallback.position;
+    const offsetX = Number.isInteger(value.offsetX)
+      ? Math.max(-20, Math.min(20, value.offsetX))
+      : 0;
+    const offsetY = Number.isInteger(value.offsetY)
+      ? Math.max(-20, Math.min(20, value.offsetY))
+      : 0;
+
+    return {
+      enabled: value.enabled === true && text.trim().length > 0,
+      text,
+      color,
+      font,
+      fontSize,
+      position,
+      offsetX,
+      offsetY
+    };
+  }
+
+  function validateCommand(payload) {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      throw new TypeError("Text Overlay settings must be an object.");
+    }
+    if (typeof payload.enabled !== "boolean") {
+      throw new TypeError("Text Overlay enabled must be a boolean.");
+    }
+    if (typeof payload.text !== "string") {
+      throw new TypeError("Text Overlay text must be a string.");
+    }
+    if (Array.from(payload.text).length > MAX_TEXT_CHARS) {
+      throw new RangeError("Text Overlay text cannot exceed " + MAX_TEXT_CHARS + " characters.");
+    }
+    if (payload.enabled && !payload.text.trim()) {
+      throw new TypeError("Enter text before turning the overlay on.");
+    }
+    if (typeof payload.color !== "string" || !/^#[0-9a-f]{6}$/i.test(payload.color)) {
+      throw new TypeError("Text colour must be a six-digit hexadecimal colour.");
+    }
+    if (typeof payload.font !== "string" || !Object.prototype.hasOwnProperty.call(FONTS, payload.font)) {
+      throw new TypeError("Select one of the supported Text Overlay fonts.");
+    }
+    if (typeof payload.fontSize !== "number" || !Number.isFinite(payload.fontSize) ||
+        payload.fontSize < 1 || payload.fontSize > 10) {
+      throw new RangeError("Text size must be from 1 to 10 percent of screen height.");
+    }
+    if (typeof payload.position !== "string" || !Object.prototype.hasOwnProperty.call(POSITIONS, payload.position)) {
+      throw new TypeError("Select a supported Text Overlay position.");
+    }
+    for (const key of ["offsetX", "offsetY"]) {
+      if (!Number.isInteger(payload[key]) || payload[key] < -20 || payload[key] > 20) {
+        throw new RangeError(key + " must be a whole number from -20 to +20.");
+      }
+    }
+
+    const next = {
+      enabled: payload.enabled,
+      text: payload.text,
+      color: payload.color.toLowerCase(),
+      font: payload.font,
+      fontSize: payload.fontSize,
+      position: payload.position,
+      offsetX: payload.offsetX,
+      offsetY: payload.offsetY
+    };
+    if (JSON.stringify(next).length > 1600) {
+      throw new RangeError("Text Overlay settings exceed the safe message size.");
+    }
+    return next;
+  }
+
+  ROOT.PuppetClientPuppetFeatures.registerModule({
+    id: "text-overlay",
+
+    register(Puppet) {
+      const accountStore = ROOT.PuppetClientAccountStore;
+      if (!accountStore || typeof accountStore.getFeatureState !== "function" ||
+          typeof accountStore.setFeatureState !== "function") {
+        throw new Error("Puppet Client account storage must be ready before Text Overlay installs.");
+      }
+      let state = defaults();
+      let revision = 0;
+      let closed = false;
+      let layer = null;
+      let textNode = null;
+
+      try {
+        const stored = accountStore.getFeatureState("text-overlay");
+        if (stored) {
+          state = sanitiseStored(stored);
+          if (Number.isSafeInteger(stored.revision) && stored.revision >= 0) revision = stored.revision;
+        }
+      } catch (error) {
+        console.warn("[Puppet Client Text Overlay] Could not restore this account's saved overlay:", error);
+      }
+
+      function snapshot() {
+        return { ...state, revision };
+      }
+
+      function save(next, nextRevision) {
+        try {
+          accountStore.setFeatureState("text-overlay", { ...next, revision: nextRevision });
+        } catch (error) {
+          throw new Error("Could not save Text Overlay to this Puppet account: " +
+            (error && error.message ? error.message : "account synchronisation is unavailable."));
+        }
+      }
+
+      function getCoordinates(current) {
+        const base = POSITIONS[current.position];
+        const horizontal = current.position.endsWith("left") ? "left"
+          : current.position.endsWith("right") ? "right" : "center";
+        const vertical = current.position.startsWith("top-") ? "top"
+          : current.position.startsWith("bottom-") ? "bottom" : "middle";
+        return {
+          x: Math.max(2, Math.min(98, base[0] + current.offsetX)),
+          y: Math.max(2, Math.min(98, base[1] + current.offsetY)),
+          transformX: horizontal === "left" ? "0%" : horizontal === "right" ? "-100%" : "-50%",
+          transformY: vertical === "top" ? "0%" : vertical === "bottom" ? "-100%" : "-50%",
+          align: horizontal === "left" ? "left" : horizontal === "right" ? "right" : "center"
+        };
+      }
+
+      function render() {
+        if (closed || !state.enabled) {
+          removeOverlay();
+          return;
+        }
+
+        if (!layer) {
+          layer = document.createElement("div");
+          layer.id = "pc-text-overlay";
+          layer.setAttribute("aria-hidden", "true");
+          Object.assign(layer.style, {
+            position: "fixed",
+            inset: "0",
+            zIndex: "2147483640",
+            pointerEvents: "none",
+            overflow: "hidden"
+          });
+
+          textNode = document.createElement("div");
+          textNode.id = "pc-text-overlay-text";
+          Object.assign(textNode.style, {
+            position: "absolute",
+            maxWidth: "90vw",
+            whiteSpace: "pre-wrap",
+            overflowWrap: "anywhere",
+            lineHeight: "1.2",
+            fontWeight: "600",
+            pointerEvents: "none",
+            userSelect: "none"
+          });
+          layer.appendChild(textNode);
+          document.documentElement.appendChild(layer);
+        }
+
+        const coords = getCoordinates(state);
+        textNode.textContent = state.text;
+        textNode.style.color = state.color;
+        textNode.style.fontFamily = FONTS[state.font];
+        textNode.style.fontSize = state.fontSize + "vh";
+        textNode.style.left = coords.x + "%";
+        textNode.style.top = coords.y + "%";
+        textNode.style.transform = "translate(" + coords.transformX + "," + coords.transformY + ")";
+        textNode.style.textAlign = coords.align;
+      }
+
+      function removeOverlay() {
+        layer?.remove();
+        layer = null;
+        textNode = null;
+      }
+
+      function apply(next) {
+        const nextRevision = revision + 1;
+        save(next, nextRevision);
+        state = next;
+        revision = nextRevision;
+        render();
+        return snapshot();
+      }
+
+      const unregisterSet = Puppet.registerCommand("textOverlay.set", payload => {
+        if (closed) throw new Error("Text Overlay is unavailable.");
+        return apply(validateCommand(payload));
+      });
+
+      const unregisterClear = Puppet.registerCommand("textOverlay.clear", () => {
+        if (closed) throw new Error("Text Overlay is unavailable.");
+        return apply(defaults());
+      });
+
+      const unregisterGet = Puppet.registerCommand("textOverlay.get", () => snapshot());
+
+      const presenceProvider = () => ({ textOverlay: snapshot() });
+      const unregisterPresence = Puppet.registerPresenceProvider(presenceProvider);
+
+      if (state.enabled) render();
+
+      return () => {
+        closed = true;
+        removeOverlay();
+        unregisterPresence?.();
+        unregisterSet?.();
+        unregisterClear?.();
+        unregisterGet?.();
+      };
+    }
+  });
+
+  console.info("[Puppet Client Text Overlay] Puppet executor registered.");
+})();
+
+/* ===== Puppet Client source: Features/Controls/Luck.js ===== */
+/* Puppet Client Luck control: browser interface-side settings and command sender. */
+(() => {
+  "use strict";
+  const ROOT=window;
+  if(!ROOT.PuppetClientControlPanel){console.error("[Puppet Client Luck] Control panel is not loaded.");return;}
+  ROOT.PuppetClientControlPanel.registerControl({
+    id:"luck",title:"Luck",description:"Adjust the selected Puppet's outgoing dice-roll weighting.",
+    keywords:["dice","rolls","random","probability","boost","penalty"],
+    mount(context,workspace){
+      let enabled=false,luck=0,selectedId=null;
+      const make=(tag,cls,value)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(value!==undefined)n.textContent=String(value);return n;};
+      const toggle=make("input");toggle.type="checkbox";
+      const number=make("input");number.type="number";number.min="-99";number.max="10000";number.step="1";number.value="0";
+      const valueLabel=make("span","pc-control-value","0");
+      const multiplier=make("div","pc-control-multiplier");
+      const status=make("p","pc-control-state","");
+      const target=make("div","pc-control-target","No Puppet selected.");
+      const enableLabel=make("label","pc-control-toggle");
+      enableLabel.append(toggle,make("span","","Enable luck control"));
+      const valueField=make("div","pc-control-field");
+      const label=make("label","","Luck setting");label.append("Luck setting · ",valueLabel);
+      valueField.append(label,number);
+      const scale=make("div","pc-control-scale");scale.append(make("span","","-99"),make("span","","0 = Fair"),make("span","","+10,000"));
+      valueField.append(scale);
+      workspace.append(target,enableLabel,valueField,multiplier,make("p","pc-control-note","Positive values favour higher dice results. Negative values favour lower results. A value of 0 keeps normal fair rolls."),status);
+
+      function update(){
+        toggle.checked=enabled;number.value=String(luck);valueLabel.textContent=luck>0?"+"+luck:String(luck);
+        const m=1+luck/100;
+        multiplier.textContent=luck===0?"Effective luck: 1.00× · Fair dice rolls":
+          "Effective luck: "+m.toFixed(2)+"× · "+(m>=1?"best of "+m.toFixed(2)+" dice":"worst of "+(1/m).toFixed(1)+" dice");
+        const peer=context.getSelectedParticipant();
+        target.textContent=peer?"Controlling: "+(peer.label||peer.id)+" · ID "+peer.id:"No Puppet selected. Select one on Dashboard.";
+        toggle.disabled=number.disabled=!peer||!peer.bonded;
+      }
+      function normaliseState(value){
+        if(!value||typeof value!=="object")return {enabled:false,luck:0};
+        const raw=Number(value.luck);
+        return {enabled:value.enabled===true,luck:Number.isFinite(raw)?Math.max(-99,Math.min(10000,Math.trunc(raw))):0};
+      }
+      function sendState(peer,save=true){
+        if(!peer||!peer.bonded){status.textContent="Select a verified Puppet bond on Dashboard first.";return;}
+        const payload={enabled,luck};
+        if(save)context.setSetting("state",payload,peer.id);
+        status.textContent="Sending luck settings…";
+        try{context.sendCommand("luck.set",payload,peer.id);}
+        catch(error){status.textContent="Could not send: "+(error.message||error);}
+      }
+      function loadFor(peer,applySaved){
+        selectedId=peer?.id||null;
+        const saved=peer?context.getSetting("state",null,peer.id):null;
+        const state=normaliseState(saved);
+        enabled=state.enabled;luck=state.luck;update();
+        if(peer&&saved&&applySaved&&peer.bonded)sendState(peer,false);
+        else status.textContent=peer?"Settings are local until changed.":"Choose a Puppet to control.";
+      }
+      toggle.addEventListener("change",()=>{
+        enabled=toggle.checked;update();sendState(context.getSelectedParticipant());
+      });
+      number.addEventListener("change",()=>{
+        const parsed=Number(number.value);
+        luck=number.value.trim()===""?0:Math.max(-99,Math.min(10000,Number.isFinite(parsed)?Math.trunc(parsed):0));
+        update();sendState(context.getSelectedParticipant());
+      });
+      const offSelection=context.onSelectionChange(peer=>loadFor(peer,true));
+      const offResponse=context.onResponse(message=>{
+        if(message.command!=="luck.set"||String(message.from)!==String(selectedId))return;
+        if(message.status==="ok"){
+          status.textContent="Luck settings applied on Puppet.";
+        }else{
+          status.textContent="Puppet could not apply settings: "+(message.error?.message||message.status||"unknown error");
+        }
+      });
+      loadFor(context.getSelectedParticipant(),true);
+      return()=>{offSelection?.();offResponse?.();};
+    }
+  });
+  console.info("[Puppet Client Luck] browser interface control registered.");
+})();
+
+/* ===== Puppet Client source: Features/Controls/Sedate.js ===== */
+/* Puppet Client Sedate control: per-Puppet restriction settings and browser interface workspace. */
+(() => {
+  "use strict";
+
+  const ROOT = window;
+  if (!ROOT.PuppetClientControlPanel) {
+    console.error("[Puppet Client Sedate] Control panel is not loaded.");
+    return;
+  }
+
+  ROOT.PuppetClientControlPanel.registerControl({
+    id: "sedate",
+    title: "Sedate",
+    description: "Manage movement, interaction and communication restrictions for the selected Puppet.",
+    keywords: [
+      "sedate", "restrictions", "remove", "struggle", "escape",
+      "tie", "items", "chat", "whisper", "emote", "silence"
+    ],
+
+    mount(context, workspace) {
+      const state = {
+        blockSelfEscape: false,
+        blockTyingOthers: false,
+        blockCommunication: false
+      };
+
+      let selectedId = null;
+      let lastBonded = null;
+
+      const make = (tag, className, value) => {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (value !== undefined) node.textContent = String(value);
+        return node;
+      };
+
+      const shell = make("div", "pc-sedate");
+      const target = make("div", "pc-control-target", "No Puppet selected.");
+      const status = make("p", "pc-control-state", "Choose a Puppet to configure Sedate.");
+      const feedback = make("div", "pc-sedate-feedback");
+      feedback.append(
+        make("span", "pc-sedate-feedback-label", "Blocked-action feedback"),
+        make("span", "pc-sedate-feedback-message", "(Puppet Client forbids talking sweetie:3) · (Puppet Client forbids escaping sweetie:3) · (Puppet Client forbids tying others sweetie:3)")
+      );
+
+      const controls = {};
+
+      function createSection(title, subtitle, entries, open = true) {
+        const section = make("details", "pc-sedate-section");
+        section.open = open;
+
+        const summary = make("summary", "pc-sedate-section-summary");
+        const heading = make("span", "pc-sedate-section-title", title);
+        const description = make("span", "pc-sedate-section-subtitle", subtitle);
+        summary.append(heading, description);
+        section.appendChild(summary);
+
+        const grid = make("div", "pc-sedate-grid");
+        for (const entry of entries) {
+          const card = make("label", "pc-sedate-card");
+          const copy = make("span", "pc-sedate-card-copy");
+          copy.append(
+            make("span", "pc-sedate-card-title", entry.title),
+            make("span", "pc-sedate-card-description", entry.description)
+          );
+
+          const toggle = make("input", "pc-sedate-toggle");
+          toggle.type = "checkbox";
+          toggle.checked = state[entry.key];
+          toggle.addEventListener("change", () => {
+            state[entry.key] = toggle.checked;
+            update();
+            sendState(context.getSelectedParticipant(), true);
+          });
+
+          controls[entry.key] = toggle;
+
+          const switchWrap = make("span", "pc-sedate-switch");
+          switchWrap.appendChild(toggle);
+          card.append(copy, switchWrap);
+          grid.appendChild(card);
+        }
+
+        section.appendChild(grid);
+        return section;
+      }
+
+      const style = make("style");
+      style.textContent = `
+        .pc-sedate{display:grid;gap:12px}
+        .pc-sedate-header{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:2px 0}
+        .pc-sedate-kicker{font-size:10px;font-weight:800;letter-spacing:1.5px;color:#ed8abb}
+        .pc-sedate-pill{font-size:10px;color:#ffc6e1;background:#291522;border:1px solid #70415b;border-radius:20px;padding:4px 8px;white-space:nowrap}
+        .pc-sedate-intro{font-size:12px;line-height:1.55;color:#bba5b3;margin:0 0 2px}
+        .pc-sedate-section{background:#140f16;border:1px solid #4d2a41;border-radius:11px;overflow:hidden}
+        .pc-sedate-section[open]{border-color:#70415b}
+        .pc-sedate-section-summary{list-style:none;cursor:pointer;display:flex;flex-direction:column;gap:4px;padding:12px 13px;position:relative}
+        .pc-sedate-section-summary::-webkit-details-marker{display:none}
+        .pc-sedate-section-summary:after{content:"＋";position:absolute;right:13px;top:12px;color:#ed8abb;font-size:15px;font-weight:700}
+        .pc-sedate-section[open]>.pc-sedate-section-summary:after{content:"−"}
+        .pc-sedate-section-title{font-size:13px;font-weight:800;color:#ff9bcc;padding-right:24px}
+        .pc-sedate-section-subtitle{font-size:11px;color:#a9909e;padding-right:24px;line-height:1.4}
+        .pc-sedate-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:0 10px 10px}
+        .pc-sedate-card{min-width:0;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px;background:#1b141e;border:1px solid #503047;border-radius:9px;cursor:pointer}
+        .pc-sedate-card:hover{border-color:#a95782;background:#211621}
+        .pc-sedate-card-copy{display:grid;gap:4px;min-width:0}
+        .pc-sedate-card-title{font-size:12px;font-weight:800;color:#f8e6f0}
+        .pc-sedate-card-description{font-size:10px;line-height:1.45;color:#ae9aa8}
+        .pc-sedate-switch{flex:0 0 auto;display:flex;align-items:center}
+        .pc-sedate-toggle{appearance:none;-webkit-appearance:none;width:34px;height:19px;border-radius:20px;background:#51424f;border:1px solid #796477;position:relative;cursor:pointer;transition:background .15s,border-color .15s;margin:0}
+        .pc-sedate-toggle:before{content:"";position:absolute;width:13px;height:13px;left:2px;top:2px;border-radius:50%;background:#e8dbe3;transition:transform .15s}
+        .pc-sedate-toggle:checked{background:#d85b9b;border-color:#ff9bcc}
+        .pc-sedate-toggle:checked:before{transform:translateX(15px);background:#fff}
+        .pc-sedate-toggle:disabled{opacity:.4;cursor:not-allowed}
+        .pc-sedate-feedback{display:grid;gap:5px;padding:10px 12px;background:#211421;border:1px solid #63334f;border-radius:9px}
+        .pc-sedate-feedback-label{font-size:10px;text-transform:uppercase;letter-spacing:1px;color:#a9909e;font-weight:800}
+        .pc-sedate-feedback-message{font-size:12px;color:#ffb5d8;font-weight:700}
+        .pc-sedate-note{font-size:10px;color:#917e8b;line-height:1.5;margin:0}
+        @media(max-width:460px){.pc-sedate-grid{grid-template-columns:1fr}.pc-sedate-card{padding:10px}}
+      `;
+
+      const header = make("div", "pc-sedate-header");
+      header.append(
+        make("span", "pc-sedate-kicker", "Puppet RESTRICTIONS"),
+        make("span", "pc-sedate-pill", "Expandable controls")
+      );
+
+      shell.append(
+        header,
+        make("p", "pc-sedate-intro", "Configure restrictions for the selected Puppet. Each category can be expanded or collapsed, and each restriction can be controlled independently."),
+        target,
+        createSection("Movement & escape", "Control the Puppet's ability to remove restraints or escape.", [
+          {
+            key: "blockSelfEscape",
+            title: "Block removal & escape",
+            description: "Prevents Remove, Struggle, Dismount and Escape actions on the Puppet's own character."
+          }
+        ]),
+        createSection("Interactions", "Control item use against other people in the room.", [
+          {
+            key: "blockTyingOthers",
+            title: "Forbid tying others",
+            description: "Prevents the Puppet from using items on other characters."
+          }
+        ]),
+        createSection("Communication", "Restrict outgoing messages across the available chat channels.", [
+          {
+            key: "blockCommunication",
+            title: "Block outgoing communication",
+            description: "Blocks public chat, whispers, emotes, OOC, typed commands and outgoing beeps."
+          }
+        ]),
+        feedback,
+        make("p", "pc-sedate-note", "Changes are applied on the Puppet's client. Puppet Client's private hidden control messages remain available so the browser interface and Puppet can stay connected."),
+        status
+      );
+
+      workspace.append(style, shell);
+
+      function normalise(value) {
+        return {
+          blockSelfEscape: value?.blockSelfEscape === true,
+          blockTyingOthers: value?.blockTyingOthers === true,
+          blockCommunication: value?.blockCommunication === true
+        };
+      }
+
+      function update() {
+        for (const key of Object.keys(controls)) {
+          controls[key].checked = state[key];
+        }
+
+        const peer = context.getSelectedParticipant();
+        target.textContent = peer
+          ? "Controlling: " + (peer.label || peer.id) + " · ID " + peer.id
+          : "No Puppet selected. Select one on Dashboard.";
+
+        const disabled = !peer || !peer.bonded;
+        for (const toggle of Object.values(controls)) toggle.disabled = disabled;
+      }
+
+      function sendState(peer, save) {
+        if (!peer || !peer.bonded) {
+          status.textContent = "Select a verified Puppet bond on Dashboard first.";
+          return;
+        }
+
+        const payload = { ...state };
+        if (save) context.setSetting("state", payload, peer.id);
+
+        status.textContent = "Sending Sedate settings…";
+        try {
+          context.sendCommand("sedate.set", payload, peer.id);
+        } catch (error) {
+          status.textContent = "Could not send settings: " + (error.message || error);
+        }
+      }
+
+      function loadFor(peer, applySaved) {
+        selectedId = peer?.id || null;
+        lastBonded = !!peer?.bonded;
+        const saved = peer ? context.getSetting("state", null, peer.id) : null;
+        Object.assign(state, normalise(saved));
+        update();
+
+        if (peer?.bonded) {
+          sendState(peer, false);
+          status.textContent = applySaved && saved
+            ? "Restoring saved Sedate settings on Puppet…"
+            : "Applying current Sedate settings…";
+        } else {
+          status.textContent = peer
+            ? "The Puppet bond is not verified. Settings will apply when connected."
+            : "Choose a Puppet to configure Sedate.";
+        }
+      }
+
+      const offSelection = context.onSelectionChange(peer => loadFor(peer, true));
+      const offResponse = context.onResponse(message => {
+        if (message.command !== "sedate.set" ||
+            String(message.from) !== String(selectedId)) return;
+
+        if (message.status === "ok") {
+          status.textContent = "Sedate restrictions applied on Puppet.";
+        } else {
+          status.textContent = "Puppet could not apply Sedate settings: " +
+            (message.error?.message || message.status || "unknown error");
+        }
+      });
+
+      loadFor(context.getSelectedParticipant(), true);
+      const offStatus = context.onParticipantStatus(peer => {
+        if (peer?.id === selectedId && !!peer.bonded !== lastBonded) {
+          loadFor(peer, true);
+        }
+      });
+
+      return () => {
+        offStatus?.();
+        offSelection?.();
+        offResponse?.();
+        style.remove();
+      };
+    }
+  });
+
+  console.info("[Puppet Client Sedate] browser interface control registered.");
+})();
+
+/* ===== Puppet Client source: Features/Controls/Blindness.js ===== */
+/* Puppet Client Blindness control: persistent overlay settings for the selected Puppet. */
+(() => {
+  "use strict";
+  const ROOT=window;
+  if(!ROOT.PuppetClientControlPanel){console.error("[Puppet Client Blindness] Control panel unavailable.");return;}
+  ROOT.PuppetClientControlPanel.registerControl({
+    id:"blindness",title:"Blindness",
+    description:"Apply persistent blur and blackout overlays to the Puppet's room and/or chat.",
+    keywords:["blindness","blur","blackout","overlay","opacity","obscure","screen"],
+    mount(context,workspace){
+      const state={blurEnabled:false,blackoutEnabled:false,blurCoverage:"room",blackoutCoverage:"room",blurStrength:50,blackoutOpacity:100};
+      let selectedId=null,lastBonded=false;
+      const el=(tag,cls,txt)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=txt;return n;};
+      const root=el("div","pc-blindness"),target=el("div","pc-control-target","No Puppet selected."),status=el("p","pc-control-state","Choose a Puppet.");
+      const controls={};
+      const previews={};
+      const previewBase="https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/reform/Features/Controls/assets/";
+      function refreshPreviews(){
+        const subBlurPx=(state.blurStrength/100)*(state.blurStrength/100)*30;
+        for(const area of ["room","chat"]){
+          const preview=previews[area];
+          if(!preview)continue;
+          const blurApplies=state.blurEnabled&&state.blurStrength>0&&(state.blurCoverage==="both"||state.blurCoverage===area);
+          const darkenApplies=state.blackoutEnabled&&state.blackoutOpacity>0&&(state.blackoutCoverage==="both"||state.blackoutCoverage===area);
+          const width=preview.card.clientWidth;
+          const height=preview.card.clientHeight;
+          const imageWidth=preview.image.naturalWidth;
+          const imageHeight=preview.image.naturalHeight;
+          const coverScale=width>0&&height>0&&imageWidth>0&&imageHeight>0
+            ?Math.max(width/imageWidth,height/imageHeight):0;
+          const previewBlurPx=subBlurPx*coverScale;
+          preview.blur.style.backdropFilter=blurApplies&&previewBlurPx>0?"blur("+previewBlurPx+"px)":"none";
+          preview.blur.style.webkitBackdropFilter=blurApplies&&previewBlurPx>0?"blur("+previewBlurPx+"px)":"none";
+          preview.darken.style.opacity=darkenApplies?String(state.blackoutOpacity/100):"0";
+        }
+      }
+      const style=el("style");
+      style.textContent=`
+        .pc-blindness{display:grid;gap:12px;color:#f8eaf2}
+        .lb-card{background:#171019;border:1px solid #63334f;border-radius:10px;padding:13px;display:grid;gap:10px}
+        .lb-heading{font-size:14px;font-weight:800;color:#ff9bcc}
+        .lb-toggle-row,.lb-value-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+        .lb-toggle{accent-color:#e879b1;width:18px;height:18px}
+        .lb-coverage{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+        .lb-choice{border:1px solid #68415a;border-radius:7px;padding:8px 4px;background:#100c11;color:#eacddd;cursor:pointer;font-size:11px}
+        .lb-choice[aria-pressed=true]{background:#512541;border-color:#ff9bcc;color:#fff}
+        .lb-range{width:100%;accent-color:#e879b1}
+        .lb-number{width:76px;box-sizing:border-box;background:#100c11;color:#ffe4f1;border:1px solid #68415a;border-radius:7px;padding:7px}
+        .lb-caption{font-size:11px;color:#ad98a7;line-height:1.45}
+        .lb-preview-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+        .lb-preview-card{position:relative;min-width:0;aspect-ratio:1.42;overflow:hidden;border:1px solid #68415a;border-radius:8px;background:#0c0b10}
+        .lb-preview-image{display:block;width:100%;height:100%;object-fit:cover;object-position:center}
+        .lb-preview-blur{position:absolute;inset:0;pointer-events:none;-webkit-backdrop-filter:blur(0);backdrop-filter:blur(0)}
+        .lb-preview-darken{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity .12s ease}
+        .lb-preview-label{position:absolute;left:8px;top:8px;padding:4px 8px;border-radius:6px;background:rgba(16,12,17,.88);color:#fff;font-size:10px;font-weight:800;letter-spacing:.04em;pointer-events:none}
+        @media(max-width:360px){.lb-preview-grid{gap:6px}.lb-preview-label{left:5px;top:5px;padding:3px 6px;font-size:9px}}
+      `;
+      function field(label,control){const wrap=el("div","");const l=el("div","lb-value-row");l.append(el("span","lb-heading",label),control);wrap.append(l);return wrap;}
+      function makeToggle(key,label,desc){
+        const row=el("label","lb-toggle-row"),copy=el("div","");copy.append(el("div","lb-heading",label),el("div","lb-caption",desc));
+        const input=el("input","lb-toggle");input.type="checkbox";input.checked=state[key];input.addEventListener("change",()=>{state[key]=input.checked;refreshPreviews();send(true);});controls[key]=input;row.append(copy,input);return row;
+      }
+      function makeCoverage(key){
+        const wrap=el("div","lb-coverage");
+        for(const [value,label] of [["room","Room"],["chat","Chat"],["both","Both"]]){
+          const b=el("button","lb-choice",label);b.type="button";b.setAttribute("aria-pressed",String(state[key]===value));
+          b.addEventListener("click",()=>{state[key]=value;for(const x of wrap.children)x.setAttribute("aria-pressed",String(x===b));refreshPreviews();send(true);});wrap.append(b);
+        }return wrap;
+      }
+      function makePercent(key,label,max=100){
+        const wrap=el("div","");const head=el("div","lb-value-row");head.append(el("span","lb-heading",label));
+        const number=el("input","lb-number");number.type="number";number.min="0";number.max=String(max);number.step="1";number.value=String(state[key]);number.setAttribute("aria-label",label+" percentage");head.append(number);
+        const range=el("input","lb-range");range.type="range";range.min="0";range.max=String(max);range.step="1";range.value=String(state[key]);
+        const set=v=>{const n=Math.max(0,Math.min(max,Math.round(Number(v)||0)));state[key]=n;range.value=String(n);number.value=String(n);refreshPreviews();};
+        range.addEventListener("input",()=>{set(range.value);});range.addEventListener("change",()=>send(true));
+        number.addEventListener("input",()=>{if(number.value!=="")set(number.value);});
+        number.addEventListener("change",()=>{set(number.value);send(true);});
+        wrap.append(head,range);return wrap;
+      }
+      const blur=el("section","lb-card");blur.append(el("div","lb-heading","Blur"),makeToggle("blurEnabled","Enable blur","Applies a backdrop blur to the selected area."),field("Coverage",makeCoverage("blurCoverage")),makePercent("blurStrength","Blur strength"));
+      const previewSection=el("section","lb-card lb-preview-section");
+      previewSection.append(el("div","lb-heading","What the Puppet sees"));
+      const previewGrid=el("div","lb-preview-grid");
+      for(const [area,label,file] of [["room","ROOM","pc-blindness-room.webp"],["chat","CHAT","pc-blindness-chat.webp"]]){
+        const card=el("div","lb-preview-card");
+        const image=el("img","lb-preview-image");
+        image.src=previewBase+file;
+        image.alt=area==="room"?"Room view preview":"Chat view preview";
+        image.loading="lazy";
+        const blur=el("div","lb-preview-blur");
+        const darken=el("div","lb-preview-darken");
+        const tag=el("div","lb-preview-label",label);
+        card.append(image,blur,darken,tag);
+        image.addEventListener("load",refreshPreviews,{once:true});
+        previewGrid.append(card);
+        previews[area]={card,image,blur,darken};
+      }
+      previewSection.append(previewGrid,el("div","lb-caption","These previews mirror the selected Puppet's Room and Chat blur and blackout settings."));
+      const blackout=el("section","lb-card");blackout.append(el("div","lb-heading","Blackout"),makeToggle("blackoutEnabled","Enable blackout","Adds a black overlay; percentage controls its opacity."),field("Coverage",makeCoverage("blackoutCoverage")),makePercent("blackoutOpacity","Blackout opacity"));
+      root.append(target,blur,previewSection,blackout,status,el("p","lb-caption","Effects remain active on the Puppet until changed or disabled by the Puppeteer. Overlays are click-through. Room/chat bounds use a fixed 50/50 screen split."));
+      workspace.append(style,root);
+      refreshPreviews();
+      function payload(){return {...state};}
+      function update(){
+        const p=context.getSelectedParticipant();target.textContent=p?"Controlling: "+(p.label||p.id)+" · ID "+p.id:"No Puppet selected.";
+        const disabled=!p||!p.bonded;for(const c of Object.values(controls))c.disabled=disabled;
+      }
+      function send(save){
+        const p=context.getSelectedParticipant();if(!p||!p.bonded){status.textContent="Select a verified Puppet bond first.";return;}
+        if(save)context.setSetting("state",payload(),p.id);
+        status.textContent="Sending Blindness settings…";
+        try{context.sendCommand("blindness.set",payload(),p.id);}catch(e){status.textContent="Could not send settings: "+(e.message||e);}
+      }
+      function load(p){
+        selectedId=p?.id||null;lastBonded=!!p?.bonded;
+        const saved=p?context.getSetting("state",null,p.id):null;
+        if(saved){Object.assign(state,{blurEnabled:saved.blurEnabled===true,blackoutEnabled:saved.blackoutEnabled===true,blurCoverage:["room","chat","both"].includes(saved.blurCoverage)?saved.blurCoverage:"room",blackoutCoverage:["room","chat","both"].includes(saved.blackoutCoverage)?saved.blackoutCoverage:"room",blurStrength:Math.max(0,Math.min(100,Number(saved.blurStrength)||0)),blackoutOpacity:Math.max(0,Math.min(100,Number(saved.blackoutOpacity)||0))});}
+        for(const k of Object.keys(controls))controls[k].checked=state[k];
+        const ranges=root.querySelectorAll(".lb-range");const nums=root.querySelectorAll(".lb-number");
+        ranges[0].value=String(state.blurStrength);nums[0].value=String(state.blurStrength);ranges[1].value=String(state.blackoutOpacity);nums[1].value=String(state.blackoutOpacity);
+        for(const group of root.querySelectorAll(".lb-coverage")){const key=group===blur.querySelector(".lb-coverage")?"blurCoverage":"blackoutCoverage";for(const b of group.children)b.setAttribute("aria-pressed",String(b.textContent.toLowerCase()===state[key]));}
+        update();
+        refreshPreviews();
+        if(p?.bonded){send(false);status.textContent=saved?"Restoring saved Blindness settings…":"Applying current Blindness settings…";}
+        else status.textContent=p?"Puppet bond not verified. Settings will apply when connected.":"Choose a Puppet.";
+      }
+      const off=context.onSelectionChange(load),offResponse=context.onResponse(m=>{if(m.command==="blindness.set"&&String(m.from)===String(selectedId))status.textContent=m.status==="ok"?"Blindness settings applied on Puppet.":"Could not apply Blindness: "+(m.error?.message||m.status);});
+      const offStatus=context.onParticipantStatus(p=>{if(p?.id===selectedId&&!!p.bonded!==lastBonded)load(p);});
+      load(context.getSelectedParticipant());
+      return()=>{offStatus?.();off?.();offResponse?.();style.remove();};
+    }
+  });
+  console.info("[Puppet Client Blindness] browser interface control registered.");
+})();
+
+/* ===== Puppet Client source: Features/Controls/Type.js ===== */
+/* Puppet Client Type control: private on-screen typing task for the selected Puppet. */
+(() => {
+  "use strict";
+
+  const ROOT = window;
+  if (!ROOT.PuppetClientControlPanel) {
+    console.error("[Puppet Client Type] Control panel is not loaded.");
+    return;
+  }
+
+  ROOT.PuppetClientControlPanel.registerControl({
+    id: "type",
+    title: "Type",
+    description: "Send a private on-screen sentence that the Puppet must type repeatedly.",
+    keywords: ["type", "typing", "sentence", "repeat", "blackout", "screen", "task", "strict"],
+
+    mount(context, workspace) {
+      const state = { text: "", repetitions: 1, blackout: false, strict: false };
+      let selectedId = null;
+      let lastBonded = false;
+
+      const make = (tag, className, value) => {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (value !== undefined) node.textContent = String(value);
+        return node;
+      };
+
+      const style = make("style");
+      style.textContent = [
+        ".pc-type{display:grid;gap:12px;color:#f8eaf2}",
+        ".lt-card{display:grid;gap:10px;padding:14px;background:#171019;border:1px solid #63334f;border-radius:11px}",
+        ".lt-heading{font-size:14px;font-weight:800;color:#ff9bcc}",
+        ".lt-intro{font-size:11px;line-height:1.55;color:#bba5b3;margin:0}",
+        ".lt-field{display:grid;gap:6px}",
+        ".lt-field-label{font-size:12px;font-weight:700;color:#eacddd}",
+        ".lt-sentence{width:100%;min-height:104px;resize:vertical;box-sizing:border-box;padding:12px 13px;background:#100c11;color:#ffe4f1;border:1px solid #68415a;border-radius:9px;font:inherit;font-size:13px;line-height:1.5;outline:none}",
+        ".lt-sentence:focus,.lt-number:focus{border-color:#ff9bcc;box-shadow:0 0 0 2px rgba(255,155,204,.12)}",
+        ".lt-row{display:flex;align-items:center;justify-content:space-between;gap:12px}",
+        ".lt-number{width:100px;box-sizing:border-box;padding:9px 10px;background:#100c11;color:#ffe4f1;border:1px solid #68415a;border-radius:8px;font:inherit}",
+        ".lt-hint{font-size:10px;color:#a9909e;line-height:1.45}",
+        ".lt-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 12px;background:#211421;border:1px solid #63334f;border-radius:9px}",
+        ".lt-toggle-copy{display:grid;gap:3px}",
+        ".lt-toggle-title{font-size:12px;font-weight:800;color:#ffb5d8}",
+        ".lt-toggle-description{font-size:10px;color:#ad98a7;line-height:1.4}",
+        ".lt-toggle{width:18px;height:18px;accent-color:#e879b1;flex:0 0 auto}",
+        ".lt-actions{display:grid;grid-template-columns:1fr 1fr;gap:9px}",
+        ".lt-button{border:1px solid #874568;border-radius:9px;padding:11px 12px;background:#512541;color:#fff0f8;font:inherit;font-size:12px;font-weight:800;cursor:pointer;transition:background .12s,border-color .12s}",
+        ".lt-button:hover:not(:disabled){background:#703455;border-color:#ff9bcc}",
+        ".lt-button-secondary{background:#211421;border-color:#63334f;color:#ffc6e1}",
+        ".lt-button:disabled{opacity:.42;cursor:not-allowed}",
+        ".lt-status{min-height:18px;margin:0;color:#ffb5d8;font-size:11px;line-height:1.45}",
+        ".lt-note{margin:0;color:#927f8c;font-size:10px;line-height:1.55}",
+        "@media(max-width:420px){.lt-actions{grid-template-columns:1fr}.lt-number{width:88px}}"
+      ].join("");
+
+      const shell = make("div", "pc-type");
+      const target = make("div", "pc-control-target", "No Puppet selected.");
+      const compose = make("section", "lt-card");
+      compose.append(
+        make("div", "lt-heading", "Typing task"),
+        make("p", "lt-intro", "Enter the sentence exactly as you want it displayed. Completion is detected automatically as the Puppet types; the sentence is never sent to game chat.")
+      );
+
+      const sentenceField = make("label", "lt-field");
+      sentenceField.appendChild(make("span", "lt-field-label", "Sentence to type"));
+      const sentence = make("textarea", "lt-sentence");
+      sentence.rows = 3;
+      sentence.maxLength = 2000;
+      sentence.placeholder = "Write the sentence here…";
+      sentence.setAttribute("aria-label", "Sentence the Puppet must type");
+      sentence.spellcheck = false;
+      sentenceField.appendChild(sentence);
+
+      const repeatField = make("label", "lt-field");
+      const repeatRow = make("div", "lt-row");
+      const repeatCopy = make("div", "");
+      repeatCopy.append(
+        make("div", "lt-field-label", "Number of repetitions"),
+        make("div", "lt-hint", "The same sentence must be entered this many times.")
+      );
+      const repetitions = make("input", "lt-number");
+      repetitions.type = "number";
+      repetitions.min = "1";
+      repetitions.max = "100";
+      repetitions.step = "1";
+      repetitions.value = "1";
+      repetitions.setAttribute("aria-label", "Number of repetitions");
+      repeatRow.append(repeatCopy, repetitions);
+      repeatField.appendChild(repeatRow);
+
+      const blackoutRow = make("label", "lt-toggle-row");
+      const blackoutCopy = make("span", "lt-toggle-copy");
+      blackoutCopy.append(
+        make("span", "lt-toggle-title", "Full-screen blackout"),
+        make("span", "lt-toggle-description", "Makes the area behind the typing interface completely black.")
+      );
+      const blackout = make("input", "lt-toggle");
+      blackout.type = "checkbox";
+      blackoutRow.append(blackoutCopy, blackout);
+
+      const strictRow = make("label", "lt-toggle-row");
+      const strictCopy = make("span", "lt-toggle-copy");
+      strictCopy.append(
+        make("span", "lt-toggle-title", "Strict mode"),
+        make("span", "lt-toggle-description", "One incorrect character immediately clears the Puppet's entry.")
+      );
+      const strictMode = make("input", "lt-toggle");
+      strictMode.type = "checkbox";
+      strictMode.setAttribute("aria-label", "Enable strict typing mode");
+      strictRow.append(strictCopy, strictMode);
+
+      compose.append(sentenceField, repeatField, blackoutRow, strictRow);
+
+      const actions = make("div", "lt-actions");
+      const sendButton = make("button", "lt-button", "Send typing task");
+      sendButton.type = "button";
+      const clearButton = make("button", "lt-button lt-button-secondary", "Clear task");
+      clearButton.type = "button";
+      actions.append(sendButton, clearButton);
+
+      const status = make("p", "lt-status", "Choose a verified Puppet bond to begin.");
+      const note = make("p", "lt-note", "The Puppet sees a Puppet Client overlay, not a chat message. Exact matches complete automatically. In normal mode Enter clears the current entry; Strict mode clears it immediately after an incorrect character. You can also clear the whole task here.");
+      shell.append(target, compose, actions, status, note);
+      workspace.append(style, shell);
+
+      function onlinePeer() {
+        const peer = context.getSelectedParticipant();
+        return peer?.bonded ? peer : null;
+      }
+
+      function update() {
+        const peer = context.getSelectedParticipant();
+        target.textContent = peer
+          ? "Target Puppet: " + (peer.label || peer.id) + " · ID " + peer.id
+          : "No Puppet selected. Choose one on Dashboard.";
+
+        sendButton.disabled = !peer?.bonded || !sentence.value.trim();
+        clearButton.disabled = !peer?.bonded;
+      }
+
+      function readForm() {
+        const text = String(sentence.value || "").replace(/\s+/g, " ").trim();
+        const rawCount = Number(repetitions.value);
+        const count = Number.isFinite(rawCount)
+          ? Math.max(1, Math.min(100, Math.round(rawCount)))
+          : 1;
+
+        repetitions.value = String(count);
+        state.text = text;
+        state.repetitions = count;
+        state.blackout = blackout.checked;
+        state.strict = strictMode.checked;
+        return {
+          text,
+          repetitions: count,
+          blackout: state.blackout,
+          strict: state.strict
+        };
+      }
+
+      function sendTask() {
+        const peer = onlinePeer();
+        if (!peer) {
+          status.textContent = "Select a verified Puppet bond on Dashboard first.";
+          update();
+          return;
+        }
+
+        const payload = readForm();
+        if (!payload.text) {
+          status.textContent = "Enter a sentence before sending the task.";
+          update();
+          sentence.focus();
+          return;
+        }
+
+        status.textContent = "Sending typing task…";
+        update();
+        try {
+          context.sendCommand("type.set", payload, peer.id);
+        } catch (error) {
+          status.textContent = "Could not send the typing task: " + (error.message || error);
+        }
+      }
+
+      function clearTask() {
+        const peer = onlinePeer();
+        if (!peer) {
+          status.textContent = "Select a verified Puppet bond on Dashboard first.";
+          update();
+          return;
+        }
+
+        status.textContent = "Clearing typing task…";
+        try {
+          context.sendCommand("type.clear", {}, peer.id);
+        } catch (error) {
+          status.textContent = "Could not clear the task: " + (error.message || error);
+        }
+      }
+
+      function loadFor(peer) {
+        selectedId = peer?.id || null;
+        lastBonded = !!peer?.bonded;
+        update();
+
+        if (!peer) {
+          status.textContent = "Choose a Puppet to configure Type.";
+        } else if (peer.bonded) {
+          status.textContent = "Ready to send a typing task to this Puppet.";
+        } else {
+          status.textContent = "The Puppet bond is not verified. Type settings are ready when they reconnect.";
+        }
+      }
+
+      sentence.addEventListener("input", update);
+      repetitions.addEventListener("change", () => {
+        const value = Number(repetitions.value);
+        repetitions.value = String(Number.isFinite(value)
+          ? Math.max(1, Math.min(100, Math.round(value)))
+          : 1);
+        update();
+      });
+      blackout.addEventListener("change", update);
+      sendButton.addEventListener("click", sendTask);
+      clearButton.addEventListener("click", clearTask);
+
+      const offSelection = context.onSelectionChange(loadFor);
+      const offResponse = context.onResponse(message => {
+        if (String(message.from) !== String(selectedId)) return;
+        if (message.command === "type.set") {
+          status.textContent = message.status === "ok"
+            ? "Typing task is active on the Puppet's screen."
+            : "Puppet could not start the task: " +
+              (message.error?.message || message.status || "unknown error");
+        } else if (message.command === "type.clear") {
+          status.textContent = message.status === "ok"
+            ? "Typing task cleared on the Puppet's screen."
+            : "Puppet could not clear the task: " +
+              (message.error?.message || message.status || "unknown error");
+        }
+      });
+
+      loadFor(context.getSelectedParticipant());
+
+      const offStatus = context.onParticipantStatus(peer => {
+        if (peer?.id === selectedId && !!peer.bonded !== lastBonded) {
+          loadFor(peer);
+        }
+      });
+
+      return () => {
+        offStatus?.();
+        offSelection?.();
+        offResponse?.();
+        style.remove();
+      };
+    }
+  });
+
+  console.info("[Puppet Client Type] browser interface control registered.");
+})();
+
+/* ===== Puppet Client source: Features/Controls/Words.js ===== */
+/* Puppet Client Words control: configure a Puppet's chat word allowance. */
+(() => {
+  "use strict";
+
+  const ROOT = window;
+  if (!ROOT.PuppetClientControlPanel) {
+    console.error("[Puppet Client Words] Control panel is not loaded.");
+    return;
+  }
+
+  ROOT.PuppetClientControlPanel.registerControl({
+    id: "words",
+    title: "Words",
+    description: "Set and monitor the Puppet's remaining chat word allowance.",
+    keywords: ["words", "word count", "allowance", "chat", "communication", "limit"],
+
+    mount(context, workspace) {
+      let selectedId = null;
+      let selectedBonded = false;
+      let currentWords = null;
+
+      const make = (tag, className, value) => {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (value !== undefined) node.textContent = String(value);
+        return node;
+      };
+
+      const style = make("style");
+      style.textContent = [
+        ".pc-words{display:grid;gap:12px;color:#f8eaf2}",
+        ".lw-card{display:grid;gap:11px;padding:14px;background:#171019;border:1px solid #63334f;border-radius:11px}",
+        ".lw-heading{font-size:14px;font-weight:800;color:#ff9bcc}",
+        ".lw-intro{font-size:11px;line-height:1.55;color:#bba5b3;margin:0}",
+        ".lw-field{display:grid;gap:6px}",
+        ".lw-label{font-size:12px;font-weight:700;color:#eacddd}",
+        ".lw-input{width:100%;box-sizing:border-box;padding:11px 12px;background:#100c11;color:#ffe4f1;border:1px solid #68415a;border-radius:9px;font:inherit;font-size:15px;outline:none}",
+        ".lw-input:focus{border-color:#ff9bcc;box-shadow:0 0 0 2px rgba(255,155,204,.12)}",
+        ".lw-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}",
+        ".lw-stat{padding:13px 10px;background:#211421;border:1px solid #63334f;border-radius:10px;text-align:center;min-width:0}",
+        ".lw-stat-label{display:block;color:#a9909e;font-size:10px;text-transform:uppercase;letter-spacing:1px;font-weight:800;margin-bottom:5px}",
+        ".lw-stat-value{display:block;color:#ffb5d8;font-size:25px;line-height:1.1;font-weight:900;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}",
+        ".lw-progress{height:8px;overflow:hidden;border-radius:99px;background:rgba(255,255,255,.1)}",
+        ".lw-progress-fill{height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,#d65b9d,#ffb2d8);transition:width .18s ease}",
+        ".lw-lock{padding:10px 12px;border-radius:9px;border:1px solid #63334f;background:#211421;color:#ffc6e1;font-size:11px;font-weight:800}",
+        ".lw-lock-active{border-color:#a44d78;background:#35182b;color:#ff9fca}",
+        ".lw-actions{display:grid;grid-template-columns:1fr 1fr;gap:9px}",
+        ".lw-button{border:1px solid #874568;border-radius:9px;padding:11px 12px;background:#512541;color:#fff0f8;font:inherit;font-size:12px;font-weight:800;cursor:pointer}",
+        ".lw-button:hover:not(:disabled){background:#703455;border-color:#ff9bcc}",
+        ".lw-button-secondary{background:#211421;border-color:#63334f;color:#ffc6e1}",
+        ".lw-button:disabled{opacity:.42;cursor:not-allowed}",
+        ".lw-status{min-height:18px;margin:0;color:#ffb5d8;font-size:11px;line-height:1.45}",
+        ".lw-note{margin:0;color:#927f8c;font-size:10px;line-height:1.55}",
+        "@media(max-width:420px){.lw-actions{grid-template-columns:1fr}}"
+      ].join("");
+
+      const shell = make("div", "pc-words");
+      const target = make("div", "pc-control-target", "No Puppet selected.");
+      const compose = make("section", "lw-card");
+      compose.append(
+        make("div", "lw-heading", "Word allowance"),
+        make("p", "lw-intro", "Set how many words the Puppet may send in chat. Regular messages, whispers, and spoken /me, /action or /do text are counted once. When the allowance reaches zero, Puppet Client automatically activates Sedate's existing Block outgoing communication restriction.")
+      );
+
+      const field = make("label", "lw-field");
+      field.appendChild(make("span", "lw-label", "Words allowed"));
+      const input = make("input", "lw-input");
+      input.type = "number";
+      input.min = "0";
+      input.max = "1000000";
+      input.step = "1";
+      input.placeholder = "Enter a word allowance";
+      input.setAttribute("aria-label", "Word allowance");
+      field.appendChild(input);
+      compose.appendChild(field);
+
+      const stats = make("div", "lw-stats");
+      const remainingCard = make("div", "lw-stat");
+      const remainingLabel = make("span", "lw-stat-label", "Words remaining");
+      const remainingValue = make("strong", "lw-stat-value", "—");
+      remainingCard.append(remainingLabel, remainingValue);
+      const totalCard = make("div", "lw-stat");
+      const totalLabel = make("span", "lw-stat-label", "Allowance");
+      const totalValue = make("strong", "lw-stat-value", "—");
+      totalCard.append(totalLabel, totalValue);
+      stats.append(remainingCard, totalCard);
+
+      const progress = make("div", "lw-progress");
+      const progressFill = make("div", "lw-progress-fill");
+      progress.appendChild(progressFill);
+      const lock = make("div", "lw-lock", "Automatic communication lock: inactive");
+      compose.append(stats, progress, lock);
+
+      const actions = make("div", "lw-actions");
+      const setButton = make("button", "lw-button", "Set word allowance");
+      setButton.type = "button";
+      const clearButton = make("button", "lw-button lw-button-secondary", "Clear word count");
+      clearButton.type = "button";
+      actions.append(setButton, clearButton);
+
+      const status = make("p", "lw-status", "Choose a verified Puppet bond to begin.");
+      const note = make("p", "lw-note", "Regular chat, whisper text and spoken /me, /action or /do text are counted; utility commands and Puppet Client's hidden control traffic are not. A manual Sedate communication lock remains independent and is not removed when the word counter is cleared.");
+      shell.append(target, compose, actions, status, note);
+      workspace.append(style, shell);
+
+      function validLimit() {
+        const raw = String(input.value || "").trim();
+        if (!raw) return null;
+        const value = Number(raw);
+        if (!Number.isSafeInteger(value) || value < 0 || value > 1000000) return null;
+        return value;
+      }
+
+      function updateButtons() {
+        setButton.disabled = !selectedBonded || validLimit() === null;
+        clearButton.disabled = !selectedBonded;
+      }
+
+      function renderWords(snapshot) {
+        currentWords = snapshot && typeof snapshot === "object" ? snapshot : null;
+        if (!currentWords || currentWords.enabled !== true) {
+          remainingValue.textContent = "—";
+          totalValue.textContent = "—";
+          progressFill.style.width = "0%";
+          lock.textContent = "Automatic communication lock: inactive";
+          lock.classList.remove("lw-lock-active");
+          return;
+        }
+
+        const total = Number.isSafeInteger(currentWords.total) ? currentWords.total : 0;
+        const remaining = Number.isSafeInteger(currentWords.remaining)
+          ? Math.max(0, currentWords.remaining)
+          : 0;
+        remainingValue.textContent = String(remaining);
+        totalValue.textContent = String(total);
+        progressFill.style.width = total > 0
+          ? (Math.max(0, Math.min(100, (remaining / total) * 100)) + "%")
+          : "0%";
+
+        const locked = currentWords.locked === true || remaining === 0;
+        lock.textContent = locked
+          ? "Automatic communication lock: ACTIVE"
+          : "Automatic communication lock: inactive";
+        lock.classList.toggle("lw-lock-active", locked);
+      }
+
+      function renderPeer(peer) {
+        const snapshot = peer?.metadata?.words || null;
+        renderWords(snapshot);
+
+        if (snapshot?.enabled === true) {
+          const remaining = Number.isSafeInteger(snapshot.remaining)
+            ? Math.max(0, snapshot.remaining)
+            : 0;
+          status.textContent = remaining === 0 || snapshot.locked === true
+            ? "Word allowance exhausted. Sedate's automatic communication lock is active."
+            : remaining + " words remaining.";
+        } else {
+          status.textContent = "No active word allowance.";
+        }
+      }
+
+      function loadFor(peer) {
+        selectedId = peer?.id || null;
+        selectedBonded = !!peer?.bonded;
+        target.textContent = peer
+          ? "Target Puppet: " + (peer.label || peer.id) + " · ID " + peer.id
+          : "No Puppet selected. Choose one on Dashboard.";
+        renderPeer(peer);
+        updateButtons();
+
+        if (!peer) {
+          status.textContent = "Choose a Puppet to configure Words.";
+        } else if (peer.bonded) {
+          status.textContent = currentWords?.enabled
+            ? (currentWords.locked || currentWords.remaining === 0
+              ? "Word allowance exhausted. Sedate's automatic communication lock is active."
+              : currentWords.remaining + " words remaining.")
+            : "Ready to set a word allowance.";
+        } else {
+          status.textContent = "The Puppet bond is not verified.";
+        }
+      }
+
+      function setAllowance() {
+        const peer = context.getSelectedParticipant();
+        const limit = validLimit();
+        if (!peer?.bonded) {
+          status.textContent = "Select a verified Puppet bond on Dashboard first.";
+          return;
+        }
+        if (limit === null) {
+          status.textContent = "Enter a whole number from 0 to 1,000,000.";
+          input.focus();
+          return;
+        }
+
+        status.textContent = "Setting word allowance…";
+        try {
+          context.sendCommand("words.set", { limit }, peer.id);
+        } catch (error) {
+          status.textContent = "Could not set the word allowance: " + (error.message || error);
+        }
+      }
+
+      function clearAllowance() {
+        const peer = context.getSelectedParticipant();
+        if (!peer?.bonded) {
+          status.textContent = "Select a verified Puppet bond on Dashboard first.";
+          return;
+        }
+
+        status.textContent = "Clearing word allowance…";
+        try {
+          context.sendCommand("words.clear", {}, peer.id);
+        } catch (error) {
+          status.textContent = "Could not clear the word allowance: " + (error.message || error);
+        }
+      }
+
+      input.addEventListener("input", updateButtons);
+      setButton.addEventListener("click", setAllowance);
+      clearButton.addEventListener("click", clearAllowance);
+
+      const offSelection = context.onSelectionChange(loadFor);
+      const offResponse = context.onResponse(message => {
+        if (String(message.from) !== String(selectedId)) return;
+        if (message.command === "words.set" || message.command === "words.clear") {
+          if (message.status === "ok") {
+            renderWords(message.result);
+            status.textContent = message.result?.enabled
+              ? (message.result.locked
+                ? "Allowance set to zero. Sedate's communication lock is active."
+                : message.result.remaining + " words remaining.")
+              : "Word counter cleared. Any manual Sedate lock is unchanged.";
+          } else {
+            status.textContent = "Puppet could not update Words: " +
+              (message.error?.message || message.status || "unknown error");
+          }
+        }
+      });
+
+      loadFor(context.getSelectedParticipant());
+
+      const offStatus = context.onParticipantStatus(peer => {
+        const peerId = peer?.id || null;
+        if (peerId !== selectedId || !!peer?.bonded !== selectedBonded) {
+          loadFor(peer);
+          return;
+        }
+        if (peer) {
+          renderPeer(peer);
+          updateButtons();
+        }
+      });
+
+      return () => {
+        offStatus?.();
+        offSelection?.();
+        offResponse?.();
+        style.remove();
+      };
+    }
+  });
+
+  console.info("[Puppet Client Words] browser interface control registered.");
+})();
+
+/* ===== Puppet Client source: Features/Controls/Text-Overlay.js ===== */
+/* Puppet Client Text Overlay control: compose locally and apply only after explicit confirmation. */
+(() => {
+  "use strict";
+
+  const ROOT = window;
+  if (!ROOT.PuppetClientControlPanel) {
+    console.error("[Puppet Client Text Overlay] Control panel is unavailable.");
+    return;
+  }
+
+  const MAX_TEXT_CHARS = 280;
+  const FONTS = {
+    system: "system-ui, -apple-system, Segoe UI, sans-serif",
+    arial: "Arial, Helvetica, sans-serif",
+    serif: 'Georgia, "Times New Roman", serif',
+    mono: '"Courier New", monospace',
+    rounded: '"Trebuchet MS", Arial, sans-serif'
+  };
+  const POSITIONS = {
+    "top-left": [7, 7],
+    "top-center": [50, 7],
+    "top-right": [93, 7],
+    "middle-left": [7, 50],
+    center: [50, 50],
+    "middle-right": [93, 50],
+    "bottom-left": [7, 93],
+    "bottom-center": [50, 93],
+    "bottom-right": [93, 93]
+  };
+
+  function defaults() {
+    return {
+      enabled: false,
+      text: "",
+      color: "#ffffff",
+      font: "system",
+      fontSize: 4,
+      position: "center",
+      offsetX: 0,
+      offsetY: 0
+    };
+  }
+
+  function normalise(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    if (typeof value.enabled !== "boolean" ||
+        typeof value.text !== "string" ||
+        Array.from(value.text).length > MAX_TEXT_CHARS ||
+        typeof value.color !== "string" || !/^#[0-9a-f]{6}$/i.test(value.color) ||
+        typeof value.font !== "string" || !Object.prototype.hasOwnProperty.call(FONTS, value.font) ||
+        typeof value.fontSize !== "number" || !Number.isFinite(value.fontSize) ||
+        value.fontSize < 1 || value.fontSize > 10 ||
+        typeof value.position !== "string" || !Object.prototype.hasOwnProperty.call(POSITIONS, value.position) ||
+        !Number.isInteger(value.offsetX) || value.offsetX < -20 || value.offsetX > 20 ||
+        !Number.isInteger(value.offsetY) || value.offsetY < -20 || value.offsetY > 20 ||
+        (value.enabled && !value.text.trim())) return null;
+
+    const state = {
+      enabled: value.enabled,
+      text: value.text,
+      color: value.color.toLowerCase(),
+      font: value.font,
+      fontSize: value.fontSize,
+      position: value.position,
+      offsetX: value.offsetX,
+      offsetY: value.offsetY
+    };
+    return JSON.stringify(state).length <= 1600 ? state : null;
+  }
+
+  function coordinates(state) {
+    const base = POSITIONS[state.position];
+    const horizontal = state.position.endsWith("left") ? "left"
+      : state.position.endsWith("right") ? "right" : "center";
+    const vertical = state.position.startsWith("top-") ? "top"
+      : state.position.startsWith("bottom-") ? "bottom" : "middle";
+    return {
+      x: Math.max(2, Math.min(98, base[0] + state.offsetX)),
+      y: Math.max(2, Math.min(98, base[1] + state.offsetY)),
+      tx: horizontal === "left" ? "0%" : horizontal === "right" ? "-100%" : "-50%",
+      ty: vertical === "top" ? "0%" : vertical === "bottom" ? "-100%" : "-50%",
+      align: horizontal === "left" ? "left" : horizontal === "right" ? "right" : "center"
+    };
+  }
+
+  ROOT.PuppetClientControlPanel.registerControl({
+    id: "text-overlay",
+    title: "Text Overlay",
+    description: "Design a message and display it on the selected Puppet's screen.",
+    keywords: ["text", "overlay", "screen", "message", "font", "colour", "color", "position"],
+
+    mount(context, workspace) {
+      let selectedId = null;
+      let selectedBonded = false;
+      let confirmed = defaults();
+      let draft = defaults();
+      let dirty = false;
+      let pending = null;
+      let syncRequestedFor = null;
+      let remoteKnown = false;
+      const make = (tag, className, value) => {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (value !== undefined) node.textContent = String(value);
+        return node;
+      };
+
+      const style = make("style");
+      style.textContent = [
+        ".pc-text-overlay-control{display:grid;gap:11px;color:#f8eaf2}",
+        ".lto-card{display:grid;gap:9px;padding:12px;background:#171019;border:1px solid #63334f;border-radius:10px}",
+        ".lto-heading{font-size:13px;font-weight:800;color:#ff9bcc}",
+        ".lto-caption{font-size:10px;line-height:1.45;color:#a9909e;margin:0}",
+        ".lto-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}",
+        ".lto-field{display:grid;gap:5px;min-width:0}",
+        ".lto-label{font-size:11px;font-weight:700;color:#eacddd}",
+        ".lto-input,.lto-select,.lto-text{width:100%;box-sizing:border-box;padding:8px 9px;background:#100c11;color:#ffe4f1;border:1px solid #68415a;border-radius:7px;font:inherit;font-size:12px;min-width:0}",
+        ".lto-text{min-height:64px;resize:vertical;line-height:1.4;white-space:pre-wrap}",
+        ".lto-range{width:100%;accent-color:#e879b1}",
+        ".lto-value-row{display:flex;align-items:center;justify-content:space-between;gap:8px}",
+        ".lto-value{font-size:10px;color:#ffb5d8;font-variant-numeric:tabular-nums}",
+        ".lto-preview{position:relative;width:100%;max-width:373px;aspect-ratio:16/9;margin-inline:auto;overflow:hidden;background:#000;border:1px solid #68415a;border-radius:8px}",
+        ".lto-preview-text{position:absolute;max-width:90%;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.2;font-weight:600;pointer-events:none;user-select:none}",
+        ".lto-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 11px;background:#211421;border:1px solid #63334f;border-radius:8px}",
+        ".lto-toggle-copy{display:grid;gap:3px}",
+        ".lto-toggle-title{font-size:12px;font-weight:800;color:#ffb5d8}",
+        ".lto-toggle{width:18px;height:18px;accent-color:#e879b1;flex:0 0 auto}",
+        ".lto-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}",
+        ".lto-button{border:1px solid #874568;border-radius:8px;padding:9px 10px;background:#512541;color:#fff0f8;font:inherit;font-size:11px;font-weight:800;cursor:pointer}",
+        ".lto-button-secondary{background:#211421;border-color:#63334f;color:#ffc6e1}",
+        ".lto-button:disabled,.lto-toggle:disabled,.lto-input:disabled,.lto-select:disabled,.lto-range:disabled,.lto-text:disabled{opacity:.42;cursor:not-allowed}",
+        ".lto-status{min-height:18px;margin:0;color:#ffb5d8;font-size:11px;line-height:1.45}",
+        ".lto-confirmed{padding:9px 10px;background:#211421;border:1px solid #63334f;border-radius:8px;color:#ffc6e1;font-size:10px;line-height:1.45}",
+        "@media(max-width:420px){.lto-fields{grid-template-columns:1fr}.lto-actions{grid-template-columns:1fr 1fr}.lto-card{padding:10px}}"
+      ].join("");
+
+      const shell = make("div", "pc-text-overlay-control");
+      const target = make("div", "pc-control-target", "No Puppet selected.");
+      const compose = make("section", "lto-card");
+      compose.append(
+        make("div", "lto-heading", "Message"),
+        make("p", "lto-caption", "Write and design the text here. The preview is local; nothing is sent to the Puppet until you turn the overlay on or press Apply.")
+      );
+
+      const textField = make("label", "lto-field");
+      textField.appendChild(make("span", "lto-label", "Text (maximum " + MAX_TEXT_CHARS + " characters)"));
+      const textInput = make("textarea", "lto-text");
+      textInput.rows = 3;
+      textInput.maxLength = MAX_TEXT_CHARS;
+      textInput.placeholder = "Write the text to display on the Puppet's screen…";
+      textInput.setAttribute("aria-label", "Text Overlay message");
+      textField.appendChild(textInput);
+      const counter = make("span", "lto-caption", "0 / " + MAX_TEXT_CHARS);
+      textField.appendChild(counter);
+
+      const fields = make("div", "lto-fields");
+      const colorField = make("label", "lto-field");
+      colorField.appendChild(make("span", "lto-label", "Text colour"));
+      const colorInput = make("input", "lto-input");
+      colorInput.type = "color";
+      colorInput.value = draft.color;
+      colorInput.setAttribute("aria-label", "Text colour");
+      colorField.appendChild(colorInput);
+
+      const fontField = make("label", "lto-field");
+      fontField.appendChild(make("span", "lto-label", "Font"));
+      const fontInput = make("select", "lto-select");
+      for (const [value, label] of [
+        ["system", "System Sans"],
+        ["arial", "Arial"],
+        ["serif", "Georgia Serif"],
+        ["mono", "Monospace"],
+        ["rounded", "Trebuchet"]
+      ]) {
+        const option = make("option", "", label);
+        option.value = value;
+        fontInput.appendChild(option);
+      }
+      fontField.appendChild(fontInput);
+      fields.append(colorField, fontField);
+
+      const sizeField = make("label", "lto-field");
+      const sizeHead = make("div", "lto-value-row");
+      sizeHead.append(make("span", "lto-label", "Font size (screen height)"));
+      const sizeValue = make("span", "lto-value", "4.0%");
+      sizeHead.appendChild(sizeValue);
+      const sizeInput = make("input", "lto-range");
+      sizeInput.type = "range";
+      sizeInput.min = "1";
+      sizeInput.max = "10";
+      sizeInput.step = "0.1";
+      sizeField.append(sizeHead, sizeInput);
+
+      const positionField = make("label", "lto-field");
+      positionField.appendChild(make("span", "lto-label", "Placement"));
+      const positionInput = make("select", "lto-select");
+      for (const [value, label] of [
+        ["top-left", "Top left"], ["top-center", "Top centre"], ["top-right", "Top right"],
+        ["middle-left", "Middle left"], ["center", "Centre"], ["middle-right", "Middle right"],
+        ["bottom-left", "Bottom left"], ["bottom-center", "Bottom centre"], ["bottom-right", "Bottom right"]
+      ]) {
+        const option = make("option", "", label);
+        option.value = value;
+        positionInput.appendChild(option);
+      }
+      positionField.appendChild(positionInput);
+
+      const horizontalField = make("label", "lto-field");
+      const horizontalHead = make("div", "lto-value-row");
+      horizontalHead.append(make("span", "lto-label", "Fine horizontal adjustment"), make("span", "lto-value", "0%"));
+      const horizontalValue = horizontalHead.lastChild;
+      const horizontalInput = make("input", "lto-range");
+      horizontalInput.type = "range";
+      horizontalInput.min = "-20";
+      horizontalInput.max = "20";
+      horizontalInput.step = "1";
+      horizontalField.append(horizontalHead, horizontalInput);
+
+      const verticalField = make("label", "lto-field");
+      const verticalHead = make("div", "lto-value-row");
+      verticalHead.append(make("span", "lto-label", "Fine vertical adjustment"), make("span", "lto-value", "0%"));
+      const verticalValue = verticalHead.lastChild;
+      const verticalInput = make("input", "lto-range");
+      verticalInput.type = "range";
+      verticalInput.min = "-20";
+      verticalInput.max = "20";
+      verticalInput.step = "1";
+      verticalField.append(verticalHead, verticalInput);
+
+      compose.append(textField, fields, sizeField, positionField, horizontalField, verticalField);
+
+      const previewCard = make("section", "lto-card");
+      previewCard.append(make("div", "lto-heading", "Live preview"));
+      const preview = make("div", "lto-preview");
+      const previewText = make("div", "lto-preview-text");
+      preview.appendChild(previewText);
+      previewCard.append(preview, make("p", "lto-caption", "Black 16:9 screen preview. The text is scaled to the preview and mirrors the Puppet's screen-relative size and placement."));
+      
+      const liveRow = make("label", "lto-toggle-row");
+      const liveCopy = make("span", "lto-toggle-copy");
+      liveCopy.append(make("span", "lto-toggle-title", "Overlay on Puppet"));
+      liveCopy.append(make("span", "lto-caption", "The switch changes only after the Puppet confirms it."));
+      const liveToggle = make("input", "lto-toggle");
+      liveToggle.type = "checkbox";
+      liveToggle.setAttribute("aria-label", "Turn Text Overlay on or off");
+      liveRow.append(liveCopy, liveToggle);
+
+      const actions = make("div", "lto-actions");
+      const applyButton = make("button", "lto-button", "Apply");
+      applyButton.type = "button";
+      const clearButton = make("button", "lto-button lto-button-secondary", "Clear");
+      clearButton.type = "button";
+      actions.append(applyButton, clearButton);
+
+      const confirmedLabel = make("div", "lto-confirmed", "Puppet state has not been received yet.");
+      const status = make("p", "lto-status", "Choose an online Puppet to synchronise Text Overlay.");
+      shell.append(target, compose, previewCard, liveRow, actions, confirmedLabel, status);
+      workspace.append(style, shell);
+
+      function syncForm() {
+        textInput.value = draft.text;
+        counter.textContent = Array.from(draft.text).length + " / " + MAX_TEXT_CHARS;
+        colorInput.value = draft.color;
+        fontInput.value = draft.font;
+        sizeInput.value = String(draft.fontSize);
+        sizeValue.textContent = draft.fontSize.toFixed(1) + "%";
+        positionInput.value = draft.position;
+        horizontalInput.value = String(draft.offsetX);
+        horizontalValue.textContent = (draft.offsetX > 0 ? "+" : "") + draft.offsetX + "%";
+        verticalInput.value = String(draft.offsetY);
+        verticalValue.textContent = (draft.offsetY > 0 ? "+" : "") + draft.offsetY + "%";
+      }
+
+      function renderPreview() {
+        previewText.textContent = draft.text;
+        const coords = coordinates(draft);
+        const height = preview.clientHeight || 180;
+        previewText.style.color = draft.color;
+        previewText.style.fontFamily = FONTS[draft.font];
+        previewText.style.fontSize = Math.max(1, height * draft.fontSize / 100) + "px";
+        previewText.style.left = coords.x + "%";
+        previewText.style.top = coords.y + "%";
+        previewText.style.transform = "translate(" + coords.tx + "," + coords.ty + ")";
+        previewText.style.textAlign = coords.align;
+      }
+
+      function renderConfirmed() {
+        if (!remoteKnown) {
+          confirmedLabel.textContent = "Puppet state has not been received yet.";
+        } else {
+          confirmedLabel.textContent = confirmed.enabled
+            ? "Puppet confirmed: overlay ON · " + Array.from(confirmed.text).length + " characters."
+            : "Puppet confirmed: overlay OFF.";
+        }
+        liveToggle.checked = confirmed.enabled;
+        renderButtons();
+      }
+
+      function renderButtons() {
+        const available = selectedBonded && !pending;
+        liveToggle.disabled = !available || (!confirmed.enabled && !draft.text.trim());
+        applyButton.disabled = !available || !confirmed.enabled || !draft.text.trim();
+        clearButton.disabled = !available;
+        for (const input of [textInput, colorInput, fontInput, sizeInput, positionInput, horizontalInput, verticalInput]) {
+          input.disabled = !!pending;
+        }
+      }
+
+      function updateAvailability(peer) {
+        selectedBonded = !!peer?.bonded;
+        const disabled = !selectedBonded || !!pending;
+        liveToggle.disabled = disabled || (!confirmed.enabled && !draft.text.trim());
+        applyButton.disabled = disabled || !confirmed.enabled || !draft.text.trim();
+        clearButton.disabled = disabled;
+        for (const input of [textInput, colorInput, fontInput, sizeInput, positionInput, horizontalInput, verticalInput]) {
+          input.disabled = !!pending;
+        }
+      }
+
+      function readDraft() {
+        return {
+          enabled: confirmed.enabled,
+          text: textInput.value,
+          color: colorInput.value,
+          font: fontInput.value,
+          fontSize: Number(sizeInput.value),
+          position: positionInput.value,
+          offsetX: Number(horizontalInput.value),
+          offsetY: Number(verticalInput.value)
+        };
+      }
+
+      function setDraftFromForm() {
+        draft = readDraft();
+        dirty = true;
+        renderPreview();
+        renderButtons();
+      }
+
+      function showPeerState(peer, announce) {
+        if (peer?.bonded && !remoteKnown) {
+          status.textContent = "Requesting the Puppet's current Text Overlay state…";
+          requestState(peer);
+        }
+        updateAvailability(peer);
+      }
+
+      function setPeer(peer, reselect = false) {
+        const nextId = peer?.id || null;
+        const changed = nextId !== selectedId;
+        if (changed) {
+          selectedId = nextId;
+          remoteKnown = false;
+          syncRequestedFor = null;
+          dirty = false;
+          pending = null;
+          confirmed = defaults();
+          draft = defaults();
+          syncForm();
+          renderPreview();
+          renderConfirmed();
+        }
+        target.textContent = peer
+          ? "Target Puppet: " + (peer.label || peer.id) + " · ID " + peer.id
+          : "No Puppet selected. Select a verified Puppet bond on Dashboard.";
+        if (!peer) {
+          selectedBonded = false;
+          status.textContent = "Choose a Puppet to configure Text Overlay.";
+          updateAvailability(null);
+          return;
+        }
+        showPeerState(peer, reselect || changed);
+        if (!peer.bonded) {
+          status.textContent = "The Puppet bond is not verified. No changes can be sent.";
+        } else if (!remoteKnown) {
+          status.textContent = "Waiting for the Puppet's saved overlay state…";
+        }
+      }
+
+      function send(command, payload, action) {
+        const peer = context.getSelectedParticipant();
+        if (!peer?.bonded) {
+          status.textContent = "The Puppet bond is not verified. No change was sent.";
+          return;
+        }
+        if (pending) {
+          status.textContent = "A Text Overlay change is already awaiting confirmation.";
+          return;
+        }
+
+        const nextPayload = command === "textOverlay.clear" ? {} : normalise(payload);
+        if (command !== "textOverlay.clear" && !nextPayload) {
+          status.textContent = "Check the text and settings before sending.";
+          return;
+        }
+
+        try {
+          const requestId = context.sendCommand(command, nextPayload, peer.id);
+          pending = { requestId: String(requestId), action, peerId: String(peer.id) };
+          status.textContent = "Waiting for Puppet confirmation…";
+          renderButtons();
+        } catch (error) {
+          status.textContent = "The Puppet did not confirm the change: " +
+            (error && error.message ? error.message : "send failed");
+          renderButtons();
+        }
+      }
+
+      function requestState(peer) {
+        if (!peer?.bonded || syncRequestedFor === String(peer.id) || pending) return;
+        syncRequestedFor = String(peer.id);
+        try {
+          const requestId = context.sendCommand("textOverlay.get", {}, peer.id);
+          pending = { requestId: String(requestId), action: "sync", peerId: String(peer.id) };
+          renderButtons();
+        } catch (error) {
+          status.textContent = "Puppet is online but its Text Overlay state could not be requested: " +
+            (error && error.message ? error.message : "send failed");
+        }
+      }
+
+      function sendToggle() {
+        const enabled = !confirmed.enabled;
+        // Turning on applies the local draft. Turning off changes only the
+        // last Puppet-confirmed state; un-applied edits require the Apply button.
+        const next = enabled
+          ? { ...draft, enabled: true }
+          : { ...confirmed, enabled: false };
+        if (enabled && !next.text.trim()) {
+          liveToggle.checked = confirmed.enabled;
+          status.textContent = "Write your text first, then turn the overlay on.";
+          return;
+        }
+        send("textOverlay.set", next, enabled ? "on" : "off");
+        liveToggle.checked = confirmed.enabled;
+      }
+
+      function applyChanges() {
+        const next = { ...draft, enabled: true };
+        send("textOverlay.set", next, "apply");
+      }
+
+      function clearOverlay() {
+        send("textOverlay.clear", {}, "clear");
+      }
+
+      function applyResponse(message) {
+        if (!pending ||
+            String(message.requestId) !== pending.requestId ||
+            String(message.from) !== pending.peerId) return;
+
+        const action = pending.action;
+        pending = null;
+
+        if (message.status !== "ok") {
+          status.textContent = message.status === "timeout"
+            ? "No confirmation from the Puppet (request timed out). The last confirmed state is unchanged."
+            : "The Puppet could not update Text Overlay: " +
+              (message.error?.message || message.status || "unknown error");
+          renderConfirmed();
+          updateAvailability(context.getSelectedParticipant());
+          return;
+        }
+
+        const next = normalise(message.result);
+        if (!next) {
+          status.textContent = "The Puppet replied, but its Text Overlay state was invalid. The last confirmed state is unchanged.";
+          renderConfirmed();
+          updateAvailability(context.getSelectedParticipant());
+          return;
+        }
+
+        confirmed = next;
+        remoteKnown = true;
+        dirty = false;
+        draft = { ...next };
+        const peer = context.getSelectedParticipant();
+        if (peer && String(peer.id) === selectedId) {
+          try { context.setSetting("confirmedState", next, peer.id); } catch {}
+        }
+        syncForm();
+        renderPreview();
+        renderConfirmed();
+        status.textContent = action === "clear"
+          ? "Puppet confirmed: text cleared and overlay turned off."
+          : action === "off"
+            ? "Puppet confirmed: Text Overlay turned off."
+            : action === "on"
+              ? "Puppet confirmed: Text Overlay turned on."
+              : action === "sync"
+                ? "Received the Puppet's current Text Overlay state."
+                : "Puppet confirmed: Text Overlay changes applied.";
+        updateAvailability(peer);
+      }
+
+      textInput.addEventListener("input", () => {
+        counter.textContent = Array.from(textInput.value).length + " / " + MAX_TEXT_CHARS;
+        setDraftFromForm();
+      });
+      for (const input of [colorInput, fontInput, sizeInput, positionInput, horizontalInput, verticalInput]) {
+        input.addEventListener("input", setDraftFromForm);
+        input.addEventListener("change", setDraftFromForm);
+      }
+      liveToggle.addEventListener("change", sendToggle);
+      applyButton.addEventListener("click", applyChanges);
+      clearButton.addEventListener("click", clearOverlay);
+
+      const offSelection = context.onSelectionChange(peer => setPeer(peer, true));
+      const offStatus = context.onParticipantStatus(peer => {
+        if (String(peer.id) !== String(selectedId)) return;
+        target.textContent = "Target Puppet: " + (peer.label || peer.id) + " · ID " + peer.id;
+        setPeer(peer, true);
+      });
+      const offResponse = context.onResponse(applyResponse);
+
+      window.addEventListener("resize", renderPreview);
+      syncForm();
+      renderPreview();
+      setPeer(context.getSelectedParticipant(), true);
+
+      return () => {
+        offSelection?.();
+        offStatus?.();
+        offResponse?.();
+        window.removeEventListener("resize", renderPreview);
+        style.remove();
+      };
+    }
+  });
+
+  console.info("[Puppet Client Text Overlay] browser interface control registered.");
+})();

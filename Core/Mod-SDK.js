@@ -10,7 +10,7 @@
   const IDENTITY = Object.freeze({
     name: "PuppetClient",
     fullName: "Puppet Client",
-    version: "1.30.0",
+    version: "1.31.0",
     repository: "https://github.com/AliciaxxBC/Puppet-Client"
   });
 

@@ -1,68 +1,41 @@
 GOAL
-Ship one Bondage Club userscript from `main`, supporting Tampermonkey and Violentmonkey. Every player uses the same client and can be Puppeteer, Puppet or both through consented, saved bonds. User explicitly authorised merging `reform` into `main` for this task. Design rules in this file are final. Read-only reference repositories must remain untouched.
+Ship one Bondage Club userscript from `main`, supporting Tampermonkey and Violentmonkey. Each player can be Puppeteer, Puppet or both through consented, saved bonds. Design rules in this file are final. Read-only reference repositories must remain untouched.
 
 DESIGN RULES
-- One `.user.js` loader, `@grant none`, `@run-at document-end`, no `@require`. It fetches the current `main` source set and executes modules in dependency order.
+- One `.user.js` loader, `@grant none`, `@run-at document-end`, no `@require`. The loader's only source-branch constant is `CHANNEL = "main"`; resolve the latest commit on every load.
 - Use Puppeteer/Puppet role terminology. Only the current Puppeteer can release a Puppet. A Puppet has at most one Puppeteer; a Puppeteer may have multiple Puppets. Reject cycles and mutual bonds.
 - Requests require recipient Accept and independent five-second Confirm clicks from both parties. No packet simulates a click. Pending/failed/offline transactions fail closed; swaps retain the original bond until two-sided finalisation.
 - Seal is allowed only if the Puppet has no Puppets of their own; Seal hides their Puppeteer panel/features and release removes the seal.
 - Trust only server-provided sender identity: `ChatRoomMessage.Sender` and `ServerAccountBeep.MemberNumber`. Never trust packet-body sender/role claims.
-- Persist account data in `Player.ExtensionSettings.PuppetClient` using `ServerPlayerExtensionSettingsSync`. Migrate only known legacy UI settings; do not guess the owner of unidentifiable relationship drafts.
+- Persist account data in `Player.ExtensionSettings.PuppetClient` using `ServerPlayerExtensionSettingsSync`. Migrate only known legacy UI settings; do not guess the owner of unidentifiable relationship drafts or old per-target browser settings.
 - Retain six features: Luck, Blindness, Sedate, Type, Words and Text Overlay.
 - A player controls their own client and can disable/modify it. Client code cannot enforce a relationship against an offline or modified client. Cross-account writes are not atomic.
 - Never edit the user-designated read-only repositories.
 
-ROOT-CAUSE DIAGNOSIS
-The previous build relied on a third-party CDN `@require` to create `window.bcModSdk`. App modules were downloaded in parallel, and only after all downloads did the first application module attempt SDK registration. If the external dependency was unavailable, registration returned without an API; the account runtime then silently polled for missing SDK/runtime globals. There was no useful on-screen failure badge. Separately, the loader accepted `document.head` as ready even though the panel immediately appends to `document.body`. This code path explains the absent login registration, profile hook and panel. The exact CDN failure in the user browser is UNVERIFIED because no console log was provided.
+LOADER / BUILD
+- `Puppet-Client.user.js` v0.3.0 is the only installer. It waits for `document.body`, resolves the current `main` commit, fetches with cache-busting/no-store semantics, and loads four bundles.
+- `dist/Puppet-Client.bootstrap.js` contains Vendor Mod SDK 1.2.0 then the Puppet Client registration module. Registration is verified before app code runs.
+- `dist/Puppet-Client.runtime-1.js` through `runtime-3.js` preserve the original source dependency order. The three runtime chunks contain all 23 application modules.
+- Maintained source remains in `Core/`, `UI/` and `Features/`. Run `npm run build:bundles` after source edits; `scripts/build-bundles.js` regenerates all four files. The loader still executes the latest committed bundles from the single `CHANNEL` branch constant.
+- The Mod SDK identity is `PuppetClient`, full name `Puppet Client`, version 1.31.0. All installer URLs point to `main`.
 
-SHIPPED LOADER / SDK
-- `Puppet-Client.user.js` is the only userscript. Version 0.2.0; `@grant none`; `@run-at document-end`; `@inject-into page`; `@noframes`; matching Bondage Club hosts; download/update metadata points to `https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/main/Puppet-Client.user.js`.
-- Header has no `@require`. `CHANNEL = "main"` is the only source branch constant. The loader waits for `document.body`, resolves the current main commit, downloads and executes `Core/Vendor-Mod-SDK.js` then `Core/Mod-SDK.js` serially, checks `window.bcModSdk`, verifies the Puppet Client API and `getModsInfo()` registration, then downloads and executes the remaining 23 application modules in order.
-- `Core/Vendor-Mod-SDK.js` vendors Mod SDK 1.2.0 and includes its upstream MIT licence notice. The upstream build declares `var bcModSdk`; because this file wraps the vendor code in an IIFE, it explicitly assigns `window.bcModSdk = bcModSdk` afterwards.
-- `Core/Mod-SDK.js` registers name `PuppetClient`, full name `Puppet Client`, version `1.30.0`, and the repository URL, using the same `registerMod()` / `getModsInfo()` pattern as the working Lucy addon. It fails loudly on missing SDK or duplicate identity.
-- All startup logs use `[Puppet Client]`. They identify loader start, body readiness, module download/execution, SDK registration, missing runtime globals, game readiness, profile-hook installation, panel creation and account-runtime failures. Fatal startup/profile-placement failures show a dismissible on-screen error badge.
+PERFORMANCE / STORAGE CHANGES IN THIS PASS
+- Reduced runtime source requests/executions from 25 modules to four bundles (SDK bootstrap plus three app bundles), keeping SDK registration as a hard gate before app execution.
+- Replaced four one-second control-panel polls with the existing participant-status event subscription. Words refreshes from status events rather than a timer.
+- Replaced the relationship session's one-second interval with a one-shot maintenance timer scheduled for the nearest transaction/record deadline, capped by a 15-second room-discovery fallback.
+- Replaced the bond-confirm dialog's 100ms interval with a deadline-aware timeout chain; its countdown now updates at most once per second and enables at the actual deadline.
+- Replaced the account runtime's 500ms interval with adaptive timeouts: 2.5s while game/account globals are unavailable, 3-5s while connecting/active, and 10-15s when the page is hidden.
+- Per-Puppet controller presets now live in `ExtensionSettings.PuppetClient.controlSettings`, scoped by local account and target member number. Existing browser-only per-target presets are not migrated because they do not carry a reliable owning-account identity.
+- No changes were made to bond engine rules, transport identity, or the six feature implementations themselves.
 
-PROFILE MENU — MANAGER REVIEW
-- `UI/Profile-Menu.js` uses Mod SDK hooks, checks own character (ID 0 and matching member number), focused group, and main profile modes `items` / `permissions`.
-- Divine uses `DialogMenuButtonBuild`, calls `next(args)` before changing the menu array, at priority 1. Puppet Client builds at priority 2 and appends its unique `PuppetClient` name after the lower-priority build chain.
-- BCX `src/modules/miscPatches.ts` hooks `DialogMenuButtonClick` at priority 5, reads `CharacterGetCurrent()`, loops `GetDialogMenuButtonArray()`, and tests `MouseIn(1885 - I * 110, 15, 90, 90)`. Puppet Client clicks at priority 4, lets BCX handle its entries first, then intercepts only its own live array slot.
-- BCX source also confirms `InterfaceTextGet` and `DrawGetImage` as menu text/image redirect hooks; Puppet Client uses those names at priority 11 (BCX uses 10) to show “Puppeteer” and reuse the built-in Heart icon.
-- The profile button uses the live `DialogMenuButton` array, never a fixed index. It refuses to add the button if the 2000px canvas slot would overlap/clip. Missing array, no free slot or menu-open failure is logged and shown via the error badge.
-- The supplied GitHub game-source URL returns 404. The public source is GitLab `BondageProjects/Bondage-College`, under `BondageClub/`. Its DialogMenuMode merge request confirms the single `DialogMenuMode` model; BCX/Divine source was used for hook signatures and coordinates. Raw current game-source files could not be independently retrieved here.
-
-PANEL LIFECYCLE
-- `Core/Puppeteer-Core.js` creates the floating panel as soon as the loader confirms `document.body` exists; this is before account login. It starts minimised with the bubble visible and is draggable.
-- Only a true sealed state hides both panel and bubble. A true sealed-to-unsealed transition restores the minimised bubble. Repeated unsealed `saveWorld()` calls preserve whether the player expanded the panel.
-- `Core/Session.js` calls `setSealed()` when account state changes. Account teardown clears the seal on the continuing local Puppeteer UI.
-
-REGRESSION TESTS
-- Only `Tests/Bond-Engine.test.js` and `Tests/Loader.test.js` remain. The nine mocked game/UI/transport/storage/session suites were removed as requested.
-- Bond-engine suite: 41 tests for pure relationship rules, consent, two-party Confirm, expiry, cycles, release, seal, blocking, sender forgery, replay, swap rollback and reconnect reconciliation.
-- Loader suite: 3 tests for userscript syntax/metadata, one main channel, no `@require`, version, 25 module paths, SDK-first order, vendor SDK global export and the single installer.
-- `npm test` runs only these two suites. GitHub Actions runs it for pushes to both `reform` and `main`.
-- Final main CI run `50217970514`: PASS, 44 tests, 44 passed, 0 failed. It checked merged code commit `1a63448cc37760f4aafdfe44e89aa46031deb9fd`.
-
-MANAGER STATUS — ITEMS 1 TO 6
-| Item | Status | Evidence / boundary |
-|---|---|---|
-| 1. Diagnose absence | PASS | Source diagnosis identifies CDN-only SDK dependency, delayed parallel bootstrap, silent missing-global wait and body-ready bug. Exact old CDN failure in the user browser remains unknown. |
-| 2. Diagnostics | PASS | `[Puppet Client]` stage logs, missing-global reasons, fatal badge and profile-placement badge are present in code. No live console capture. |
-| 3. Login-screen SDK registration | PASS (source-verified) | Vendor SDK executes first; registration follows Lucy registerMod/getModsInfo pattern and is explicitly verified before app modules. Actual login mod-list rendering is NOT TESTED. |
-| 4. Profile menu | PASS (source-verified) | Hook names/signatures/priority chain from BCX and Divine; current live array and coordinate grid; no fixed index. Actual rendered placement/click and BCX coexistence are NOT TESTED. |
-| 5. Puppeteer panel | PASS (code-reviewed) | Body-ready creation before login; visible minimised bubble; only Seal hides both; unseal restores bubble. Actual visual behaviour in Bondage Club is NOT TESTED. |
-| 6. Userscript header / SDK dependency | PASS (static) | One `.user.js`, main URLs, `@grant none`, `@run-at document-end`, `@inject-into page`, no `@require`, vendored v1.2.0 SDK with global export. Tampermonkey/Violentmonkey installation is NOT TESTED. |
-
-REAL-GAME ITEMS STILL NOT TESTED
-- Live browser execution / CSP path and actual userscript-manager installation.
-- Actual login-screen SDK list, real profile button appearance/click, rendered icon and BCX coexistence.
-- Real panel visibility, Seal/unseal transitions and dragging in Bondage Club.
-- Real AccountBeep delivery/size limits, ExtensionSettings sync, relog and cross-device persistence.
-- Live two- or three-account bond/swap/session test.
+TESTING / REAL-GAME BOUNDARY
+- Per the task instruction, no tests were written or run and no verification harness was executed for this pass. The bundle build script was not run locally; the checked-in bundles were assembled from the corresponding source modules.
+- Real-game boot, login-screen Mod SDK listing, profile button rendering/click, BCX coexistence, panel rendering, CSP behavior, transport delivery, ExtensionSettings sync, relog and multi-account bonds are all NOT TESTED. Do not claim they work without a live user test.
 
 RELEASE
-- `reform` was fast-forwarded into `main`; no force push was used. The production raw install URL was opened and returned the current version 0.2.0 header, `CHANNEL="main"`, `@grant none`, main download/update URLs, and no `@require`.
-- Read-only reference repositories were only inspected, never modified.
-- Actual game execution remains NOT TESTED. Do not claim real-game acceptance without a live user test.
+- Push directly to `main`; no force push. Read-only references were not modified.
+- Installer: `https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/main/Puppet-Client.user.js`
+- The source loader always resolves the latest `main` commit before requesting its four bundles.
 
 NEXT STEP
-USER ACTION: install `https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/main/Puppet-Client.user.js` after disabling the old separate Lucy DOM and Lucy SUB scripts. Test login mod listing, profile menu with/without BCX, minimised panel, Seal/unseal, two/three-account bonds and relog persistence. Send the full browser console lines beginning `[Puppet Client]` and the error-badge text if anything fails.
+USER ACTION: install the single loader after disabling the old separate Lucy DOM and Lucy SUB scripts. Test login mod listing, profile menu with/without BCX, minimised panel, Seal/unseal, two/three-account bonds and relog persistence. Send complete console lines beginning `[Puppet Client]` and any error-badge text.

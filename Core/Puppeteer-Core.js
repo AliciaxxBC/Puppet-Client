@@ -554,44 +554,35 @@
       return entry.workspace;
     }
 
-    function readSettings(featureId, participantId = selectedId) {
-      if (!participantId) return {};
+    function activeAccountStore() {
+      const store = ROOT.PuppetClientAccountStore;
+      const member = Number(ROOT.Player?.MemberNumber);
+      return store && Number.isSafeInteger(member) && member > 0 &&
+        store.memberNumber === String(member) ? store : null;
+    }
 
+    function readSettings(featureId, participantId = selectedId) {
+      const store = activeAccountStore();
+      if (!store || !participantId) return {};
       try {
-        return JSON.parse(
-          localStorage.getItem(
-            `puppetclient.settings.${featureId}.${participantId}`
-          ) || "{}"
-        );
-      } catch {
+        return store.getControlSettings(featureId, participantId);
+      } catch (error) {
+        console.warn("[Puppet Client] Could not read saved control settings.", error);
         return {};
       }
     }
 
-    function writeSetting(
-      featureId,
-      key,
-      value,
-      participantId = selectedId
-    ) {
+    function writeSetting(featureId, key, value, participantId = selectedId) {
       if (!participantId) {
-        throw new Error(
-          "Select a participant to save per-participant settings."
-        );
+        throw new Error("Select a participant before saving control settings.");
       }
-
-      const data = readSettings(featureId, participantId);
-      data[key] = value;
-
-      try {
-        localStorage.setItem(
-          `puppetclient.settings.${featureId}.${participantId}`,
-          JSON.stringify(data)
-        );
-      } catch {
-        // Settings remain available to the caller for this session.
+      const store = activeAccountStore();
+      if (!store || typeof store.setControlSettings !== "function") {
+        throw new Error("The current account store is unavailable; control settings were not saved.");
       }
-
+      const settings = readSettings(featureId, participantId);
+      settings[key] = value;
+      store.setControlSettings(featureId, participantId, settings);
       return value;
     }
 

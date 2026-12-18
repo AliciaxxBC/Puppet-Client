@@ -31,7 +31,7 @@
 
   function stopCountdown() {
     if (countdownTimer !== null) {
-      clearInterval(countdownTimer);
+      clearTimeout(countdownTimer);
       countdownTimer = null;
     }
   }
@@ -379,6 +379,7 @@
         countdown.textContent = "Confirm available in " + Math.ceil(remaining / 1000) + " seconds";
         confirm.disabled = true;
         confirm.textContent = "Confirm (" + Math.ceil(remaining / 1000) + ")";
+        countdownTimer = setTimeout(tick, Math.min(1000, remaining));
       } else {
         stopCountdown();
         countdown.textContent = "You may now confirm. A separate click is required.";
@@ -387,7 +388,6 @@
       }
     };
     tick();
-    countdownTimer = setInterval(tick, 100);
     return true;
   }
 

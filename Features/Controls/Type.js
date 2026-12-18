@@ -244,16 +244,14 @@
 
       loadFor(context.getSelectedParticipant());
 
-      const pollTimer = setInterval(() => {
-        const peer = context.getSelectedParticipant();
-        const online = !!peer?.bonded;
-        if ((peer?.id || null) !== selectedId || online !== lastBonded) {
+      const offStatus = context.onParticipantStatus(peer => {
+        if (peer?.id === selectedId && !!peer.bonded !== lastBonded) {
           loadFor(peer);
         }
-      }, 1000);
+      });
 
       return () => {
-        clearInterval(pollTimer);
+        offStatus?.();
         offSelection?.();
         offResponse?.();
         style.remove();

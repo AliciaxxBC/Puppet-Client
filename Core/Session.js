@@ -11,6 +11,8 @@
   const MAX_PEERS = 24;
   const RECORD_REVALIDATE_MS = 60000;
   const RECORD_RESPONSE_TIMEOUT_MS = 15000;
+  const IDLE_MAINTENANCE_MS = 15000;
+  const MIN_MAINTENANCE_DELAY_MS = 50;
 
   function memberNumber(value) {
     const n = Number(value);
@@ -79,8 +81,8 @@
     }
 
     const now = typeof options.now === "function" ? options.now : Date.now;
-    const setIntervalFn = options.setInterval || setInterval;
-    const clearIntervalFn = options.clearInterval || clearInterval;
+    const setTimeoutFn = options.setTimeout || setTimeout;
+    const clearTimeoutFn = options.clearTimeout || clearTimeout;
     const verifiedPeers = new Set();
     const changeListeners = new Set();
     const pendingOutgoing = new Map();
@@ -892,6 +894,48 @@
       }
     }
 
+    function scheduleMaintenance() {
+      if (!active || !world) return;
+      if (timer !== null) clearTimeoutFn(timer);
+
+      const current = now();
+      let nextAt = current + IDLE_MAINTENANCE_MS;
+      for (const tx of Object.values(world.transactions || {})) {
+        if (tx && tx.phase !== "completed" && tx.phase !== "cancelled" &&
+            Number.isFinite(tx.expiresAt)) {
+          nextAt = Math.min(nextAt, tx.expiresAt);
+        }
+      }
+      for (const expiry of waitingForRecords.values()) {
+        if (Number.isFinite(expiry)) nextAt = Math.min(nextAt, expiry);
+      }
+      for (const pending of pendingOutgoing.values()) {
+        if (Number.isFinite(pending?.expiresAt)) nextAt = Math.min(nextAt, pending.expiresAt);
+      }
+      for (const peer of reconciliationPeerIds()) {
+        if (verifiedPeers.has(peer)) {
+          const lastSync = lastPeerSyncAt.get(peer) || current;
+          nextAt = Math.min(nextAt, lastSync + RECORD_REVALIDATE_MS);
+        } else if (!waitingForRecords.has(peer)) {
+          nextAt = Math.min(nextAt, current + IDLE_MAINTENANCE_MS);
+        }
+      }
+
+      const delay = Math.max(
+        MIN_MAINTENANCE_DELAY_MS,
+        Math.min(IDLE_MAINTENANCE_MS, nextAt - current)
+      );
+      timer = setTimeoutFn(() => {
+        timer = null;
+        try {
+          expireAndRetry();
+        } catch (error) {
+          console.error("[Puppet Client] Relationship maintenance failed.", error);
+        }
+        scheduleMaintenance();
+      }, delay);
+    }
+
     function startup() {
       world = hydrate();
       const reconciled = Engine.reconcileAll(world, now());
@@ -902,13 +946,13 @@
       notifyChange();
       nameRoomPlayers();
       reconcileKnownPeers();
-      timer = setIntervalFn(expireAndRetry, 1000);
+      scheduleMaintenance();
     }
 
     function stop() {
       if (!active) return;
       active = false;
-      if (timer !== null) clearIntervalFn(timer);
+      if (timer !== null) clearTimeoutFn(timer);
       timer = null;
       if (unsubscribe) {
         try { unsubscribe(); } catch {}
@@ -929,7 +973,10 @@
       start: startup,
       stop,
       handleMessage: handleRelationshipPacket,
-      handleAction: localAction,
+      handleAction(action) {
+        try { return localAction(action); }
+        finally { scheduleMaintenance(); }
+      },
       getLocalRecord,
       getVerifiedRecord,
       getWorld: () => clone(world),
@@ -937,14 +984,20 @@
       isVerifiedPuppet,
       isSealed: () => !!(localRecord() && localRecord().seal),
       getVerifiedPeers: () => [...verifiedPeers],
-      reconcile: reconcileKnownPeers,
+      reconcile() {
+        try { return reconcileKnownPeers(); }
+        finally { scheduleMaintenance(); }
+      },
       subscribeChanges,
       setName
     });
 
     ROOT[KEY] = api;
     ROOT.PuppetBondSession = api;
-    unsubscribe = transport.subscribe(handleRelationshipPacket);
+    unsubscribe = transport.subscribe(message => {
+      try { handleRelationshipPacket(message); }
+      finally { scheduleMaintenance(); }
+    });
     startup();
     return api;
   }

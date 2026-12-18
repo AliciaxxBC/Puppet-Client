@@ -2,6 +2,10 @@
 
 ## Installer and SDK
 
+- `dist/Puppet-Client.bootstrap.js` — ordered Mod SDK vendor and Puppet Client registration bundle.
+- `dist/Puppet-Client.runtime-1.js` to `runtime-3.js` — generated application bundles, preserving source dependency order.
+- `scripts/build-bundles.js` — rebuilds all four shipped bundles from the maintained source modules.
+
 - `Puppet-Client.user.js` — only userscript. Waits for body, loads and validates the source set sequentially, exposes diagnostics and starts the account runtime.
 - `Core/Vendor-Mod-SDK.js` — vendored Mod SDK 1.2.0 with MIT attribution; reuses an existing compatible global and exports `window.bcModSdk`.
 - `Core/Mod-SDK.js` — registers Puppet Client before app modules and keeps the Mod SDK API shared.
