@@ -11,6 +11,10 @@
   const TITLE = "Puppeteer";
   const ICON_SOURCE = "Icons/Heart.png";
   const ALLOWED_MODES = new Set(["items", "permissions"]);
+  const BUILD_HOOK_PRIORITY = 2;  // After Divine (1), BCX (0) and the vanilla build.
+  const CLICK_HOOK_PRIORITY = 4;  // After BCX's click dispatcher (5), before vanilla.
+  let noFreeSlotReported = false;
+  let badButtonArrayReported = false;
   const previous = ROOT[KEY];
   if (previous && typeof previous.stop === "function") {
     try { previous.stop(); } catch {}
@@ -38,15 +42,29 @@
   function addButtonAfterExistingMods(character) {
     if (!isOwnProfile(character)) return;
     const buttons = ROOT.DialogMenuButton;
-    if (!Array.isArray(buttons) || buttons.includes(BUTTON)) return;
+    if (!Array.isArray(buttons)) {
+      if (!badButtonArrayReported) {
+        badButtonArrayReported = true;
+        console.warn("[Puppet Client] DialogMenuButtonBuild ran for the self profile, but DialogMenuButton was not an array.");
+      }
+      return;
+    }
+    if (buttons.includes(BUTTON)) return;
 
-    // Vanilla and BCX use x = 1885 - index*110, width 90, on a 2000px canvas.
-    // Append to the end of the current list: this places our button to the left
-    // of BCX and vanilla icons. Refuse rather than draw off-screen or overlap.
+    // The game/BCX click grid is x = 1885 - index*110, y = 15, 90x90.
+    // We append after all post-next hooks, so vanilla, BCX and Divine buttons
+    // already occupy their live indices. Refuse rather than overlap or clip.
     const index = buttons.length;
     const left = 1885 - index * 110;
-    if (left < 15 || left + 90 > 1990) return;
+    if (left < 15 || left + 90 > 1990) {
+      if (!noFreeSlotReported) {
+        noFreeSlotReported = true;
+        console.warn("[Puppet Client] No free profile icon slot for PuppetClient; existing vanilla/BCX buttons were left untouched.", {index,left});
+      }
+      return;
+    }
     buttons.push(BUTTON);
+    console.info("[Puppet Client] Added Puppeteer profile button at live slot",index,"mode",String(ROOT.DialogMenuMode||"unknown"),"x",left+".");
   }
 
   function openMenu() {
@@ -72,25 +90,31 @@
       console.warn("[Puppet Client] Could not read the relationship snapshot:", error);
     }
 
-    dialogs.showMenu({
-      memberNumber,
-      playerName: String(ROOT.Player?.Nickname || ROOT.Player?.Name || "Player"),
-      roomPlayers,
-      record
-    });
+    try {
+      dialogs.showMenu({
+        memberNumber,
+        playerName: String(ROOT.Player?.Nickname || ROOT.Player?.Name || "Player"),
+        roomPlayers,
+        record
+      });
+      console.info("[Puppet Client] Opened Puppeteer menu for own profile",memberNumber+".");
+    } catch (error) {
+      console.error("[Puppet Client] Could not open Puppeteer profile menu:",error);
+      ROOT.PuppetClientShowError?.("Profile menu failed: "+String(error&&error.message||error));
+    }
   }
 
-  // Mod SDK calls higher priorities first. A priority above BCX (0) means our
-  // post-next append happens after BCX and vanilla have finished building buttons.
-  removers.push(sdk.hookFunction("DialogMenuButtonBuild", 1, (args, next) => {
+  // Mod SDK calls higher priorities first. We call next() before appending, and
+  // use priority 2 so vanilla, Divine (1) and BCX (0) have all built their icons.
+  removers.push(sdk.hookFunction("DialogMenuButtonBuild", BUILD_HOOK_PRIORITY, (args, next) => {
     const result = next(args);
     addButtonAfterExistingMods(args && args[0]);
     return result;
   }));
 
-  // BCX uses DialogMenuButtonClick priority 5. We consume only our own button,
-  // by its current live array index, and pass every other click to BCX/game.
-  removers.push(sdk.hookFunction("DialogMenuButtonClick", 10, (args, next) => {
+  // BCX's real dispatcher uses priority 5 and the current array index. Run at 4:
+  // let BCX handle its own entries first, then consume only PuppetClient.
+  removers.push(sdk.hookFunction("DialogMenuButtonClick", CLICK_HOOK_PRIORITY, (args, next) => {
     const character = typeof ROOT.CharacterGetCurrent === "function"
       ? ROOT.CharacterGetCurrent()
       : null;
