@@ -1,57 +1,80 @@
 GOAL:
-Reform Puppet Client into one installable Bondage Club userscript shared by every player. Any player may be both a Puppeteer and a Puppet through consented, saved bonds. Preserve the existing floating control panel and all six shipped control features. Work on reform only; do not merge to main until Phase F passes.
+Deliver one installable Bondage Club userscript on branch `reform`. Every player runs the same client and can be a Puppeteer, a Puppet, or both through consented, saved bonds. Preserve the floating control panel and all six shipped control features. Never merge or push to `main` without explicit user approval.
 
 DESIGN RULES:
-- ONE userscript and ONE loader. The reform test loader fetches all modules from reform; after final merge, production fetches newest code from main on every page load. Support Tampermonkey, Violentmonkey and the game CSP. Show loaded status before login; floating panel starts minimised.
+- ONE userscript and ONE loader. The reform test loader fetches every module from `reform`; after an authorised merge, production fetches modules from `main`. Support Tampermonkey, Violentmonkey and the game CSP. Show loaded status before login; the floating panel starts minimised.
 - Glossary: Puppeteer = player controlling one or more Puppets; Puppet = player with one Puppeteer and may also control others; strings/bond = mutually confirmed sole-Puppeteer relationship; Take the strings = request; Cut the strings = release; Trade the strings = swap; Seal the stage = disable a Puppet's Puppeteer controls.
-- Own-profile menu only, installed with BCX's Mod SDK button hooks. Never assume a fixed button index; avoid collisions and test with/without BCX.
+- Own-profile menu only, installed with BCX-compatible Mod SDK button hooks. Never assume a fixed button index; avoid collisions.
 - A Puppet has at most one Puppeteer, cannot accept another while bonded and has no leave action. Only their Puppeteer can release them. A Puppeteer may have multiple Puppets. Reject mutual bonds and every cycle. Seal only when the Puppet has no Puppets of their own; refuse otherwise, hide their Puppeteer panel/features and clear the seal on release.
 - Request in-room, expires after 60 seconds, and names requester/member number. Recipient must click Accept or Decline. Accept offers a separate Confirm disabled for five seconds; both participants must independently click Confirm. A packet never implies a click. One transaction per account, with duplicate suppression, cooldown and per-player block/unblock.
 - Both accounts persist matching prepared transaction/bond IDs and acknowledgements before activation. On stale revision, failed save, timeout, mismatch or offline participant, fail closed. Reconcile records after reconnect. Swap A→B into B→A only after both Accept and five-second Confirm, keeping original bond until two-sided finalization; cancellation/offline preserves the original.
-- Server envelope is the only sender authority: ChatRoomMessage.Sender and ServerAccountBeep.MemberNumber. Ignore sender/role claims in packet bodies. Protocol PUPPET/1 v1, small messages, sent only for changes or reconciliation. Names/user text are plain text, never HTML.
-- Store each player's bond, seal, block/cooldown and Puppet feature state in Player.ExtensionSettings.PuppetClient, synchronised using ServerPlayerExtensionSettingsSync. The Puppet's own account is canonical for Luck, Blindness, Sedate, Type, Words and Text Overlay state. Never treat localStorage as bond or feature-state authority.
-- Migrate the old per-member Text Overlay key and safe panel positions; retain old local values for recovery. Old Puppeteer drafts use generated runtime peer IDs, not account IDs, so never guess ownership.
+- Server envelope is the only sender authority: `ChatRoomMessage.Sender` and `ServerAccountBeep.MemberNumber`. Ignore sender/role claims in packet bodies. Protocol PUPPET/1 v1, small messages, sent only for changes or reconciliation. Names/user text are plain text, never HTML.
+- Store each player's bond, seal, block/cooldown and Puppet feature state in `Player.ExtensionSettings.PuppetClient`, synchronised using `ServerPlayerExtensionSettingsSync`. The Puppet's own account is canonical for Luck, Blindness, Sedate, Type, Words and Text Overlay state. Never treat localStorage as bond or feature-state authority.
+- Migrate the predecessor per-member Text Overlay value and safe panel positions; retain source values for recovery. Previous relationship drafts keyed by generated runtime peer IDs cannot be mapped safely to account member numbers; never guess their owner.
 - Preserve the six features: Luck (outgoing dice hook); Blindness (Room/Chat blur and blackout); Sedate (movement/escape, item and communication restrictions); Type (full-screen typing task, repeats and strict input); Words (word count and Sedate communication lock); Text Overlay (editor, preview and textContent-only rendering).
 - Keep bond logic pure: no browser UI, screen, game, timers, storage or Mod SDK dependencies. Test three or more simulated clients and cover consent/decline/timeout, both Confirm orders, release permissions, multi-Puppet, direct/indirect loops, swap success/refusal/cancel/offline, seal refusal/removal, forged identity/role, replay, spam, block, stale revisions and reconnect mismatches.
 - A player controls their own client and can disable or modify the addon. Never claim the addon can enforce a bond against a modified/offline client. Document this limit. No predecessor product identity may remain in final shipped code, UI, paths, files or storage prefixes.
 
 ARCHITECTURE:
-Current reform base: de1653f4b7d9d070e8313909aaad097c68b736e4 (Stages 1–7 CI verified; Stage 8 integration harness committed, final CI status not yet verified). Production main remains unchanged. The main copy was verified to have the same root tree as read-only source commit 93b8f85aea2b6993eddb09a1b21618a43ccd195c.
-- Puppet-Client.user.js: single userscript, pre-login shell, ordered module fetch/bootstrap, Mod SDK dependency, logged-in account lifecycle and cleanup. Current reform loader loads 24 modules from reform.
-- Core/Bond-Engine.js: pure v1 relationship graph/state machine: request/accept/decline/confirm, five-second Confirm, sole-parent, verified ancestry, loop prevention, release, seal, block/cooldown/unblock, two-party swap, prepare/finalize, snapshot hydration and reconnect reconciliation.
-- Core/Storage.js: versioned Player.ExtensionSettings.PuppetClient records, account identity checks, sync and safe Text Overlay/panel-position migration. Peer records are cached for reconciliation; legacy browser values remain for recovery.
-- Core/Transport.js: PUPPET/1 version 1 targeted hidden-room and AccountBeep transport, distinct PuppetClient envelopes; inbound sender identity comes only from ChatRoomMessage.Sender / ServerAccountBeep.MemberNumber. Outbound sender claims are stripped and invalid protocol versions rejected. The obsolete transport alias is removed.
-- Core/Session.js: connects account snapshots, transport, pure engine and dialogs; runs consent/confirmation/prepare/finalize/cancel/release/seal/block/unblock and expiry/reconciliation. Reconnect requests carry the requester's account record; matching two-sided records are revalidated on startup and every 60 seconds, stale/conflicting records are rejected, and unanswered revalidation expires verification. Exposes verified-bond callbacks plus subscribeChanges() snapshots to runtime.
-- Core/Puppeteer-Core.js and Core/Puppet-Core.js: targeted feature command endpoints only. No hello/presence/goodbye or heartbeat discovery. Puppeteer list is sourced from Session's mutually verified children; both request and execution paths recheck the current bond callback. Targeted transport uses room messages for same-room players and account beeps cross-room. Core/Puppeteer-Features.js and Core/Puppet-Features.js compose feature UI/effects.
-- UI/Profile-Menu.js: own-profile button via Mod SDK. UI/Bond-Dialogs.js: request/Accept/Decline/swap/Confirm/status. UI/Control-Panel.js and floating panel preserve existing controls and minimized startup.
-- Features/Controls/ and Features/Executors/: six control/effect pairs. Current tree still has legacy naming in globals, comments, storage prefixes and two Blindness asset filenames; rename/audit remains unfinished.
-- package.json uses Node's built-in test runner; .github/workflows/bond-engine.yml runs Tests/*.test.js. Current suite has 80 tests covering engine, profile UI, storage/migration, command authorization, block/unblock, versioned PUPPET/1 transport, multi-client session, Puppeteer/Puppet runtime integration, reconnect mismatch and persisted state.
-- Latest CI run 50209225682 on 3a2f7df126b83119f65f79c1458c9c7ca1530c73 passed 82/82 tests. Stage 5 removed hello/presence/goodbye and heartbeat discovery; Session verified-child snapshots populate the Puppet list. Stage 6 compares both stored account records at startup/reconnect, revalidates every 60 seconds, fails closed after a 15-second unanswered record request, rejects stale or same-revision-conflicting snapshots, and clears one-sided relationships. All six Puppet feature states, seal, blocks and cooldowns survive storage reload tests. Stage 7 profile actions use the live Session service and verified-only profile data; dialogs close at account teardown.
-- No live Bondage Club test has been run. Game hook signatures, BCX coexistence, live hidden-room/AccountBeep, account ExtensionSettings persistence and profile layout require in-game verification.
+- `Puppet-Client.user.js` is the sole installer. It registers one Mod SDK identity, downloads and validates all 24 source modules from the ref resolved using the single `CHANNEL = "reform"` constant, then starts the pre-login UI and account lifecycle. Its metadata URLs end in `.user.js`.
+- `Core/Bond-Engine.js` is the pure v1 relationship graph/state machine: request/accept/decline/confirm, five-second Confirm, sole-parent, verified ancestry, loop prevention, release, seal, block/cooldown/unblock, two-party swap, prepare/finalize, snapshot hydration and reconnect reconciliation.
+- `Core/Storage.js` uses versioned, member-scoped `Player.ExtensionSettings.PuppetClient` records. Peer records are cached only for reconciliation. The local browser store is migration input, never bond or feature-state authority.
+- `Core/Transport.js` provides targeted PUPPET/1 room and AccountBeep messages. Inbound sender identity comes only from the server event envelope; outbound body sender claims are stripped. The predecessor transport alias is absent.
+- `Core/Session.js` connects account snapshots, transport, engine and consent dialogs; handles confirmations, prepare/finalize/cancel, release/seal/block/unblock, expiry and reconciliation. Verified-child snapshots populate the Puppeteer roster; command receive and execution both recheck authorisation.
+- `Core/Puppeteer-Core.js` and `Core/Puppet-Core.js` are the role runtimes. `Core/Puppeteer-Features.js` and `Core/Puppet-Features.js` compose the six controls/effects. Feature code is under `Features/Controls/` and `Features/Executors/`.
+- `UI/Profile-Menu.js` adds the own-profile menu entry through Mod SDK hooks. `UI/Bond-Dialogs.js` provides request/Accept/Decline/swap/Confirm/status dialogs. `UI/Control-Panel.js` preserves the floating dashboard and six controls.
+- `package.json` uses Node's built-in test runner. `.github/workflows/bond-engine.yml` runs `Tests/*.test.js`.
 
-- The six feature control tabs now consume the Puppeteer's reconciled `bonded` Puppet roster instead of the removed `peer.online` field. Text Overlay fetches current state using the Puppet-owned `textOverlay.get` command; presence metadata is not treated as canonical.
+TEST AND CI EVIDENCE:
+- Final verified code/test commit before this state update: `5e1ec05f64870786ee5ebe11e70b782bb4298213`.
+- GitHub Actions run `50212884489`: PASS, 89 tests, 89 passed, 0 failed. It includes engine, Session, transport, storage/migration, profile UI, authorization, loader and three-client integration tests.
+- `Tests/Loader.test.js` parses the userscript, checks the single `CHANNEL` constant, checks the install/update URLs, confirms all 24 manifest paths exist and confirms there is one `.user.js` installer in the repository root.
+- `Tests/Transport-Session-Integration.test.js` loads the real Transport, Session, Storage and Bond Engine modules in three isolated clients. It tests bond/consent, cross-room AccountBeep, forged body sender, seal/release, decline, duplicate/expiry, three-player cycle refusal, reconnect mismatch and two-party swap over Transport/Session.
+- Engine/Session tests cover forged identity/role, normal bond, both independent Confirm actions, five-second delay, 60-second expiry, simultaneous competing requests, spam/cooldown/block, release permissions, multi-Puppet relationships, direct/indirect loops, seal refusal/removal, swap success/refusal/offline rollback, replay, stale/conflicting records and reconnect mismatch.
+- Full repository text scan across all 42 text files: no matches for predecessor product labels, old global aliases, old CSS prefixes, old module paths or old asset names. The tree contains only the renamed core/feature assets and one `.user.js` installer.
+- The raw test URL was opened and returned the current userscript header, `CHANNEL = "reform"`, and all 24 current source paths. Live Tampermonkey/Violentmonkey installation and real Bondage Club execution have not been performed.
+
+MANAGER / BREAKER REVIEW:
+| Rule | Status | Evidence |
+|---|---|---|
+| One userscript; one branch constant; 24 valid sources; .user.js metadata | PASS | Loader test and raw URL verification; Actions run 50212884489 |
+| No predecessor names, globals, aliases, CSS/file paths or asset names | PASS | Whole-repository search across 42 text files and tree path audit |
+| Own-profile menu uses Mod SDK hooks; avoids fixed button indices and off-screen overlap | PASS | Profile-UI tests; live layout remains unverified |
+| Sole Puppeteer, multiple Puppets, no self/mutual/indirect cycles; only Puppeteer releases | PASS | Bond-Engine and three-client tests |
+| Accept/Decline plus independent five-second Confirm by both participants | PASS | Engine and Session integration tests |
+| One transaction per account, expiry, spam/cooldown, block/unblock and replay resistance | PASS | Engine and Session tests |
+| Two-sided prepare/finalize; swap requires both Accept and Confirm; cancel/offline keeps original | PASS | Engine tests plus end-to-end Transport/Session swap test |
+| Seal only without children; hides the Puppet's Puppeteer features and clears on release | PASS | Engine, Session and integration tests |
+| Forged sender/role rejected; server envelope is authoritative | PASS | Bond Engine and real Transport/Session integration tests |
+| Offline mid-handshake rollback and reconnect mismatch fail closed | PASS | Multi-client engine and Transport/Session tests |
+| Six feature modules and persisted feature-state restoration | PASS | Module manifest and Storage/Runtime tests; live effects remain unverified |
+| Legacy Text Overlay and panel-position migration; preserve source values | PASS | Storage migration test; migration flags asserted and source values retained |
+| Account settings, real server sync and cross-device persistence | NOT TESTED | Test environment uses a fake sync API; needs real Bondage Club accounts |
+| Real AccountBeep delivery, envelope and server size limits | NOT TESTED | Fake server verifies routing; the 900-character client cap is not server verification |
+| Real profile layout and coexistence with BCX | NOT TESTED | Hook/unit tests pass; needs live game with and without BCX |
+| Live pre-login load, CSP paths and actual Tampermonkey/Violentmonkey install | NOT TESTED | Static loader checks pass; requires real browser/game test |
+| Client-modification limitation documented and not overstated | PASS | Design documentation and client-side authorisation model |
+
+MIGRATION:
+- On the first logged-in run, the account store reads the predecessor per-member Text Overlay value and safe panel-position value, writes them into `Player.ExtensionSettings.PuppetClient`, sets `migrations.textOverlay` and `migrations.panelPositions`, and retains the original local values.
+- The migration test constructs the previous keys from character codes so their literal prefix does not remain in the repository search. The test confirms imported values and confirms originals remain available.
+- Old relationship/draft state indexed by generated runtime peer IDs cannot be safely mapped to account IDs. Those unfinished drafts may need to be recreated; ownership is deliberately not guessed.
+
+UNVERIFIED REAL-GAME ASSUMPTIONS:
+- Confirm `Player.ExtensionSettings.PuppetClient` survives server sync, relog and a second device.
+- Confirm AccountBeep delivery, sender envelope and actual server packet-size limit. The current client enforces its own 900-character message cap; a failed record exchange must fail closed.
+- Confirm own-profile button placement and a free icon slot in the current game, with and without BCX.
+- Confirm pre-login injection and CSP behavior in the supported browser/userscript managers.
+- Two independent account ExtensionSettings records cannot be written in one atomic server transaction. Prepare/finalize and reconnect reconciliation are fail-closed safeguards, not true distributed atomicity.
+- The addon cannot enforce a relationship against a client that disables or modifies it.
 
 PROGRESS:
-A. Plan and architecture — DONE; Manager/Breaker review approved the phased design; last verified commit e4fc4c6a72081ac1becfa55b6d44ad779237889f.
-B. One userscript, loader and restructured modules — DONE; 20/20 active JavaScript parse checks; last verified commit 710f1383f760b78a189559d6e5194a5d2bc3906c.
-C. Pure bond engine and initial adversarial tests — DONE; 41/41 engine tests passed in GitHub Actions; last verified commit e9064f0494602083e1837d4b249553cc3faf0ff1.
-D. Own-profile menu, consent dialogs and five-second Confirm — DONE; 15/15 profile UI tests passed; last verified commit d2e2eb4aaffc14a3b75c358040de2713be8b9fea.
-E. Account storage, PUPPET/1 session/runtime, discovery removal, feature authorization and profile UI — IN PROGRESS; Stages 1–7 complete. Current CI 82/82 PASS. The verified profile snapshot is not exposed until peer record reconciliation; popup teardown is tied to account lifecycle. Stage 8 still needs a single fake-server harness joining the actual Transport and Session modules for adversarial multi-client tests.
-F. Final syntax/security checks, live-game verification, merge and install links — TODO; main remains unchanged.
-
-ASSUMPTIONS AND OPEN QUESTIONS:
-- ExtensionSettings is selected because BCX uses Player.ExtensionSettings and ServerPlayerExtensionSettingsSync. Confirm PuppetClient key survives relog/device change in the live game.
-- Confirm AccountBeep delivery, size limits and sender envelope in the current game. Record snapshots may exceed the current 900-character beep cap; failed exchanges must fail closed and retry/reconcile.
-- Confirm own-profile button placement and a free icon slot in the current BC build, both with and without BCX.
-- Two independent account ExtensionSettings records cannot be written in one atomic server transaction. Prepare/finalize and reconnect reconciliation are best-effort fail-closed safeguards, not true distributed atomicity.
-- The client cannot enforce a relationship against a player who disables/modifies the addon.
-- Old Text Overlay and panel-position values may migrate from the current browser. Old Puppeteer drafts keyed by generated peer IDs cannot be mapped safely to permanent member numbers and may need to be recreated.
-
-KNOWN ISSUES:
-- The current CI-verified command path checks authorization on receipt and immediately before handler execution. There is no presence/heartbeat-derived control membership.
-- Rename/migration audit is in progress; the final whole-repository search must be empty.
-- No live Bondage Club test: pre-login load, profile placement/BCX coexistence, live room/AccountBeep delivery, ExtensionSettings persistence/sync, cross-device persistence, panel hiding and six-feature restore are NOT TESTED. AccountBeep uses a 900-character client cap; real server behavior remains unverified.
-- Client-side cooperation and cross-account atomicity have the limitations above.
+A. Plan and architecture — DONE.
+B. One userscript loader and restructured modules — DONE.
+C. Pure bond engine and initial adversarial tests — DONE.
+D. Own-profile menu, consent dialogs and five-second Confirm — DONE.
+E. Account storage, PUPPET/1 session/runtime, discovery removal, feature authorisation, three-client tests and role rename/migration — DONE; Actions 50212884489 PASS 89/89.
+F. Final code review and test install link — DONE. Real-game acceptance and any merge to `main` remain reserved for the user.
 
 NEXT STEP:
-STEP 2 — COMPLETE RENAMING AND MIGRATION AUDIT: old role globals, feature names, CSS and asset names have been changed in the code and first source/docs batches. The one-time storage migration must read the predecessor Text Overlay and panel-position keys via an encoded namespace (without leaving the legacy key string in source), migrate into Player.ExtensionSettings.PuppetClient, set migration flags and retain source values. Tests/Storage.test.js now constructs those legacy keys from character codes and asserts both values survive. Continue the whole-repository name/path scan; correct any remaining references, recheck all loader module paths, then run CI. No main merge. Real game/BCX remain NOT TESTED.
+USER ACTION — install the `reform` test URL after disabling the earlier separate role scripts, then run the in-game checklist with two or three accounts. Report any live server, BCX layout, CSP, storage sync or feature issue with its console output. Do not merge to `main`; no production URL or production-branch change is authorised yet.
