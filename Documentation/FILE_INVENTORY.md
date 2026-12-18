@@ -1,36 +1,34 @@
 # File inventory
 
-## Installer and SDK
+## Installer and generated delivery
 
-- `dist/Puppet-Client.bootstrap.js` — ordered Mod SDK vendor and Puppet Client registration bundle.
-- `dist/Puppet-Client.runtime-1.js` to `runtime-3.js` — generated application bundles, preserving source dependency order.
-- `scripts/build-bundles.js` — rebuilds all four shipped bundles from the maintained source modules.
-
-- `Puppet-Client.user.js` — only userscript. Waits for body, loads and validates the source set sequentially, exposes diagnostics and starts the account runtime.
-- `Core/Vendor-Mod-SDK.js` — vendored Mod SDK 1.2.0 with MIT attribution; reuses an existing compatible global and exports `window.bcModSdk`.
-- `Core/Mod-SDK.js` — registers Puppet Client before app modules and keeps the Mod SDK API shared.
+- `Puppet-Client.user.js` — only userscript/loader; currently resolves the `reform` branch.
+- `dist/Puppet-Client.bootstrap.js` — Mod SDK vendor and Puppet Client registration.
+- `dist/Puppet-Client.runtime-1.js` to `runtime-3.js` — ordered application bundles.
+- `scripts/build-bundles.js` — regenerates the delivery bundles from source modules.
 
 ## Core
 
 - `Core/Bond-Engine.js` — pure relationship state machine.
-- `Core/Storage.js` — account-scoped ExtensionSettings storage and legacy UI setting migration.
-- `Core/Transport.js` — PUPPET/1 room and AccountBeep transport with server-envelope sender identity.
-- `Core/Session.js` — relationship action/session coordination, persistence and reconciliation.
-- `Core/Puppeteer-Core.js`, `Core/Puppet-Core.js` — role runtimes.
+- `Core/Storage.js` — account-owned ExtensionSettings store and known-key migrations.
+- `Core/Transport.js` — versioned room/account-beep transport with server-envelope sender identity.
+- `Core/Session.js` — relationship protocol/session, peer verification and reconciliation.
+- `Core/Mod-SDK.js`, `Core/Vendor-Mod-SDK.js` — one SDK registration and its bundled SDK dependency.
+- `Core/Puppeteer-Core.js`, `Core/Puppet-Core.js` — local roles.
 - `Core/Puppeteer-Features.js`, `Core/Puppet-Features.js` — role feature composers.
 
 ## UI and features
 
-- `UI/Profile-Menu.js` — own-profile Puppeteer entry using the live menu array and BCX-compatible hooks.
-- `UI/Bond-Dialogs.js` — bond, swap, Accept/Decline, Confirm, cancellation and status dialogs.
-- `UI/Control-Panel.js` — searchable control catalogue.
+- `UI/Profile-Menu.js` — self-profile relationship menu entry.
+- `UI/Bond-Dialogs.js` — request/consent/confirm/swap and relationship status screens.
+- `UI/Control-Panel.js` — existing searchable floating feature panel.
 - `Features/Controls/` — six control surfaces.
 - `Features/Executors/` — six local effects.
-- `Features/Controls/assets/pc-blindness-chat.webp`, `pc-blindness-room.webp` — preview assets.
+- `Features/Controls/assets/` — Blindness preview images.
 
-## Regression tests
+## Build and handoff
 
-- `Tests/Bond-Engine.test.js` — pure bond rules and multi-client state-machine invariants.
-- `Tests/Loader.test.js` — userscript header, no-`@require`, module manifest order, vendor SDK global export and the single installer.
-- `package.json` / `.github/workflows/bond-engine.yml` — Node regression command and GitHub Actions workflow.
-- `AI_STATE.txt` — project handoff, design rules and verification status.
+- `package.json` — package metadata and bundle build command.
+- `AI_STATE.txt` — approved phase plan, design rules, progress and known limitations.
+- `README.md`, `Documentation/PROJECT_SPEC.md`, `Documentation/VIOLENTMONKEY_LOADERS.md` — install and architecture documentation.
+- Existing `Tests/` files are retained unchanged; this task does not add or run tests.

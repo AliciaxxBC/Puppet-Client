@@ -1,7 +1,7 @@
 {
   "name": "puppet-client",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Bondage Club Puppet Client",
   "scripts": {
     "build:bundles": "node scripts/build-bundles.js",

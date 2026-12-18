@@ -1,27 +1,36 @@
 # Puppet Client userscript loader
 
-## Installation
+## Test installation
 
-Install the one userscript:
+Install the single userscript from the reform branch:
 
-`https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/main/Puppet-Client.user.js`
+`https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/reform/Puppet-Client.user.js`
 
-Disable the earlier separate Lucy DOM and Lucy SUB userscripts first. Puppet Client uses `@grant none`, `@run-at document-end`, and no `@require` metadata. The Mod SDK v1.2.0 distribution is vendored at `Core/Vendor-Mod-SDK.js` with its MIT notice and is loaded into the page context before the Puppet Client registration module.
+Disable any older separate controller/listener userscripts first. Do not install individual source or bundle files. The loader's `@downloadURL` and `@updateURL` point to the same reform installer while this branch is under test.
+
+## Installer contract
+
+- One `.user.js` file, `@grant none`, `@run-at document-end`, `@inject-into page`, `@noframes`.
+- No third-party `@require`; Mod SDK 1.2.0 is bundled and loaded first.
+- Exactly one branch selector: `CHANNEL = "reform"`. The loader resolves its current commit SHA every page load, then requests cache-busted files from that same commit.
+- Pre-login panel creation is preserved. The network/account runtime starts only after the SDK and required game/account functions are available.
 
 ## Startup sequence
 
 1. Wait until `document.body` exists.
-2. Resolve the current `main` commit and load `Core/Vendor-Mod-SDK.js`.
-3. Load `Core/Mod-SDK.js`; register `PuppetClient` and verify it appears in `bcModSdk.getModsInfo()`.
-4. Download and execute the remaining source modules sequentially.
-5. The Puppeteer core creates the minimised panel before account login.
-6. Once game/account globals are available, the session and transports connect.
-7. The profile button uses the live `DialogMenuButton` array and BC coordinate grid; it is added after Divine/BCX build hooks and its click is handled after BCX's dispatcher.
+2. Resolve the current `reform` commit from GitHub.
+3. Download and execute `dist/Puppet-Client.bootstrap.js` (bundled SDK, then Puppet Client SDK registration).
+4. Verify `window.bcModSdk`, the Puppet Client registration API and the registered `PuppetClient` identity.
+5. Download and execute the three runtime bundles sequentially in dependency order.
+6. Confirm the profile module and floating Puppeteer panel were created.
+7. Start the adaptive account-readiness monitor; it connects storage, relationship session, transports and both local roles after login.
 
-The loader logs each stage with the `[Puppet Client]` prefix. A fatal error produces a console report and a dismissible on-screen badge. Missing runtime globals are logged by name.
+## Source layout and rebuild
 
-## Source execution and CSP
+Edit maintained source under `Core/`, `UI/` and `Features/`. After source changes, run `npm run build:bundles` to regenerate the four files under `dist/`. The task does not run tests.
 
-The loader tries nonce-authorised inline execution, then Blob-backed script execution, then a cache-busted raw GitHub script URL. Source fetches need page `connect-src` to allow the GitHub API and raw GitHub; execution needs the nonce, `blob:`, or the raw GitHub origin allowed by `script-src`. A strict page CSP blocking all those paths cannot be bypassed by a page-injected userscript.
+## Content Security Policy
 
-Tampermonkey/Violentmonkey use the same `@grant none` page-context design. `@inject-into page` is also present for Violentmonkey.
+The loader tries nonce-authorised inline execution, then Blob-backed script execution, then a cache-busted raw GitHub script URL. Source fetches need page `connect-src` to permit `api.github.com` and `raw.githubusercontent.com`; execution needs an authorised nonce, `blob:`, or the raw GitHub origin under `script-src`. A strict CSP blocking all routes cannot be bypassed by a page-injected userscript.
+
+The loader emits `[Puppet Client]` diagnostics and displays a dismissible error badge on fatal bootstrap failures. Tampermonkey/Violentmonkey installation and real-game boot remain NOT TESTED.

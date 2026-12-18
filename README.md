@@ -1,33 +1,44 @@
 # Puppet Client
 
-Puppet Client is one shared Bondage Club userscript. Every player installs the same code and can be a Puppeteer, a Puppet, or both through consented, saved bonds.
+Puppet Client is one shared Bondage Club userscript. Every player runs the same client and can be a Puppeteer, a Puppet, or both through consented, saved bonds.
 
-## Install
+## Install for reform testing
 
-Install the single userscript:
+Install this single userscript:
 
-`https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/main/Puppet-Client.user.js`
+`https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/reform/Puppet-Client.user.js`
 
-Disable the previous separate Lucy DOM and Lucy SUB userscripts before installing. The loader uses `@grant none`, has no `@require`, and resolves the latest `main` commit on every page load. It downloads four ordered bundles: an SDK bootstrap (Mod SDK 1.2.0 first), then three runtime bundles. The SDK identity is verified before any runtime bundle executes. Source modules remain separate under `Core/`, `UI/` and `Features/`; regenerate the shipped bundles with `npm run build:bundles` after editing them.
+Disable any older, separate controller/listener userscripts first. Do not install source modules individually. The installer uses `@grant none`, `@run-at document-end`, page injection, and no `@require`. Its single `CHANNEL = "reform"` constant resolves the newest reform commit on every page load. After final approval, the branch and install metadata will be switched to `main`.
+
+## Startup and architecture
+
+The loader waits for `document.body`, downloads the SDK bootstrap bundle, verifies the single Puppet Client Mod SDK registration, then executes three runtime bundles in dependency order. The panel and minimized restore bubble are created before login; account/room services attach once their required game globals exist.
+
+Maintained source modules remain separated by responsibility:
+
+- `Core/Bond-Engine.js`: pure bond/transaction state machine.
+- `Core/Transport.js`: versioned hidden-room and account-beep transport using server-supplied sender identity.
+- `Core/Storage.js`: account data persisted through `Player.ExtensionSettings.PuppetClient`.
+- `Core/Session.js`: peer verification, consent transactions and reconnect reconciliation.
+- `Core/Puppeteer-Core.js` / `Core/Puppet-Core.js`: the two local roles.
+- `UI/Profile-Menu.js`, `UI/Bond-Dialogs.js`: self-profile relationship entry and consent screens.
+- `UI/Control-Panel.js` plus `Features/Controls/` and `Features/Executors/`: the six preserved feature workspaces and local effects.
+
+The four shipped bundles under `dist/` are regenerated from source using `npm run build:bundles`.
 
 ## Included functionality
 
-- Pre-login floating Puppeteer panel, minimised by default; only the Seal state hides it.
-- Self-profile menu entry for bond request, incoming requests, bond list, release, seal, swap and block actions.
-- Bond engine with independent Accept and five-second Confirm actions, sole-Puppeteer rules, cycles, swap preparation/finalisation, offline rollback and reconnect reconciliation.
-- Six local controls/effects: Luck, Blindness, Sedate, Type, Words and Text Overlay.
-- Member-scoped account persistence through `Player.ExtensionSettings.PuppetClient`.
+- Pre-login floating Puppeteer panel, minimized by default.
+- Self-profile menu for bond requests, requests received, relationship management, release, seal, swap and blocking.
+- Sole-Puppeteer relationship rules, two-account confirmation, cycle prevention, swap finalisation and reconnect reconciliation.
+- Luck, Blindness, Sedate, Type, Words and Text Overlay.
 
-## Startup diagnostics
+## Persistence and migration
 
-The browser console uses the `[Puppet Client]` prefix for each startup stage. Missing game globals and startup failures are reported there and in a dismissible on-screen error badge. Profile menu placement failures also show the badge rather than silently overlapping an existing icon.
+Relationships, peer snapshots, seals, blocklists, feature state, control presets and panel positions use `Player.ExtensionSettings.PuppetClient` and `ServerPlayerExtensionSettingsSync`. Known legacy per-account Text Overlay state and legacy panel positions are eligible for import. Old controller presets tied to generated listener IDs and unverified presence relationships cannot be safely assigned to member accounts and are not migrated.
 
-## Verification
+## Diagnostics and limits
 
-Run the reduced regression suite with `npm test`. It retains the loader/SDK bootstrap checks and pure bond-engine rules. These tests do not substitute for an actual game session.
+Startup and runtime errors use the `[Puppet Client]` console prefix, with a dismissible startup badge for fatal loader errors. Profile placement and live transport still require real-game confirmation.
 
-Live verification is still required for the game's login-screen mod list, profile rendering, BCX coexistence, Content Security Policy, AccountBeep delivery and account-settings persistence.
-
-## Limits
-
-The addon runs in each player's browser. A player can disable or modify their own client, so it cannot enforce a relationship against an offline or modified client. Separate account settings cannot be written in one atomic server transaction; pending snapshots and reconnect reconciliation are fail-closed safeguards, not true distributed atomicity.
+This client runs in each player's browser. A player can disable or modify their own userscript; it cannot enforce a relationship against an offline or modified client. Writes to separate player accounts are not atomic.
