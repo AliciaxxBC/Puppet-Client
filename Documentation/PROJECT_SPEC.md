@@ -15,18 +15,18 @@ Maintained modules live under `Core/`, `UI/`, and `Features/`. The `dist/` files
 ## Runtime and state
 
 - `Core/Bond-Engine.js`: pure relationship state machine. It handles request, five-second Accept readiness, decline, target-only Confirm with a five-second gate, 60-second expiry, cooldowns, sole-Puppeteer rules, multiple Puppets, nested chains, cycle rejection, release, Safeword emergency release, Swap Control, persistent Allow Tether Requests, legacy Block Puppeteer compatibility, Puppet-driven Dom Client blocking (only when the Puppet has no Puppets of their own), and reconnect reconciliation.
-- `Core/Storage.js`: account-owned `Player.ExtensionSettings.PuppetClient`, schema version 2 with additive migration from schema 1. Relations, peers, features, control settings and panel positions are preserved. A durable idempotent journal stores pending Relationship events. Writes are verified by read-back, retried and rolled back on failure.
+- `Core/Storage.js`: account-owned `Player.ExtensionSettings.PuppetClient`, schema version 2 with additive migration from schema 1. Relations, all peers, features, control settings and panel positions are preserved. A durable idempotent journal stores pending relationship events, never truncates unacknowledged events, remembers acknowledged IDs, and reports queue health. Writes are verified by read-back, retried and rolled back on failure.
 - `Core/Transport.js`: versioned `PUPPET/1` room and account-beep envelopes. Inbound sender identity comes from `ChatRoomMessage.Sender` or `ServerAccountBeep.MemberNumber`. Packet-body identity claims are discarded.
-- `Core/Session.js`: joins storage, transport and engine. It handles request state, timeouts, sender validation, peer verification, journal retry/ack, Safeword propagation, Dom block packets and reconnect reconciliation. The UI reads snapshots and notices from the session.
+- `Core/Session.js`: joins storage, transport and engine. It handles request state, timeouts, sender validation, peer verification, journal retry/ack, Safeword propagation, Dom block packets and automatic room-triggered reconciliation with bounded batches. The UI reads snapshots and notices from the session.
 - `Core/Puppeteer-Core.js` / `Core/Puppet-Core.js`: local Puppet Client panel and Puppet-side executor. `setDomBlocked` disables Dom Client actions while keeping the panel and Puppet-side interface.
 - `Core/Puppeteer-Features.js` / `Core/Puppet-Features.js`: feature registration and cleanup.
 - `Features/Controls/` and `Features/Executors/`: Luck, Blindness, Sedate, Type, Words and Text Overlay.
 
 ## GUI
 
-`UI/Tethering-Panel.js` registers the **Tethering** tab inside the existing Puppet Client panel, next to Dashboard and Control. It reuses the panel's `pc-*` styling, navigation and size. It contains all tethering functionality: status, Tethered By, Your Puppets, room player selection via `ChatRoomCharacter` stable member numbers, Request Tether, incoming request No/Yes with five-second gate, separate Confirm screen with its own five-second gate, Swap Control, Release, Block/Unblock Dom Client, Allow Tether Requests, Safeword, pending transactions, journal status and Reconcile Now. All player text uses `textContent`.
+`UI/Tethering-Panel.js` registers the **Tethering** tab inside the existing Puppet Client panel, next to Dashboard and Control. It reuses the panel's `pc-*` styling, navigation and size. It contains simplified sections: Your Relationship Status, Your Puppeteer, Your Puppets, Manage Tethers with Selected Player Management, Preferences (hidden while tethered), Safety and Synchronisation status with no manual reconcile button. An independent centered request popup on the page body works while the menu is closed or another section is open and enforces both five-second gates. All player text uses `textContent`.
 
-Bondage Club profile integration has been removed. `UI/Profile-Menu.js` and `UI/Bond-Dialogs.js` no longer exist. There are no profile hooks, profile buttons, popup overlays or floating safety docks.
+Bondage Club profile integration has been removed. `UI/Profile-Menu.js` and `UI/Bond-Dialogs.js` no longer exist. There are no profile hooks, profile buttons or floating safety docks. The only overlay is the centered incoming-request popup inside the Puppet Client system.
 
 ## Persistence, safety and limits
 
@@ -38,4 +38,4 @@ A Puppet has at most one Puppeteer. A Puppeteer can control multiple Puppets. A 
 
 ## Verification boundary
 
-`npm test` passes 70 tests: engine/protocol, loader and profile-removal checks, VM DOM tests for the Tethering tab, and storage/journal/offline-recovery tests. Real Bondage Club login, browser layout, BCX/Divine coexistence, live delivery, ExtensionSettings server sync and two/three-account flows are NOT TESTED in the live game. See `Documentation/TETHERING_SPEC.md` for the stable feature specification and `PROGRESS.md` for the implementation record.
+`npm test` passes 76 tests: engine/protocol, loader and profile-removal checks, VM DOM tests for the Tethering tab, popup and Dom-block core, session room reconciliation/release, and storage/journal/peer-preservation tests. Real Bondage Club login, browser layout, BCX/Divine coexistence, live delivery, ExtensionSettings server sync and two/three-account flows are NOT TESTED in the live game. See `Documentation/TETHERING_SPEC.md` for the stable feature specification and `PROGRESS.md` for the implementation record.

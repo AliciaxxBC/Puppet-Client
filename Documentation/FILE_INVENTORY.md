@@ -30,7 +30,9 @@
 - `package.json` — package metadata, bundle build and test commands.
 - `Tests/Bond-Engine.test.js` — unit and multi-client protocol regression tests.
 - `Tests/Loader.test.js` — loader, bundle manifest, parse and no-profile-remnant checks.
-- `Tests/UI.test.js` — VM DOM tests for the Tethering tab.
+- `Tests/UI.test.js` — VM DOM tests for the Tethering tab and central request popup.
+- `Tests/Core-DomBlock.test.js` — VM DOM test for immediate Dom Client block navigation/workspace removal and restoration.
+- `Tests/Session-Reconcile.test.js` — automatic room-triggered reconciliation and Puppeteer-only release session test.
 - `Tests/Persistence.test.js` — storage migration, journal, write-failure and offline-reconciliation tests.
 - `AI_STATE.txt` — compact source of truth for future agents.
 - `README.md`, `Documentation/PROJECT_SPEC.md`, `Documentation/VIOLENTMONKEY_LOADERS.md` — install and architecture documentation.

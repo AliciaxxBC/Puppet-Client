@@ -1,7 +1,7 @@
 # Puppet Client — progress record
 
 Chronological implementation record for the in-GUI tethering rebuild.
-Release branch: `main`. Development branch: `tethering-gui-persistence`.
+Release branch: `main`. Development branches: `tethering-gui-persistence` (previous release), `tethering-gui-fixes` (current).
 
 | Stage | Status | Commit | Tests | Notes |
 |---|---|---|---|---|
@@ -66,3 +66,25 @@ Files: deleted `UI/Profile-Menu.js`, `UI/Bond-Dialogs.js`; updated `scripts/buil
 - Merge into `main`: `cd64ee31883876bcfe6704e01a176048b3ed09e9`.
 - Raw main artifacts matched the merge commit: loader `593d4b7b...`, bootstrap `f8370e09...`, runtime-1 `150b30c7...`, runtime-2 `647cb0ee...`, runtime-3 `1825fc71...`.
 - Remaining: manual live-game verification (G1).
+
+## Task 2 — Tethering GUI, permissions and automatic reconciliation (version 0.9.0)
+
+Branch `tethering-gui-fixes`, created from `main` at `12901f7`.
+
+| Stage | Status | Commit | Tests | Notes |
+|---|---|---|---|---|
+| 1 — Storage/session reliability and automatic reconciliation | Complete | `de4e4e6` | `npm test` pass | Removed manual reconcile dependency; added 2s room scan and room-aware record requests with duplicate-handshake prevention and bounded batches; removed 24-peer truncation; journal never truncates unacknowledged events; added acknowledged-ID replay memory and journal health. |
+| 2 — Core/UI permissions, popup and menu cleanup | Complete | `be19bfc` | `npm test` pass | Dom Client block now immediately hides Dashboard/Control nav and workspaces, clears Dom dashboard rows, rejects stale navigation and commands, and restores on unblock. Simplified Tethering sections; removed Reconcile Now; hidden Allow Requests while tethered; added accurate statuses; added independent centered request popup with request and confirm five-second gates. |
+| 3 — Focused tests and version | Complete | `ffe49b0` | `npm test`: 76 pass, 0 fail | Added Core-DomBlock, Session-Reconcile tests and new UI/Persistence coverage; version bumped to 0.9.0. |
+| 4 — Distribution build | Complete | `ac0a436` | `npm run build:bundles` pass | Rebuilt four dist bundles. |
+| 5 — Docs and release | In progress | see next commit | `npm test`: 76 pass, 0 fail | Updated AI_STATE, PROGRESS, TETHERING_SPEC, PROJECT_SPEC, README, FILE_INVENTORY. PR/merge/CI to be recorded. |
+
+### Task 2 changes
+
+- `Core/Storage.js`: journal preservation on load/append, `journalAcked` bounded replay memory, `getJournalHealth`, all peer records persisted.
+- `Core/Session.js`: room-triggered automatic reconciliation, bounded request/journal batches, no peer truncation, snapshot fields `syncingPeers`, `names`, `journalHealth`.
+- `Core/Puppeteer-Core.js`: `applyDomBlockVisibility`, stale navigation guard, Dom command rejection, immediate unblock restore.
+- `UI/Tethering-Panel.js`: section redesign, no manual reconcile, Preferences hidden while tethered, accurate relationship labels, clear Block Requests vs Block Dom Client (Block Puppeteer) wording, independent central request popup with both five-second gates and cleanup.
+- `Tests/Core-DomBlock.test.js`, `Tests/Session-Reconcile.test.js` added; `Tests/UI.test.js` rewritten; `Tests/Persistence.test.js` extended.
+- `Puppet-Client.user.js` and `package.json`: version `0.9.0`.
+- Remaining: live Bondage Club verification (G1).
