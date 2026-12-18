@@ -42,7 +42,7 @@
         },
         isCommunicationBlocked
       });
-      ROOT.Puppet ClientSedateIntegration = integration;
+      ROOT.PuppetClientSedateIntegration = integration;
 
       const disabledButtons = new Map([
         ["Remove", "Puppet Client_RemoveDisabled"],
@@ -159,8 +159,8 @@
         blockCommunication = false;
         wordsCommunicationLock = false;
 
-        if (ROOT.Puppet ClientSedateIntegration === integration) {
-          delete ROOT.Puppet ClientSedateIntegration;
+        if (ROOT.PuppetClientSedateIntegration === integration) {
+          delete ROOT.PuppetClientSedateIntegration;
         }
 
         unregisterCommand?.();
@@ -398,7 +398,7 @@
             Promise.resolve().then(reset);
           }
 
-          ROOT.Puppet ClientWordsCounter?.onChatSent?.(text);
+          ROOT.PuppetClientWordsCounter?.onChatSent?.(text);
         }
 
         // Capture submitted text before the game clears its shared chat input.

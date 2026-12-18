@@ -358,7 +358,8 @@
 
     function receive(packet) {
       if (stopped || !packet || packet.protocol !== PROTOCOL ||
-          packet.version !== MESSAGE_VERSION || packet.kind !== "response") return;
+          packet.version !== MESSAGE_VERSION ||
+          (packet.kind !== "response" && packet.kind !== "presence")) return;
       if (packet.to && String(packet.to) !== puppeteerId) return;
       const sender = String(packet.from || "");
       if (!sender || sender === puppeteerId || sender === "undefined") return;
@@ -366,6 +367,13 @@
         participants.delete(sender);
         if (selectedId === sender) setSelected(null);
         renderDashboard();
+        return;
+      }
+      if (packet.kind === "presence") {
+        if (!participants.has(sender)) return;
+        const metadata = packet.metadata;
+        if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return;
+        updateParticipant(sender, { metadata: { ...metadata } });
         return;
       }
       const requestId = packet.requestId == null ? "" : String(packet.requestId);

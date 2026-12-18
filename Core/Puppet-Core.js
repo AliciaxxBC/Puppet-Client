@@ -17,6 +17,7 @@
 
     const commands = new Map();
     const puppeteers = new Map();
+    const presenceProviders = new Set();
     const responseCache = new Map();
     const inFlight = new Map();
 
@@ -32,6 +33,43 @@
         console.warn("[Puppet Client] Puppeteer authorization check failed closed.", error);
         return false;
       }
+    }
+
+    function presenceSnapshot() {
+      const merged = {};
+      for (const provider of [...presenceProviders]) {
+        try {
+          const value = provider();
+          if (value && typeof value === "object" && !Array.isArray(value)) {
+            Object.assign(merged, value);
+          }
+        } catch (error) {
+          console.warn("[Puppet Client Puppet] Presence provider failed.", error);
+        }
+      }
+      return merged;
+    }
+
+    function announcePresence(metadata, targetRaw) {
+      const target = String(targetRaw ?? "");
+      if (!/^[1-9][0-9]*$/.test(target)) return false;
+      if (!puppeteerIsAuthorized(target)) return false;
+      const extra = metadata && typeof metadata === "object" && !Array.isArray(metadata)
+        ? metadata : {};
+      return send({
+        kind: "presence",
+        to: target,
+        metadata: { ...presenceSnapshot(), ...extra }
+      });
+    }
+
+    function registerPresenceProvider(provider) {
+      if (typeof provider !== "function") {
+        throw new TypeError("Presence provider must be a function.");
+      }
+      presenceProviders.add(provider);
+      for (const id of puppeteers.keys()) announcePresence({}, id);
+      return () => presenceProviders.delete(provider);
     }
 
     const responseCacheSize = Math.max(
@@ -153,6 +191,10 @@
           });
           console.error("[Puppet Client] Feature-state persistence failed.", error);
           return;
+        }
+
+        if (presenceProviders.size) {
+          announcePresence({}, sender);
         }
 
         // A handler may respond manually. Do not send a second response.
@@ -346,6 +388,7 @@
       transport = null;
       commands.clear();
       puppeteers.clear();
+      presenceProviders.clear();
       responseCache.clear();
       inFlight.clear();
       if (ROOT.PuppetClientPuppet === api) delete ROOT.PuppetClientPuppet;
@@ -356,6 +399,9 @@
       protocol: PROTOCOL,
       registerCommand,
       unregisterCommand,
+      registerPresenceProvider,
+      announce: announcePresence,
+      getPresence: presenceSnapshot,
       getCommands: () => [...commands.keys()],
       getPuppeteers: () =>
         [...puppeteers.values()].map(item => ({

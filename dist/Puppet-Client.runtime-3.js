@@ -14,7 +14,7 @@
     id: "words",
 
     register(Puppet) {
-      const sedate = ROOT.Puppet ClientSedateIntegration;
+      const sedate = ROOT.PuppetClientSedateIntegration;
       if (!sedate || typeof sedate.setWordsLock !== "function") {
         throw new Error("Puppet Client Sedate must be installed before the Words executor.");
       }
@@ -120,7 +120,9 @@
         enabled = true;
         total = limit;
         remaining = limit;
-        controllerId = String(context.controllerId);
+        controllerId = context && context.puppeteerId != null
+          ? String(context.puppeteerId)
+          : null;
         exhaustionAnnounced = false;
 
         const locked = applyLock();
@@ -131,7 +133,9 @@
       }
 
       function clearAllowance(payload, context) {
-        controllerId = String(context.controllerId);
+        controllerId = context && context.puppeteerId != null
+          ? String(context.puppeteerId)
+          : null;
         enabled = false;
         total = 0;
         remaining = 0;
@@ -178,7 +182,7 @@
       }
 
       const counterApi = Object.freeze({ onChatSent });
-      ROOT.Puppet ClientWordsCounter = counterApi;
+      ROOT.PuppetClientWordsCounter = counterApi;
 
       const unregisterSet = Puppet.registerCommand("words.set", setAllowance);
       const unregisterClear = Puppet.registerCommand("words.clear", clearAllowance);
@@ -188,11 +192,12 @@
         enabled = false;
         total = 0;
         remaining = 0;
+        controllerId = null;
         exhaustionAnnounced = false;
-        if (ROOT.Puppet ClientWordsCounter === counterApi) delete ROOT.Puppet ClientWordsCounter;
+        if (ROOT.PuppetClientWordsCounter === counterApi) delete ROOT.PuppetClientWordsCounter;
         // Sedate's own cleanup resets the shared automatic lock when the
         // Puppet addon is stopped; this is also safe for isolated removal.
-        ROOT.Puppet ClientSedateIntegration?.setWordsLock(false);
+        ROOT.PuppetClientSedateIntegration?.setWordsLock(false);
         unregisterSet?.();
         unregisterClear?.();
       };
@@ -927,6 +932,7 @@
       function load(p){
         selectedId=p?.id||null;lastBonded=!!p?.bonded;
         const saved=p?context.getSetting("state",null,p.id):null;
+        Object.assign(state,{blurEnabled:false,blackoutEnabled:false,blurCoverage:"room",blackoutCoverage:"room",blurStrength:50,blackoutOpacity:100});
         if(saved){Object.assign(state,{blurEnabled:saved.blurEnabled===true,blackoutEnabled:saved.blackoutEnabled===true,blurCoverage:["room","chat","both"].includes(saved.blurCoverage)?saved.blurCoverage:"room",blackoutCoverage:["room","chat","both"].includes(saved.blackoutCoverage)?saved.blackoutCoverage:"room",blurStrength:Math.max(0,Math.min(100,Number(saved.blurStrength)||0)),blackoutOpacity:Math.max(0,Math.min(100,Number(saved.blackoutOpacity)||0))});}
         for(const k of Object.keys(controls))controls[k].checked=state[k];
         const ranges=root.querySelectorAll(".lb-range");const nums=root.querySelectorAll(".lb-number");
@@ -1458,7 +1464,8 @@
 
       const offStatus = context.onParticipantStatus(peer => {
         const peerId = peer?.id || null;
-        if (peerId !== selectedId || !!peer?.bonded !== selectedBonded) {
+        if (peerId !== selectedId) return;
+        if (!!peer?.bonded !== selectedBonded) {
           loadFor(peer);
           return;
         }

@@ -244,7 +244,8 @@
 
       const offStatus = context.onParticipantStatus(peer => {
         const peerId = peer?.id || null;
-        if (peerId !== selectedId || !!peer?.bonded !== selectedBonded) {
+        if (peerId !== selectedId) return;
+        if (!!peer?.bonded !== selectedBonded) {
           loadFor(peer);
           return;
         }

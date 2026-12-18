@@ -637,7 +637,6 @@
       }
       const incomingWorld = buildIncomingWorld(sender, packet);
       if (!incomingWorld) return;
-      world = incomingWorld;
       const kind = isSwap ? "swap" : "request";
       const enginePacket = {
         version: VERSION,
@@ -645,13 +644,14 @@
         transactionId: String(packet.transactionId || ""),
         ...(isSwap ? { puppet: ownId } : { target: ownId })
       };
-      const result = Engine.receive(world, { sender }, enginePacket, now());
+      const result = Engine.receive(incomingWorld, { sender }, enginePacket, now());
       if (!result.ok) {
         sendToPeer({ kind: "request-denied", transactionId: enginePacket.transactionId,
           reason: result.code }, sender);
         return;
       }
-      saveWorld(result.state);
+      world = result.state;
+      saveWorld();
       const record = localRecord();
       sendToPeer({
         kind: "request-pending",
@@ -1848,7 +1848,7 @@
         },
         isCommunicationBlocked
       });
-      ROOT.Puppet ClientSedateIntegration = integration;
+      ROOT.PuppetClientSedateIntegration = integration;
 
       const disabledButtons = new Map([
         ["Remove", "Puppet Client_RemoveDisabled"],
@@ -1965,8 +1965,8 @@
         blockCommunication = false;
         wordsCommunicationLock = false;
 
-        if (ROOT.Puppet ClientSedateIntegration === integration) {
-          delete ROOT.Puppet ClientSedateIntegration;
+        if (ROOT.PuppetClientSedateIntegration === integration) {
+          delete ROOT.PuppetClientSedateIntegration;
         }
 
         unregisterCommand?.();
@@ -2204,7 +2204,7 @@
             Promise.resolve().then(reset);
           }
 
-          ROOT.Puppet ClientWordsCounter?.onChatSent?.(text);
+          ROOT.PuppetClientWordsCounter?.onChatSent?.(text);
         }
 
         // Capture submitted text before the game clears its shared chat input.

@@ -114,6 +114,7 @@
       function load(p){
         selectedId=p?.id||null;lastBonded=!!p?.bonded;
         const saved=p?context.getSetting("state",null,p.id):null;
+        Object.assign(state,{blurEnabled:false,blackoutEnabled:false,blurCoverage:"room",blackoutCoverage:"room",blurStrength:50,blackoutOpacity:100});
         if(saved){Object.assign(state,{blurEnabled:saved.blurEnabled===true,blackoutEnabled:saved.blackoutEnabled===true,blurCoverage:["room","chat","both"].includes(saved.blurCoverage)?saved.blurCoverage:"room",blackoutCoverage:["room","chat","both"].includes(saved.blackoutCoverage)?saved.blackoutCoverage:"room",blurStrength:Math.max(0,Math.min(100,Number(saved.blurStrength)||0)),blackoutOpacity:Math.max(0,Math.min(100,Number(saved.blackoutOpacity)||0))});}
         for(const k of Object.keys(controls))controls[k].checked=state[k];
         const ranges=root.querySelectorAll(".lb-range");const nums=root.querySelectorAll(".lb-number");

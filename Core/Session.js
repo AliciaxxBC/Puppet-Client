@@ -635,7 +635,6 @@
       }
       const incomingWorld = buildIncomingWorld(sender, packet);
       if (!incomingWorld) return;
-      world = incomingWorld;
       const kind = isSwap ? "swap" : "request";
       const enginePacket = {
         version: VERSION,
@@ -643,13 +642,14 @@
         transactionId: String(packet.transactionId || ""),
         ...(isSwap ? { puppet: ownId } : { target: ownId })
       };
-      const result = Engine.receive(world, { sender }, enginePacket, now());
+      const result = Engine.receive(incomingWorld, { sender }, enginePacket, now());
       if (!result.ok) {
         sendToPeer({ kind: "request-denied", transactionId: enginePacket.transactionId,
           reason: result.code }, sender);
         return;
       }
-      saveWorld(result.state);
+      world = result.state;
+      saveWorld();
       const record = localRecord();
       sendToPeer({
         kind: "request-pending",

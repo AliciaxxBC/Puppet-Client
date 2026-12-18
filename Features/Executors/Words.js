@@ -12,7 +12,7 @@
     id: "words",
 
     register(Puppet) {
-      const sedate = ROOT.Puppet ClientSedateIntegration;
+      const sedate = ROOT.PuppetClientSedateIntegration;
       if (!sedate || typeof sedate.setWordsLock !== "function") {
         throw new Error("Puppet Client Sedate must be installed before the Words executor.");
       }
@@ -118,7 +118,9 @@
         enabled = true;
         total = limit;
         remaining = limit;
-        controllerId = String(context.controllerId);
+        controllerId = context && context.puppeteerId != null
+          ? String(context.puppeteerId)
+          : null;
         exhaustionAnnounced = false;
 
         const locked = applyLock();
@@ -129,7 +131,9 @@
       }
 
       function clearAllowance(payload, context) {
-        controllerId = String(context.controllerId);
+        controllerId = context && context.puppeteerId != null
+          ? String(context.puppeteerId)
+          : null;
         enabled = false;
         total = 0;
         remaining = 0;
@@ -176,7 +180,7 @@
       }
 
       const counterApi = Object.freeze({ onChatSent });
-      ROOT.Puppet ClientWordsCounter = counterApi;
+      ROOT.PuppetClientWordsCounter = counterApi;
 
       const unregisterSet = Puppet.registerCommand("words.set", setAllowance);
       const unregisterClear = Puppet.registerCommand("words.clear", clearAllowance);
@@ -186,11 +190,12 @@
         enabled = false;
         total = 0;
         remaining = 0;
+        controllerId = null;
         exhaustionAnnounced = false;
-        if (ROOT.Puppet ClientWordsCounter === counterApi) delete ROOT.Puppet ClientWordsCounter;
+        if (ROOT.PuppetClientWordsCounter === counterApi) delete ROOT.PuppetClientWordsCounter;
         // Sedate's own cleanup resets the shared automatic lock when the
         // Puppet addon is stopped; this is also safe for isolated removal.
-        ROOT.Puppet ClientSedateIntegration?.setWordsLock(false);
+        ROOT.PuppetClientSedateIntegration?.setWordsLock(false);
         unregisterSet?.();
         unregisterClear?.();
       };
