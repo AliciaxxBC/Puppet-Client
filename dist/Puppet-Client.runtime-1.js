@@ -3166,8 +3166,6 @@
   let countdownTimer = null;
   let keyHandler = null;
   let actionHandler = null;
-  let activeTransaction = null;
-  let lastMenuData = null;
 
   const make = (tag, className, value) => {
     const node = document.createElement(tag);
@@ -3220,7 +3218,6 @@
 
   function close() {
     stopCountdown();
-    activeTransaction = null;
     if (keyHandler) {
       ROOT.removeEventListener("keydown", keyHandler, true);
       keyHandler = null;
@@ -3331,8 +3328,75 @@
     }).sort((a, b) => a.name.localeCompare(b.name) || a.memberNumber - b.memberNumber);
   }
 
+  function findPendingTransaction(record, ownId) {
+    const tx = record?.pendingTransaction;
+    if (!tx || !tx.id || record.pendingTransactionId !== tx.id ||
+        String(tx.requester) !== String(ownId) && String(tx.target) !== String(ownId) ||
+        tx.phase === "completed" || tx.phase === "cancelled") return null;
+    return tx;
+  }
+
+  function reviewPendingTransaction(tx, ownId, players) {
+    const requesterId = String(tx.requester);
+    const targetId = String(tx.target);
+    const otherId = requesterId === String(ownId) ? targetId : requesterId;
+    const other = players.find(player => String(player.memberNumber) === otherId);
+    const otherName = other?.name || "Player " + otherId;
+    const kind = tx.kind === "swap" ? "swap" : "bond";
+    const phase = String(tx.phase || "");
+    const accepted = Array.isArray(tx.acceptedBy) &&
+      tx.acceptedBy.map(String).includes(String(ownId));
+    const confirmed = Array.isArray(tx.confirmedBy) &&
+      tx.confirmedBy.map(String).includes(String(ownId));
+
+    if (kind === "bond" && phase === "requested" && targetId === String(ownId)) {
+      return showIncomingRequest({
+        requesterName: otherName,
+        requesterMemberNumber: Number(otherId),
+        transactionId: tx.id
+      });
+    }
+    if (kind === "bond" && phase === "requested") {
+      return showWaiting("Puppeteer request pending",
+        "Your request is waiting for the other player to Accept. No bond exists yet.", tx.id);
+    }
+    if (kind === "swap" && phase === "requested" && targetId === String(ownId)) {
+      return showIncomingSwapRequest({
+        requesterName: otherName,
+        requesterMemberNumber: Number(otherId),
+        transactionId: tx.id
+      });
+    }
+    if (kind === "swap" && phase === "requested") {
+      return showWaiting("Trade pending",
+        "Your current bond remains active while the other player decides whether to Accept.", tx.id);
+    }
+    if (kind === "swap" && phase === "accepting" && !accepted) {
+      return showSwapAcceptance({
+        otherName, otherMemberNumber: Number(otherId), transactionId: tx.id
+      });
+    }
+    if (phase === "accepted" || phase === "confirming") {
+      if (confirmed) {
+        return showWaiting(kind === "swap" ? "Trade confirmation sent" : "Bond confirmation sent",
+          "Your Confirm has been recorded. Waiting for the other account.", tx.id);
+      }
+      return showConfirm({
+        transactionId: tx.id, kind, readyAt: tx.confirmReadyAt,
+        otherName, otherMemberNumber: Number(otherId)
+      });
+    }
+    if (phase === "confirmed" || phase === "preparing" ||
+        phase === "prepared" || phase === "finalizing") {
+      return showWaiting("Finalizing " + (kind === "swap" ? "trade" : "bond"),
+        "Both players have confirmed. The two-sided account commit is still being completed; no new relationship is active until it finishes.",
+        tx.id);
+    }
+    return showWaiting("Relationship transaction pending",
+      "This transaction has not reached a completed state yet.", tx.id);
+  }
+
   function showMenu(options = {}) {
-    lastMenuData = { ...options };
     const ownId = Number(options.memberNumber);
     if (!openFrame("Puppeteer", "Manage your strings and player relationships")) return false;
     const identity = section("Your profile");
@@ -3340,7 +3404,37 @@
     identity.appendChild(make("div", "pbd-meta", "Member number " + (Number.isSafeInteger(ownId) ? ownId : "unavailable")));
 
     const record = options.record && typeof options.record === "object" ? options.record : null;
+    const players = normaliseRoomPlayers(options.roomPlayers, ownId);
+    const pending = findPendingTransaction(record, ownId);
+    if (pending) {
+      const pendingSection = section("Pending transaction");
+      const isSwap = pending.kind === "swap";
+      const otherId = String(pending.requester) === String(ownId)
+        ? pending.target : pending.requester;
+      const other = players.find(player => String(player.memberNumber) === String(otherId));
+      pendingSection.appendChild(make("div", "pbd-row",
+        (isSwap ? "Trade" : "Bond request") + " with " +
+        memberLabel(other?.name || ("Player " + otherId), otherId) +
+        " · " + String(pending.phase || "pending")));
+      const pendingActions = make("div", "pbd-actions");
+      pendingActions.append(
+        button("Review / continue", () => reviewPendingTransaction(pending, ownId, players),
+          "primary", false),
+        button("Cancel transaction", () => {
+          if (sendAction({ type: "cancel", transactionId: pending.id, reason: "USER_CANCELLED" }) !== false) {
+            showMessage("Transaction cancelled",
+              "The pending relationship transaction was cancelled. No new bond or swap is active.");
+          }
+        }, "danger", !actionHandler)
+      );
+      pendingSection.appendChild(pendingActions);
+    }
+
     const roles = section("Your strings");
+    if (record?.seal) {
+      roles.appendChild(make("div", "pbd-note",
+        "Your stage is sealed. Puppeteer access is unavailable until your current Puppeteer releases the bond."));
+    }
     if (record && record.parent) {
       roles.appendChild(make("div", "pbd-row", "Puppet · Puppeteer " + memberLabel(record.parent.name, record.parent.memberNumber)));
     } else {
@@ -3371,7 +3465,6 @@
     }
 
     const requests = section("Take the strings");
-    const players = normaliseRoomPlayers(options.roomPlayers, ownId);
     if (!players.length) {
       requests.appendChild(make("div", "pbd-empty", "Join a chat room with other players to request a bond."));
     } else {
@@ -3390,14 +3483,14 @@
               ? "This player can request a bond again."
               : "Requests from this player are blocked on your account.");
           }, "", !actionHandler),
-          button("Request Puppeteer", () => {
+          button(record?.seal ? "Puppeteer access sealed" : "Request Puppeteer", () => {
             const result = sendAction({
               type: "request",
               targetMemberNumber: player.memberNumber,
               targetName: player.name
             });
             if (result !== false) setStatus("Request handed to the relationship service. It is not a bond until both players complete the confirmation steps.");
-          }, "primary", !actionHandler)
+          }, "primary", !actionHandler || !!record?.seal)
         );
         row.appendChild(actions);
         requests.appendChild(row);
@@ -3413,7 +3506,6 @@
     const requesterId = Number(data.requesterMemberNumber);
     const requesterName = String(data.requesterName || "Unknown player");
     const txId = String(data.transactionId || "");
-    activeTransaction = { id: txId, kind: "bond" };
     if (!openFrame("Take the strings?", "A player has asked to become your sole Puppeteer.")) return false;
     const details = section("Request details");
     details.appendChild(make("h3", "pbd-name", memberLabel(requesterName, requesterId)));
@@ -3448,7 +3540,6 @@
     const requesterId = Number(data.requesterMemberNumber);
     const requesterName = String(data.requesterName || "Unknown player");
     const txId = String(data.transactionId || "");
-    activeTransaction = { id: txId, kind: "swap" };
     if (!openFrame("Trade the strings?", "Your current Puppeteer proposes a two-way swap.")) return false;
     const details = section("Proposed trade");
     details.appendChild(make("p", "", requesterName + " (" + requesterId + ") proposes that you become their Puppeteer and they become your Puppet."));
@@ -3475,22 +3566,30 @@
     const otherName = String(data.otherName || "Unknown player");
     const otherId = Number(data.otherMemberNumber);
     const txId = String(data.transactionId || "");
-    activeTransaction = { id: txId, kind: "swap" };
     if (!openFrame("Trade the strings?", "The other player has Accepted the proposed swap.")) return false;
     const details = section("Your acceptance is still required");
     details.appendChild(make("p", "", otherName + " (" + otherId + ") has Accepted. You must also Accept before either player can Confirm."));
-    details.appendChild(button("Accept trade", () => {
-      const result = sendAction({ type: "accept", transactionId: txId });
-      if (result === false) return;
-      if (result && Number.isFinite(result.confirmReadyAt)) {
-        showConfirm({
-          transactionId: txId, kind: "swap", readyAt: result.confirmReadyAt,
-          otherName, otherMemberNumber: otherId
-        });
-      } else {
-        showWaiting("Acceptance sent", "Waiting for both Accept actions before the five-second Confirm countdown.", txId);
-      }
-    }, "primary", !actionHandler));
+    const actions = make("div", "pbd-footer");
+    actions.append(
+      button("Decline trade", () => {
+        if (sendAction({ type: "cancel", transactionId: txId, reason: "DECLINED" }) !== false) {
+          showMessage("Trade declined", "Your original bond remains unchanged.");
+        }
+      }, "danger", !actionHandler),
+      button("Accept trade", () => {
+        const result = sendAction({ type: "accept", transactionId: txId });
+        if (result === false) return;
+        if (result && Number.isFinite(result.confirmReadyAt)) {
+          showConfirm({
+            transactionId: txId, kind: "swap", readyAt: result.confirmReadyAt,
+            otherName, otherMemberNumber: otherId
+          });
+        } else {
+          showWaiting("Acceptance sent", "Waiting for both Accept actions before the five-second Confirm countdown.", txId);
+        }
+      }, "primary", !actionHandler)
+    );
+    details.appendChild(actions);
     return true;
   }
 
@@ -3498,7 +3597,6 @@
     const txId = String(data.transactionId || "");
     const kind = data.kind === "swap" ? "swap" : "bond";
     const readyAt = Number.isFinite(data.readyAt) ? data.readyAt : Date.now() + 5000;
-    activeTransaction = { id: txId, kind };
     if (!openFrame(kind === "swap" ? "Confirm the trade" : "Confirm the bond", "This is a separate, required confirmation.")) return false;
     const details = section("Final confirmation");
     details.appendChild(make("p", "", kind === "swap"

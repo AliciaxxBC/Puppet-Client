@@ -26,7 +26,7 @@ Maintained modules live under `Core/`, `UI/`, and `Features/`. The `dist/` files
 
 `UI/Profile-Menu.js` installs a button on the player's own profile using Mod SDK hooks. It calls `next(args)` before appending to the live `DialogMenuButton` array, then resolves the click from the current array index and the game's profile icon coordinate grid. The order is intended to leave the button to the left of existing vanilla/mod buttons and refuses to append when the available row would clip. BCX's dispatcher is respected through hook priority and delegation. Live placement and coexistence are NOT TESTED.
 
-`UI/Bond-Dialogs.js` renders all names and player text with `textContent`. It presents incoming requests, Accept/Decline, explicit five-second Confirm, swap acceptance, cancellation and status. Relationship management remains in this menu; feature controls remain in the floating panel.
+`UI/Bond-Dialogs.js` renders all names and player text with `textContent`. It presents incoming requests, Accept/Decline, explicit five-second Confirm, swap acceptance/decline, cancellation and status. The self-profile menu exposes any still-pending transaction with a Review/continue path, so closing a popup does not strand a request. Sealed accounts see the access state and cannot initiate new Puppeteer requests. Relationship management remains in this menu; feature controls remain in the floating panel.
 
 ## Persistence and legacy migration
 

@@ -496,7 +496,6 @@
             ? result.transaction.target : result.transaction.requester;
           peerId = peer;
           message = { kind: "accept", transactionId: txId };
-          if (result.transaction.phase === "accepted") showConfirm(result.transaction, peer);
         }
       } else if (type === "decline") {
         const txId = String(action.transactionId || "");
