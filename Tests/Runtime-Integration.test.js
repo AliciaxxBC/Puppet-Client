@@ -29,13 +29,13 @@ function makeController() {
 test("controller list is sourced from verified bonds and sends without discovery", () => {
   const env = makeController();
   assert.equal(env.sent.length, 0, "transport attach must not send hello/presence");
-  assert.deepEqual(env.controller.getParticipants(), []);
+  assert.equal(env.controller.getParticipants().length, 0);
   env.controller.syncBondedParticipants([
     { memberNumber: 202, name: "Player 202" },
     { memberNumber: 303, name: "Unbonded Player" },
     { memberNumber: "invalid", name: "Invalid" }
   ]);
-  assert.deepEqual(env.controller.getParticipants().map(peer => peer.id), ["202"]);
+  assert.deepEqual(Array.from(env.controller.getParticipants(), peer => peer.id), ["202"]);
   assert.equal(env.controller.getParticipants()[0].bonded, true);
   assert.equal(env.controller.selectParticipant("202"), true);
   const requestId = env.controller.sendCommand("luck.set", { value: 7 }, "202");
@@ -59,7 +59,7 @@ test("controller list is sourced from verified bonds and sends without discovery
 
   env.authorized.delete("202");
   env.controller.syncBondedParticipants([]);
-  assert.deepEqual(env.controller.getParticipants(), []);
+  assert.equal(env.controller.getParticipants().length, 0);
   assert.equal(env.controller.selectParticipant("202"), false);
   assert.throws(() => env.controller.sendCommand("luck.set", { value: 8 }, "202"),
     /verified Puppet bond/i);
