@@ -9,7 +9,7 @@
     keywords:["blindness","blur","blackout","overlay","opacity","obscure","screen"],
     mount(context,workspace){
       const state={blurEnabled:false,blackoutEnabled:false,blurCoverage:"room",blackoutCoverage:"room",blurStrength:50,blackoutOpacity:100};
-      let selectedId=null,lastOnline=false;
+      let selectedId=null,lastBonded=false;
       const el=(tag,cls,txt)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=txt;return n;};
       const root=el("div","lucy-blindness"),target=el("div","lucy-control-target","No listener selected."),status=el("p","lucy-control-state","Choose a listener.");
       const controls={};
@@ -103,16 +103,16 @@
       function payload(){return {...state};}
       function update(){
         const p=context.getSelectedParticipant();target.textContent=p?"Controlling: "+(p.label||p.id)+" · ID "+p.id:"No listener selected.";
-        const disabled=!p||!p.online;for(const c of Object.values(controls))c.disabled=disabled;
+        const disabled=!p||!p.bonded;for(const c of Object.values(controls))c.disabled=disabled;
       }
       function send(save){
-        const p=context.getSelectedParticipant();if(!p||!p.online){status.textContent="Select an online listener first.";return;}
+        const p=context.getSelectedParticipant();if(!p||!p.bonded){status.textContent="Select a verified Puppet bond first.";return;}
         if(save)context.setSetting("state",payload(),p.id);
         status.textContent="Sending Blindness settings…";
         try{context.sendCommand("blindness.set",payload(),p.id);}catch(e){status.textContent="Could not send settings: "+(e.message||e);}
       }
       function load(p){
-        selectedId=p?.id||null;lastOnline=!!p?.online;
+        selectedId=p?.id||null;lastBonded=!!p?.bonded;
         const saved=p?context.getSetting("state",null,p.id):null;
         if(saved){Object.assign(state,{blurEnabled:saved.blurEnabled===true,blackoutEnabled:saved.blackoutEnabled===true,blurCoverage:["room","chat","both"].includes(saved.blurCoverage)?saved.blurCoverage:"room",blackoutCoverage:["room","chat","both"].includes(saved.blackoutCoverage)?saved.blackoutCoverage:"room",blurStrength:Math.max(0,Math.min(100,Number(saved.blurStrength)||0)),blackoutOpacity:Math.max(0,Math.min(100,Number(saved.blackoutOpacity)||0))});}
         for(const k of Object.keys(controls))controls[k].checked=state[k];
@@ -121,12 +121,12 @@
         for(const group of root.querySelectorAll(".lb-coverage")){const key=group===blur.querySelector(".lb-coverage")?"blurCoverage":"blackoutCoverage";for(const b of group.children)b.setAttribute("aria-pressed",String(b.textContent.toLowerCase()===state[key]));}
         update();
         refreshPreviews();
-        if(p?.online){send(false);status.textContent=saved?"Restoring saved Blindness settings…":"Applying current Blindness settings…";}
-        else status.textContent=p?"Listener offline. Settings will apply when connected.":"Choose a listener.";
+        if(p?.bonded){send(false);status.textContent=saved?"Restoring saved Blindness settings…":"Applying current Blindness settings…";}
+        else status.textContent=p?"Puppet bond not verified. Settings will apply when connected.":"Choose a listener.";
       }
       const off=context.onSelectionChange(load),offResponse=context.onResponse(m=>{if(m.command==="blindness.set"&&String(m.from)===String(selectedId))status.textContent=m.status==="ok"?"Blindness settings applied on listener.":"Could not apply Blindness: "+(m.error?.message||m.status);});
       load(context.getSelectedParticipant());
-      const timer=setInterval(()=>{const p=context.getSelectedParticipant();if((p?.id||null)!==selectedId||!!p?.online!==lastOnline)load(p);},1000);
+      const timer=setInterval(()=>{const p=context.getSelectedParticipant();if((p?.id||null)!==selectedId||!!p?.bonded!==lastBonded)load(p);},1000);
       return()=>{clearInterval(timer);off?.();offResponse?.();style.remove();};
     }
   });

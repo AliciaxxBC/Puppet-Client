@@ -16,7 +16,7 @@
 
     mount(context, workspace) {
       let selectedId = null;
-      let selectedOnline = false;
+      let selectedBonded = false;
       let currentWords = null;
 
       const make = (tag, className, value) => {
@@ -98,7 +98,7 @@
       clearButton.type = "button";
       actions.append(setButton, clearButton);
 
-      const status = make("p", "lw-status", "Choose an online listener to begin.");
+      const status = make("p", "lw-status", "Choose a verified Puppet bond to begin.");
       const note = make("p", "lw-note", "Regular chat, whisper text and spoken /me, /action or /do text are counted; utility commands and Lucy's hidden control traffic are not. A manual Sedate communication lock remains independent and is not removed when the word counter is cleared.");
       shell.append(target, compose, actions, status, note);
       workspace.append(style, shell);
@@ -112,8 +112,8 @@
       }
 
       function updateButtons() {
-        setButton.disabled = !selectedOnline || validLimit() === null;
-        clearButton.disabled = !selectedOnline;
+        setButton.disabled = !selectedBonded || validLimit() === null;
+        clearButton.disabled = !selectedBonded;
       }
 
       function renderWords(snapshot) {
@@ -162,7 +162,7 @@
 
       function loadFor(peer) {
         selectedId = peer?.id || null;
-        selectedOnline = !!peer?.online;
+        selectedBonded = !!peer?.bonded;
         target.textContent = peer
           ? "Target listener: " + (peer.label || peer.id) + " · ID " + peer.id
           : "No listener selected. Choose one on Dashboard.";
@@ -171,22 +171,22 @@
 
         if (!peer) {
           status.textContent = "Choose a listener to configure Words.";
-        } else if (peer.online) {
+        } else if (peer.bonded) {
           status.textContent = currentWords?.enabled
             ? (currentWords.locked || currentWords.remaining === 0
               ? "Word allowance exhausted. Sedate's automatic communication lock is active."
               : currentWords.remaining + " words remaining.")
             : "Ready to set a word allowance.";
         } else {
-          status.textContent = "Listener is offline.";
+          status.textContent = "The Puppet bond is not verified.";
         }
       }
 
       function setAllowance() {
         const peer = context.getSelectedParticipant();
         const limit = validLimit();
-        if (!peer?.online) {
-          status.textContent = "Select an online listener on Dashboard first.";
+        if (!peer?.bonded) {
+          status.textContent = "Select a verified Puppet bond on Dashboard first.";
           return;
         }
         if (limit === null) {
@@ -205,8 +205,8 @@
 
       function clearAllowance() {
         const peer = context.getSelectedParticipant();
-        if (!peer?.online) {
-          status.textContent = "Select an online listener on Dashboard first.";
+        if (!peer?.bonded) {
+          status.textContent = "Select a verified Puppet bond on Dashboard first.";
           return;
         }
 
@@ -248,9 +248,9 @@
       const refreshTimer = setInterval(() => {
         const peer = context.getSelectedParticipant();
         const peerId = peer?.id || null;
-        const online = !!peer?.online;
+        const online = !!peer?.bonded;
 
-        if (peerId !== selectedId || online !== selectedOnline) {
+        if (peerId !== selectedId || online !== selectedBonded) {
           loadFor(peer);
           return;
         }

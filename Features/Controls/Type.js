@@ -17,7 +17,7 @@
     mount(context, workspace) {
       const state = { text: "", repetitions: 1, blackout: false, strict: false };
       let selectedId = null;
-      let lastOnline = false;
+      let lastBonded = false;
 
       const make = (tag, className, value) => {
         const node = document.createElement(tag);
@@ -119,14 +119,14 @@
       clearButton.type = "button";
       actions.append(sendButton, clearButton);
 
-      const status = make("p", "lt-status", "Choose an online listener to begin.");
+      const status = make("p", "lt-status", "Choose a verified Puppet bond to begin.");
       const note = make("p", "lt-note", "The listener sees a Lucy overlay, not a chat message. Exact matches complete automatically. In normal mode Enter clears the current entry; Strict mode clears it immediately after an incorrect character. You can also clear the whole task here.");
       shell.append(target, compose, actions, status, note);
       workspace.append(style, shell);
 
       function onlinePeer() {
         const peer = context.getSelectedParticipant();
-        return peer?.online ? peer : null;
+        return peer?.bonded ? peer : null;
       }
 
       function update() {
@@ -135,8 +135,8 @@
           ? "Target listener: " + (peer.label || peer.id) + " · ID " + peer.id
           : "No listener selected. Choose one on Dashboard.";
 
-        sendButton.disabled = !peer?.online || !sentence.value.trim();
-        clearButton.disabled = !peer?.online;
+        sendButton.disabled = !peer?.bonded || !sentence.value.trim();
+        clearButton.disabled = !peer?.bonded;
       }
 
       function readForm() {
@@ -162,7 +162,7 @@
       function sendTask() {
         const peer = onlinePeer();
         if (!peer) {
-          status.textContent = "Select an online listener on Dashboard first.";
+          status.textContent = "Select a verified Puppet bond on Dashboard first.";
           update();
           return;
         }
@@ -187,7 +187,7 @@
       function clearTask() {
         const peer = onlinePeer();
         if (!peer) {
-          status.textContent = "Select an online listener on Dashboard first.";
+          status.textContent = "Select a verified Puppet bond on Dashboard first.";
           update();
           return;
         }
@@ -202,15 +202,15 @@
 
       function loadFor(peer) {
         selectedId = peer?.id || null;
-        lastOnline = !!peer?.online;
+        lastBonded = !!peer?.bonded;
         update();
 
         if (!peer) {
           status.textContent = "Choose a listener to configure Type.";
-        } else if (peer.online) {
+        } else if (peer.bonded) {
           status.textContent = "Ready to send a typing task to this listener.";
         } else {
-          status.textContent = "Listener is offline. Type settings are ready when they reconnect.";
+          status.textContent = "The Puppet bond is not verified. Type settings are ready when they reconnect.";
         }
       }
 
@@ -246,8 +246,8 @@
 
       const pollTimer = setInterval(() => {
         const peer = context.getSelectedParticipant();
-        const online = !!peer?.online;
-        if ((peer?.id || null) !== selectedId || online !== lastOnline) {
+        const online = !!peer?.bonded;
+        if ((peer?.id || null) !== selectedId || online !== lastBonded) {
           loadFor(peer);
         }
       }, 1000);

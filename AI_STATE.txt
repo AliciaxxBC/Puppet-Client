@@ -29,12 +29,14 @@ Current reform base: a0b2eead6120f908e1cf0d9f491a289aff79aeb7 (Stages 1–5 CI v
 - Latest CI run 50207202986 on a0b2eead6120f908e1cf0d9f491a289aff79aeb7 passed 74/74 tests. Step 5 removed hello/presence/goodbye and heartbeat discovery from the two control cores; the Session's verified child snapshot now populates the Puppet list. A targeted feature command is authorised from its server-envelope sender plus the live Session bond callback. Room chat is used for same-room targets and account beeps for cross-room targets.
 - No live Bondage Club test has been run. Game hook signatures, BCX coexistence, live hidden-room/AccountBeep, account ExtensionSettings persistence and profile layout require in-game verification.
 
+- The six feature control tabs now consume the controller's reconciled `bonded` Puppet roster instead of the removed `peer.online` field. Text Overlay fetches current state using the Puppet-owned `textOverlay.get` command; presence metadata is not treated as canonical.
+
 PROGRESS:
 A. Plan and architecture — DONE; Manager/Breaker review approved the phased design; last verified commit e4fc4c6a72081ac1becfa55b6d44ad779237889f.
 B. One userscript, loader and restructured modules — DONE; 20/20 active JavaScript parse checks; last verified commit 710f1383f760b78a189559d6e5194a5d2bc3906c.
 C. Pure bond engine and initial adversarial tests — DONE; 41/41 engine tests passed in GitHub Actions; last verified commit e9064f0494602083e1837d4b249553cc3faf0ff1.
 D. Own-profile menu, consent dialogs and five-second Confirm — DONE; 15/15 profile UI tests passed; last verified commit d2e2eb4aaffc14a3b75c358040de2713be8b9fea.
-E. Account storage, PUPPET/1 session/runtime, feature authorization and removal of peer discovery — IN PROGRESS. Stages 1–5 completed on reform. Latest CI run 50207202986 passed 74/74 tests. Session snapshots drive the bonded Puppet list; direct commands require the exact server-envelope sender and current two-sided bond. Release/seal/swap remain routed through Session and Bond-Engine. Legacy-name/global/path/asset/storage migration remains.
+E. Account storage, PUPPET/1 session/runtime, discovery removal and feature authorization — IN PROGRESS; core hello/presence/heartbeat discovery has been removed and the six controls now use the verified bond roster. Feature-gate regression tests added; fresh full CI is pending.
 F. Final syntax/security checks, live-game verification, merge and install links — TODO; main remains unchanged.
 
 ASSUMPTIONS AND OPEN QUESTIONS:
@@ -52,4 +54,4 @@ KNOWN ISSUES:
 - Client-side cooperation and cross-account atomicity have the limitations above.
 
 NEXT STEP:
-STEP 6 — RESTORE / RECONNECT. Audit Core/Session.js, Core/Storage.js and the account runtime lifecycle. On start, reconnect and relog, compare both accounts' stored bond records; a relationship appears in the UI and authorises commands only when both sides agree on the same active bond ID and revisions. Ensure persisted bond, seal, blocks/cooldowns and six Puppet feature states reload correctly. Add three-or-more-client tests for matching records, one-sided/stale/mismatched records, expired prepared transactions and reconnect after restart. Preserve fail-closed behavior; commit/push this step and update NEXT STEP before Step 7.
+Run full GitHub Actions on this checkpoint and fix any failures. MANAGER/BREAKER: audit the feature executors and the six control tabs to ensure every command remains blocked without a verified bond, and verify feature settings restore from the Puppet's ExtensionSettings. Then complete the full legacy Lucy/Dom/Sub naming, global, file, asset and storage-key migration with regression tests. Run syntax checks and the required real two/three-account Bondage Club and BCX coexistence tests. Do not merge to main until Phase F passes.

@@ -31,7 +31,7 @@
           "Effective luck: "+m.toFixed(2)+"× · "+(m>=1?"best of "+m.toFixed(2)+" dice":"worst of "+(1/m).toFixed(1)+" dice");
         const peer=context.getSelectedParticipant();
         target.textContent=peer?"Controlling: "+(peer.label||peer.id)+" · ID "+peer.id:"No listener selected. Select one on Dashboard.";
-        toggle.disabled=number.disabled=!peer||!peer.online;
+        toggle.disabled=number.disabled=!peer||!peer.bonded;
       }
       function normaliseState(value){
         if(!value||typeof value!=="object")return {enabled:false,luck:0};
@@ -39,7 +39,7 @@
         return {enabled:value.enabled===true,luck:Number.isFinite(raw)?Math.max(-99,Math.min(10000,Math.trunc(raw))):0};
       }
       function sendState(peer,save=true){
-        if(!peer||!peer.online){status.textContent="Select an online listener on Dashboard first.";return;}
+        if(!peer||!peer.bonded){status.textContent="Select a verified Puppet bond on Dashboard first.";return;}
         const payload={enabled,luck};
         if(save)context.setSetting("state",payload,peer.id);
         status.textContent="Sending luck settings…";
@@ -51,7 +51,7 @@
         const saved=peer?context.getSetting("state",null,peer.id):null;
         const state=normaliseState(saved);
         enabled=state.enabled;luck=state.luck;update();
-        if(peer&&saved&&applySaved&&peer.online)sendState(peer,false);
+        if(peer&&saved&&applySaved&&peer.bonded)sendState(peer,false);
         else status.textContent=peer?"Settings are local until changed.":"Choose a listener to control.";
       }
       toggle.addEventListener("change",()=>{

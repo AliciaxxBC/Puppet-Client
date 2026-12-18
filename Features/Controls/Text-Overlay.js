@@ -91,15 +91,13 @@
 
     mount(context, workspace) {
       let selectedId = null;
-      let selectedOnline = false;
+      let selectedBonded = false;
       let confirmed = defaults();
       let draft = defaults();
       let dirty = false;
       let pending = null;
       let syncRequestedFor = null;
       let remoteKnown = false;
-      let lastPresenceSnapshot = null;
-
       const make = (tag, className, value) => {
         const node = document.createElement(tag);
         if (className) node.className = className;
@@ -299,7 +297,7 @@
       }
 
       function renderButtons() {
-        const available = selectedOnline && !pending;
+        const available = selectedBonded && !pending;
         liveToggle.disabled = !available || (!confirmed.enabled && !draft.text.trim());
         applyButton.disabled = !available || !confirmed.enabled || !draft.text.trim();
         clearButton.disabled = !available;
@@ -309,8 +307,8 @@
       }
 
       function updateAvailability(peer) {
-        selectedOnline = !!peer?.online;
-        const disabled = !selectedOnline || !!pending;
+        selectedBonded = !!peer?.bonded;
+        const disabled = !selectedBonded || !!pending;
         liveToggle.disabled = disabled || (!confirmed.enabled && !draft.text.trim());
         applyButton.disabled = disabled || !confirmed.enabled || !draft.text.trim();
         clearButton.disabled = disabled;
@@ -340,32 +338,8 @@
       }
 
       function showPeerState(peer, announce) {
-        const snapshot = normalise(peer?.metadata?.textOverlay);
-        if (snapshot) {
-          const rawRevision = peer?.metadata?.textOverlay?.revision;
-          const revision = Number.isSafeInteger(rawRevision) && rawRevision >= 0
-            ? rawRevision
-            : null;
-          const presenceSnapshot = JSON.stringify({ revision, state: snapshot });
-          // Participant status notifications also happen for unrelated
-          // command responses. Only a new hello metadata snapshot is fresh
-          // remote state; do not roll back a newer acknowledged command.
-          if (!remoteKnown || presenceSnapshot !== lastPresenceSnapshot) {
-            lastPresenceSnapshot = presenceSnapshot;
-            confirmed = snapshot;
-            remoteKnown = true;
-            if (!dirty && !pending) {
-              draft = { ...snapshot };
-              syncForm();
-              renderPreview();
-            }
-            renderConfirmed();
-            if (announce && !pending) status.textContent = snapshot.enabled
-              ? "Received the Sub's active Text Overlay and settings."
-              : "Received the Sub's saved Text Overlay settings; overlay is off.";
-          }
-        } else if (peer?.online && !remoteKnown) {
-          status.textContent = "Requesting the Sub's current Text Overlay state…";
+        if (peer?.bonded && !remoteKnown) {
+          status.textContent = "Requesting the Puppet's current Text Overlay state…";
           requestState(peer);
         }
         updateAvailability(peer);
@@ -378,7 +352,6 @@
           selectedId = nextId;
           remoteKnown = false;
           syncRequestedFor = null;
-          lastPresenceSnapshot = null;
           dirty = false;
           pending = null;
           confirmed = defaults();
@@ -388,26 +361,26 @@
           renderConfirmed();
         }
         target.textContent = peer
-          ? "Target Sub: " + (peer.label || peer.id) + " · ID " + peer.id
-          : "No Sub selected. Select a listener on Dashboard.";
+          ? "Target Puppet: " + (peer.label || peer.id) + " · ID " + peer.id
+          : "No Puppet selected. Select a verified Puppet bond on Dashboard.";
         if (!peer) {
-          selectedOnline = false;
-          status.textContent = "Choose a Sub to configure Text Overlay.";
+          selectedBonded = false;
+          status.textContent = "Choose a Puppet to configure Text Overlay.";
           updateAvailability(null);
           return;
         }
         showPeerState(peer, reselect || changed);
-        if (!peer.online) {
-          status.textContent = "Sub is offline. No changes can be sent until it reconnects.";
+        if (!peer.bonded) {
+          status.textContent = "The Puppet bond is not verified. No changes can be sent.";
         } else if (!remoteKnown) {
-          status.textContent = "Waiting for the Sub's saved overlay state…";
+          status.textContent = "Waiting for the Puppet's saved overlay state…";
         }
       }
 
       function send(command, payload, action) {
         const peer = context.getSelectedParticipant();
-        if (!peer?.online) {
-          status.textContent = "Sub is unreachable or offline. No change was sent.";
+        if (!peer?.bonded) {
+          status.textContent = "The Puppet bond is not verified. No change was sent.";
           return;
         }
         if (pending) {
@@ -427,14 +400,14 @@
           status.textContent = "Waiting for Sub confirmation…";
           renderButtons();
         } catch (error) {
-          status.textContent = "Sub is unreachable. The change was not confirmed: " +
+          status.textContent = "The Puppet did not confirm the change: " +
             (error && error.message ? error.message : "send failed");
           renderButtons();
         }
       }
 
       function requestState(peer) {
-        if (!peer?.online || syncRequestedFor === String(peer.id) || pending) return;
+        if (!peer?.bonded || syncRequestedFor === String(peer.id) || pending) return;
         syncRequestedFor = String(peer.id);
         try {
           const requestId = context.sendCommand("textOverlay.get", {}, peer.id);
@@ -535,7 +508,7 @@
       const offSelection = context.onSelectionChange(peer => setPeer(peer, true));
       const offStatus = context.onParticipantStatus(peer => {
         if (String(peer.id) !== String(selectedId)) return;
-        target.textContent = "Target Sub: " + (peer.label || peer.id) + " · ID " + peer.id;
+        target.textContent = "Target Puppet: " + (peer.label || peer.id) + " · ID " + peer.id;
         setPeer(peer, true);
       });
       const offResponse = context.onResponse(applyResponse);

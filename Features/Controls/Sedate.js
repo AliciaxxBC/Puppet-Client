@@ -25,7 +25,7 @@
       };
 
       let selectedId = null;
-      let lastOnline = null;
+      let lastBonded = null;
 
       const make = (tag, className, value) => {
         const node = document.createElement(tag);
@@ -175,13 +175,13 @@
           ? "Controlling: " + (peer.label || peer.id) + " · ID " + peer.id
           : "No listener selected. Select one on Dashboard.";
 
-        const disabled = !peer || !peer.online;
+        const disabled = !peer || !peer.bonded;
         for (const toggle of Object.values(controls)) toggle.disabled = disabled;
       }
 
       function sendState(peer, save) {
-        if (!peer || !peer.online) {
-          status.textContent = "Select an online listener on Dashboard first.";
+        if (!peer || !peer.bonded) {
+          status.textContent = "Select a verified Puppet bond on Dashboard first.";
           return;
         }
 
@@ -198,19 +198,19 @@
 
       function loadFor(peer, applySaved) {
         selectedId = peer?.id || null;
-        lastOnline = !!peer?.online;
+        lastBonded = !!peer?.bonded;
         const saved = peer ? context.getSetting("state", null, peer.id) : null;
         Object.assign(state, normalise(saved));
         update();
 
-        if (peer?.online) {
+        if (peer?.bonded) {
           sendState(peer, false);
           status.textContent = applySaved && saved
             ? "Restoring saved Sedate settings on listener…"
             : "Applying current Sedate settings…";
         } else {
           status.textContent = peer
-            ? "Listener is offline. Settings will apply when connected."
+            ? "The Puppet bond is not verified. Settings will apply when connected."
             : "Choose a listener to configure Sedate.";
         }
       }
@@ -231,8 +231,8 @@
       loadFor(context.getSelectedParticipant(), true);
       const pollTimer = setInterval(() => {
         const peer = context.getSelectedParticipant();
-        const online = !!peer?.online;
-        if ((peer?.id || null) !== selectedId || online !== lastOnline) {
+        const online = !!peer?.bonded;
+        if ((peer?.id || null) !== selectedId || online !== lastBonded) {
           loadFor(peer, true);
         }
       }, 1000);
