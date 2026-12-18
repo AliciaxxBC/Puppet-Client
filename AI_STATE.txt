@@ -92,12 +92,11 @@ Target architecture after Phase B:
 
 PROGRESS:
 A. Plan approval — DONE (Manager PASS; Breaker PASS); last verified plan commit e4fc4c6a72081ac1becfa55b6d44ad779237889f.
-B. One loader and code restructure — IN PROGRESS; last verified commit fed1552c90abd70f39b6ddfe80add86968d70b24.
-C. Bond engine and multi-client tests — TODO; last verified commit e4fc4c6a72081ac1becfa55b6d44ad779237889f.
-D. Profile menu, popups and five-second confirmations — TODO; last verified commit e4fc4c6a72081ac1becfa55b6d44ad779237889f.
-E. Renaming, docs, migration and final cleanup — TODO; last verified commit e4fc4c6a72081ac1becfa55b6d44ad779237889f.
-F. Final Manager/Breaker review, merge and install links — TODO; last verified commit e4fc4c6a72081ac1becfa55b6d44ad779237889f.
-
+B. One loader and code restructure — DONE (Manager PASS; Breaker PASS; 20/20 active JS parse checks); last verified implementation commit 710f1383f760b78a189559d6e5194a5d2bc3906c.
+C. Bond engine and multi-client tests — IN PROGRESS; last verified commit 710f1383f760b78a189559d6e5194a5d2bc3906c.
+D. Profile menu, popups and five-second confirmations — TODO; last verified commit 710f1383f760b78a189559d6e5194a5d2bc3906c.
+E. Renaming, docs, migration and final cleanup — TODO; last verified commit 710f1383f760b78a189559d6e5194a5d2bc3906c.
+F. Final Manager/Breaker review, merge and install links — TODO; last verified commit 710f1383f760b78a189559d6e5194a5d2bc3906c.
 ASSUMPTIONS AND OPEN QUESTIONS:
 - ExtensionSettings is the selected server-synced account store because BCX uses Player.ExtensionSettings and ServerPlayerExtensionSettingsSync. Confirm the current live game accepts the PuppetClient key and survives relog/device switching before calling persistence PASS.
 - BCX's current source shows DialogMenuButtonBuild, a shared DialogMenuButton array and click hitboxes indexed from the right edge. The exact safe insertion point and available icon slot must be confirmed against the current game build and real client; do not assume a fixed BCX index.
