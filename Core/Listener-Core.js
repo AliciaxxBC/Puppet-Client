@@ -8,6 +8,7 @@
 
   const ROOT = typeof window !== "undefined" ? window : globalThis;
   const PROTOCOL = "PUPPET/1";
+  const MESSAGE_VERSION = 1;
 
   function create(options = {}) {
     const listenerId = String(
@@ -52,6 +53,7 @@
         return transport.send({
           ...fields,
           protocol: PROTOCOL,
+          version: MESSAGE_VERSION,
           from: listenerId,
           sentAt: Date.now()
         });
@@ -94,6 +96,7 @@
     function createResponse(request, status, result, error) {
       return {
         protocol: PROTOCOL,
+        version: MESSAGE_VERSION,
         kind: "response",
         from: listenerId,
         to: String(request.from),
@@ -120,7 +123,11 @@
       const handler = commands.get(command);
       const controller = controllers.get(sender);
 
-      if (!controller || !controllerIsAuthorized(sender)) return;
+      if (!controller) return;
+      if (!controllerIsAuthorized(sender)) {
+        controllers.delete(sender);
+        return;
+      }
 
       if (!handler) {
         const reply = createResponse(
@@ -248,6 +255,7 @@
         !active ||
         !packet ||
         packet.protocol !== PROTOCOL ||
+        packet.version !== MESSAGE_VERSION ||
         typeof packet.kind !== "string"
       ) {
         return;
@@ -346,7 +354,7 @@
         const cutoff = Date.now() - controllerTimeoutMs;
 
         for (const [id, controller] of controllers) {
-          if (controller.lastSeen < cutoff) {
+          if (!controllerIsAuthorized(id) || controller.lastSeen < cutoff) {
             controllers.delete(id);
           }
         }

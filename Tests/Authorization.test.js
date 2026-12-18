@@ -27,17 +27,28 @@ function makeListener(allowed) {
   });
   listener.registerCommand("luck.set", payload => payload.value);
   listener.attachTransport(transport);
-  return { listener, receive: packet => receive(packet), outbound };
+  return {
+    listener,
+    receive: packet => receive(packet),
+    receiveFrom: (serverSender, packet) => receive({
+      ...packet,
+      protocol: "PUPPET/1",
+      version: 1,
+      from: String(serverSender)
+    }),
+    outbound
+  };
 }
 
 const packet = (kind, from, extra = {}) => ({
-  protocol: "PUPPET/1", kind, from, to: "200", ...extra
+  protocol: "PUPPET/1", version: 1, kind, from, to: "200", ...extra
 });
 
 test("unbonded and wrong-role senders cannot register as Puppeteers", () => {
   const env = makeListener(id => id === "100");
-  env.receive(packet("hello", "999", { metadata: { role: "puppeteer" } }));
-  env.receive(packet("hello", "100", { metadata: { role: "puppet" } }));
+  env.receiveFrom("999", packet("hello", "100", { metadata: { role: "puppeteer" } }));
+  env.receiveFrom("100", packet("hello", "999", { metadata: { role: "puppet" } }));
+  env.receiveFrom("999", packet("presence", "100", { metadata: { role: "puppeteer" } }));
   assert.equal(env.listener.getControllers().length, 0);
   env.listener.stop();
 });
@@ -48,15 +59,22 @@ test("a verified Puppeteer can send commands, but losing authorization blocks la
   let executions = 0;
   env.listener.unregisterCommand("luck.set");
   env.listener.registerCommand("luck.set", () => { executions += 1; return true; });
-  env.receive(packet("hello", "100", { metadata: { role: "puppeteer" } }));
+  env.receiveFrom("100", packet("hello", "999", { metadata: { role: "puppeteer" } }));
   assert.equal(env.listener.getControllers().length, 1);
-  env.receive(packet("command", "100", {
+  assert.equal(env.listener.getControllers()[0].id, "100");
+  const command = {
     requestId: "one", command: "luck.set", feature: "luck", payload: {}
-  }));
+  };
+  env.receiveFrom("100", packet("command", "999", command));
+  env.receiveFrom("100", packet("command", "999", command));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(executions, 1);
+  // A replay after completion is answered from cache, never executed again.
+  env.receiveFrom("100", packet("command", "999", command));
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(executions, 1);
   allowed = false;
-  env.receive(packet("command", "100", {
+  env.receiveFrom("100", packet("command", "999", {
     requestId: "two", command: "luck.set", feature: "luck", payload: {}
   }));
   await new Promise(resolve => setTimeout(resolve, 0));

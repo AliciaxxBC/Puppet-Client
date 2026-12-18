@@ -7,6 +7,7 @@
 
   const ROOT = typeof window !== "undefined" ? window : globalThis;
   const PROTOCOL = "PUPPET/1";
+  const MESSAGE_VERSION = 1;
   const own = (value, key) =>
     Object.prototype.hasOwnProperty.call(value, key);
 
@@ -346,6 +347,7 @@
         stopped ||
         !packet ||
         packet.protocol !== PROTOCOL ||
+        packet.version !== MESSAGE_VERSION ||
         typeof packet.kind !== "string"
       ) {
         return;
@@ -396,6 +398,12 @@
       }
 
       if (packet.kind === "response") {
+        if (!participantIsAuthorized(sender)) {
+          participants.delete(sender);
+          if (selectedId === sender) setSelected(null);
+          renderDashboard();
+          return;
+        }
         const requestId =
           packet.requestId == null ? "" : String(packet.requestId);
 
@@ -430,6 +438,7 @@
         return transport.send({
           ...fields,
           protocol: PROTOCOL,
+          version: MESSAGE_VERSION,
           from: controllerId,
           sentAt: Date.now()
         });
@@ -456,13 +465,18 @@
 
         const cutoff = Date.now() - participantTimeoutMs;
 
-        for (const peer of participants.values()) {
-          if (peer.online && peer.lastSeen < cutoff) {
+        for (const peer of [...participants.values()]) {
+          if (!participantIsAuthorized(peer.id)) {
+            participants.delete(peer.id);
+            if (selectedId === peer.id) setSelected(null);
+            notifyStatus({ ...peer, online: false, lastResponse: "Relationship no longer verified" });
+          } else if (peer.online && peer.lastSeen < cutoff) {
             setParticipantStatus(peer.id, false, {
               lastResponse: "Heartbeat lost"
             });
           }
         }
+        renderDashboard();
 
         sendPacket({
           kind: "presence",
