@@ -136,5 +136,5 @@
 
   ROOT[KEY] = api;
   ROOT.PuppetProfileMenu = api;
-  console.info("[Puppet Client] Self-profile menu installed; menu placement follows the live DialogMenuButton array.");
+  console.info("[Puppet Client] Profile hook installed; button placement/click routing use the live DialogMenuButton array and BC coordinate grid.");
 })();

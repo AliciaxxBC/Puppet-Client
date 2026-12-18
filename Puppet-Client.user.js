@@ -20,7 +20,7 @@
 (() => {
   "use strict";
   const ROOT=window;
-  const PREFIX="[Puppet Client Loader]";
+  const PREFIX="[Puppet Client]";
   const REPOSITORY="AliciaxxBC/Puppet-Client";
   const CHANNEL="reform";
   const API_URL="https://api.github.com/repos/"+REPOSITORY+"/git/ref/heads/"+CHANNEL;
@@ -38,9 +38,40 @@
   const warn=(...args)=>console.warn(PREFIX,...args);
   const fail=(...args)=>console.error(PREFIX,...args);
 
-  function waitForDocument(){
-    if(document.head||document.documentElement)return Promise.resolve();
-    return new Promise(resolve=>document.addEventListener("DOMContentLoaded",resolve,{once:true}));
+  function waitForDocumentBody(){
+    if(document.body)return Promise.resolve(document.body);
+    return new Promise(resolve=>{
+      const finish=()=>{
+        if(!document.body)return;
+        observer.disconnect();
+        document.removeEventListener("DOMContentLoaded",finish);
+        resolve(document.body);
+      };
+      const observer=new MutationObserver(finish);
+      observer.observe(document.documentElement||document,{childList:true,subtree:true});
+      document.addEventListener("DOMContentLoaded",finish,{once:true});
+      finish();
+    });
+  }
+
+  function showErrorBadge(reason){
+    try{
+      const parent=document.body||document.documentElement;
+      if(!parent)return;
+      let badge=document.getElementById("puppet-client-startup-error");
+      if(!badge){
+        badge=document.createElement("div");
+        badge.id="puppet-client-startup-error";
+        badge.setAttribute("role","alert");
+        badge.style.cssText="position:fixed;z-index:2147483647;top:10px;left:50%;transform:translateX(-50%);max-width:min(720px,94vw);padding:10px 14px;border:1px solid #d65b78;border-radius:8px;background:#260e18;color:#ffe8ee;box-shadow:0 6px 24px #0009;font:13px/1.45 system-ui,sans-serif;white-space:pre-wrap;overflow-wrap:anywhere;cursor:pointer";
+        badge.title="Click to dismiss";
+        badge.addEventListener("click",()=>badge.remove());
+        parent.appendChild(badge);
+      }
+      badge.textContent="Puppet Client could not start: "+String(reason||"Unknown startup error")+". Click to dismiss.";
+    }catch(error){
+      console.error(PREFIX,"Could not display startup error badge:",error);
+    }
   }
 
   async function resolveChannelCommit(){
@@ -217,17 +248,28 @@
     let puppetTransport = null;
     let retryAt = 0;
     let pageHideHandler = null;
+    let lastWaitingReason = "";
+    let gameReadyLogged = false;
     const puppeteer = ROOT.PuppetClientPuppeteer;
 
-    function gameIsReady() {
+    function gameReadiness() {
+      const missing = [];
       const member = Number(ROOT.Player?.MemberNumber);
-      return Number.isSafeInteger(member) && member > 0 &&
-        typeof ROOT.ServerSend === "function" &&
-        typeof ROOT.ChatRoomMessage === "function" &&
-        !!ROOT.PuppetClientPuppeteer && typeof ROOT.PuppetClientPuppeteer.setIdentity === "function" &&
-        !!ROOT.PuppetClientPuppetCore && !!ROOT.PuppetClientPuppetFeatures &&
-        !!ROOT.PuppetClientTransport && !!ROOT.PuppetClientSession &&
-        !!ROOT.PuppetBondDialogs && !!ROOT.PuppetClientModSDK?.api;
+      if (!Number.isSafeInteger(member) || member <= 0) missing.push("logged-in Player.MemberNumber");
+      if (typeof ROOT.ServerSend !== "function") missing.push("ServerSend");
+      if (typeof ROOT.ChatRoomMessage !== "function") missing.push("ChatRoomMessage");
+      if (!ROOT.PuppetClientPuppeteer || typeof ROOT.PuppetClientPuppeteer.setIdentity !== "function") missing.push("PuppetClientPuppeteer");
+      if (!ROOT.PuppetClientPuppetCore) missing.push("PuppetClientPuppetCore");
+      if (!ROOT.PuppetClientPuppetFeatures) missing.push("PuppetClientPuppetFeatures");
+      if (!ROOT.PuppetClientTransport) missing.push("PuppetClientTransport");
+      if (!ROOT.PuppetClientSession) missing.push("PuppetClientSession");
+      if (!ROOT.PuppetBondDialogs) missing.push("PuppetBondDialogs");
+      if (!ROOT.PuppetClientModSDK?.api) missing.push("PuppetClientModSDK (Mod SDK registration)");
+      return {ready:missing.length===0,missing};
+    }
+
+    function gameIsReady() {
+      return gameReadiness().ready;
     }
 
     function syncBondedPuppets(snapshot) {
@@ -362,7 +404,8 @@
         return true;
       } catch (error) {
         retryAt = Date.now() + 3000;
-        console.error("[Puppet Client] Account runtime startup failed; retrying after cleanup.", error);
+        console.error(PREFIX,"Account runtime startup failed; retrying after cleanup.", error);
+        showErrorBadge("Account runtime startup failed: "+String(error&&error.message||error));
         try { unsubscribeRelationshipChanges?.(); } catch {}
         unsubscribeRelationshipChanges = null;
         try { puppeteer?.syncBondedParticipants?.([]); } catch {}
@@ -412,22 +455,35 @@
       const currentMember = Number(ROOT.Player?.MemberNumber);
       if (!Number.isSafeInteger(currentMember) || currentMember <= 0) {
         if (memberNumber !== null) detachAccountRuntime();
-        return;
       }
       if (Date.now() < retryAt) return;
-      if (!gameIsReady()) return;
+      const readiness = gameReadiness();
+      if (!readiness.ready) {
+        const reason = readiness.missing.join(", ");
+        if (reason !== lastWaitingReason) {
+          lastWaitingReason = reason;
+          console.info(PREFIX,"Waiting for game/account readiness; missing:",reason);
+        }
+        return;
+      }
+      if (!gameReadyLogged) {
+        gameReadyLogged = true;
+        lastWaitingReason = "";
+        console.info(PREFIX,"Game ready; account services and Mod SDK registration are available.");
+      }
       startForCurrentAccount();
     };
 
     timer = setInterval(tick, 500);
     tick();
-    console.info("[Puppet Client] Pre-login loader ready; waiting for a logged-in account.");
+    console.info(PREFIX,"Pre-login runtime monitor ready; the Puppeteer panel should be visible in minimised form.");
   }
 
   async function start(){
-    log("Loader matched",location.href);
-    log("Waiting for the document before resolving main and downloading source files.");
-    await waitForDocument();
+    log("Loader started on",location.href);
+    log("Waiting for document.body before creating the panel or loading modules.");
+    await waitForDocumentBody();
+    log("document.body is ready.");
     const result=await downloadSources();
     state.commit=result.ref;
     state.status="executing";
@@ -449,5 +505,6 @@
     state.status="failed";
     state.error=String(error&&error.message||error);
     fail("Startup stopped; no further source files or runtime bootstrap will execute.",error);
+    showErrorBadge(state.error);
   });
 })();

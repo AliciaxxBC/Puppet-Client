@@ -1081,6 +1081,7 @@
       renderDashboard();
       updateConnectionStatus();
       setMinimized(true);
+      console.info("[Puppet Client] Puppeteer panel created in minimised form.");
     }
 
     function stop() {
