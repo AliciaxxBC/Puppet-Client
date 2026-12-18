@@ -101,3 +101,38 @@ test("feature state is cloned and bounded", () => {
   assert.throws(() => account.setFeatureState("../invalid", {}), /Invalid feature storage key/);
   assert.throws(() => account.setFeatureState("huge", "x".repeat(13000)), /too large/);
 });
+
+
+test("all six Puppet feature states, blocks and cooldowns restore from account settings", () => {
+  const env = makeEnvironment();
+  const store = env.window.PuppetClientStorage.create();
+  const account = store.create(123);
+  const states = {
+    blindness: { enabled: true, strength: 4 },
+    luck: { value: 25 },
+    sedate: { enabled: true, locked: ["chat"] },
+    "text-overlay": { enabled: true, text: "Persistent overlay" },
+    type: { enabled: true, content: "Persistent type" },
+    words: { enabled: true, count: 15 }
+  };
+  for (const [featureId, value] of Object.entries(states)) {
+    assert.equal(account.setFeatureState(featureId, value), true);
+  }
+
+  const relationship = account.getRelationshipRecord();
+  relationship.blockedMembers = ["456"];
+  relationship.cooldowns = { "456": 123456789 };
+  relationship.sealedPuppets = ["456"];
+  assert.equal(account.saveRelationshipRecord(relationship), true);
+
+  const persisted = JSON.parse(JSON.stringify(env.window.Player.ExtensionSettings.PuppetClient));
+  const reload = makeEnvironment(persisted);
+  const restored = reload.window.PuppetClientStorage.create().create(123);
+  for (const [featureId, value] of Object.entries(states)) {
+    assert.deepEqual(restored.getFeatureState(featureId), value, featureId + " feature state");
+  }
+  const restoredRelationship = restored.getRelationshipRecord();
+  assert.deepEqual(restoredRelationship.blockedMembers, ["456"]);
+  assert.deepEqual(restoredRelationship.cooldowns, { "456": 123456789 });
+  assert.deepEqual(restoredRelationship.sealedPuppets, ["456"]);
+});

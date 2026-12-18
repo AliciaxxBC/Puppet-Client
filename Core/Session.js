@@ -651,7 +651,8 @@
         saveWorld();
         waitingForRecords.delete(sender);
         lastPeerSyncAt.set(sender, now());
-        if (reconciled.status !== "matched") {
+        if (reconciled.status === "one_sided_bond_cleared" ||
+            reconciled.status === "seal_mismatch_cleared") {
           sendToPeer({ kind: "bond-sync", record: localRecord() }, sender, true);
         }
         if (packet.kind === "bond-active") {

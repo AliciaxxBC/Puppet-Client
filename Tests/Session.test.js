@@ -263,3 +263,150 @@ test("offline during confirmation expires and rolls back both account snapshots 
   a.session.stop();
   reconnectedB.session.stop();
 });
+
+
+function completeBond(puppeteer, puppet, clock, puppetId) {
+  assert.equal(puppeteer.session.handleAction({
+    type: "request",
+    targetMemberNumber: puppetId,
+    targetName: "Puppet " + puppetId
+  }).ok, true);
+  const transactionId = puppeteer.store.getRelationshipRecord().pendingTransactionId;
+  assert.ok(transactionId);
+  assert.equal(puppet.session.handleAction({
+    type: "accept",
+    transactionId
+  }).ok, true);
+  clock.value += Engine.CONFIRM_DELAY_MS + 1;
+  assert.equal(puppet.session.handleAction({
+    type: "confirm",
+    transactionId
+  }).ok, true);
+  assert.equal(puppeteer.session.handleAction({
+    type: "confirm",
+    transactionId
+  }).ok, true);
+  return transactionId;
+}
+
+test("reload and reconnect re-verify matching records and reject a one-sided update", () => {
+  const clock = { value: 700000 };
+  const bus = new FakeBus();
+  const a = createClient(701, [701, 702, 703], bus, clock);
+  const b = createClient(702, [701, 702, 703], bus, clock);
+  const c = createClient(703, [701, 702, 703], bus, clock);
+  completeBond(a, b, clock, 702);
+
+  assert.equal(a.session.isVerifiedPuppet("702"), true);
+  assert.equal(b.session.isVerifiedPuppeteer("701"), true);
+  assert.ok(a.store.getPeerRecord("702"));
+  assert.ok(b.store.getPeerRecord("701"));
+
+  a.session.stop();
+  b.session.stop();
+  c.session.stop();
+
+  // Cached account records never restore authority by themselves.
+  const aReloaded = createClient(701, [701, 702, 703], bus, clock, a.store);
+  assert.equal(aReloaded.session.isVerifiedPuppet("702"), false);
+
+  const bReloaded = createClient(702, [701, 702, 703], bus, clock, b.store);
+  assert.equal(bReloaded.session.isVerifiedPuppeteer("701"), true);
+  aReloaded.session.reconcile();
+  assert.equal(aReloaded.session.isVerifiedPuppet("702"), true);
+  assert.equal(bReloaded.session.isVerifiedPuppeteer("701"), true);
+
+  // The Puppet's account now records that the parent edge is gone. Its
+  // reconnect sends that newer record; the still-running Puppeteer must revoke.
+  bReloaded.session.stop();
+  b.store.own.parent = null;
+  b.store.own.revision += 1;
+  const bAfterMismatch = createClient(702, [701, 702, 703], bus, clock, b.store);
+  assert.equal(bAfterMismatch.session.isVerifiedPuppeteer("701"), false);
+  assert.equal(aReloaded.session.isVerifiedPuppet("702"), false);
+  assert.equal(Engine.activeBond(aReloaded.session.getWorld(), "701", "702"), false);
+  assert.equal(Engine.activeBond(bAfterMismatch.session.getWorld(), "701", "702"), false);
+
+  aReloaded.session.stop();
+  bAfterMismatch.session.stop();
+});
+
+test("periodic record revalidation rejects stale and same-revision conflicting snapshots", () => {
+  const clock = { value: 800000 };
+  const bus = new FakeBus();
+  const a = createClient(801, [801, 802], bus, clock);
+  const b = createClient(802, [801, 802], bus, clock);
+  completeBond(a, b, clock, 802);
+
+  const known = a.store.getPeerRecord("802");
+  assert.ok(known && known.revision > 0);
+  const original = JSON.stringify(known);
+
+  // Unsolicited record responses are ignored.
+  const unsolicited = JSON.parse(original);
+  unsolicited.revision += 10;
+  a.session.handleMessage({
+    sender: "802",
+    channel: "beep",
+    packet: { protocol: "PUPPET/1", version: 1, kind: "record-response", record: unsolicited }
+  });
+  assert.equal(JSON.stringify(a.store.getPeerRecord("802")), original);
+
+  b.session.stop();
+  a.session.reconcile();
+  const stale = JSON.parse(original);
+  stale.revision -= 1;
+  a.session.handleMessage({
+    sender: "802",
+    channel: "beep",
+    packet: { protocol: "PUPPET/1", version: 1, kind: "record-response", record: stale }
+  });
+  const conflicting = JSON.parse(original);
+  conflicting.settings.revisionConflict = true;
+  a.session.handleMessage({
+    sender: "802",
+    channel: "beep",
+    packet: { protocol: "PUPPET/1", version: 1, kind: "record-response", record: conflicting }
+  });
+  assert.equal(JSON.stringify(a.store.getPeerRecord("802")), original);
+  assert.equal(a.session.isVerifiedPuppet("802"), true, "last confirmed bond remains pending a revalidation response");
+
+  clock.value += 16000;
+  bus.tick(801);
+  assert.equal(a.session.isVerifiedPuppet("802"), false, "expired revalidation fails closed");
+  assert.equal(Engine.activeBond(a.session.getWorld(), "801", "802"), true,
+    "stale packets must not rewrite the locally stored bond graph");
+
+  a.session.stop();
+});
+
+test("seal, blocks and request cooldown survive Session reload", () => {
+  const clock = { value: 900000 };
+  const bus = new FakeBus();
+  const a = createClient(901, [901, 902, 903], bus, clock);
+  const b = createClient(902, [901, 902, 903], bus, clock);
+  const c = createClient(903, [901, 902, 903], bus, clock);
+  completeBond(a, b, clock, 902);
+
+  assert.equal(a.session.handleAction({ type: "seal", memberNumber: "902" }).ok, true);
+  assert.equal(b.session.isSealed(), true);
+  assert.equal(a.session.handleAction({ type: "block", memberNumber: "903" }).ok, true);
+  const before = JSON.parse(JSON.stringify(b.store.getRelationshipRecord()));
+  const ownA = a.store.getRelationshipRecord();
+  const cooldown = ownA.cooldowns["902"];
+  assert.ok(cooldown > clock.value);
+  assert.ok(ownA.blockedMembers.includes("903"));
+
+  b.session.stop();
+  const reloadedB = createClient(902, [901, 902, 903], bus, clock, b.store);
+  const after = reloadedB.store.getRelationshipRecord();
+  assert.equal(reloadedB.session.isSealed(), true);
+  assert.deepEqual(after.seal, before.seal);
+  assert.deepEqual(after.blockedMembers, before.blockedMembers);
+  assert.deepEqual(after.cooldowns, before.cooldowns);
+  assert.equal(after.cooldowns["901"] !== undefined, true);
+
+  a.session.stop();
+  reloadedB.session.stop();
+  c.session.stop();
+});
