@@ -34,7 +34,7 @@ test("room transport replaces packet-body sender with ChatRoomMessage.Sender", (
   transport.subscribe(packet => { received = packet; });
   env.hooks.get("ChatRoomMessage").callback([{
     Content: "PuppetClient", Type: "Hidden", Sender: 100,
-    Dictionary: { protocol: "PUPPET/1", kind: "hello", from: "999", role: "puppeteer" }
+    Dictionary: { protocol: "PUPPET/1", version: 1, kind: "hello", from: "999", sender: "888", role: "puppeteer" }
   }], () => { throw new Error("The hidden message should be consumed."); });
   assert.equal(received.from, "100");
   assert.equal(received.sender, undefined);

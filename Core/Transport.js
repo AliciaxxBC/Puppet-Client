@@ -191,6 +191,7 @@
     const subscriptions = new Set();
     return Object.freeze({
       protocol: PROTOCOL,
+      version: MESSAGE_VERSION,
       sendRoom(packet, target) {
         return active && sendRoom(packet, target);
       },
@@ -217,6 +218,7 @@
 
   const api = Object.freeze({
     protocol: PROTOCOL,
+    version: MESSAGE_VERSION,
     create,
     createSession,
     sendRoom,
