@@ -15,10 +15,10 @@ DESIGN RULES
 ROOT-CAUSE DIAGNOSIS
 The previous build relied on a third-party CDN `@require` to create `window.bcModSdk`. App modules were downloaded in parallel, and only after all downloads did the first application module attempt SDK registration. If the external dependency was unavailable, registration returned without an API; the account runtime then silently polled for missing SDK/runtime globals. There was no useful on-screen failure badge. Separately, the loader accepted `document.head` as ready even though the panel immediately appends to `document.body`. This code path explains the absent login registration, profile hook and panel. The exact CDN failure in the user browser is UNVERIFIED because no console log was provided.
 
-CURRENT LOADER / SDK
+SHIPPED LOADER / SDK
 - `Puppet-Client.user.js` is the only userscript. Version 0.2.0; `@grant none`; `@run-at document-end`; `@inject-into page`; `@noframes`; matching Bondage Club hosts; download/update metadata points to `https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/main/Puppet-Client.user.js`.
 - Header has no `@require`. `CHANNEL = "main"` is the only source branch constant. The loader waits for `document.body`, resolves the current main commit, downloads and executes `Core/Vendor-Mod-SDK.js` then `Core/Mod-SDK.js` serially, checks `window.bcModSdk`, verifies the Puppet Client API and `getModsInfo()` registration, then downloads and executes the remaining 23 application modules in order.
-- `Core/Vendor-Mod-SDK.js` vendors Mod SDK 1.2.0 and includes its upstream MIT licence notice. The upstream build declares `var bcModSdk`; because this file wraps the vendor code in an IIFE, it explicitly assigns `window.bcModSdk = bcModSdk` afterwards. This export fix is essential; without it the registration module would not see the SDK global.
+- `Core/Vendor-Mod-SDK.js` vendors Mod SDK 1.2.0 and includes its upstream MIT licence notice. The upstream build declares `var bcModSdk`; because this file wraps the vendor code in an IIFE, it explicitly assigns `window.bcModSdk = bcModSdk` afterwards.
 - `Core/Mod-SDK.js` registers name `PuppetClient`, full name `Puppet Client`, version `1.30.0`, and the repository URL, using the same `registerMod()` / `getModsInfo()` pattern as the working Lucy addon. It fails loudly on missing SDK or duplicate identity.
 - All startup logs use `[Puppet Client]`. They identify loader start, body readiness, module download/execution, SDK registration, missing runtime globals, game readiness, profile-hook installation, panel creation and account-runtime failures. Fatal startup/profile-placement failures show a dismissible on-screen error badge.
 
@@ -28,7 +28,7 @@ PROFILE MENU — MANAGER REVIEW
 - BCX `src/modules/miscPatches.ts` hooks `DialogMenuButtonClick` at priority 5, reads `CharacterGetCurrent()`, loops `GetDialogMenuButtonArray()`, and tests `MouseIn(1885 - I * 110, 15, 90, 90)`. Puppet Client clicks at priority 4, lets BCX handle its entries first, then intercepts only its own live array slot.
 - BCX source also confirms `InterfaceTextGet` and `DrawGetImage` as menu text/image redirect hooks; Puppet Client uses those names at priority 11 (BCX uses 10) to show “Puppeteer” and reuse the built-in Heart icon.
 - The profile button uses the live `DialogMenuButton` array, never a fixed index. It refuses to add the button if the 2000px canvas slot would overlap/clip. Missing array, no free slot or menu-open failure is logged and shown via the error badge.
-- The game source URL supplied by the user (`Bondage-Club/Bondage-Club`) returns 404. The public source is GitLab `BondageProjects/Bondage-College`, under `BondageClub/`. Its public DialogMenuMode merge request confirms a single `DialogMenuMode` state model; BCX/Divine source was used for hook signatures and coordinates. Raw current game-source files could not be independently retrieved here.
+- The supplied GitHub game-source URL returns 404. The public source is GitLab `BondageProjects/Bondage-College`, under `BondageClub/`. Its DialogMenuMode merge request confirms the single `DialogMenuMode` model; BCX/Divine source was used for hook signatures and coordinates. Raw current game-source files could not be independently retrieved here.
 
 PANEL LIFECYCLE
 - `Core/Puppeteer-Core.js` creates the floating panel as soon as the loader confirms `document.body` exists; this is before account login. It starts minimised with the bubble visible and is draggable.
@@ -39,8 +39,8 @@ REGRESSION TESTS
 - Only `Tests/Bond-Engine.test.js` and `Tests/Loader.test.js` remain. The nine mocked game/UI/transport/storage/session suites were removed as requested.
 - Bond-engine suite: 41 tests for pure relationship rules, consent, two-party Confirm, expiry, cycles, release, seal, blocking, sender forgery, replay, swap rollback and reconnect reconciliation.
 - Loader suite: 3 tests for userscript syntax/metadata, one main channel, no `@require`, version, 25 module paths, SDK-first order, vendor SDK global export and the single installer.
-- `npm test` runs only these two suites. GitHub Actions now runs it for pushes to both `reform` and `main`.
-- CI from the earlier 89-test tree is NOT evidence for the current release tree. Inspect CI only once after final merge, as requested.
+- `npm test` runs only these two suites. GitHub Actions runs it for pushes to both `reform` and `main`.
+- Final main CI run `50217970514`: PASS, 44 tests, 44 passed, 0 failed. It checked merged code commit `1a63448cc37760f4aafdfe44e89aa46031deb9fd`.
 
 MANAGER STATUS — ITEMS 1 TO 6
 | Item | Status | Evidence / boundary |
@@ -59,10 +59,10 @@ REAL-GAME ITEMS STILL NOT TESTED
 - Real AccountBeep delivery/size limits, ExtensionSettings sync, relog and cross-device persistence.
 - Live two- or three-account bond/swap/session test.
 
-RELEASE STATUS
-- All edits to this point are on `reform`; `main` has not yet been updated.
+RELEASE
+- `reform` was fast-forwarded into `main`; no force push was used. The production raw install URL was opened and returned the current version 0.2.0 header, `CHANNEL="main"`, `@grant none`, main download/update URLs, and no `@require`.
 - Read-only reference repositories were only inspected, never modified.
-- Final steps: inspect the final `reform` tree/header/docs and branch compare; create a fast-forward merge of `reform` into `main`; open the main raw install URL and verify it serves version 0.2.0, `CHANNEL="main"`, and no `@require`; then inspect the one final CI run. Do not claim real-game acceptance without a live user test.
+- Actual game execution remains NOT TESTED. Do not claim real-game acceptance without a live user test.
 
 NEXT STEP
-FINAL MANAGER CHECK AND SHIP: verify the current `reform` tree has only the two permitted test files, the header and metadata point only to `main`, the README/docs are consistent, and no loader file contains a prerelease branch string. Then fast-forward `main` to `reform` using an expected-head lease, open the raw main install URL, and inspect CI once. User explicitly authorised this merge in the current task.
+USER ACTION: install `https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/main/Puppet-Client.user.js` after disabling the old separate Lucy DOM and Lucy SUB scripts. Test login mod listing, profile menu with/without BCX, minimised panel, Seal/unseal, two/three-account bonds and relog persistence. Send the full browser console lines beginning `[Puppet Client]` and the error-badge text if anything fails.
