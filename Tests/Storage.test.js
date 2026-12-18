@@ -32,7 +32,8 @@ test("creates a member-scoped ExtensionSettings record and requests server synch
   const account = env.store.create(123);
   assert.equal(account.memberNumber, "123");
   assert.equal(account.getRelationshipRecord().memberNumber, "123");
-  assert.deepEqual(account.getAllRecords().map(x => x.memberNumber), ["123"]);
+  assert.equal(account.getAllRecords().length, 1);
+  assert.equal(account.getAllRecords()[0].memberNumber, "123");
   assert.deepEqual(env.writes, [{ key: "PuppetClient", force: true }]);
   assert.equal(env.window.Player.ExtensionSettings.PuppetClient.schemaVersion, 1);
 });
