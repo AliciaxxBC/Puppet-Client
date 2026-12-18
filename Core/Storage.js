@@ -200,6 +200,24 @@
         mutate(next => { next.relationship = clone(record); });
         return true;
       },
+      saveWorldRecords(ownRecord, peerRecords) {
+        if (!validRelationship(ownRecord, memberNumber) || !Array.isArray(peerRecords)) {
+          throw new TypeError("World snapshots are invalid or do not belong to this account.");
+        }
+        const peers = {};
+        for (const record of peerRecords) {
+          const peer = validMember(record && record.memberNumber);
+          if (!peer || peer === memberNumber || !validRelationship(record, peer)) {
+            throw new TypeError("A peer world snapshot has an invalid identity or shape.");
+          }
+          peers[peer] = clone(record);
+        }
+        mutate(next => {
+          next.relationship = clone(ownRecord);
+          next.peers = peers;
+        });
+        return true;
+      },
       getPeerRecord(peerRaw) {
         const peer = validMember(peerRaw);
         return peer ? clone(data.peers[peer] || null) : null;
