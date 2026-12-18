@@ -1,42 +1,27 @@
-# Violentmonkey loader — one userscript
+# Puppet Client userscript loader
 
-## Development build
+## Installation
 
-Install this single userscript while testing the `reform` branch:
-
-`https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/reform/Puppet-Client.user.js`
-
-Disable/remove the earlier separate role-specific userscripts first. The single installer has one pinned third-party dependency, Mod SDK 1.2.0. Internal source modules are downloaded with caching disabled from one resolved `reform` commit on every page load.
-
-## Source execution order
-
-1. `Core/Mod-SDK.js`
-2. `Core/Puppeteer-Core.js`
-3. `Core/Puppet-Core.js`
-4. `Core/Transport.js`
-5. `Core/Bond-Engine.js`
-6. `UI/Bond-Dialogs.js`
-7. `UI/Profile-Menu.js`
-8. `Core/Puppeteer-Features.js`
-9. `UI/Control-Panel.js`
-10. `Core/Puppet-Features.js`
-11–16. `Features/Executors/` — Luck, Sedate, Blindness, Type, Words and Text Overlay.
-17–22. `Features/Controls/` — Luck, Sedate, Blindness, Type, Words and Text Overlay.
-
-The loader downloads and validates the full list before executing any module.
-
-## Profile button testing
-
-The profile menu hook loads before account login. It uses the same BCX-compatible SDK hooks on every client. It adds a self-only button on the main Items/Permissions screen when a focused group is selected. It appends after the current menu array if a visible slot remains; otherwise it declines to add the button. It is intentionally absent on other characters and extended/item-specific submenus.
-
-## Production channel
-
-Do not install the production URL until Phase F has passed and the branch has been merged:
+Install the one userscript:
 
 `https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/main/Puppet-Client.user.js`
 
-The production loader will then resolve and fetch the newest `main) source set on every page load.
+Disable the earlier separate Lucy DOM and Lucy SUB userscripts first. Puppet Client uses `@grant none`, `@run-at document-end`, and no `@require` metadata. The Mod SDK v1.2.0 distribution is vendored at `Core/Vendor-Mod-SDK.js` with its MIT notice and is loaded into the page context before the Puppet Client registration module.
 
-## CSP limitations
+## Startup sequence
 
-The loader tries nonce-authorised inline execution, then Blob-backed script execution, then a cache-busted raw GitHub script URL. Source fetches need page `connect-src` to allow GitHub API/raw sources; execution needs the nonce, `blob:`, or raw GitHub origin allowed by `script-src`. A strict page CSP blocking all options cannot be bypassed by an `@grant none` page-injected userscript.
+1. Wait until `document.body` exists.
+2. Resolve the current `main` commit and load `Core/Vendor-Mod-SDK.js`.
+3. Load `Core/Mod-SDK.js`; register `PuppetClient` and verify it appears in `bcModSdk.getModsInfo()`.
+4. Download and execute the remaining source modules sequentially.
+5. The Puppeteer core creates the minimised panel before account login.
+6. Once game/account globals are available, the session and transports connect.
+7. The profile button uses the live `DialogMenuButton` array and BC coordinate grid; it is added after Divine/BCX build hooks and its click is handled after BCX's dispatcher.
+
+The loader logs each stage with the `[Puppet Client]` prefix. A fatal error produces a console report and a dismissible on-screen badge. Missing runtime globals are logged by name.
+
+## Source execution and CSP
+
+The loader tries nonce-authorised inline execution, then Blob-backed script execution, then a cache-busted raw GitHub script URL. Source fetches need page `connect-src` to allow the GitHub API and raw GitHub; execution needs the nonce, `blob:`, or the raw GitHub origin allowed by `script-src`. A strict page CSP blocking all those paths cannot be bypassed by a page-injected userscript.
+
+Tampermonkey/Violentmonkey use the same `@grant none` page-context design. `@inject-into page` is also present for Violentmonkey.
