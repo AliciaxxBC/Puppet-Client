@@ -17,7 +17,7 @@ GLOSSARY & DESIGN RULES
 ARCHITECTURE
 - Puppet-Client.user.js: only installer/loader; CHANNEL is reform for testing and changes to main only at Phase F.
 - dist/: four ordered SDK/runtime delivery bundles. scripts/build-bundles.js regenerates them from maintained source.
-- Core/Bond-Engine.js: pure account/transaction state machine, isolated from DOM, game globals, network, timers and storage.
+- Core/Bond-Engine.js: pure account/transaction state machine, isolated from browser UI, game globals, network, timers and storage.
 - Core/Transport.js: versioned room/account-beep transport; unwraps authoritative server sender identity.
 - Core/Storage.js: account-owned ExtensionSettings schema and explicit legacy-key import.
 - Core/Session.js: protocol/session orchestration, transaction expiry, peer verification and reconnect reconciliation.
@@ -29,21 +29,21 @@ PROGRESS
 - Phase A: DONE — target non-empty; source/docs and read-only legacy, BCX and SDK references reviewed; plan approved. Base: 03a856d915ac6caa402806119080e7d482141df7. Plan commit: 2122dcd4a56835ffadd9a8d31e47c100c18e776b.
 - Phase B: DONE — reform installer/CHANNEL and both update URLs now target reform; SDK-first registration, four-bundle order, pre-login panel and six features preserved. Docs aligned; MANAGER PASS. Code: d30ecf8697b626b988e4f28c0eeea3551112ac20.
 - Phase C: DONE — pure engine/session hardened for active-child Seal, orphan-seal reconciliation, block/transaction coordination, bounded full ancestry, idempotent duplicate requests, strict target and denial sender validation, known-peer-only record replies, and correct Seal-vs-Release verification. Runtime-1/runtime-2 regenerated; MANAGER PASS (source review). Code: cf562a463677e806e0583e7aa0ea950889377cd4.
-- Phase D: DONE — profile menu now exposes reopen/review/cancel for persisted pending transactions; sealed users see access state and cannot request another Puppeteer; either swap participant can decline before mutual Confirm; duplicate local Confirm screen removed. Existing live-array profile hook and floating panel retained; two affected bundles regenerated. MANAGER PASS (source review). Code: fb961f8ba8402ac09bba1724910bb1a7027452c6.
-- Phase E: TODO — full product naming sweep, explicit migrations and obsolete-file cleanup.
+- Phase D: DONE — profile menu exposes reopen/review/cancel for persisted pending transactions; sealed users see access state and cannot request another Puppeteer; either swap participant can decline before mutual Confirm; duplicate local Confirm screen removed. Existing live-array profile hook and floating panel retained; two affected bundles regenerated. MANAGER PASS (source review). Code: fb961f8ba8402ac09bba1724910bb1a7027452c6.
+- Phase E: DONE — repository-wide whole-word audit across maintained source, loader, generated bundles, docs, package metadata and retained test files found no visible legacy role/product terms. Replaced the old restore-bubble letter, removed a stale executor filename comment and clarified the browser-UI isolation note; runtime-1 regenerated. Only known previous-install UI settings are read through the narrowly scoped legacy migration and copied into the Puppet Client account store. MANAGER PASS (source/diff review). Code: a95593df4eca6bcf62f4f4aa99c4d88a9c43b69a.
 - Phase F: TODO — rule-by-rule MANAGER audit, reform-to-main merge and release links.
 - No tests will be added or run. All live-game behavior remains NOT TESTED until a user performs the two/three-account checks.
 
 ASSUMPTIONS & OPEN QUESTIONS
 - Existing ExtensionSettings records are canonical persisted state; peer records are snapshots trusted only after mutual record reconciliation.
-- Import the old member-scoped Text Overlay value and known panel/bubble positions only. Old controller presets referenced generated listener IDs and cannot be safely assigned to member accounts; old presence messages did not prove bonds. Those presets and assumed relationships are not migrated.
+- Import the previous member-scoped Text Overlay value and known panel/bubble positions only. Previous per-target controller presets referenced generated listener IDs and cannot be safely assigned to member accounts; unverified presence messages did not prove bonds. Those presets and assumed relationships are not migrated.
 - Current raw Bondage Club Dialog source was not retrievable from the public GitLab host during Phase A. BCX source confirms hook priorities and live button-array coordinate approach; actual current-game placement still requires in-game observation.
 - Account snapshots exchanged by clients are not server-signed. Server envelopes authenticate sender identity, but a modified client can misrepresent its own stored graph; true server-enforced bonds are outside this client-only design.
-- No additional user design decision is needed before continuing; preserve these rules.
+- No additional user decision is needed before continuing; preserve these rules.
 
 KNOWN ISSUES
 - Real Bondage Club boot, login mod listing, profile button display/click, BCX coexistence, panel/dialog rendering, CSP behavior, room/account-beep delivery, ExtensionSettings sync, room/relog behavior and two/three-account flows are NOT TESTED.
 - Client-side consent/authorization is not a server-enforced security boundary; an offline or modified client can ignore local rules. Cross-account writes cannot be atomic.
 
 NEXT STEP
-Phase E: inventory every target file and product-facing/internal identifier for Lucy, Dom and Sub leftovers. Separate actual Puppet Client compatibility APIs from obsolete old branding; remove or migrate only where safe. Review all source and delivery bundles, filenames, storage keys, docs and loaders; update bundle build source list and re-generate affected bundles. Preserve required external API names for game/SDK compatibility and explicitly document any unavoidable identifiers before Phase F.
+Phase F: inspect the final reform tree and source/bundle alignment, confirm exactly one loader branch constant and both metadata URLs, review each Section 2 design rule and mark PASS or NOT TESTED with concrete evidence. Keep real-game behavior NOT TESTED. Only after the MANAGER final pass, fast-forward reform into main without force and publish the main install link plus the reform test link.
