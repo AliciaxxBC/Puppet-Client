@@ -2,13 +2,13 @@
 
 Puppet Client is one shared Bondage Club userscript. Every player runs the same client and can be a Puppeteer, a Puppet, or both through consented, saved bonds.
 
-## Install for reform testing
+## Install
 
 Install this single userscript:
 
-`https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/reform/Puppet-Client.user.js`
+`https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/main/Puppet-Client.user.js`
 
-Disable any older, separate controller/listener userscripts first. Do not install source modules individually. The installer uses `@grant none`, `@run-at document-end`, page injection, and no `@require`. Its single `CHANNEL = "reform"` constant resolves the newest reform commit on every page load. After final approval, the branch and install metadata will be switched to `main`.
+Replace the existing Puppet Client userscript in Tampermonkey or Violentmonkey; do not install a second copy. Disable any older, separate controller/listener userscripts first. Do not install source modules individually. The installer uses `@grant none`, `@run-at document-end`, page injection, and no `@require`. Its single `CHANNEL = "main"` constant resolves the newest main commit on every page load.
 
 ## Startup and architecture
 

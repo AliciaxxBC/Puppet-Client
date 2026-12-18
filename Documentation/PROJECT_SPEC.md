@@ -6,7 +6,7 @@ One shared Bondage Club userscript. Every account can be a Puppeteer, a Puppet, 
 
 ## Unified installer and loading
 
-`Puppet-Client.user.js` is the only installer. It uses `@grant none`, `@run-at document-end`, page injection, and no `@require`. During this phase the single branch constant is `CHANNEL = "reform"`; on every page load the loader resolves the newest reform commit and cache-busts source fetches.
+`Puppet-Client.user.js` is the only installer. It uses `@grant none`, `@run-at document-end`, page injection, and no `@require`. The release branch constant is `CHANNEL = "main"`; on every page load the loader resolves the newest main commit and cache-busts source fetches.
 
 The loader waits for `document.body`, executes `dist/Puppet-Client.bootstrap.js`, verifies Mod SDK 1.2.0 and Puppet Client registration, then loads `runtime-1.js`, `runtime-2.js`, and `runtime-3.js` sequentially. SDK registration remains a hard gate before any application bundle. The pre-login floating panel is created before Player/account services are available; the account runtime attaches after its required game globals exist.
 
@@ -40,4 +40,4 @@ A Puppet has at most one Puppeteer; a Puppeteer can control multiple Puppets. Th
 
 ## Verification boundary
 
-No tests are written or run during this reform. Real login registration, the profile button, BCX coexistence, live room/account-beep delivery, ExtensionSettings sync, room/relog persistence and two/three-account transactions remain NOT TESTED until exercised in Bondage Club.
+No tests were written or run for this release. The repository workflow is manual-only; automatic push/PR test triggers are disabled. Real login registration, the profile button, BCX coexistence, live room/account-beep delivery, ExtensionSettings sync, room/relog persistence and two/three-account transactions remain NOT TESTED until exercised in Bondage Club.

@@ -2,7 +2,7 @@
 
 ## Installer and generated delivery
 
-- `Puppet-Client.user.js` — only userscript/loader; currently resolves the `reform` branch.
+- `Puppet-Client.user.js` — only userscript/loader; resolves the release `main` branch.
 - `dist/Puppet-Client.bootstrap.js` — Mod SDK vendor and Puppet Client registration.
 - `dist/Puppet-Client.runtime-1.js` to `runtime-3.js` — ordered application bundles.
 - `scripts/build-bundles.js` — regenerates the delivery bundles from source modules.

@@ -1,24 +1,25 @@
 # Puppet Client userscript loader
 
-## Test installation
+## Install
 
-Install the single userscript from the reform branch:
+Install or update the single userscript:
 
-`https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/reform/Puppet-Client.user.js`
+`https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/main/Puppet-Client.user.js`
 
-Disable any older separate controller/listener userscripts first. Do not install individual source or bundle files. The loader's `@downloadURL` and `@updateURL` point to the same reform installer while this branch is under test.
+Replace the existing Puppet Client entry in Tampermonkey or Violentmonkey rather than installing a duplicate. Disable any older separate controller/listener userscripts first. Do not install individual source or bundle files.
 
 ## Installer contract
 
 - One `.user.js` file, `@grant none`, `@run-at document-end`, `@inject-into page`, `@noframes`.
 - No third-party `@require`; Mod SDK 1.2.0 is bundled and loaded first.
-- Exactly one branch selector: `CHANNEL = "reform"`. The loader resolves its current commit SHA every page load, then requests cache-busted files from that same commit.
+- Exactly one branch selector: `CHANNEL = "main"`. The loader resolves its current commit SHA every page load, then requests cache-busted files from that same commit.
+- `@downloadURL` and `@updateURL` both target the main-branch installer.
 - Pre-login panel creation is preserved. The network/account runtime starts only after the SDK and required game/account functions are available.
 
 ## Startup sequence
 
 1. Wait until `document.body` exists.
-2. Resolve the current `reform` commit from GitHub.
+2. Resolve the current `main` commit from GitHub.
 3. Download and execute `dist/Puppet-Client.bootstrap.js` (bundled SDK, then Puppet Client SDK registration).
 4. Verify `window.bcModSdk`, the Puppet Client registration API and the registered `PuppetClient` identity.
 5. Download and execute the three runtime bundles sequentially in dependency order.
