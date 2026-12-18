@@ -1,0 +1,195 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const root = path.resolve(__dirname, "..");
+const coreSource = fs.readFileSync(path.join(root, "Core/Puppeteer-Core.js"), "utf8");
+
+function plain(value) {
+  return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+}
+
+function createHarness() {
+  function matchesSelector(node, selector) {
+    if (selector === "button[data-feature]") {
+      return node.tagName === "BUTTON" && node.dataset && node.dataset.feature !== undefined;
+    }
+    if (selector.startsWith("[aria-label=")) {
+      const expected = selector.slice("[aria-label='".length, -2);
+      return node.attributes && node.attributes["aria-label"] === expected;
+    }
+    if (selector.startsWith("[data-")) {
+      const key = selector.slice(1, -1).replace(/^data-/, "");
+      return !!node.dataset && node.dataset[key] !== undefined;
+    }
+    if (selector.startsWith("#")) return node.id === selector.slice(1);
+    if (selector.startsWith(".")) return String(node.className || "").split(" ").includes(selector.slice(1));
+    return node.tagName === selector.toUpperCase();
+  }
+  function walk(node, output = []) {
+    output.push(node);
+    for (const child of node.children || []) walk(child, output);
+    return output;
+  }
+  class FakeElement {
+    constructor(tag) {
+      this.tagName = String(tag).toUpperCase();
+      this.children = [];
+      this.parent = null;
+      this.attributes = {};
+      this.listeners = {};
+      this.className = "";
+      this.id = "";
+      this.hidden = false;
+      this.disabled = false;
+      this.textContent = "";
+      this.title = "";
+      this.type = "";
+      this.dataset = {};
+      this.style = {};
+      this.tabIndex = 0;
+      this.offsetWidth = 0;
+      this.offsetHeight = 0;
+      const self = this;
+      this.classList = {
+        toggle(name, value) {
+          const set = new Set(String(self.className || "").split(" ").filter(Boolean));
+          if (value === undefined ? !set.has(name) : value) set.add(name);
+          else set.delete(name);
+          self.className = [...set].join(" ");
+        }
+      };
+    }
+    setAttribute(name, value) { this.attributes[name] = String(value); }
+    getAttribute(name) { return this.attributes[name]; }
+    addEventListener(type, handler) { (this.listeners[type] ||= []).push(handler); }
+    removeEventListener(type, handler) {
+      const list = this.listeners[type];
+      if (list) this.listeners[type] = list.filter(item => item !== handler);
+    }
+    dispatch(type, event = {}) {
+      for (const handler of [...(this.listeners[type] || [])]) {
+        handler({ target: this, preventDefault() {}, ...event });
+      }
+    }
+    click() { if (!this.disabled) this.dispatch("click"); }
+    append(...nodes) { for (const node of nodes) this.appendChild(node); }
+    appendChild(node) {
+      if (node.parent) node.remove();
+      node.parent = this;
+      this.children.push(node);
+      return node;
+    }
+    replaceChildren(...nodes) {
+      for (const child of [...this.children]) child.parent = null;
+      this.children = [];
+      for (const node of nodes) this.appendChild(node);
+    }
+    remove() {
+      if (!this.parent) return;
+      this.parent.children = this.parent.children.filter(item => item !== this);
+      this.parent = null;
+    }
+    querySelectorAll(selector) {
+      return walk(this).filter(node => node !== this && matchesSelector(node, selector));
+    }
+    querySelector(selector) {
+      return walk(this).find(node => node !== this && matchesSelector(node, selector)) || null;
+    }
+    get firstChild() { return this.children[0] || null; }
+    get lastChild() { return this.children[this.children.length - 1] || null; }
+    closest() { return null; }
+    focus() {}
+    setPointerCapture() {}
+    getBoundingClientRect() { return { left: 0, top: 0 }; }
+  }
+
+  const head = new FakeElement("head");
+  const body = new FakeElement("body");
+  const document = {
+    head, body, documentElement: head,
+    createElement(tag) { return new FakeElement(tag); },
+    getElementById(id) { return walk(body).concat(walk(head)).find(node => node.id === id) || null; }
+  };
+  const window = {
+    console,
+    document,
+    localStorage: { getItem: () => null, setItem() {} },
+    Player: { MemberNumber: "1" },
+    innerWidth: 1200,
+    innerHeight: 800,
+    setTimeout,
+    clearTimeout,
+    Date,
+    Math
+  };
+  window.PuppetClientPuppeteer = { placeholder: true };
+  const context = vm.createContext({
+    window, document, console, setTimeout, clearTimeout, Date, Math,
+    innerWidth: 1200, innerHeight: 800
+  });
+  vm.runInContext(coreSource, context, { filename: "Core/Puppeteer-Core.js" });
+  return { window, document, body };
+}
+
+test("Dom Client block immediately hides Dom navigation/views and blocks stale commands", () => {
+  const env = createHarness();
+  const core = env.window.PuppetClientPuppeteerCore.create({ id: "1" });
+  let tetherMounts = 0;
+  core.registerFeature({ id: "tethering", title: "Tethering", mount() { tetherMounts += 1; } });
+  core.registerFeature({ id: "control", title: "Control", mount() {} });
+  assert.equal(tetherMounts, 1);
+
+  const all = () => env.body.querySelectorAll("button[data-feature]");
+  const byTitle = title => env.body.querySelectorAll("button").find(node => node.textContent === title);
+  const dashboard = env.body.querySelector("[aria-label='Dashboard']");
+  const tetheringWorkspace = env.body.querySelector("#pc-workspace-tethering");
+  const controlWorkspace = env.body.querySelector("#pc-workspace-control");
+  assert.ok(dashboard && tetheringWorkspace && controlWorkspace);
+
+  // Initially Dom navigation is available.
+  assert.equal(byTitle("Dashboard").hidden, false);
+  assert.equal(byTitle("Control").hidden, false);
+  assert.equal(byTitle("Tethering").hidden, false);
+
+  // Block takes effect immediately without reload.
+  core.setDomBlocked(true);
+  assert.equal(byTitle("Dashboard").hidden, true, "Dashboard nav entry is removed");
+  assert.equal(byTitle("Control").hidden, true, "Control nav entry is removed");
+  assert.equal(byTitle("Tethering").hidden, false, "Puppet-side Tethering stays visible");
+  assert.equal(dashboard.hidden, true, "Dashboard view is removed");
+  assert.equal(controlWorkspace.hidden, true, "Control view is removed");
+  assert.equal(tetheringWorkspace.hidden, false, "Tethering workspace is shown");
+  assert.equal(all().filter(button => !button.hidden).length, 1);
+
+  // Stale navigation reference cannot reopen a Dom-only view.
+  byTitle("Control").click();
+  assert.equal(controlWorkspace.hidden, true);
+  assert.equal(tetheringWorkspace.hidden, false);
+  byTitle("Dashboard").click();
+  assert.equal(dashboard.hidden, true);
+  assert.equal(tetheringWorkspace.hidden, false);
+
+  // A feature registered while blocked is also hidden if it is Dom-only.
+  core.registerFeature({ id: "other", title: "Other", mount() {} });
+  assert.equal(byTitle("Other").hidden, true);
+
+  // Direct Dom commands fail closed.
+  assert.throws(() => core.sendCommand("move", {}, "2"), /blocked your Dom Client|Dom Client/i);
+
+  // Unblock restores navigation and views immediately, with no reload.
+  core.setDomBlocked(false);
+  assert.equal(byTitle("Dashboard").hidden, false);
+  assert.equal(byTitle("Control").hidden, false);
+  assert.equal(byTitle("Other").hidden, false);
+  byTitle("Dashboard").click();
+  assert.equal(dashboard.hidden, false);
+  byTitle("Control").click();
+  assert.equal(controlWorkspace.hidden, false);
+  assert.equal(tetheringWorkspace.hidden, true);
+  core.stop();
+});
