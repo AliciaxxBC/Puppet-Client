@@ -1,7 +1,7 @@
 GOAL:
 Reform Puppet Client into one installable userscript shared by every player. Any player may be both a Puppeteer and a Puppet through consented, saved player-to-player bonds. Preserve the existing control panel and all six shipped control features.
 
-PLAN — PHASE A (approval required before implementation):
+APPROVED PLAN / PHASE GATES:
 1. Keep all work on branch reform. main remains untouched until Phase F Manager PASS.
 2. Replace the two independent runtime bundles with one loader, one account runtime, one transport and one relationship engine. The loader fetches the complete module set pinned to the latest main commit on every page load; the reform test build pins its module fetches to reform.
 3. Proposed layout:
@@ -105,13 +105,14 @@ ASSUMPTIONS AND OPEN QUESTIONS:
 - Game servers do not provide a multi-account atomic transaction. A prepared/acknowledged protocol, retained swap snapshots and fail-closed reconciliation minimise partial state, but cannot make two independent ExtensionSettings writes truly atomic. In a network failure, one client may temporarily display a pending/stale state until it reconnects and reconciles; absolute simultaneous rollback cannot be guaranteed without server-side transaction support. The implementation must never claim that this distributed guarantee is absolute.
 - Existing Text Overlay account data can be migrated from the current browser's old per-member key. Old per-target controller settings use transient generated peer IDs and cannot be safely attributed to permanent member numbers; they may need to be recreated.
 - There is no way for a client to enforce a bond against a player who disables/modifies the addon. In-game verification needs two or three test accounts and cannot be simulated as a real server.
-- No code is to be written until Manager approves the saved Phase A plan.
+- Phase A has Manager PASS and Breaker PASS. Implementation remains isolated to reform until Phase F.
 
 KNOWN ISSUES:
-- Baseline has two separate loaders and multiple globals with legacy naming; all must be replaced or removed in the working tree.
-- The current transport treats a room packet as an application command after sender normalization but has no bond authorization; every control command must be gated by the new engine.
-- Some baseline effects depend on version-sensitive game hooks. Syntax and simulation tests cannot prove the live game's hook signatures or user-interface layout.
-- Profile menu and account storage cannot receive a real-game PASS from repository-side testing alone.
+- Phase B now has one loader, but old display strings, globals, module IDs and storage-key prefixes remain until Phase E renaming.
+- Phase B retains the old controller/listener command model solely to preserve the six features. Bond authorization and the profile relationship menu do not exist yet; this development build is not the final relationship product.
+- Panel/control preferences and Text Overlay still use legacy localStorage. Phase C/D/E must add and validate account-synced ExtensionSettings storage and explicitly handle the legacy migration limits above.
+- Twenty active JavaScript files passed V8 parse-only syntax checks. No file was executed in a real Bondage Club client. Current game hook signatures, BCX coexistence, live room delivery, account persistence and profile layout are NOT TESTED.
+- The plan's distributed commit caveat remains: account settings on two different players cannot be saved atomically by a client-side mod; rollback/reconciliation is best-effort with fail-closed behaviour.
 
 NEXT STEP:
-BUILDER has prepared the one-loader restructure, relocated all active modules, retained the six existing features, and made both local runtimes use the server member number. Complete static syntax/runtime checks, then MANAGER must independently inspect the actual tree, loader source list, module dependencies and test evidence. Do not start Phase C until Manager marks Phase B PASS.
+BUILDER starts Phase C by implementing Core/Bond-Engine.js as a pure module with explicit request/consent/confirm, active bond, sole-parent, cycle, release, seal, projected swap, revision-lock and reconciliation transitions. Add Node built-in tests with at least three simulated accounts and adversarial fake transports. Do not add screen or game code to the engine.
