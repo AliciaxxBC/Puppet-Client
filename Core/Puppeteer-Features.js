@@ -20,20 +20,20 @@
   const modules = new Map();
   const installations = new Map();
 
-  let activeController = null;
+  let activePuppeteer = null;
 
-  function getController(controller) {
-    const target = controller || ROOT.PuppetClientPuppeteer;
+  function getPuppeteer(puppeteer) {
+    const target = puppeteer || ROOT.PuppetClientPuppeteer;
 
     if (!target) {
-      throw new Error("A Puppet Client Puppeteer UI controller is required.");
+      throw new Error("A Puppet Client Puppeteer UI puppeteer is required.");
     }
 
     if (
       typeof target.registerFeature !== "function" ||
       typeof target.getFeatureIds !== "function"
     ) {
-      throw new TypeError("The supplied controller is not a valid Puppet Client Puppeteer UI instance.");
+      throw new TypeError("The supplied puppeteer is not a valid Puppet Client Puppeteer UI instance.");
     }
 
     return target;
@@ -65,14 +65,14 @@
     return true;
   }
 
-  function installModule(moduleId, controller) {
+  function installModule(moduleId, puppeteer) {
     const definition = modules.get(moduleId);
 
     if (!definition) return false;
 
     const existing = installations.get(moduleId);
 
-    if (existing && existing.controller === controller) {
+    if (existing && existing.puppeteer === puppeteer) {
       return true;
     }
 
@@ -81,13 +81,13 @@
     }
 
     // Avoid registering a feature twice if it was installed independently.
-    if (controller.getFeatureIds().includes(moduleId)) {
+    if (puppeteer.getFeatureIds().includes(moduleId)) {
       console.warn(
         `[Puppet Client Features] '${moduleId}' is already registered outside the composer.`
       );
 
       installations.set(moduleId, {
-        controller,
+        puppeteer,
         cleanup: null,
         externallyRegistered: true
       });
@@ -96,7 +96,7 @@
     }
 
     try {
-      const result = definition.register(controller);
+      const result = definition.register(puppeteer);
 
       let cleanup = null;
 
@@ -107,7 +107,7 @@
       }
 
       installations.set(moduleId, {
-        controller,
+        puppeteer,
         cleanup,
         externallyRegistered: false
       });
@@ -134,7 +134,7 @@
 
     if (typeof definition.register !== "function") {
       throw new TypeError(
-        "Feature module must provide register(controller)."
+        "Feature module must provide register(puppeteer)."
       );
     }
 
@@ -146,9 +146,9 @@
 
     modules.set(definition.id, definition);
 
-    // If a controller is already active, install immediately.
-    if (activeController) {
-      installModule(definition.id, activeController);
+    // If a puppeteer is already active, install immediately.
+    if (activePuppeteer) {
+      installModule(definition.id, activePuppeteer);
     }
 
     return () => unregisterModule(definition.id);
@@ -167,17 +167,17 @@
     return true;
   }
 
-  function compose(controller) {
-    const target = getController(controller);
+  function compose(puppeteer) {
+    const target = getPuppeteer(puppeteer);
 
-    // If switching controllers, clean up installations on the old one.
-    if (activeController && activeController !== target) {
+    // If switching puppeteers, clean up installations on the old one.
+    if (activePuppeteer && activePuppeteer !== target) {
       for (const moduleId of [...installations.keys()]) {
         uninstallModule(moduleId);
       }
     }
 
-    activeController = target;
+    activePuppeteer = target;
 
     const results = [];
 
@@ -222,7 +222,7 @@
       uninstallModule(moduleId);
     }
 
-    activeController = null;
+    activePuppeteer = null;
   }
 
   const moduleApi = Object.freeze({

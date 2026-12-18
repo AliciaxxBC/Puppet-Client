@@ -8,7 +8,7 @@ The current test build is on the `reform` branch:
 
 `https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/reform/Puppet-Client.user.js`
 
-Install this one script in Violentmonkey. Disable/remove the earlier separate controller and Puppet userscripts first. The userscript has one pinned Bondage Club Mod SDK 1.2.0 dependency and fetches its own source modules from one pinned `reform` commit on every page load.
+Install this one script in Violentmonkey. Disable/remove the earlier separate role-specific userscripts first. The userscript has one pinned Bondage Club Mod SDK 1.2.0 dependency and fetches its own source modules from one pinned `reform` commit on every page load.
 
 The final production installer will use `main` only after all phases pass and the verified merge is complete:
 

@@ -6,7 +6,7 @@ Install this single userscript while testing the `reform` branch:
 
 `https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/reform/Puppet-Client.user.js`
 
-Disable/remove the earlier separate controller and Puppet userscripts first. The single installer has one pinned third-party dependency, Mod SDK 1.2.0. Internal source modules are downloaded with caching disabled from one resolved `reform` commit on every page load.
+Disable/remove the earlier separate role-specific userscripts first. The single installer has one pinned third-party dependency, Mod SDK 1.2.0. Internal source modules are downloaded with caching disabled from one resolved `reform` commit on every page load.
 
 ## Source execution order
 
