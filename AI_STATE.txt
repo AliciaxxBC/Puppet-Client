@@ -1,49 +1,48 @@
 GOAL
-Reform Puppet Client into one install-once Bondage Club userscript. Every account can be a Puppeteer, Puppet or both through mutually confirmed, persisted bonds. Use reform for testing; merge to main only after Phase F manager approval.
+Reform Puppet Client into one install-once Bondage Club userscript. Every account can be a Puppeteer, Puppet or both through mutually confirmed, persisted bonds. Test on reform; merge to main only after Phase F MANAGER PASS.
 
 GLOSSARY & DESIGN RULES
-- Puppeteer: account that holds the verified control relationship. Puppet: account that grants one Puppeteer access. Strings: the mutually verified bond. Take the Strings: request a sole-Puppeteer bond. Cut the Strings: release by the active Puppeteer only. Trade the Strings: two-party swap. Seal the Stage: hide a bonded Puppet's Puppeteer controls.
-- One userscript and one loader; @grant none, document-end, no @require. Resolve the latest commit from the selected branch on every page load. No separate controller/listener installers.
-- Each player runs the same client and sees the same self-profile menu. Keep the pre-login indicator and minimised floating control panel/six feature workspaces.
-- A Puppet has at most one Puppeteer; a Puppeteer may have multiple Puppets. Reject self-bonds, cycles of any length and mutual bonds. Only the current Puppeteer may release.
-- Bond request requires target Accept and separate five-second Confirm clicks from both accounts. Swap uses the same explicit consent/confirm sequence; original bond remains until mutual finalisation. Expiry, decline, cancel, offline delivery or graph invalidation fail closed.
+- Puppeteer: account holding the verified control relationship. Puppet: account granting one Puppeteer access. Strings: the mutually verified bond. Take the Strings: request sole-Puppeteer status. Cut the Strings: release by the active Puppeteer only. Trade the Strings: mutual swap. Seal the Stage: hide a bonded Puppet's Puppeteer controls.
+- One userscript/loader; @grant none, document-end, page injection, no @require. Resolve the latest commit of the selected branch on every page load. No separate controller/listener installers.
+- All accounts run the same client and get the same self-profile menu. Keep the pre-login panel indicator and minimized floating panel with all six feature workspaces.
+- A Puppet has at most one Puppeteer; a Puppeteer may have multiple Puppets. Reject self-bonds, cycles of any length and mutual bonds. Only the current Puppeteer can release.
+- Bond request requires target Accept and separate five-second Confirm clicks from both accounts. Swap uses the same explicit consent/confirm flow; the original bond remains until mutual finalization. Expiry, decline, cancel, offline delivery or graph invalidation fail closed.
 - Seal only when the Puppet has no Puppets of their own; the Puppet's controls disappear until release clears the seal.
-- Trust only sender IDs supplied by the game envelope: ChatRoomMessage.Sender and ServerAccountBeep.MemberNumber. Never accept identity or role claims from packet bodies.
-- Version every message; validate sender, recipient, transaction, account record and relationship graph. Deduplicate pending work, enforce 60-second expiry, cooldowns and per-account blocks. Reconcile reconnect state; mismatched one-sided bonds/seals are cleared.
-- Persist relationships, peer snapshots, seals, settings, blocklists and panel positions in Player.ExtensionSettings.PuppetClient via ServerPlayerExtensionSettingsSync. Treat the server-synced store as cross-device state; separate account writes are not atomic.
-- Render names/text as text, never raw HTML. A client-side userscript cannot constrain a player who disables or modifies their own client.
-- Preserve the six features: Luck, Blindness, Sedate, Type, Words and Text Overlay. Keep unrelated legacy/research repositories read-only.
+- Trust only game-envelope sender IDs: ChatRoomMessage.Sender and ServerAccountBeep.MemberNumber. Never trust sender/role claims in packet bodies.
+- Validate protocol version, sender, recipient, transaction and account records. Deduplicate pending work; enforce 60-second expiry, cooldowns and per-account blocks. Reconcile reconnect state; clear mismatched one-sided bonds/seals.
+- Persist relationships, peer snapshots, seals, settings, blocklists and panel positions in Player.ExtensionSettings.PuppetClient via ServerPlayerExtensionSettingsSync. Separate account writes are not atomic.
+- Render player names/text as text, never raw HTML. A client-side userscript cannot constrain a player who disables or modifies it.
+- Preserve Luck, Blindness, Sedate, Type, Words and Text Overlay. Keep read-only references untouched.
 
 ARCHITECTURE
-- Puppet-Client.user.js: only installer/loader; branch constant is reform during testing and main after merge.
-- dist/: generated, ordered delivery bundles. scripts/build-bundles.js regenerates them from maintained source.
-- Core/Bond-Engine.js: pure account/transaction state machine; no DOM, game globals, network, timers or storage.
+- Puppet-Client.user.js: only installer/loader; CHANNEL is reform for testing and changes to main only at Phase F.
+- dist/: four ordered SDK/runtime delivery bundles. scripts/build-bundles.js regenerates them from maintained source.
+- Core/Bond-Engine.js: pure account/transaction state machine, isolated from DOM, game globals, network, timers and storage.
 - Core/Transport.js: versioned room/account-beep transport; unwraps authoritative server sender identity.
-- Core/Storage.js: account-owned ExtensionSettings schema and explicit legacy import.
+- Core/Storage.js: account-owned ExtensionSettings schema and explicit legacy-key import.
 - Core/Session.js: protocol/session orchestration, transaction expiry, peer verification and reconnect reconciliation.
-- Core/Puppeteer-Core.js and Core/Puppet-Core.js: same-account controller UI and wearer-side command executor; composers install six controls/effects.
-- UI/Profile-Menu.js: own-profile button using Mod SDK hooks and live DialogMenuButton array. UI/Bond-Dialogs.js: request/consent/confirm/swap/release/seal/block screens. UI/Control-Panel.js: existing searchable floating feature panel.
-- Features/Controls/ and Features/Executors/: retained six features. README and Documentation describe the finished architecture and install path. No PROJECT_KNOWLEDGE.txt exists in the target tree.
-- PLAN: retain the current modular source layout and single loader; update only the branch and naming paths in Phase B, preserve feature behavior and pre-login UI, and keep bundle generation deterministic. Audit the pure engine and protocol against every rule in Phase C; fill only gaps. Complete the universal BCX-compatible self-profile menu and consent dialogs in Phase D. Sweep product-facing strings, IDs, storage naming and documentation in Phase E; isolate old-key reads strictly to documented migrations. Phase F performs a source/diff manager audit, marks each rule PASS or NOT TESTED, fast-forwards reform into main, and publishes both install links.
+- Core/Puppeteer-Core.js and Core/Puppet-Core.js: local UI and Puppet-side executor; role composers install six controls/effects.
+- UI/Profile-Menu.js: own-profile button via Mod SDK hooks and live DialogMenuButton array. UI/Bond-Dialogs.js: request/consent/confirm/swap/release/seal/block screens. UI/Control-Panel.js: existing searchable floating feature panel.
+- Features/Controls/ and Features/Executors/: retained six features. README and Documentation describe architecture/install. Target has no PROJECT_KNOWLEDGE.txt.
 
 PROGRESS
-- Phase A: DONE — repository non-empty; current source, docs and read-only legacy/BCX/SDK references reviewed; plan approved by MANAGER. Inspected base commit: 03a856d915ac6caa402806119080e7d482141df7.
-- Phase B: TODO — reform loader and source layout.
-- Phase C: TODO — pure bond engine and protocol audit.
-- Phase D: TODO — profile menu, dialogs and panel integration.
-- Phase E: TODO — naming, migration and obsolete-file cleanup.
-- Phase F: TODO — final manager audit and reform-to-main merge.
+- Phase A: DONE — target non-empty; source/docs and read-only legacy, BCX and SDK references reviewed; plan approved. Base commit: 03a856d915ac6caa402806119080e7d482141df7. Plan commit: 2122dcd4a56835ffadd9a8d31e47c100c18e776b.
+- Phase B: DONE — one loader now resolves reform; @downloadURL and @updateURL point to reform; SDK-first registration, four-bundle order, pre-login panel and six feature modules preserved. README and architecture docs updated. MANAGER PASS. Code commit: d30ecf8697b626b988e4f28c0eeea3551112ac20.
+- Phase C: TODO — audit pure bond engine, sender-verified protocol, storage and reconnect/anti-spam edge cases.
+- Phase D: TODO — audit/complete universal self-profile menu, dialogs, confirmation and floating-panel integration.
+- Phase E: TODO — product-wide naming sweep, explicit migrations and obsolete-file cleanup.
+- Phase F: TODO — rule-by-rule MANAGER audit, reform-to-main merge and release links.
 - No tests will be added or run. All live-game behavior remains NOT TESTED until a user performs the two/three-account checks.
 
 ASSUMPTIONS & OPEN QUESTIONS
-- Existing ExtensionSettings records are the canonical persisted state; peer records are snapshots and only become trusted after mutual record reconciliation.
-- Import the old per-account Text Overlay value and old panel/bubble positions only where the exact member-scoped/global legacy keys are known. Previous controller presets used generated listener IDs and cannot be safely assigned to member numbers; old discovery/presence messages did not prove bonds. Those controller presets and any assumed relationships are not migrated.
-- The current game's raw Dialog source was not retrievable from the public GitLab host during Phase A. BCX source confirms the hook priorities and live button-array coordinate approach; actual current-game placement still requires in-game observation.
-- No additional user design decision is needed before implementation; preserve the rules above.
+- Existing ExtensionSettings records are canonical persisted state; peer records are snapshots trusted only after mutual record reconciliation.
+- Import the old member-scoped Text Overlay value and known panel/bubble positions only. Old controller presets referenced generated listener IDs and cannot be safely assigned to member accounts; old presence messages did not prove bonds. Those presets and assumed relationships are not migrated.
+- Current raw Bondage Club Dialog source was not retrievable from the public GitLab host during Phase A. BCX source confirms hook priorities and the live button-array coordinate approach; current-game placement still requires in-game observation.
+- No new user decision is needed before continuing; preserve the design rules above.
 
 KNOWN ISSUES
-- Real Bondage Club boot, login mod listing, profile button display/click, BCX coexistence, UI rendering, transport delivery, ExtensionSettings sync, room/relog behavior and two/three-account flows are NOT TESTED.
-- Client-side consent/authorization is not a server-enforced security boundary; a modified/offline client can ignore local rules. Cross-account writes cannot be atomic.
+- Real Bondage Club boot, login mod listing, profile button display/click, BCX coexistence, panel rendering, CSP behavior, room/account-beep delivery, ExtensionSettings sync, room/relog behavior and two/three-account flows are NOT TESTED.
+- Client-side consent/authorization is not a server-enforced security boundary; an offline or modified client can ignore local rules. Cross-account writes cannot be atomic.
 
 NEXT STEP
-Phase B: update the single userscript's sole branch constant and update metadata to reform; retain SDK-first initialization, pre-login indicator, one shared runtime, all six feature modules and generated bundle order. Update AI_STATE at the end of Phase B.
+Phase C: read the full engine/session/storage/transport files and inspect actual protocol transitions. Fix only concrete gaps against the design rules, keep the engine pure, update generated bundles after source changes, and record MANAGER evidence in AI_STATE.txt.
