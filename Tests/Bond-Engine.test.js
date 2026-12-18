@@ -139,13 +139,16 @@ function finishHandshake(world, puppeteer, puppet, transactionId, readyAt) {
 }
 
 function swapBond(world, puppeteer, puppet, transactionId, now) {
-  let state = must(Bond.requestSwap(world, puppeteer, puppet, now, transactionId));
-  state = must(Bond.acceptRequest(state, puppet, transactionId, now + 1));
-  state = must(Bond.acceptRequest(state, puppeteer, transactionId, now + 2));
-  return finishHandshake(state, puppeteer, puppet, transactionId, now + 2 + Bond.CONFIRM_DELAY_MS);
+  let state = must(Bond.requestSwap(world, puppeteer, puppet, now, transactionId, now - Bond.TRANSFER_CONFIRM_DELAY_MS));
+  state = must(Bond.acceptRequest(state, puppet, transactionId, now));
+  state = must(Bond.prepareTransaction(state, puppeteer, transactionId, now + 1));
+  state = must(Bond.prepareTransaction(state, puppet, transactionId, now + 1));
+  state = must(Bond.finalizeTransaction(state, puppeteer, transactionId, now + 2));
+  state = must(Bond.finalizeTransaction(state, puppet, transactionId, now + 2));
+  return state;
 }
 
-test("normal bond needs target acceptance, target five-second confirmation and both finalizations", () => {
+test("normal bond needs immediate target Yes, target three-second confirmation and both finalizations", () => {
   const world = createAccounts("1", "2");
   const { state, readyAt } = startBondHandshake(world, "1", "2", "normal");
   mustFail(Bond.confirmTransaction(state, "2", "normal", readyAt - 1), "CONFIRM_NOT_READY");
@@ -248,8 +251,8 @@ test("a Puppet cannot accept a second Puppeteer", () => {
 
 test("only the existing Puppeteer can release; a Puppet has no leave operation", () => {
   let state = makeBond(createAccounts("1", "2"), "1", "2", "release", 0);
-  mustFail(Bond.releaseBond(state, "2", "2"), "NOT_BONDED");
-  state = must(Bond.releaseBond(state, "1", "2"));
+  mustFail(Bond.releaseBond(state, "2", "2", 20_000, 17_000), "NOT_BONDED");
+  state = must(Bond.releaseBond(state, "1", "2", 20_000, 17_000));
   assert.equal(Bond.activeBond(state, "1", "2"), false);
   assert.equal(state.accounts["2"].parent, null);
   assert.equal(state.accounts["1"].children.length, 0);
@@ -268,7 +271,7 @@ test("seal blocks Puppeteer features and is removed when the bond is released", 
   assert.equal(state.accounts["1"].sealedPuppets[0].memberNumber, "2");
   mustFail(Bond.requestBond(state, "2", "3", 40_000, "sealed-request"), "SEALED");
   mustFail(Bond.authorizeCommand(state, "2", "3"), "SEALED");
-  state = must(Bond.releaseBond(state, "1", "2"));
+  state = must(Bond.releaseBond(state, "1", "2", 30_000, 27_000));
   assert.equal(state.accounts["2"].seal, null);
   assert.equal(state.accounts["1"].sealedPuppets.length, 0);
 });
@@ -309,36 +312,43 @@ test("transaction identifiers are bounded and reject unsafe characters", () => {
   mustFail(Bond.requestBond(state, "1", "2", 0, "x".repeat(129)), "INVALID_ARGUMENT");
 });
 
-test("cancelled or offline swap keeps the original bond and drops the reverse proposal", () => {
+test("cancelled or offline transfer keeps the original bond and drops the reverse proposal", () => {
   let state = makeBond(createAccounts("1", "2"), "1", "2", "original", 0);
-  state = must(Bond.requestSwap(state, "1", "2", 20_000, "swap-cancel"));
+  state = must(Bond.requestSwap(state, "1", "2", 20_000, "swap-cancel", 17_000));
   state = must(Bond.acceptRequest(state, "2", "swap-cancel", 20_001));
-  state = must(Bond.acceptRequest(state, "1", "swap-cancel", 20_002));
-  const readyAt = 20_002 + Bond.CONFIRM_DELAY_MS;
-  state = must(Bond.confirmTransaction(state, "1", "swap-cancel", readyAt));
-  state = must(Bond.confirmTransaction(state, "2", "swap-cancel", readyAt));
-  state = must(Bond.prepareTransaction(state, "1", "swap-cancel", readyAt + 1));
-  state = must(Bond.prepareTransaction(state, "2", "swap-cancel", readyAt + 1));
-  state = must(Bond.finalizeTransaction(state, "1", "swap-cancel", readyAt + 2));
-  state = must(Bond.cancelTransaction(state, "2", "swap-cancel", readyAt + 3, "OFFLINE"));
+  state = must(Bond.prepareTransaction(state, "1", "swap-cancel", 20_002));
+  state = must(Bond.prepareTransaction(state, "2", "swap-cancel", 20_002));
+  state = must(Bond.finalizeTransaction(state, "1", "swap-cancel", 20_003));
+  state = must(Bond.cancelTransaction(state, "2", "swap-cancel", 20_004, "OFFLINE"));
   assert.equal(state.transactions["swap-cancel"].phase, "cancelled");
   assert.equal(Bond.activeBond(state, "1", "2"), true);
   assert.equal(Bond.activeBond(state, "2", "1"), false);
 });
 
-test("swap requires Accept from both players before the five-second Confirm countdown", () => {
+test("Transfer Control requires a three-second initiation confirmation and immediate receiver Accept", () => {
   let state = makeBond(createAccounts("1", "2"), "1", "2", "swap-base", 0);
-  state = must(Bond.requestSwap(state, "1", "2", 20_000, "swap-two-accepts"));
-  state = must(Bond.acceptRequest(state, "2", "swap-two-accepts", 20_001));
-  assert.equal(state.transactions["swap-two-accepts"].phase, "accepting");
-  mustFail(Bond.confirmTransaction(state, "1", "swap-two-accepts", 30_000), "NOT_ACCEPTED");
-  mustFail(Bond.acceptRequest(state, "2", "swap-two-accepts", 20_002), "ALREADY_ACCEPTED");
-  state = must(Bond.acceptRequest(state, "1", "swap-two-accepts", 20_002));
-  const readyAt = 20_002 + Bond.CONFIRM_DELAY_MS;
-  mustFail(Bond.confirmTransaction(state, "1", "swap-two-accepts", readyAt - 1), "CONFIRM_NOT_READY");
-  state = must(Bond.confirmTransaction(state, "1", "swap-two-accepts", readyAt));
-  state = must(Bond.confirmTransaction(state, "2", "swap-two-accepts", readyAt));
-  assert.equal(state.transactions["swap-two-accepts"].phase, "confirmed");
+  mustFail(Bond.requestSwap(state, "1", "2", 20_000, "transfer-early", 20_000), "TRANSFER_NOT_READY");
+  mustFail(Bond.requestSwap(state, "1", "2", 19_999, "transfer-early", 17_001), "TRANSFER_NOT_READY");
+  state = must(Bond.requestSwap(state, "1", "2", 20_000, "transfer-ok", 17_000));
+  let tx = state.transactions["transfer-ok"];
+  assert.equal(tx.phase, "requested");
+  assert.deepEqual(tx.acceptedBy, ["1"]);
+  assert.deepEqual(tx.confirmedBy, ["1"]);
+  mustFail(Bond.acceptRequest(state, "1", "transfer-ok", 20_001), "FORBIDDEN");
+  state = must(Bond.acceptRequest(state, "2", "transfer-ok", 20_001));
+  tx = state.transactions["transfer-ok"];
+  assert.equal(tx.phase, "confirmed", "receiver Accept is the only receiver step");
+  assert.deepEqual(tx.confirmedBy, ["1", "2"]);
+  assert.equal(Bond.activeBond(state, "1", "2"), true, "original bond stays until the atomic commit");
+  assert.equal(Bond.activeBond(state, "2", "1"), false);
+
+  // Declining preserves the original controller.
+  let declinedBase = makeBond(createAccounts("1", "2"), "1", "2", "swap-decline-base", 0);
+  declinedBase = must(Bond.requestSwap(declinedBase, "1", "2", 20_000, "transfer-decline", 17_000));
+  declinedBase = must(Bond.declineRequest(declinedBase, "2", "transfer-decline", 20_001));
+  assert.equal(declinedBase.transactions["transfer-decline"].phase, "cancelled");
+  assert.equal(Bond.activeBond(declinedBase, "1", "2"), true);
+  assert.equal(Bond.activeBond(declinedBase, "2", "1"), false);
 });
 
 test("successful swap validates the projected graph and atomically reverses the bond", () => {
@@ -355,7 +365,7 @@ test("successful swap validates the projected graph and atomically reverses the 
 test("swap is refused if the current Puppeteer already has another Puppeteer", () => {
   let state = makeBond(createAccounts("1", "2", "3"), "1", "2", "A-controls-B", 0);
   state = makeBond(state, "3", "1", "X-controls-A", 20_000);
-  mustFail(Bond.requestSwap(state, "1", "2", 40_000, "bad-swap"), "TARGET_HAS_PUPPETEER");
+  mustFail(Bond.requestSwap(state, "1", "2", 40_000, "bad-swap", 37_000), "TARGET_HAS_PUPPETEER");
   assert.equal(Bond.activeBond(state, "1", "2"), true);
   assert.equal(Bond.activeBond(state, "3", "1"), true);
 });
@@ -405,9 +415,9 @@ test("three fake clients complete a bond through authenticated targeted messages
   assert.equal(request.ok, true);
   assert.equal(request.transaction.requester, "1");
 
-  mustFail(b.accept("fake-AB", 1), "ACCEPT_NOT_READY");
-  must(b.accept("fake-AB", Bond.ACCEPT_DELAY_MS));
+  must(b.accept("fake-AB", 0));
   const readyAt = Bond.ACCEPT_DELAY_MS + Bond.CONFIRM_DELAY_MS;
+  mustFail(b.confirm("fake-AB", readyAt - 1), "CONFIRM_NOT_READY");
   mustFail(a.confirm("fake-AB", readyAt), "FORBIDDEN");
   must(b.confirm("fake-AB", readyAt));
   must(a.prepare("fake-AB", readyAt + 1));
@@ -460,20 +470,16 @@ test("fake client going offline during a swap leaves the original bond active af
 
   must(a.requestSwap("2", "offline-swap", 40_000));
   must(b.accept("offline-swap", 40_001));
-  must(a.accept("offline-swap", 40_002));
-  const readyAt = 40_002 + Bond.CONFIRM_DELAY_MS;
-  must(a.confirm("offline-swap", readyAt));
-  must(b.confirm("offline-swap", readyAt));
-  must(a.prepare("offline-swap", readyAt + 1));
-  must(b.prepare("offline-swap", readyAt + 1));
-  must(a.finalize("offline-swap", readyAt + 2));
+  must(a.prepare("offline-swap", 40_002));
+  must(b.prepare("offline-swap", 40_002));
+  must(a.finalize("offline-swap", 40_003));
 
   b.online = false;
-  const offlineSend = b.finalize("offline-swap", readyAt + 3);
+  const offlineSend = b.finalize("offline-swap", 40_004);
   assert.equal(offlineSend.ok, false);
   assert.equal(offlineSend.code, "OFFLINE");
 
-  net.tick(readyAt + 2 + Bond.REQUEST_TTL_MS);
+  net.tick(40_003 + Bond.REQUEST_TTL_MS);
   assert.equal(net.world.transactions["offline-swap"].phase, "cancelled");
   assert.equal(Bond.activeBond(net.world, "1", "2"), true);
   assert.equal(Bond.activeBond(net.world, "2", "1"), false);
@@ -698,21 +704,21 @@ test("legacy saved records without the Block Puppeteer field hydrate as unblocke
   assert.equal(restored.state.accounts["1"].blocked, false);
 });
 
-test("the incoming tether request Yes action is refused for the first five seconds", () => {
+test("the incoming tether request Yes action is immediate and only Confirm has a three-second delay", () => {
   let state = must(Bond.requestBond(createAccounts("1", "2"), "1", "2", 1000, "gate"));
-  assert.equal(state.transactions.gate.acceptReadyAt, 1000 + Bond.ACCEPT_DELAY_MS);
-  mustFail(Bond.acceptRequest(state, "2", "gate", 1000), "ACCEPT_NOT_READY");
-  mustFail(Bond.acceptRequest(state, "2", "gate", 1000 + Bond.ACCEPT_DELAY_MS - 1), "ACCEPT_NOT_READY");
+  assert.equal(state.transactions.gate.acceptReadyAt, 1000);
+  mustFail(Bond.acceptRequest(state, "1", "gate", 1000), "FORBIDDEN");
+  state = must(Bond.acceptRequest(state, "2", "gate", 1000));
+  assert.equal(state.transactions.gate.phase, "accepted");
+  assert.equal(state.transactions.gate.confirmReadyAt, 1000 + Bond.CONFIRM_DELAY_MS);
   assert.equal(Bond.activeBond(state, "1", "2"), false);
-  // Declining must always work immediately, even during the review delay.
-  state = must(Bond.declineRequest(state, "2", "gate", 1001));
-  state = must(Bond.requestBond(state, "1", "2", 20_000, "gate-ok"));
-  state = must(Bond.acceptRequest(state, "2", "gate-ok", 20_000 + Bond.ACCEPT_DELAY_MS));
-  assert.equal(state.transactions["gate-ok"].phase, "accepted");
-  assert.equal(state.transactions["gate-ok"].confirmReadyAt, 20_000 + Bond.ACCEPT_DELAY_MS + Bond.CONFIRM_DELAY_MS);
-  mustFail(Bond.confirmTransaction(state, "2", "gate-ok", 20_000 + Bond.ACCEPT_DELAY_MS + Bond.CONFIRM_DELAY_MS - 1), "CONFIRM_NOT_READY");
-  state = must(Bond.confirmTransaction(state, "2", "gate-ok", 20_000 + Bond.ACCEPT_DELAY_MS + Bond.CONFIRM_DELAY_MS));
-  assert.equal(state.transactions["gate-ok"].phase, "confirmed");
+  mustFail(Bond.confirmTransaction(state, "2", "gate", 1000 + Bond.CONFIRM_DELAY_MS - 1), "CONFIRM_NOT_READY");
+  state = must(Bond.confirmTransaction(state, "2", "gate", 1000 + Bond.CONFIRM_DELAY_MS));
+  assert.equal(state.transactions.gate.phase, "confirmed");
+  // Declining is always immediate.
+  let declined = must(Bond.requestBond(createAccounts("1", "2"), "1", "3", 1000, "gate-decline"));
+  declined = must(Bond.declineRequest(declined, "3", "gate-decline", 1000));
+  assert.equal(declined.transactions["gate-decline"].phase, "cancelled");
 });
 
 test("an expired request cannot be accepted late and is treated as a decline", () => {
@@ -824,13 +830,63 @@ test("release and Safeword clear a Dom Client block while keeping unrelated rela
   let state = makeBond(createAccounts("1", "2", "3"), "1", "2", "blocked-puppet", 0);
   state = makeBond(state, "1", "3", "other-puppet", 100_000);
   state = must(Bond.setDomBlock(state, "1", "2", true, 200_000));
-  const released = must(Bond.releaseBond(state, "1", "2"));
+  const released = must(Bond.releaseBond(state, "1", "2", 205_000, 202_000));
   assert.equal(Bond.isDomBlocked(released, "2"), false);
   assert.equal(Bond.activeBond(released, "1", "3"), true);
   state = must(Bond.setDomBlock(state, "1", "2", true, 200_000));
   const safe = must(Bond.emergencyRelease(state, "2", 210_000));
   assert.equal(Bond.isDomBlocked(safe, "2"), false);
   assert.equal(Bond.activeBond(safe, "1", "3"), true, "Safeword never removes unrelated Puppets");
+});
+
+test("Release is engine-gated for three seconds on the same action before sending", () => {
+  let state = makeBond(createAccounts("1", "2"), "1", "2", "release-gate", 0);
+  mustFail(Bond.releaseBond(state, "1", "2", 20_000, 20_000), "RELEASE_NOT_READY");
+  mustFail(Bond.releaseBond(state, "1", "2", 22_999, 20_000), "RELEASE_NOT_READY");
+  mustFail(Bond.releaseBond(state, "1", "2", 90_000, 17_000), "RELEASE_CONFIRM_EXPIRED");
+  assert.equal(Bond.activeBond(state, "1", "2"), true, "no release before confirmation");
+  state = must(Bond.releaseBond(state, "1", "2", 23_000, 20_000));
+  assert.equal(Bond.activeBond(state, "1", "2"), false);
+});
+
+test("Safemode blocks requests and accepts until a temporary or permanent override", () => {
+  let state = createAccounts("1", "2", "3");
+  state = must(Bond.setSafemode(state, "2", true, 100_000));
+  assert.equal(Bond.getSafemode(state, "2", 100_000).protected, true);
+  mustFail(Bond.requestBond(state, "1", "2", 100_001, "safe-target"), "TARGET_SAFEMODE_ACTIVE");
+  mustFail(Bond.requestBond(state, "2", "3", 100_001, "safe-out"), "SAFEMODE_ACTIVE");
+  // Temporary override expires and restores Safemode automatically.
+  state = must(Bond.setSafemodeOverride(state, "2", "temporary", 60_000, 100_000));
+  assert.equal(Bond.getSafemode(state, "2", 100_001).overridden, true);
+  assert.equal(Bond.getSafemode(state, "2", 100_001).remainingMs, 59_999);
+  state = must(Bond.requestBond(state, "1", "2", 100_002, "safe-override"));
+  state = must(Bond.declineRequest(state, "2", "safe-override", 100_003));
+  // A backwards wall clock does not extend the temporary override.
+  state = must(Bond.touchSafemode(state, 150_000));
+  assert.equal(Bond.getSafemode(state, "2", 120_000).overridden, true, "high-water mark blocks rollback extension");
+  state = must(Bond.touchSafemode(state, 160_000));
+  const expired = Bond.getSafemode(state, "2", 160_000);
+  assert.equal(expired.ok, true);
+  assert.equal(expired.protected, true, "expiry restores Safemode");
+  assert.equal(expired.overridden, false);
+  // Permanent override is a separate persisted mode, not a huge timer.
+  state = must(Bond.setSafemodeOverride(state, "2", "permanent", 0, 200_000));
+  const permanent = Bond.getSafemode(state, "2", 10_000_000);
+  assert.equal(permanent.overridden, true);
+  assert.equal(permanent.mode, "permanent");
+  assert.equal(permanent.expiresAt, null);
+  state = must(Bond.setSafemodeOverride(state, "2", "off", 0, 200_001));
+  assert.equal(Bond.getSafemode(state, "2", 200_001).protected, true);
+});
+
+test("Safeword still works while Safemode is active and protects unrelated tethers", () => {
+  let state = makeBond(createAccounts("1", "2", "3"), "1", "2", "safe-safeword", 0);
+  state = makeBond(state, "1", "3", "safe-other", 100_000);
+  state = must(Bond.setSafemode(state, "2", true, 200_000));
+  assert.equal(Bond.getSafemode(state, "2", 200_000).protected, true);
+  state = must(Bond.emergencyRelease(state, "2", 200_001));
+  assert.equal(Bond.activeBond(state, "1", "2"), false);
+  assert.equal(Bond.activeBond(state, "1", "3"), true);
 });
 
 test("authorizeCommand rejects a Dom action while the sender's Dom Client block is recorded", () => {

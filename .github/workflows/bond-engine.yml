@@ -18,7 +18,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Build delivery bundles
+      - name: Build delivery bundles and build manifest
         run: npm run build:bundles
-      - name: Run loader and bond-engine regression tests
+      - name: Verify committed dist files match source
+        run: git diff --exit-code -- dist
+      - name: Run loader, layering, engine and UI regression tests
         run: npm test

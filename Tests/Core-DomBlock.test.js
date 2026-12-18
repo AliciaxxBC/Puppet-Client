@@ -193,3 +193,44 @@ test("Dom Client block immediately hides Dom navigation/views and blocks stale c
   assert.equal(tetheringWorkspace.hidden, true);
   core.stop();
 });
+
+test("most recently controlled eligible participant is remembered and restored automatically", () => {
+  const env = createHarness();
+  let last = "2";
+  env.window.PuppetClientAccountStore = {
+    memberNumber: "1",
+    getLastControlledPeer: () => last,
+    setLastControlledPeer: value => { last = String(value); return true; }
+  };
+  const core = env.window.PuppetClientPuppeteerCore.create({ id: "1" });
+  core.setAuthorization(id => id === "2" || id === "3");
+  core.syncBondedParticipants([
+    { memberNumber: 2, name: "Alice" },
+    { memberNumber: 3, name: "Bob" }
+  ]);
+  assert.equal(core.getSelectedParticipant()?.id, "2", "saved target restores after reload without manual reselection");
+
+  assert.equal(core.selectParticipant("3"), true);
+  assert.equal(last, "3", "new selection is remembered");
+  core.stop();
+
+  // Reload: the saved target is restored once the relationship is verified again.
+  const reloaded = env.window.PuppetClientPuppeteerCore.create({ id: "1" });
+  reloaded.setAuthorization(id => id === "2" || id === "3");
+  reloaded.syncBondedParticipants([
+    { memberNumber: 2, name: "Alice" },
+    { memberNumber: 3, name: "Bob" }
+  ]);
+  assert.equal(reloaded.getSelectedParticipant()?.id, "3");
+
+  // Release or lost authorization prevents reconnect and never switches to a
+  // different player silently.
+  reloaded.setAuthorization(id => id === "2");
+  reloaded.syncBondedParticipants([{ memberNumber: 2, name: "Alice" }]);
+  assert.equal(reloaded.getSelectedParticipant(), null);
+  reloaded.setDomBlocked(true);
+  assert.equal(reloaded.getSelectedParticipant(), null);
+  reloaded.setDomBlocked(false);
+  assert.equal(reloaded.getSelectedParticipant(), null, "no fallback to a different eligible player");
+  reloaded.stop();
+});

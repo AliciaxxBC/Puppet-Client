@@ -2,6 +2,8 @@
 (() => {
   "use strict";
   const ROOT=window;
+  const LAYERS=ROOT.PuppetClientLayers||{};
+  const BLINDNESS_Z=Number(LAYERS.BLINDNESS)||2147483000;
   if(!ROOT.PuppetClientPuppetFeatures){console.error("[Puppet Client Blindness] Puppet composer unavailable.");return;}
   ROOT.PuppetClientPuppetFeatures.registerModule({
     id:"blindness",
@@ -28,7 +30,7 @@
       }
       function mount(){
         if(blurLayer)return;
-        style=document.createElement("style");style.textContent="#pc-blindness-blur,#pc-blindness-blackout{position:fixed;display:none;pointer-events:none!important;z-index:2147483000;box-sizing:border-box;}#pc-blindness-blur{backdrop-filter:blur(0);-webkit-backdrop-filter:blur(0);transition:backdrop-filter .08s;}#pc-blindness-blackout{transition:background-color .08s;}";
+        style=document.createElement("style");style.textContent="#pc-blindness-blur,#pc-blindness-blackout{position:fixed;display:none;pointer-events:none!important;z-index:"+BLINDNESS_Z+";box-sizing:border-box;}#pc-blindness-blur{backdrop-filter:blur(0);-webkit-backdrop-filter:blur(0);transition:backdrop-filter .08s;}#pc-blindness-blackout{transition:background-color .08s;}";
         blurLayer=document.createElement("div");blurLayer.id="pc-blindness-blur";
         blackoutLayer=document.createElement("div");blackoutLayer.id="pc-blindness-blackout";
         document.documentElement.append(style,blurLayer,blackoutLayer);

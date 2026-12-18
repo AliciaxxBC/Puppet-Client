@@ -195,7 +195,9 @@ function createFakeSession(options = {}) {
       pendingTransactionId: null, allowRequests: true, blocked: false, domBlocked: null, seal: null
     },
     verifiedRecord: null, verifiedPeers: [], notice: null, domBlocked: false,
-    requestsAllowed: true, pendingOutgoing: [], syncingPeers: [], names: {},
+    requestsAllowed: true,
+    safemode: { enabled: false, protected: false, overridden: false, mode: null, expiresAt: null, remainingMs: null },
+    pendingOutgoing: [], syncingPeers: [], names: {},
     journal: [], journalHealth: { count: 0, softLimit: 80, healthy: true }
   });
   const actions = [];
@@ -242,6 +244,7 @@ function baseSnapshot(recordOverrides = {}, overrides = {}) {
     notice: null,
     domBlocked: false,
     requestsAllowed: true,
+    safemode: { enabled: false, protected: false, overridden: false, mode: null, expiresAt: null, remainingMs: null },
     pendingOutgoing: [],
     syncingPeers: [],
     names: {},
@@ -283,8 +286,9 @@ test("Tethering tab is simplified, has no manual reconcile, and wires release an
   assert.ok(texts.includes("Your Puppeteer"));
   assert.ok(texts.includes("Your Puppets"));
   assert.ok(texts.includes("Manage Tethers"));
+  assert.ok(texts.includes("Safemode"));
   assert.ok(texts.includes("Safety"));
-  assert.ok(texts.includes("Synchronisation"));
+  assert.equal(texts.includes("Synchronisation"), false, "bottom Synchronisation menu is removed");
   assert.ok(!texts.some(text => /reconcile/i.test(text)), "no manual reconcile text or button");
   assert.equal(env.buttons("Reconcile Now", env.document.body).length, 0);
   assert.ok(texts.some(text => text.includes("Alice")));
@@ -304,11 +308,29 @@ test("Tethering tab is simplified, has no manual reconcile, and wires release an
   blockButtons[0].click();
   assert.deepEqual(session.actions.at(-1), { type: "dom-block", puppetMemberNumber: 3 });
 
-  // Puppeteer-only Release, Swap Control and Safeword are wired.
+  // Release and Transfer Control use the same button with a three-second
+  // countdown and a second deliberate click.
+  const releaseStartedAt = env.clock.now;
   env.button("Release").click();
-  assert.deepEqual(session.actions.at(-1), { type: "release", puppetMemberNumber: 3 });
-  env.button("Swap Control").click();
-  assert.deepEqual(session.actions.at(-1), { type: "swap", puppetMemberNumber: 3 });
+  assert.equal(session.actions.length, 1, "first click must not release");
+  assert.equal(env.button("Release (3)").disabled, true);
+  env.advance(2999);
+  assert.equal(env.button("Release (1)").disabled, true);
+  env.advance(1);
+  env.button("Confirm Release").click();
+  assert.deepEqual(session.actions.at(-1), {
+    type: "release", puppetMemberNumber: 3, initiatedAt: releaseStartedAt
+  });
+
+  const transferStartedAt = env.clock.now;
+  env.button("Transfer Control").click();
+  assert.equal(session.actions.length, 2, "first click must not send the transfer");
+  assert.equal(env.button("Transfer Control (3)").disabled, true);
+  env.advance(3000);
+  env.button("Confirm Transfer").click();
+  assert.deepEqual(session.actions.at(-1), {
+    type: "transfer", puppetMemberNumber: 3, initiatedAt: transferStartedAt
+  });
   const safeword = env.button("Safeword");
   assert.equal(safeword.disabled, false);
   safeword.click();
@@ -347,7 +369,7 @@ test("an untethered player sees Preferences and can toggle requests", () => {
   mounted.unmount();
 });
 
-test("incoming request popup is centered, independent of the menu, and enforces both five-second gates", () => {
+test("incoming request popup is centered, independent of the menu, and only Confirm has a three-second gate", () => {
   const env = createHarness();
   const session = createFakeSession();
   env.window.PuppetBondSession = session.api;
@@ -358,7 +380,7 @@ test("incoming request popup is centered, independent of the menu, and enforces 
   const start = env.clock.now;
   const pending = {
     id: "tx-1", kind: "bond", requester: "2", target: "1", phase: "requested",
-    acceptReadyAt: start + 5000, confirmReadyAt: null, acceptedBy: [], confirmedBy: [],
+    acceptReadyAt: start, confirmReadyAt: null, acceptedBy: [], confirmedBy: [],
     expiresAt: start + 60000
   };
   session.api.emit(baseSnapshot({
@@ -371,30 +393,23 @@ test("incoming request popup is centered, independent of the menu, and enforces 
   assert.equal(popup.hidden, false);
   assert.ok(popup.parent === env.document.body, "popup is not hidden inside a menu workspace");
   const popupStyle = env.document.head.children.find(node => node.id === "pc-tethering-popup-style");
-  assert.ok(popupStyle && popupStyle.textContent.includes("z-index:2147483200"), "popup sits above the panel");
+  assert.ok(popupStyle && popupStyle.textContent.includes("z-index:2147483400"), "popup sits above the panel and overlays");
   const texts = env.allTexts(popup);
   assert.ok(texts.includes("Incoming Tether Request"));
   assert.ok(texts.some(text => text.includes("Alice (2)")));
   assert.ok(texts.some(text => text.includes("2")), "stable requester ID is shown");
 
   const no = env.button("No", popup);
-  const yes = env.button("Yes (5)", popup);
+  const yes = env.button("Yes", popup);
   assert.equal(no.disabled, false, "No is available immediately");
-  assert.equal(yes.disabled, true, "Yes is disabled during the five-second gate");
+  assert.equal(yes.disabled, false, "Yes is available immediately with no countdown");
+  assert.equal(env.buttons("Yes (5)", popup).length, 0, "no countdown on Yes");
+  assert.equal(env.allTexts(popup).some(text => text.includes("Yes available in")), false);
   yes.click();
-  assert.equal(session.actions.length, 0, "a disabled Yes must not call the engine");
-
-  env.advance(4999);
-  assert.equal(env.buttons("Yes", popup).length, 0);
-  assert.equal(env.button("Yes (1)", popup).disabled, true);
-  env.advance(1);
-  const readyYes = env.button("Yes", popup);
-  assert.equal(readyYes.disabled, false);
-  readyYes.click();
   assert.deepEqual(session.actions.at(-1), { type: "accept", transactionId: "tx-1" });
 
-  // Separate confirmation screen inside the popup with its own five-second gate.
-  const confirmReadyAt = env.clock.now + 5000;
+  // Separate confirmation screen inside the popup with its own three-second gate.
+  const confirmReadyAt = env.clock.now + 3000;
   session.api.emit(baseSnapshot({
     pendingTransaction: { ...pending, phase: "accepted", confirmReadyAt },
     pendingTransactionId: "tx-1"
@@ -402,17 +417,35 @@ test("incoming request popup is centered, independent of the menu, and enforces 
   const confirmPopup = env.popupRoot();
   assert.equal(confirmPopup.hidden, false);
   assert.ok(env.allTexts(confirmPopup).includes("Confirm Tether"));
-  const confirm = env.button("Confirm (5)", confirmPopup);
+  const confirm = env.button("Confirm (3)", confirmPopup);
   assert.equal(confirm.disabled, true);
   confirm.click();
   assert.equal(session.actions.length, 1, "disabled Confirm must not call the engine");
-  env.advance(4999);
+  env.advance(2999);
   assert.equal(env.buttons("Confirm", confirmPopup).length, 0);
   env.advance(1);
   const readyConfirm = env.button("Confirm", confirmPopup);
   assert.equal(readyConfirm.disabled, false);
   readyConfirm.click();
   assert.deepEqual(session.actions.at(-1), { type: "confirm", transactionId: "tx-1" });
+
+  // Incoming Transfer Control is an immediate Accept/Decline with no countdown
+  // and no second confirmation screen for the receiving Puppet.
+  session.api.emit(baseSnapshot({
+    pendingTransaction: {
+      id: "tx-transfer", kind: "swap", requester: "2", target: "1",
+      phase: "requested", acceptReadyAt: env.clock.now, confirmReadyAt: null,
+      acceptedBy: ["2"], confirmedBy: ["2"], expiresAt: env.clock.now + 60000
+    },
+    pendingTransactionId: "tx-transfer"
+  }));
+  const transferPopup = env.popupRoot();
+  assert.ok(env.allTexts(transferPopup).includes("Incoming Transfer Control Request"));
+  assert.equal(env.buttons("Accept", transferPopup)[0].disabled, false);
+  assert.equal(env.buttons("Decline", transferPopup)[0].disabled, false);
+  env.buttons("Accept", transferPopup)[0].click();
+  assert.deepEqual(session.actions.at(-1), { type: "accept", transactionId: "tx-transfer" });
+  session.api.emit(baseSnapshot());
 
   // Decline path removes the popup.
   session.api.emit(baseSnapshot({
@@ -445,7 +478,7 @@ test("Dom Client blocked state removes all Dom-side controls while keeping the P
   assert.ok(texts.includes("Your Puppeteer"));
   assert.ok(texts.some(text => text.includes("Alice")));
   for (const label of [
-    "Swap Control", "Request Tether", "Release", "Block Dom Client",
+    "Transfer Control", "Request Tether", "Release", "Block Dom Client",
     "Unblock Dom Client", "View Controls", "Disable Tether Requests", "Enable Tether Requests"
   ]) {
     assert.equal(env.buttons(label).length, 0, label + " must be removed while blocked");
@@ -487,6 +520,55 @@ test("saved relationships are not labelled verified until the peer is actually v
   const nextTexts = env.allTexts();
   assert.ok(nextTexts.includes("Connected"));
   assert.ok(nextTexts.some(text => text.includes("Active tether · Puppet")));
+  mounted.unmount();
+});
+
+test("Safemode supports temporary and permanent overrides, restore, and keeps Safeword separate", () => {
+  const env = createHarness();
+  const session = createFakeSession({
+    snapshot: baseSnapshot({ parent: { memberNumber: "2", name: "Alice" } })
+  });
+  env.window.PuppetBondSession = session.api;
+  const mounted = env.mount();
+  assert.ok(env.allTexts().includes("Safemode"));
+  env.button("Enable Safemode").click();
+  assert.deepEqual(session.actions.at(-1), { type: "safemode", enabled: true });
+  assert.equal(env.button("Safeword").disabled, false, "Safeword stays independent");
+
+  // Active Safemode offers a timed override and an explicit permanent override.
+  session.api.emit(baseSnapshot({ parent: { memberNumber: "2", name: "Alice" } }, {
+    safemode: { enabled: true, protected: true, overridden: false, mode: null, expiresAt: null, remainingMs: null }
+  }));
+  const duration = collect(env.workspace).find(node =>
+    node.tagName === "SELECT" && node.getAttribute("aria-label") === "Temporary Override duration"
+  );
+  assert.ok(duration);
+  duration.value = "3600000";
+  env.button("Temporary Override").click();
+  assert.deepEqual(session.actions.at(-1), {
+    type: "safemode-override", mode: "temporary", durationMs: 3600000
+  });
+  env.button("Permanent Override").click();
+  assert.deepEqual(session.actions.at(-1), { type: "safemode-override", mode: "permanent" });
+  assert.equal(env.button("Safeword").disabled, false);
+
+  // Temporary override shows remaining time and a manual restore action.
+  const expiresAt = env.clock.now + 65000;
+  session.api.emit(baseSnapshot({ parent: { memberNumber: "2", name: "Alice" } }, {
+    safemode: { enabled: true, protected: false, overridden: true, mode: "temporary", expiresAt, remainingMs: 65000 }
+  }));
+  assert.ok(env.allTexts().some(text => text.includes("Temporary Override remaining")));
+  env.advance(1000);
+  assert.ok(env.allTexts().some(text => text.includes("Temporary Override remaining: 1m 4s")));
+  env.button("Restore Safemode").click();
+  assert.deepEqual(session.actions.at(-1), { type: "safemode-override", mode: "off" });
+
+  // Permanent override is shown as a distinct state.
+  session.api.emit(baseSnapshot({ parent: { memberNumber: "2", name: "Alice" } }, {
+    safemode: { enabled: true, protected: false, overridden: true, mode: "permanent", expiresAt: null, remainingMs: null }
+  }));
+  assert.ok(env.allTexts().some(text => text.includes("Safemode is overridden permanently")));
+  assert.equal(env.button("Restore Safemode").disabled, false);
   mounted.unmount();
 });
 

@@ -6,6 +6,8 @@
   "use strict";
 
   const ROOT = typeof window !== "undefined" ? window : globalThis;
+  const LAYER_API = ROOT.PuppetClientLayers || {};
+  const PANEL_Z = Number(LAYER_API.PANEL) || 2147483300;
   const PROTOCOL = "PUPPET/1";
   const MESSAGE_VERSION = 1;
   const own = (value, key) =>
@@ -89,6 +91,9 @@
     );
 
     let selectedId = null;
+    let rememberedPeerId = null;
+    const actionGates = new Map();
+    let gateTickTimer = null;
     let transport = null;
     let unsubscribeTransport = null;
     let stopped = false;
@@ -199,6 +204,7 @@
           if (selectedId === id) setSelected(null);
         }
       }
+      restoreRememberedSelection();
       renderDashboard();
       return true;
     }
@@ -211,6 +217,7 @@
         // A seal is the only state that hides both the panel and its bubble.
         minimized = true;
         selectedId = null;
+        clearAllActionGates();
         if (panel) panel.hidden = true;
         if (bubble) bubble.hidden = true;
         renderDashboard();
@@ -220,6 +227,7 @@
       // sealed -> unsealed transition. Repeated account saves must not keep
       // collapsing a panel the player has deliberately opened.
       if (changed) setMinimized(true);
+      restoreRememberedSelection();
       renderDashboard();
       return false;
     }
@@ -230,8 +238,11 @@
       domBlocked = nextBlocked;
       if (domBlocked) {
         if (selectedId !== null) setSelected(null);
+        clearAllActionGates();
         for (const request of pending.values()) clearTimeout(request.timer);
         pending.clear();
+      } else {
+        restoreRememberedSelection();
       }
       applyDomBlockVisibility();
       renderDashboard();
@@ -291,12 +302,14 @@
       if (locallyBlocked) {
         minimized = true;
         selectedId = null;
+        clearAllActionGates();
         if (panel) panel.hidden = true;
         if (bubble) bubble.hidden = true;
         renderDashboard();
         return true;
       }
       if (changed) setMinimized(true);
+      restoreRememberedSelection();
       renderDashboard();
       return false;
     }
@@ -348,6 +361,8 @@
             error: { code: "BOND_REVOKED", message: "The mutually verified Puppet tether no longer exists." }
           });
         }
+        clearActionGate("release:" + id);
+        clearActionGate("transfer:" + id);
         notifyStatus({ ...previous, bonded: false, lastResponse: "Relationship no longer verified" });
       }
       participants.clear();
@@ -356,6 +371,7 @@
         notifyStatus({ ...item, metadata: { ...item.metadata } });
       }
       if (selectedId && !participants.has(selectedId)) setSelected(null);
+      restoreRememberedSelection();
       renderDashboard();
       return participantSnapshot();
     }
@@ -390,12 +406,13 @@
       return { ...next, metadata: { ...next.metadata } };
     }
 
-    function setSelected(id) {
+    function setSelected(id, options = {}) {
       const key = id == null ? null : String(id);
 
       if (key === selectedId) return;
 
       selectedId = key;
+      if (key && options.remember !== false) rememberControlledPeer(key);
 
       const selected = key
         ? participants.has(key)
@@ -586,6 +603,7 @@
 
       const normalizedCommand = command.trim();
       const normalizedFeature = String(featureId || "");
+      rememberControlledPeer(participantId);
 
       const requestId =
         `${puppeteerId}:${Date.now().toString(36)}:${++requestSequence}`;
@@ -653,6 +671,126 @@
       const member = Number(ROOT.Player?.MemberNumber);
       return store && Number.isSafeInteger(member) && member > 0 &&
         store.memberNumber === String(member) ? store : null;
+    }
+
+    function readRememberedPeer() {
+      const store = activeAccountStore();
+      try {
+        const stored = store && typeof store.getLastControlledPeer === "function"
+          ? store.getLastControlledPeer() : null;
+        if (stored) return String(stored);
+      } catch (error) {
+        console.warn("[Puppet Client] Could not read the last controlled participant.", error);
+      }
+      return rememberedPeerId;
+    }
+
+    function rememberControlledPeer(id) {
+      const key = id == null ? null : String(id);
+      if (!key) return;
+      rememberedPeerId = key;
+      const store = activeAccountStore();
+      try {
+        if (store && typeof store.setLastControlledPeer === "function") {
+          store.setLastControlledPeer(key);
+        }
+      } catch (error) {
+        console.warn("[Puppet Client] Could not persist the last controlled participant.", error);
+      }
+    }
+
+    function restoreRememberedSelection() {
+      if (stopped || sealed || locallyBlocked || domBlocked) return false;
+      if (selectedId && participants.has(selectedId) && participantIsAuthorized(selectedId)) {
+        return true;
+      }
+      const candidate = readRememberedPeer();
+      if (!candidate) return false;
+      const item = participants.get(candidate);
+      if (!item || !item.bonded || !participantIsAuthorized(candidate)) return false;
+      setSelected(candidate, { remember: false });
+      return true;
+    }
+
+    function clearActionGate(key) {
+      const gate = actionGates.get(key);
+      if (!gate) return;
+      if (gate.timer) clearTimeout(gate.timer);
+      actionGates.delete(key);
+    }
+
+    function clearAllActionGates() {
+      for (const key of [...actionGates.keys()]) clearActionGate(key);
+      if (gateTickTimer) {
+        clearTimeout(gateTickTimer);
+        gateTickTimer = null;
+      }
+    }
+
+    function paintActionGate(gate, button) {
+      gate.button = button;
+      if (!button) return;
+      const remaining = gate.readyAt - Date.now();
+      if (remaining > 0) {
+        button.disabled = true;
+        button.textContent = gate.label + " (" + Math.ceil(remaining / 1000) + ")";
+      } else {
+        button.disabled = !!gate.baseDisabled;
+        button.textContent = gate.readyLabel;
+      }
+    }
+
+    function tickActionGates() {
+      gateTickTimer = null;
+      if (stopped) return;
+      let waiting = false;
+      const nowMs = Date.now();
+      for (const [key, gate] of [...actionGates]) {
+        if (nowMs - gate.startedAt > 60000) {
+          clearActionGate(key);
+          if (gate.button) {
+            gate.button.disabled = !!gate.baseDisabled;
+            gate.button.textContent = gate.label;
+          }
+          continue;
+        }
+        if (gate.readyAt > nowMs) waiting = true;
+        paintActionGate(gate, gate.button);
+      }
+      if (waiting) gateTickTimer = setTimeout(tickActionGates, 200);
+    }
+
+    function bindConfirmButton(button, kind, peerId, label, readyLabel, baseDisabled, run) {
+      const key = kind + ":" + String(peerId);
+      const existing = actionGates.get(key);
+      if (existing) {
+        existing.label = label;
+        existing.readyLabel = readyLabel;
+        existing.baseDisabled = baseDisabled;
+        existing.run = run;
+        paintActionGate(existing, button);
+      } else {
+        button.textContent = label;
+        button.disabled = !!baseDisabled;
+      }
+      button.addEventListener("click", () => {
+        if (button.disabled || stopped) return;
+        const nowMs = Date.now();
+        const gate = actionGates.get(key);
+        if (!gate) {
+          const next = {
+            startedAt: nowMs, readyAt: nowMs + 3000,
+            label, readyLabel, button, baseDisabled, run
+          };
+          actionGates.set(key, next);
+          paintActionGate(next, button);
+          if (!gateTickTimer) gateTickTimer = setTimeout(tickActionGates, 200);
+          return;
+        }
+        if (nowMs < gate.readyAt) return;
+        clearActionGate(key);
+        gate.run(gate.startedAt);
+      });
     }
 
     function readSettings(featureId, participantId = selectedId) {
@@ -920,32 +1058,34 @@
           renderDashboard();
           updateSelectionLabel();
         });
-        const swap = text("button", "Swap Control", "pc-button");
+        const swap = text("button", "Transfer Control", "pc-button");
         swap.type = "button";
-        swap.disabled = domBlocked || !peer.bonded || !participantIsAuthorized(peer.id);
-        swap.addEventListener("click", () => {
-          try {
-            const result = ROOT.PuppetBondSession?.handleAction?.({
-              type: "swap", puppetMemberNumber: Number(peer.id)
-            });
-            if (result && result.ok === false && statusLine) statusLine.textContent = result.message || "Swap Control was rejected.";
-          } catch (error) {
-            console.warn("[Puppet Client] Swap Control failed:", error);
-          }
-        });
+        const swapDisabled = domBlocked || !peer.bonded || !participantIsAuthorized(peer.id);
+        bindConfirmButton(swap, "transfer", peer.id, "Transfer Control", "Confirm Transfer",
+          swapDisabled, startedAt => {
+            try {
+              const result = ROOT.PuppetBondSession?.handleAction?.({
+                type: "transfer", puppetMemberNumber: Number(peer.id), initiatedAt: startedAt
+              });
+              if (result && result.ok === false && statusLine) statusLine.textContent = result.message || "Transfer Control was rejected.";
+            } catch (error) {
+              console.warn("[Puppet Client] Transfer Control failed:", error);
+            }
+          });
         const release = text("button", "Release", "pc-button");
         release.type = "button";
-        release.disabled = domBlocked || !peer.bonded || !participantIsAuthorized(peer.id);
-        release.addEventListener("click", () => {
-          try {
-            const result = ROOT.PuppetBondSession?.handleAction?.({
-              type: "release", puppetMemberNumber: Number(peer.id)
-            });
-            if (result && result.ok === false && statusLine) statusLine.textContent = result.message || "Release was rejected.";
-          } catch (error) {
-            console.warn("[Puppet Client] Release failed:", error);
-          }
-        });
+        const releaseDisabled = domBlocked || !peer.bonded || !participantIsAuthorized(peer.id);
+        bindConfirmButton(release, "release", peer.id, "Release", "Confirm Release",
+          releaseDisabled, startedAt => {
+            try {
+              const result = ROOT.PuppetBondSession?.handleAction?.({
+                type: "release", puppetMemberNumber: Number(peer.id), initiatedAt: startedAt
+              });
+              if (result && result.ok === false && statusLine) statusLine.textContent = result.message || "Release was rejected.";
+            } catch (error) {
+              console.warn("[Puppet Client] Release failed:", error);
+            }
+          });
         controls.append(select, swap, release);
         card.appendChild(controls);
         list.appendChild(card);
@@ -1075,8 +1215,8 @@
       style.id = "pc-core-style";
 
       style.textContent = `
-        #pc-puppeteer{position:fixed;z-index:2147483000;left:50%;top:10vh;transform:translateX(-50%);width:min(760px,94vw);height:min(760px,82vh);min-height:360px;display:flex;flex-direction:column;overflow:hidden;background:#0b080c;color:#f8eaf2;border:1px solid #e85a9e;border-radius:16px;box-shadow:0 12px 50px #000b,0 0 28px #e85a9e33;font:14px/1.45 system-ui,Segoe UI,sans-serif}
-        #pc-puppeteer[hidden],#pc-bubble[hidden],#pc-puppeteer [hidden]{display:none}#pc-puppeteer *{box-sizing:border-box}#pc-head{display:flex;align-items:center;justify-content:space-between;padding:13px 16px;background:#160e16;border-bottom:1px solid #48243a;cursor:move;touch-action:none;user-select:none}#pc-brand{font-weight:800;letter-spacing:2px;color:#ff8fc6}#pc-subtitle{font-size:11px;color:#a9909e}#pc-main{min-height:0;flex:1;display:grid;grid-template-columns:170px 1fr}#pc-nav{padding:12px 9px;background:#100b11;border-right:1px solid #382132;overflow:auto}.pc-nav-button{width:100%;text-align:left;background:transparent;color:#cbb6c3;border:1px solid transparent;border-radius:8px;padding:9px 10px;margin:2px 0;cursor:pointer}.pc-nav-button:hover,.pc-nav-button.active{color:#ffd2e8;background:#2a1423;border-color:#824365}.pc-nav-button.active{box-shadow:inset 2px 0 #ff77ba}#pc-stage{min-width:0;overflow:auto;padding:17px;scrollbar-color:#884365 #120d12}.pc-workspace[hidden]{display:none}.pc-card{background:#151017;border:1px solid #48273b;border-radius:12px;padding:14px;margin-bottom:12px}.pc-title{font-size:18px;color:#ff9bcc;margin:0 0 8px}.pc-muted{color:#bba5b3;font-size:12px;margin:5px 0}.pc-status{color:#ffb5d8;font-size:11px;padding:8px 14px;border-top:1px solid #382132}.pc-peer{background:#1b121b;border:1px solid #48273b;border-radius:10px;padding:12px;margin:8px 0}.pc-peer.selected{border-color:#f47cb6;background:#271522}.pc-peer-row{display:flex;justify-content:space-between;align-items:center;gap:8px}.pc-online{color:#ff8fc6;font-size:10px;font-weight:800}.pc-offline{color:#92818b;font-size:10px;font-weight:800}.pc-button{background:#291522;color:#ffc1df;border:1px solid #985075;border-radius:7px;padding:8px 11px;cursor:pointer;font-weight:700}.pc-button:hover:not(:disabled){background:#451b33;border-color:#ff8fc6}.pc-button:disabled{opacity:.45;cursor:not-allowed}.pc-field{display:grid;gap:6px;margin:12px 0}.pc-field input,.pc-field textarea{background:#100c11;color:#ffe4f1;border:1px solid #68415a;border-radius:7px;padding:8px}.pc-result{white-space:pre-wrap;overflow-wrap:anywhere;color:#f7d8e8;background:#100b11;border-radius:7px;padding:10px;min-height:38px}#pc-bubble{position:fixed;z-index:2147483001;right:26px;bottom:26px;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:#100b11;border:2px solid #f47cb6;color:#ff8fc6;font:bold 21px system-ui;box-shadow:0 0 22px #ef6da555;cursor:grab;touch-action:none;user-select:none}@media(max-width:560px){#pc-main{grid-template-columns:112px 1fr}#pc-stage{padding:10px}#pc-head{padding:10px}}
+        #pc-puppeteer{position:fixed;z-index:${PANEL_Z};left:50%;top:10vh;transform:translateX(-50%);width:min(760px,94vw);height:min(760px,82vh);min-height:360px;display:flex;flex-direction:column;overflow:hidden;background:#0b080c;color:#f8eaf2;border:1px solid #e85a9e;border-radius:16px;box-shadow:0 12px 50px #000b,0 0 28px #e85a9e33;font:14px/1.45 system-ui,Segoe UI,sans-serif}
+        #pc-puppeteer[hidden],#pc-bubble[hidden],#pc-puppeteer [hidden]{display:none}#pc-puppeteer *{box-sizing:border-box}#pc-head{display:flex;align-items:center;justify-content:space-between;padding:13px 16px;background:#160e16;border-bottom:1px solid #48243a;cursor:move;touch-action:none;user-select:none}#pc-brand{font-weight:800;letter-spacing:2px;color:#ff8fc6}#pc-subtitle{font-size:11px;color:#a9909e}#pc-main{min-height:0;flex:1;display:grid;grid-template-columns:170px 1fr}#pc-nav{padding:12px 9px;background:#100b11;border-right:1px solid #382132;overflow:auto}.pc-nav-button{width:100%;text-align:left;background:transparent;color:#cbb6c3;border:1px solid transparent;border-radius:8px;padding:9px 10px;margin:2px 0;cursor:pointer}.pc-nav-button:hover,.pc-nav-button.active{color:#ffd2e8;background:#2a1423;border-color:#824365}.pc-nav-button.active{box-shadow:inset 2px 0 #ff77ba}#pc-stage{min-width:0;overflow:auto;padding:17px;scrollbar-color:#884365 #120d12}.pc-workspace[hidden]{display:none}.pc-card{background:#151017;border:1px solid #48273b;border-radius:12px;padding:14px;margin-bottom:12px}.pc-title{font-size:18px;color:#ff9bcc;margin:0 0 8px}.pc-muted{color:#bba5b3;font-size:12px;margin:5px 0}.pc-status{color:#ffb5d8;font-size:11px;padding:8px 14px;border-top:1px solid #382132}.pc-peer{background:#1b121b;border:1px solid #48273b;border-radius:10px;padding:12px;margin:8px 0}.pc-peer.selected{border-color:#f47cb6;background:#271522}.pc-peer-row{display:flex;justify-content:space-between;align-items:center;gap:8px}.pc-online{color:#ff8fc6;font-size:10px;font-weight:800}.pc-offline{color:#92818b;font-size:10px;font-weight:800}.pc-button{background:#291522;color:#ffc1df;border:1px solid #985075;border-radius:7px;padding:8px 11px;cursor:pointer;font-weight:700}.pc-button:hover:not(:disabled){background:#451b33;border-color:#ff8fc6}.pc-button:disabled{opacity:.45;cursor:not-allowed}.pc-field{display:grid;gap:6px;margin:12px 0}.pc-field input,.pc-field textarea{background:#100c11;color:#ffe4f1;border:1px solid #68415a;border-radius:7px;padding:8px}.pc-result{white-space:pre-wrap;overflow-wrap:anywhere;color:#f7d8e8;background:#100b11;border-radius:7px;padding:10px;min-height:38px}#pc-bubble{position:fixed;z-index:${PANEL_Z + 1};right:26px;bottom:26px;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:#100b11;border:2px solid #f47cb6;color:#ff8fc6;font:bold 21px system-ui;box-shadow:0 0 22px #ef6da555;cursor:grab;touch-action:none;user-select:none}@media(max-width:560px){#pc-main{grid-template-columns:112px 1fr}#pc-stage{padding:10px}#pc-head{padding:10px}}
       `;
 
       document.head.appendChild(style);
@@ -1246,6 +1386,7 @@
       }
 
       pending.clear();
+      clearAllActionGates();
 
       for (const entry of [...features.values()]) {
         unregisterFeature(entry.id);

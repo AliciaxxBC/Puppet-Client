@@ -90,3 +90,31 @@ Branch `tethering-gui-fixes`, created from `main` at `12901f7`.
 - PR #3 checks passed; merge into `main`: `43991937c03b4acfbba2df2f7086c738db7994bc` (CI run 50391670749 passed).
 - Docs commit `87c4527f60ad64868f99d64f19a429bc3894eca9`; main CI run 50391704070 passed. Raw main loader and all four dist bundles matched the commit byte-for-byte.
 - Remaining: live Bondage Club verification (G1).
+
+## Task 3 — Permanent loader, Safemode, layering and reconnection (version 0.10.0)
+
+Branch `permanent-loader-safemode`, created from `main` at `6e7a252`.
+
+| Stage | Status | Commit | Tests | Notes |
+|---|---|---|---|---|
+| 1 — Permanent manifest loader and deployment check | Complete | see feature commit | `npm test` pass | Rewrote `Puppet-Client.user.js` v0.10.0 as stable bootstrap: pin commit, fetch/validate `dist/manifest.json`, path allow-list/order, size, HTML/IIFE checks and SHA-256 for all bundles before executing any code; bounded retries; duplicate guard; startup error badge. Build script now emits deterministic manifest; workflow verifies committed dist matches source and runs tests. |
+| 2 — Tether acceptance and Transfer Control | Complete | see feature commit | `npm test` pass | Engine Accept gate is 0 ms (Yes immediate); separate Confirm has 3 s gate. Transfer Control uses same-button 3 s initiation gate and receiver immediate Accept/Decline with no second confirmation; atomic swap/prepare/finalize and nested/cycle rules preserved. |
+| 3 — Safemode | Complete | see feature commit | `npm test` pass | Added separate persisted Safemode state with temporary (absolute expiry + high-water) and permanent override, manual restore, automatic expiry restore, monotonic session clock, rollback resistance; blocks new requests/accepts/transfers but never Release or Safeword. Safeword regression check added. |
+| 4 — Layering, GUI and Synchronisation removal | Complete | see feature commit | `npm test` pass | Added `Core/Layers.js`; Blindness/Words below menu, active Text Overlay above menu, popups above overlays. Release same-button 3 s gate in dashboard/panel/engine. Safemode UI with remaining/expiry; removed bottom Synchronisation section while keeping journal/sync engine and status error info. |
+| 5 — Automatic reconnection | Complete | see feature commit | `npm test` pass | Persisted `lastControlledPeer`, restored only when verified/bonded/authorized/unblocked/not sealed; dashboard auto-selects without manual reselection; release/block/unauthorized clear target; remembered peer prioritised in reconciliation; duplicate-handshake prevention kept. |
+| 6 — Integration, docs and release | In progress | see release commit | `npm test`: 85 pass, 0 fail | Updated loader, layering, engine, UI, persistence and session tests; docs updated. Release pending. |
+
+### Task 3 changes
+
+- `Core/Layers.js` (new): centralized BLINDNESS, WORDS, PANEL, TEXT_OVERLAY, POPUP, TYPE_OVERLAY, ERROR_BADGE priorities.
+- `Puppet-Client.user.js`: v0.10.0 manifest-driven permanent loader; no eval/new Function; validates every bundle before execution; bounded exponential backoff; startup error badge; startup retry wrapper; Mod SDK and pre-login preserved.
+- `scripts/build-bundles.js`: Layers in runtime-1; deterministic `dist/manifest.json` with version, build ID, minLoaderVersion and per-bundle size/SHA-256.
+- `.github/workflows/bond-engine.yml`: builds bundles, fails on `git diff --exit-code -- dist`, runs tests.
+- `Core/Bond-Engine.js`: ACCEPT_DELAY_MS=0, CONFIRM_DELAY_MS=3000, TRANSFER/RELEASE confirm 3000; Transfer Control implicit requester accept + immediate receiver accept; Release `initiatedAt` engine gate; Safemode state, temporary/permanent override, high-water touch and expiry restore; SWAP transaction kind preserved.
+- `Core/Storage.js`: additive `relationship.safemode` and `lastControlledPeer` defaults/migration/validation.
+- `Core/Session.js`: trusted monotonic clock, Safemode actions and maintenance, release/transfer `initiatedAt`, fingerprint excludes Safemode high-water, remembered peer reconciliation priority.
+- `Core/Puppeteer-Core.js`: layer constants, remembered selection restoration and clearing, dashboard same-button 3 s gates for Transfer Control and Release.
+- `UI/Tethering-Panel.js`: immediate Yes/Accept popup, 3 s Confirm only, Transfer wording, same-button Transfer Control and Release gates, Safemode UI, removed Synchronisation section, status feedback retained.
+- `Tests/Bond-Engine.test.js`, `Tests/Loader.test.js`, `Tests/Layers.test.js` (new), `Tests/UI.test.js`, `Tests/Core-DomBlock.test.js`, `Tests/Session-Reconcile.test.js`, `Tests/Persistence.test.js` updated for the new requirements.
+- `package.json`: version 0.10.0; test script includes Layers.
+- Remaining: live Bondage Club verification (G1).

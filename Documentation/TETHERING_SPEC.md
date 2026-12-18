@@ -8,105 +8,116 @@ Stable feature specification for the in-GUI tethering system. It describes inten
 - **Puppet**: the player controlled by their Puppeteer.
 - **Tether**: the active, mutually verified relationship.
 - **Request Tether**: ask another player to become your Puppet.
+- **Transfer Control** (engine transaction kind `swap`): consensual reversal of who controls whom.
 - **Release**: the Puppeteer removes one Puppet from the tether.
-- **Swap Control**: consensual reversal of who controls whom.
-- **Safeword**: emergency release, always available to the Puppet.
+- **Safeword**: emergency release, always available to the Puppet, independent of Safemode.
+- **Safemode**: local self-protection that blocks new tether requests and accepts until overridden.
 - **Block Requests**: stop new tether requests from one selected player.
 - **Block Dom Client / Block Puppeteer**: Puppeteer restriction that removes a Puppet's Dom-side controls.
 - **Block Puppeteer (legacy local flag)**: saved self-block that prevents new bonds when untethered.
 
 ## GUI entry point
 
-There is no Bondage Club profile integration. Puppet Client does not inject buttons, hooks or listeners into player profiles.
+There is no Bondage Club profile integration. All tethering is in the **Tethering** tab inside the existing Puppet Client panel, next to **Dashboard** and **Control**.
 
-All tethering is in the **Tethering** tab inside the existing Puppet Client panel, next to **Dashboard** and **Control**. It reuses the existing panel dimensions, colours, typography and `.pc-*` components.
+The Tethering tab has these sections:
 
-The Tethering tab has clear sections:
-
-- **Your Relationship Status**: name, member ID, role (Puppet, Puppeteer, both or neither), request availability, Dom Client block notice, connection summary.
+- **Your Relationship Status**: name, member ID, role, request availability, Dom Client block notice, connection summary, and essential pending-event or synchronisation-error feedback.
 - **Your Puppeteer**: the current Puppeteer's display name, stable ID, actual status badge and tether explanation.
-- **Your Puppets**: one row per saved Puppet with display name, stable ID, status badge and separate management actions: View Controls, Swap Control, Release, Block/Unblock Dom Client. Saved relationships appear immediately after reload or re-enable.
-- **Manage Tethers**: room-player selector built from live `ChatRoomCharacter` with stable member numbers as values, Request Tether, and a separate **Selected Player Management** area for Block Requests/Unblock Requests. Block Requests only stops new tether requests from that player; it does not release a tether, block a Dom Client or change current control.
-- **Preferences**: Allow/Disable Tether Requests. This section is hidden while the player has an active Puppeteer. The saved preference is preserved and restored when untethered.
-- **Safety**: Safeword, always separate from preferences and always available while the Puppet-side interface is shown, including while Dom Client blocked.
-- **Synchronisation**: status text only. There is no Reconcile Now button or manual reconciliation control. Pending journal events and connecting peers are reported without exposing a manual button.
+- **Your Puppets**: one row per saved Puppet with display name, stable ID, status badge and management actions: View Controls, Transfer Control, Release, Block/Unblock Dom Client.
+- **Manage Tethers**: room-player selector built from live `ChatRoomCharacter` with stable member numbers, Request Tether, and a separate **Selected Player Management** area for Block Requests/Unblock Requests.
+- **Preferences**: Allow/Disable Tether Requests. Hidden while the player has an active Puppeteer; the saved preference is preserved and restored when untethered.
+- **Safemode**: enable/override controls described below.
+- **Safety**: Safeword, always separate and always available while the Puppet-side interface is shown, including while Dom Client blocked.
 
-Timers and subscriptions are cleaned up when the tab unmounts. The tab refreshes room players on a timer and when the session changes.
+The old bottom **Synchronisation** section is removed. The automatic synchronisation engine, durable journal, peer verification, recovery and reconciliation remain. Pending or unhealthy event information appears in Your Relationship Status only.
 
 ## Incoming request popup
 
-Incoming tether and swap requests appear in a small, centered, square-style popup attached to the page body, above the Puppet Client panel (`z-index` above the panel). It does not depend on the Tethering tab being open and stays visible while another Puppet Client section is open.
+Incoming tether and transfer requests appear in a centered, square-style popup attached to the page body, above the Puppet Client panel and overlays. It works while the menu is closed or another section is open. It shows requester display name and stable member ID.
 
-The popup shows:
+- **No / Decline** is available immediately.
+- **Yes / Accept** is available immediately. There is no countdown on Yes for an incoming tether request.
+- For a tether request, Yes opens a separate confirmation screen. **Confirm** is disabled for three seconds with a visible countdown, then requires a deliberate click. The request is never accepted automatically.
+- For Transfer Control, the receiving Puppet sees immediate **Accept** and **Decline** with no countdown and no second confirmation. Accept is the receiver's only consent step; the atomic prepare/finalize commit still runs.
 
-- Requester display name and stable member/account ID.
-- **No / Decline** enabled immediately.
-- **Yes / Accept** disabled for five seconds with a visible countdown.
-- A separate confirmation view with its own five-second disabled **Confirm** countdown and a deliberate click.
-- A Cancel action on the confirmation view.
-
-Both five-second gates are also enforced by the relationship engine (`ACCEPT_NOT_READY`, `CONFIRM_NOT_READY`). The popup hides when no valid pending request remains, is restored from saved pending state after reload, and removes its timers and listeners on cleanup. Duplicate delivery of the same transaction does not create a second popup.
+The engine enforces the three-second Confirm gate (`CONFIRM_NOT_READY`). Request expiry, duplicate delivery, stale revision, sender authentication and timer/listener cleanup are preserved.
 
 ## Consent gates (engine-enforced)
 
-1. Incoming bond request: **No** declines immediately. **Yes** is refused by the engine with `ACCEPT_NOT_READY` until `acceptReadyAt = createdAt + 5000`.
-2. After Yes: a separate confirmation screen. **Confirm** is refused with `CONFIRM_NOT_READY` until `confirmReadyAt = acceptedAt + 5000`.
+1. Incoming bond request: **No** declines immediately. **Yes** is accepted immediately (`ACCEPT_DELAY_MS = 0`).
+2. After Yes: separate confirmation screen. **Confirm** is refused with `CONFIRM_NOT_READY` until `confirmReadyAt = acceptedAt + 3000`.
 3. Only after explicit Confirm does the existing two-account prepare/finalize commit create the tether.
 4. Requests expire after 60 seconds. Late Accept/Confirm is rejected and locks clear on both accounts.
 
-## Relationship rules and release
+## Transfer Control
 
-- One verified Puppeteer per Puppet; multiple Puppets per Puppeteer.
-- A player can be both a Puppet and a Puppeteer, including multi-level chains.
-- Direct reverse relationships and indirect cycles are rejected against the whole active graph.
-- Existing unrelated relationships and saved settings are never removed by Request, Release or Swap Control.
-- Normal Release is a Puppeteer-only action. The Puppet does not accept or confirm relinquishment, and no pending release request waits for them. Only the authenticated current Puppeteer can release. Duplicate release events are harmless; a stale release cannot remove a newer relationship. If the Puppet is offline, the release is journaled and delivered/reconciled when they return.
-- Safeword is separate from normal Release. It is the Puppet's emergency escape and is never disabled by ordinary control restrictions.
-- Swap Control requires both participants to Accept and both to Confirm after the gate. The original tether stays active until the atomic two-account commit; cancellation, decline, offline or stale state rolls back. A swap never creates reciprocal tethers and keeps both players' other relationships.
+1. The current controller opens management for that Puppet and clicks **Transfer Control**.
+2. The same button shows a three-second countdown with remaining time, then changes to **Confirm Transfer**.
+3. The user must click that same button again. The engine validates `initiatedAt` and rejects early or stale initiation with `TRANSFER_NOT_READY` / `TRANSFER_CONFIRM_EXPIRED`.
+4. Only after the second click is the authenticated request sent. The current tether remains active until the two-account commit completes.
+5. The receiving Puppet clicks **Accept** or **Decline** immediately. Accept advances both confirmations and the atomic prepare/finalize handshake. Decline or expiry leaves the original relationship intact.
+6. Duplicate/stale/unauthorised messages are rejected; no temporary dual-control state exists; unrelated and nested relationships are kept; cycles are still rejected. The engine transaction kind remains `swap` for packet compatibility.
+
+## Release and Safeword
+
+- Normal **Release** is Puppeteer-only. The Puppet does not accept or confirm.
+- Clicking Release starts a same-button three-second countdown and changes the button to **Confirm Release**. A second click is required. No automatic release occurs. The engine enforces the same three-second gate (`RELEASE_NOT_READY`) and expiry.
+- The authenticated current Puppeteer only may release. A stale or duplicate release cannot remove a newer relationship. If the Puppet is offline, the release is journaled and reconciled on return, and invalidates automatic reconnect for that relationship.
+- **Safeword** is separate from normal Release and from Safemode. It is the Puppet's emergency escape and is never disabled by ordinary control restrictions or an active Safemode timer. It clears the local parent tether and Dom block immediately, journals the event and reconciles when possible. It never removes unrelated relationships.
+
+## Safemode
+
+Safemode is a local self-protection state stored in the account relationship record. When active it blocks new tether requests to or from that account and blocks accepting incoming tether requests or transfers. It does not block Release or Safeword.
+
+- The player can enable Safemode.
+- While active, the player can choose **Temporary Override** with a fixed duration from one minute to thirty days, or **Permanent Override**.
+- Temporary Override stores an absolute `expiresAt` timestamp and a persisted rollback high-water mark. It survives reload, logout/login and userscript re-enable. It expires automatically and restores Safemode even when the peer is offline.
+- Reopening the interface or reconnecting never resets or extends the expiry.
+- The UI shows active/overridden state, remaining time and expiry time, and a **Restore Safemode** action before expiry.
+- Permanent Override is a distinct persisted mode (`{ mode: "permanent" }`), not an extremely large timer, and lasts until Restore Safemode.
+- Clock handling: the engine uses `max(current time, persisted high-water mark)` for expiry, so moving the wall clock backwards cannot extend an override. During a live page session the session uses a monotonic `performance.now()` anchor and never lets its clock move backwards. Advancing the clock can only restore Safemode earlier.
+- Security limitation: Puppet Client has no trusted backend. A player who controls their browser, edits their userscript or modifies ExtensionSettings can bypass any local timer. No cryptographic anti-tamper guarantee is claimed. Safeword is never blocked.
 
 ## Dom Client access and blocking
 
-- A Puppet keeps Dom Client functionality by default while tethered. If Bob controls Charlie and Alice controls Bob, Bob still uses Dom Client for Charlie.
-- A Puppeteer may block a Puppet's Dom Client only while that Puppet has no active Puppets of their own. The rule is enforced in the engine and transport, including crafted packets and reconciliation. Invalid blocks are rejected with `TARGET_HAS_PUPPETS` and cleared during reconciliation while keeping the Puppet's own relationship.
-- When a valid block is received by the target client, it applies immediately without reload, room change or reopening Puppet Client:
-  - Dom-side navigation entries (Dashboard, Control and other Dom-only features) are removed.
-  - The Dom dashboard and Control management views are hidden and cleared.
-  - Stale navigation references cannot reopen Dom-only views.
-  - Outgoing tether management, player selection/request controls, Puppet management controls and Dom commands are removed or rejected with `DOM_BLOCKED`.
-  - The target is left with the Puppet-side Tethering interface: who their Puppeteer is, relationship status, tether information and Safeword.
-- Unblocking restores the Dom navigation and views immediately and preserves settings and outgoing relationships. Unblock is accepted from the blocking Puppeteer or as Puppet self-recovery; Release and Safeword also clear the block.
-- Block state is persisted in the account record (`domBlocked: { by, at }`). If the Sub is offline, the saved state applies on reconnection.
+- A Puppet keeps Dom Client functionality by default while tethered.
+- A Puppeteer may block a Puppet's Dom Client only while that Puppet has no active Puppets of their own. Engine and transport enforce this, including crafted packets and reconciliation.
+- A valid block applies immediately without reload: Dom navigation/views are removed, dashboard rows clear, stale navigation cannot reopen Dom views, outgoing requests/controls are removed or rejected with `DOM_BLOCKED`, and the Puppet keeps Puppet-side Tethering status and Safeword.
+- Unblock restores the Dom GUI immediately and keeps settings and relationships. Release and Safeword also clear the block. State persists in `domBlocked`.
 
-## Automatic reconciliation and recovery
+## Automatic reconciliation and reconnection
 
-- On reload or re-enable the store is read first. All saved relationships are shown immediately with accurate status labels. The client then sends authenticated `record-request` messages for known peers.
-- Reconciliation runs automatically when a known player enters the current room, and on startup/maintenance. A room scan checks `ChatRoomCharacter` for known stable member IDs every two seconds and starts a handshake immediately. No user action is required.
-- Pending handshakes and per-peer cooldowns prevent duplicate requests. Failed handshakes retry after their timeout. Known peers are processed in bounded batches to avoid message floods, but no saved peer is truncated or dropped.
-- A relationship is labelled **Connected** only after both sides verify it in the current session. Saved records without current-session verification show **Saved relationship**, **Connecting**, **Awaiting verification** or **Offline**. They are never called verified merely because an ID exists in storage.
-- The GUI also distinguishes **Synchronisation error** when storage reports an unhealthy pending-event queue.
+- On reload or re-enable the store is read first. Saved relationships appear immediately with accurate labels, then authenticated `record-request` messages reconcile known peers.
+- A room scan checks `ChatRoomCharacter` for known stable member IDs every two seconds and starts handshakes automatically when a known player enters the room. No dashboard reselection is required.
+- The most recently selected/controlled verified Puppet ID is persisted per account (`lastControlledPeer`). It is revalidated against the current verified bonded participants before restoring selection. Released, blocked, unauthorised or Dom-blocked peers are never restored, and the client never silently switches to a different player. A saved target restores across ordinary reloads without opening the dashboard.
+- Pending handshakes and per-peer cooldowns prevent duplicate requests/sessions; bounded batches avoid floods without truncating saved peers. The most recently controlled peer is prioritised during reconciliation.
+- Labels distinguish **Connected**, **Connecting**, **Awaiting verification**, **Offline**, **Saved relationship**, **Synchronisation error**. A saved record is never called verified until both sides reconcile in the current session.
 
 ## Persistence and journal safety
 
-- Canonical store: `Player.ExtensionSettings.PuppetClient`, written through `ServerPlayerExtensionSettingsSync`.
-- Storage schema version 2. Schema 1 data migrates additively and repeat-safely. Relationship records, peers, feature settings, control settings, block lists and panel positions are kept; `domBlocked` defaults to `null`; the journal starts empty.
-- All valid peer records are persisted and restored. There is no silent 24-peer cap or truncation. `MAX_GRAPH_BUNDLE_RECORDS` only bounds one ancestry chain, and an over-limit request is explicitly rejected rather than truncated.
-- Every write clones state, checks size, writes, syncs and verifies read-back. Transient failures retry up to three times; persistent failure rolls back and throws so the GUI reports failure.
-- Durable journal entries record Release, Safeword and Dom Client block/unblock events. Entries are preserved across reload and are never silently dropped when the journal grows past its 80-event soft limit. The store reports health as unhealthy instead of deleting evidence.
-- Acknowledged event IDs are remembered (bounded LRU) so replay cannot re-add them. Pending entries are deduplicated by ID. Events are resent automatically in bounded batches until the peer acknowledges with `event-ack`. Replay handling is idempotent.
-- When both clients are present, records are exchanged and compared, transitions are reconciled, and only then is a relationship marked Connected. Absence of a remote record is never treated as Release.
-- A disabled userscript cannot process messages while off. Changes are recovered at the next meeting through saved records and reconciliation. This is not real-time while disabled.
+- Canonical store: `Player.ExtensionSettings.PuppetClient` through `ServerPlayerExtensionSettingsSync`.
+- Storage schema version 2; additive migration from schema 1. Relationships, peers, feature/control settings, block lists, panel positions, Safemode state and `lastControlledPeer` are kept. Safemode and last-controlled fields default safely for older data.
+- All valid peer records persist; there is no silent peer cap or truncation.
+- Writes clone, check size, sync and verify read-back; transient failures retry and roll back on failure. Journal entries are preserved, never silently truncated past the 80-event soft limit; health is reported instead. Acknowledged IDs are remembered; replay is idempotent.
+- Absence of a remote record is never treated as Release. A disabled userscript cannot process messages while off; changes reconcile at the next meeting.
+
+## Layering policy
+
+`Core/Layers.js` is the single source of stacking priorities:
+
+- Blindness effects and Words presentation stay below the Puppet Client menu.
+- The menu stays usable with both Blindness settings and a Words task active.
+- Active Text Overlay sits above the Puppet Client menu, so the menu never covers displayed Text Overlay text. Turning Text Overlay off removes its layer and normal menu visibility returns immediately.
+- Request popups sit above Text Overlay; full-screen Type task and startup error badge stay highest.
 
 ## Protocol and security
 
-- Existing `PUPPET/1` transport is reused: hidden room messages and account beeps. Sender identity comes only from the game envelope (`ChatRoomMessage.Sender`, `ServerAccountBeep.MemberNumber`); packet-body identity claims are ignored.
-- Relationship transaction IDs, revisions, expiry, phases and sender checks are validated by the engine. Forged, duplicate, replayed, stale, expired and unauthorised packets are rejected.
+- Existing `PUPPET/1` transport: hidden room messages and account beeps. Sender identity comes only from the game envelope; packet-body claims are ignored.
+- Engine validates transaction IDs, revisions, expiry, phases and sender. Forged, duplicate, replayed, stale, expired and unauthorised packets are rejected.
 - Relationship packets: request, swap, accept, decline, confirm, prepare, finalize, cancel, release, safeword, seal, dom-block, dom-unblock, event-ack, record-request/response, bond-active/sync, request-denied/pending.
-- The GUI does not authorise anything; the engine rejects invalid operations even if a modified client sends a packet or calls the session directly.
-
-## Safeword
-
-Safeword is in the Tethering tab wherever the Puppet-side interface is shown, including while Dom Client blocked. It clears the local parent tether and Dom block immediately even when the peer is offline, then writes a durable journal event and sends best-effort authenticated reconciliation. It never removes unrelated relationships.
+- GUI never authorises anything; the engine rejects invalid operations even if a modified client sends packets or calls the session directly.
 
 ## Verification boundary
 
-Automated tests cover the engine and protocol, session automatic room reconciliation and Puppeteer-only release, storage journal/peer safety, Dom Client block GUI removal in the core and Tethering panel, central popup gates, and accurate status labels. Real Bondage Club login, live room/beep delivery, ExtensionSettings server sync, real multi-account flows and browser visual review are NOT TESTED until observed in the live game.
+Automated tests cover engine/protocol, loader manifest and bundle integrity, layer ordering, Safemode persistence/rollback/expiry, transfer/release gates, session room reconciliation and release, storage journal/peers, Dom-block core UI and remembered selection, and VM DOM Tethering UI. Real Bondage Club login, live room/beep delivery, ExtensionSettings server sync, real multi-account flows and browser visual review are NOT TESTED until observed in the live game.

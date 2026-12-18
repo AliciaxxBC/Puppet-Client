@@ -1,4 +1,29 @@
 
+/* ===== Puppet Client source: Core/Layers.js ===== */
+/* Puppet Client centralized layer priorities.
+ * One source of truth for stacking order:
+ * - Text Overlay and full-screen task overlays sit above the Puppet Client menu.
+ * - The Puppet Client menu sits above Blindness effects and Words presentation.
+ * - Request popups and dialogs sit above the menu.
+ * - Startup error badge stays highest.
+ */
+(() => {
+  "use strict";
+  const ROOT = window;
+  const LAYERS = Object.freeze({
+    GAME: 0,
+    BLINDNESS: 2147483000,
+    WORDS: 2147483100,
+    PANEL: 2147483300,
+    TEXT_OVERLAY: 2147483360,
+    POPUP: 2147483400,
+    TYPE_OVERLAY: 2147483600,
+    ERROR_BADGE: 2147483647
+  });
+  ROOT.PuppetClientLayers = LAYERS;
+  console.info("[Puppet Client Layers] Centralized stacking order ready.");
+})();
+
 /* ===== Puppet Client source: Core/Storage.js ===== */
 /* Puppet Client account storage.
  * ExtensionSettings is the canonical, server-synchronised account store.
@@ -40,6 +65,7 @@
       sealedPuppets: [],
       blocked: false,
       domBlocked: null,
+      safemode: { enabled: false, override: null, highWater: 0 },
       allowRequests: true,
       blockedMembers: [],
       cooldowns: {},
@@ -56,6 +82,23 @@
         (value.at === undefined || Number.isFinite(value.at)));
   }
 
+  function validSafemode(value) {
+    if (value === undefined || value === null) return true;
+    if (!isObject(value)) return false;
+    if (value.enabled !== undefined && typeof value.enabled !== "boolean") return false;
+    if (value.highWater !== undefined &&
+        (typeof value.highWater !== "number" || !Number.isFinite(value.highWater))) return false;
+    if (value.override !== undefined && value.override !== null) {
+      if (!isObject(value.override)) return false;
+      if (value.override.mode === "permanent") return true;
+      if (value.override.mode === "temporary") {
+        return Number.isFinite(value.override.expiresAt);
+      }
+      return false;
+    }
+    return true;
+  }
+
   function validRelationship(record, expectedMember) {
     return isObject(record) &&
       record.schemaVersion === RELATIONSHIP_SCHEMA &&
@@ -66,6 +109,7 @@
       Array.isArray(record.sealedPuppets) &&
       (record.blocked === undefined || typeof record.blocked === "boolean") &&
       validDomBlock(record.domBlocked) &&
+      validSafemode(record.safemode) &&
       (record.allowRequests === undefined || typeof record.allowRequests === "boolean") &&
       Array.isArray(record.blockedMembers) &&
       isObject(record.cooldowns) &&
@@ -152,6 +196,7 @@
         peers: {},
         features: {},
         controlSettings: {},
+        lastControlledPeer: null,
         panelPositions: null,
         journal: [],
         journalAcked: [],
@@ -163,11 +208,14 @@
           existing.memberNumber !== memberNumber ||
           !validRelationship(existing.relationship, memberNumber) ||
           !isObject(existing.peers) || !isObject(existing.features) ||
-          !isObject(existing.migrations)) {
+          !isObject(existing.migrations) ||
+          (existing.lastControlledPeer !== undefined && existing.lastControlledPeer !== null &&
+            !validMember(existing.lastControlledPeer))) {
         throw new Error("Saved Puppet Client account data is invalid or from an unsupported version. It was left untouched.");
       }
       data = clone(existing);
       data.controlSettings = isObject(data.controlSettings) ? data.controlSettings : {};
+      data.lastControlledPeer = data.lastControlledPeer ? validMember(data.lastControlledPeer) : null;
       data.panelPositions = cleanPositions(data.panelPositions);
       // Never silently discard durable journal entries on load. Every entry
       // in the journal is unacknowledged critical relationship state.
@@ -194,6 +242,14 @@
     if (!Array.isArray(data.journalAcked)) data.journalAcked = [];
     if (data.relationship.domBlocked === undefined) {
       data.relationship.domBlocked = null;
+      migrationChanged = true;
+    }
+    if (data.relationship.safemode === undefined) {
+      data.relationship.safemode = { enabled: false, override: null, highWater: 0 };
+      migrationChanged = true;
+    }
+    if (data.lastControlledPeer === undefined) {
+      data.lastControlledPeer = null;
       migrationChanged = true;
     }
     for (const peer of Object.values(data.peers)) {
@@ -406,6 +462,16 @@
           healthy: count <= MAX_JOURNAL_ENTRIES
         };
       },
+      getLastControlledPeer() {
+        return data.lastControlledPeer || null;
+      },
+      setLastControlledPeer(peerRaw) {
+        const peer = peerRaw == null ? null : validMember(peerRaw);
+        if (peerRaw != null && !peer) throw new TypeError("Last controlled peer must be a valid member number.");
+        if (peer === data.lastControlledPeer) return true;
+        mutate(next => { next.lastControlledPeer = peer; });
+        return true;
+      },
       getPanelPositions: () => clone(data.panelPositions),
       setPanelPositions(value) {
         const positions = cleanPositions(value);
@@ -431,6 +497,8 @@
   "use strict";
 
   const ROOT = typeof window !== "undefined" ? window : globalThis;
+  const LAYER_API = ROOT.PuppetClientLayers || {};
+  const PANEL_Z = Number(LAYER_API.PANEL) || 2147483300;
   const PROTOCOL = "PUPPET/1";
   const MESSAGE_VERSION = 1;
   const own = (value, key) =>
@@ -514,6 +582,9 @@
     );
 
     let selectedId = null;
+    let rememberedPeerId = null;
+    const actionGates = new Map();
+    let gateTickTimer = null;
     let transport = null;
     let unsubscribeTransport = null;
     let stopped = false;
@@ -624,6 +695,7 @@
           if (selectedId === id) setSelected(null);
         }
       }
+      restoreRememberedSelection();
       renderDashboard();
       return true;
     }
@@ -636,6 +708,7 @@
         // A seal is the only state that hides both the panel and its bubble.
         minimized = true;
         selectedId = null;
+        clearAllActionGates();
         if (panel) panel.hidden = true;
         if (bubble) bubble.hidden = true;
         renderDashboard();
@@ -645,6 +718,7 @@
       // sealed -> unsealed transition. Repeated account saves must not keep
       // collapsing a panel the player has deliberately opened.
       if (changed) setMinimized(true);
+      restoreRememberedSelection();
       renderDashboard();
       return false;
     }
@@ -655,8 +729,11 @@
       domBlocked = nextBlocked;
       if (domBlocked) {
         if (selectedId !== null) setSelected(null);
+        clearAllActionGates();
         for (const request of pending.values()) clearTimeout(request.timer);
         pending.clear();
+      } else {
+        restoreRememberedSelection();
       }
       applyDomBlockVisibility();
       renderDashboard();
@@ -716,12 +793,14 @@
       if (locallyBlocked) {
         minimized = true;
         selectedId = null;
+        clearAllActionGates();
         if (panel) panel.hidden = true;
         if (bubble) bubble.hidden = true;
         renderDashboard();
         return true;
       }
       if (changed) setMinimized(true);
+      restoreRememberedSelection();
       renderDashboard();
       return false;
     }
@@ -773,6 +852,8 @@
             error: { code: "BOND_REVOKED", message: "The mutually verified Puppet tether no longer exists." }
           });
         }
+        clearActionGate("release:" + id);
+        clearActionGate("transfer:" + id);
         notifyStatus({ ...previous, bonded: false, lastResponse: "Relationship no longer verified" });
       }
       participants.clear();
@@ -781,6 +862,7 @@
         notifyStatus({ ...item, metadata: { ...item.metadata } });
       }
       if (selectedId && !participants.has(selectedId)) setSelected(null);
+      restoreRememberedSelection();
       renderDashboard();
       return participantSnapshot();
     }
@@ -815,12 +897,13 @@
       return { ...next, metadata: { ...next.metadata } };
     }
 
-    function setSelected(id) {
+    function setSelected(id, options = {}) {
       const key = id == null ? null : String(id);
 
       if (key === selectedId) return;
 
       selectedId = key;
+      if (key && options.remember !== false) rememberControlledPeer(key);
 
       const selected = key
         ? participants.has(key)
@@ -1011,6 +1094,7 @@
 
       const normalizedCommand = command.trim();
       const normalizedFeature = String(featureId || "");
+      rememberControlledPeer(participantId);
 
       const requestId =
         `${puppeteerId}:${Date.now().toString(36)}:${++requestSequence}`;
@@ -1078,6 +1162,126 @@
       const member = Number(ROOT.Player?.MemberNumber);
       return store && Number.isSafeInteger(member) && member > 0 &&
         store.memberNumber === String(member) ? store : null;
+    }
+
+    function readRememberedPeer() {
+      const store = activeAccountStore();
+      try {
+        const stored = store && typeof store.getLastControlledPeer === "function"
+          ? store.getLastControlledPeer() : null;
+        if (stored) return String(stored);
+      } catch (error) {
+        console.warn("[Puppet Client] Could not read the last controlled participant.", error);
+      }
+      return rememberedPeerId;
+    }
+
+    function rememberControlledPeer(id) {
+      const key = id == null ? null : String(id);
+      if (!key) return;
+      rememberedPeerId = key;
+      const store = activeAccountStore();
+      try {
+        if (store && typeof store.setLastControlledPeer === "function") {
+          store.setLastControlledPeer(key);
+        }
+      } catch (error) {
+        console.warn("[Puppet Client] Could not persist the last controlled participant.", error);
+      }
+    }
+
+    function restoreRememberedSelection() {
+      if (stopped || sealed || locallyBlocked || domBlocked) return false;
+      if (selectedId && participants.has(selectedId) && participantIsAuthorized(selectedId)) {
+        return true;
+      }
+      const candidate = readRememberedPeer();
+      if (!candidate) return false;
+      const item = participants.get(candidate);
+      if (!item || !item.bonded || !participantIsAuthorized(candidate)) return false;
+      setSelected(candidate, { remember: false });
+      return true;
+    }
+
+    function clearActionGate(key) {
+      const gate = actionGates.get(key);
+      if (!gate) return;
+      if (gate.timer) clearTimeout(gate.timer);
+      actionGates.delete(key);
+    }
+
+    function clearAllActionGates() {
+      for (const key of [...actionGates.keys()]) clearActionGate(key);
+      if (gateTickTimer) {
+        clearTimeout(gateTickTimer);
+        gateTickTimer = null;
+      }
+    }
+
+    function paintActionGate(gate, button) {
+      gate.button = button;
+      if (!button) return;
+      const remaining = gate.readyAt - Date.now();
+      if (remaining > 0) {
+        button.disabled = true;
+        button.textContent = gate.label + " (" + Math.ceil(remaining / 1000) + ")";
+      } else {
+        button.disabled = !!gate.baseDisabled;
+        button.textContent = gate.readyLabel;
+      }
+    }
+
+    function tickActionGates() {
+      gateTickTimer = null;
+      if (stopped) return;
+      let waiting = false;
+      const nowMs = Date.now();
+      for (const [key, gate] of [...actionGates]) {
+        if (nowMs - gate.startedAt > 60000) {
+          clearActionGate(key);
+          if (gate.button) {
+            gate.button.disabled = !!gate.baseDisabled;
+            gate.button.textContent = gate.label;
+          }
+          continue;
+        }
+        if (gate.readyAt > nowMs) waiting = true;
+        paintActionGate(gate, gate.button);
+      }
+      if (waiting) gateTickTimer = setTimeout(tickActionGates, 200);
+    }
+
+    function bindConfirmButton(button, kind, peerId, label, readyLabel, baseDisabled, run) {
+      const key = kind + ":" + String(peerId);
+      const existing = actionGates.get(key);
+      if (existing) {
+        existing.label = label;
+        existing.readyLabel = readyLabel;
+        existing.baseDisabled = baseDisabled;
+        existing.run = run;
+        paintActionGate(existing, button);
+      } else {
+        button.textContent = label;
+        button.disabled = !!baseDisabled;
+      }
+      button.addEventListener("click", () => {
+        if (button.disabled || stopped) return;
+        const nowMs = Date.now();
+        const gate = actionGates.get(key);
+        if (!gate) {
+          const next = {
+            startedAt: nowMs, readyAt: nowMs + 3000,
+            label, readyLabel, button, baseDisabled, run
+          };
+          actionGates.set(key, next);
+          paintActionGate(next, button);
+          if (!gateTickTimer) gateTickTimer = setTimeout(tickActionGates, 200);
+          return;
+        }
+        if (nowMs < gate.readyAt) return;
+        clearActionGate(key);
+        gate.run(gate.startedAt);
+      });
     }
 
     function readSettings(featureId, participantId = selectedId) {
@@ -1345,32 +1549,34 @@
           renderDashboard();
           updateSelectionLabel();
         });
-        const swap = text("button", "Swap Control", "pc-button");
+        const swap = text("button", "Transfer Control", "pc-button");
         swap.type = "button";
-        swap.disabled = domBlocked || !peer.bonded || !participantIsAuthorized(peer.id);
-        swap.addEventListener("click", () => {
-          try {
-            const result = ROOT.PuppetBondSession?.handleAction?.({
-              type: "swap", puppetMemberNumber: Number(peer.id)
-            });
-            if (result && result.ok === false && statusLine) statusLine.textContent = result.message || "Swap Control was rejected.";
-          } catch (error) {
-            console.warn("[Puppet Client] Swap Control failed:", error);
-          }
-        });
+        const swapDisabled = domBlocked || !peer.bonded || !participantIsAuthorized(peer.id);
+        bindConfirmButton(swap, "transfer", peer.id, "Transfer Control", "Confirm Transfer",
+          swapDisabled, startedAt => {
+            try {
+              const result = ROOT.PuppetBondSession?.handleAction?.({
+                type: "transfer", puppetMemberNumber: Number(peer.id), initiatedAt: startedAt
+              });
+              if (result && result.ok === false && statusLine) statusLine.textContent = result.message || "Transfer Control was rejected.";
+            } catch (error) {
+              console.warn("[Puppet Client] Transfer Control failed:", error);
+            }
+          });
         const release = text("button", "Release", "pc-button");
         release.type = "button";
-        release.disabled = domBlocked || !peer.bonded || !participantIsAuthorized(peer.id);
-        release.addEventListener("click", () => {
-          try {
-            const result = ROOT.PuppetBondSession?.handleAction?.({
-              type: "release", puppetMemberNumber: Number(peer.id)
-            });
-            if (result && result.ok === false && statusLine) statusLine.textContent = result.message || "Release was rejected.";
-          } catch (error) {
-            console.warn("[Puppet Client] Release failed:", error);
-          }
-        });
+        const releaseDisabled = domBlocked || !peer.bonded || !participantIsAuthorized(peer.id);
+        bindConfirmButton(release, "release", peer.id, "Release", "Confirm Release",
+          releaseDisabled, startedAt => {
+            try {
+              const result = ROOT.PuppetBondSession?.handleAction?.({
+                type: "release", puppetMemberNumber: Number(peer.id), initiatedAt: startedAt
+              });
+              if (result && result.ok === false && statusLine) statusLine.textContent = result.message || "Release was rejected.";
+            } catch (error) {
+              console.warn("[Puppet Client] Release failed:", error);
+            }
+          });
         controls.append(select, swap, release);
         card.appendChild(controls);
         list.appendChild(card);
@@ -1500,8 +1706,8 @@
       style.id = "pc-core-style";
 
       style.textContent = `
-        #pc-puppeteer{position:fixed;z-index:2147483000;left:50%;top:10vh;transform:translateX(-50%);width:min(760px,94vw);height:min(760px,82vh);min-height:360px;display:flex;flex-direction:column;overflow:hidden;background:#0b080c;color:#f8eaf2;border:1px solid #e85a9e;border-radius:16px;box-shadow:0 12px 50px #000b,0 0 28px #e85a9e33;font:14px/1.45 system-ui,Segoe UI,sans-serif}
-        #pc-puppeteer[hidden],#pc-bubble[hidden],#pc-puppeteer [hidden]{display:none}#pc-puppeteer *{box-sizing:border-box}#pc-head{display:flex;align-items:center;justify-content:space-between;padding:13px 16px;background:#160e16;border-bottom:1px solid #48243a;cursor:move;touch-action:none;user-select:none}#pc-brand{font-weight:800;letter-spacing:2px;color:#ff8fc6}#pc-subtitle{font-size:11px;color:#a9909e}#pc-main{min-height:0;flex:1;display:grid;grid-template-columns:170px 1fr}#pc-nav{padding:12px 9px;background:#100b11;border-right:1px solid #382132;overflow:auto}.pc-nav-button{width:100%;text-align:left;background:transparent;color:#cbb6c3;border:1px solid transparent;border-radius:8px;padding:9px 10px;margin:2px 0;cursor:pointer}.pc-nav-button:hover,.pc-nav-button.active{color:#ffd2e8;background:#2a1423;border-color:#824365}.pc-nav-button.active{box-shadow:inset 2px 0 #ff77ba}#pc-stage{min-width:0;overflow:auto;padding:17px;scrollbar-color:#884365 #120d12}.pc-workspace[hidden]{display:none}.pc-card{background:#151017;border:1px solid #48273b;border-radius:12px;padding:14px;margin-bottom:12px}.pc-title{font-size:18px;color:#ff9bcc;margin:0 0 8px}.pc-muted{color:#bba5b3;font-size:12px;margin:5px 0}.pc-status{color:#ffb5d8;font-size:11px;padding:8px 14px;border-top:1px solid #382132}.pc-peer{background:#1b121b;border:1px solid #48273b;border-radius:10px;padding:12px;margin:8px 0}.pc-peer.selected{border-color:#f47cb6;background:#271522}.pc-peer-row{display:flex;justify-content:space-between;align-items:center;gap:8px}.pc-online{color:#ff8fc6;font-size:10px;font-weight:800}.pc-offline{color:#92818b;font-size:10px;font-weight:800}.pc-button{background:#291522;color:#ffc1df;border:1px solid #985075;border-radius:7px;padding:8px 11px;cursor:pointer;font-weight:700}.pc-button:hover:not(:disabled){background:#451b33;border-color:#ff8fc6}.pc-button:disabled{opacity:.45;cursor:not-allowed}.pc-field{display:grid;gap:6px;margin:12px 0}.pc-field input,.pc-field textarea{background:#100c11;color:#ffe4f1;border:1px solid #68415a;border-radius:7px;padding:8px}.pc-result{white-space:pre-wrap;overflow-wrap:anywhere;color:#f7d8e8;background:#100b11;border-radius:7px;padding:10px;min-height:38px}#pc-bubble{position:fixed;z-index:2147483001;right:26px;bottom:26px;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:#100b11;border:2px solid #f47cb6;color:#ff8fc6;font:bold 21px system-ui;box-shadow:0 0 22px #ef6da555;cursor:grab;touch-action:none;user-select:none}@media(max-width:560px){#pc-main{grid-template-columns:112px 1fr}#pc-stage{padding:10px}#pc-head{padding:10px}}
+        #pc-puppeteer{position:fixed;z-index:${PANEL_Z};left:50%;top:10vh;transform:translateX(-50%);width:min(760px,94vw);height:min(760px,82vh);min-height:360px;display:flex;flex-direction:column;overflow:hidden;background:#0b080c;color:#f8eaf2;border:1px solid #e85a9e;border-radius:16px;box-shadow:0 12px 50px #000b,0 0 28px #e85a9e33;font:14px/1.45 system-ui,Segoe UI,sans-serif}
+        #pc-puppeteer[hidden],#pc-bubble[hidden],#pc-puppeteer [hidden]{display:none}#pc-puppeteer *{box-sizing:border-box}#pc-head{display:flex;align-items:center;justify-content:space-between;padding:13px 16px;background:#160e16;border-bottom:1px solid #48243a;cursor:move;touch-action:none;user-select:none}#pc-brand{font-weight:800;letter-spacing:2px;color:#ff8fc6}#pc-subtitle{font-size:11px;color:#a9909e}#pc-main{min-height:0;flex:1;display:grid;grid-template-columns:170px 1fr}#pc-nav{padding:12px 9px;background:#100b11;border-right:1px solid #382132;overflow:auto}.pc-nav-button{width:100%;text-align:left;background:transparent;color:#cbb6c3;border:1px solid transparent;border-radius:8px;padding:9px 10px;margin:2px 0;cursor:pointer}.pc-nav-button:hover,.pc-nav-button.active{color:#ffd2e8;background:#2a1423;border-color:#824365}.pc-nav-button.active{box-shadow:inset 2px 0 #ff77ba}#pc-stage{min-width:0;overflow:auto;padding:17px;scrollbar-color:#884365 #120d12}.pc-workspace[hidden]{display:none}.pc-card{background:#151017;border:1px solid #48273b;border-radius:12px;padding:14px;margin-bottom:12px}.pc-title{font-size:18px;color:#ff9bcc;margin:0 0 8px}.pc-muted{color:#bba5b3;font-size:12px;margin:5px 0}.pc-status{color:#ffb5d8;font-size:11px;padding:8px 14px;border-top:1px solid #382132}.pc-peer{background:#1b121b;border:1px solid #48273b;border-radius:10px;padding:12px;margin:8px 0}.pc-peer.selected{border-color:#f47cb6;background:#271522}.pc-peer-row{display:flex;justify-content:space-between;align-items:center;gap:8px}.pc-online{color:#ff8fc6;font-size:10px;font-weight:800}.pc-offline{color:#92818b;font-size:10px;font-weight:800}.pc-button{background:#291522;color:#ffc1df;border:1px solid #985075;border-radius:7px;padding:8px 11px;cursor:pointer;font-weight:700}.pc-button:hover:not(:disabled){background:#451b33;border-color:#ff8fc6}.pc-button:disabled{opacity:.45;cursor:not-allowed}.pc-field{display:grid;gap:6px;margin:12px 0}.pc-field input,.pc-field textarea{background:#100c11;color:#ffe4f1;border:1px solid #68415a;border-radius:7px;padding:8px}.pc-result{white-space:pre-wrap;overflow-wrap:anywhere;color:#f7d8e8;background:#100b11;border-radius:7px;padding:10px;min-height:38px}#pc-bubble{position:fixed;z-index:${PANEL_Z + 1};right:26px;bottom:26px;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:#100b11;border:2px solid #f47cb6;color:#ff8fc6;font:bold 21px system-ui;box-shadow:0 0 22px #ef6da555;cursor:grab;touch-action:none;user-select:none}@media(max-width:560px){#pc-main{grid-template-columns:112px 1fr}#pc-stage{padding:10px}#pc-head{padding:10px}}
       `;
 
       document.head.appendChild(style);
@@ -1671,6 +1877,7 @@
       }
 
       pending.clear();
+      clearAllActionGates();
 
       for (const entry of [...features.values()]) {
         unregisterFeature(entry.id);
@@ -2483,9 +2690,14 @@
 
   const VERSION = 1;
   const REQUEST_TTL_MS = 60_000;
-  const ACCEPT_DELAY_MS = 5_000;
-  const CONFIRM_DELAY_MS = 5_000;
+  // Tether Yes is immediate; only the separate Confirm step has a delay.
+  const ACCEPT_DELAY_MS = 0;
+  const CONFIRM_DELAY_MS = 3_000;
+  const RELEASE_CONFIRM_DELAY_MS = 3_000;
+  const TRANSFER_CONFIRM_DELAY_MS = 3_000;
   const REQUEST_COOLDOWN_MS = 15_000;
+  const SAFEMODE_MIN_OVERRIDE_MS = 60_000;
+  const SAFEMODE_MAX_OVERRIDE_MS = 30 * 24 * 60 * 60 * 1000;
 
   function clone(value) {
     return JSON.parse(JSON.stringify(value));
@@ -2520,6 +2732,7 @@
       sealedPuppets: [],
       blocked: false,
       domBlocked: null,
+      safemode: { enabled: false, override: null, highWater: 0 },
       allowRequests: true,
       blockedMembers: [],
       cooldowns: {},
@@ -2556,6 +2769,79 @@
   function account(state, rawId) {
     const id = memberNumber(rawId);
     return id ? state.accounts[id] || null : null;
+  }
+
+  function safemodeDefaults() {
+    return { enabled: false, override: null, highWater: 0 };
+  }
+
+  function normalizeSafemode(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return safemodeDefaults();
+    const enabled = raw.enabled === true;
+    let override = null;
+    if (raw.override && typeof raw.override === "object" && !Array.isArray(raw.override)) {
+      if (raw.override.mode === "permanent") {
+        override = { mode: "permanent", setAt: Number.isFinite(raw.override.setAt) ? raw.override.setAt : 0 };
+      } else if (raw.override.mode === "temporary" && Number.isFinite(raw.override.expiresAt)) {
+        override = {
+          mode: "temporary",
+          setAt: Number.isFinite(raw.override.setAt) ? raw.override.setAt : 0,
+          expiresAt: raw.override.expiresAt
+        };
+      }
+    }
+    return {
+      enabled,
+      override: enabled ? override : null,
+      highWater: Number.isFinite(raw.highWater) && raw.highWater > 0 ? raw.highWater : 0
+    };
+  }
+
+  function safemodeStatusFor(record, now) {
+    const sm = normalizeSafemode(record && record.safemode);
+    const effectiveNow = Math.max(now, sm.highWater || 0);
+    let override = null;
+    if (sm.enabled && sm.override) {
+      if (sm.override.mode === "permanent") override = sm.override;
+      else if (effectiveNow < sm.override.expiresAt) override = sm.override;
+    }
+    return {
+      enabled: sm.enabled,
+      protected: sm.enabled && !override,
+      overridden: !!override,
+      mode: override ? override.mode : null,
+      expiresAt: override && override.mode === "temporary" ? override.expiresAt : null,
+      remainingMs: override && override.mode === "temporary"
+        ? Math.max(0, override.expiresAt - effectiveNow) : null,
+      highWater: sm.highWater || 0
+    };
+  }
+
+  function isSafemodeProtected(record, now) {
+    return safemodeStatusFor(record, now).protected;
+  }
+
+  function touchSafemodeMutable(state, now) {
+    let changed = false;
+    const restored = [];
+    for (const [id, record] of Object.entries(state.accounts)) {
+      if (!record || !record.safemode) continue;
+      const sm = normalizeSafemode(record.safemode);
+      const highWater = Math.max(sm.highWater || 0, Number.isFinite(now) ? now : 0);
+      if (highWater !== sm.highWater) {
+        sm.highWater = highWater;
+        changed = true;
+      }
+      if (sm.enabled && sm.override && sm.override.mode === "temporary" &&
+          highWater >= sm.override.expiresAt) {
+        sm.override = null;
+        record.revision += 1;
+        changed = true;
+        restored.push(id);
+      }
+      record.safemode = sm;
+    }
+    return { changed, restored };
   }
 
   function transaction(state, rawId) {
@@ -2747,9 +3033,9 @@
       createdAt: now,
       expiresAt: now + REQUEST_TTL_MS,
       acceptReadyAt: kind === "bond" ? now + ACCEPT_DELAY_MS : now,
-      confirmReadyAt: null,
-      acceptedBy: [],
-      confirmedBy: [],
+      confirmReadyAt: kind === "swap" ? now : null,
+      acceptedBy: kind === "swap" ? [requesterId] : [],
+      confirmedBy: kind === "swap" ? [requesterId] : [],
       preparedBy: [],
       finalizedBy: [],
       cancelReason: null,
@@ -2782,6 +3068,12 @@
     }
     if (requester.domBlocked) {
       return failure(state, "DOM_BLOCKED", "Your Puppeteer has blocked your Dom Client. You cannot start new tether requests until it is removed.");
+    }
+    if (isSafemodeProtected(requester, now)) {
+      return failure(state, "SAFEMODE_ACTIVE", "Safemode is active. Use a temporary or permanent override before sending tether requests.");
+    }
+    if (isSafemodeProtected(target, now)) {
+      return failure(state, "TARGET_SAFEMODE_ACTIVE", "This player's Safemode is active and blocks new tether requests.");
     }
     if (locked(requester) || locked(target)) return failure(state, "TRANSACTION_BUSY", "One player already has a pending relationship transaction.");
     if (requester.seal) return failure(state, "SEALED", "A sealed Puppet cannot use Puppeteer features.");
@@ -2832,7 +3124,22 @@
     return success(state, { transaction: clone(tx) });
   }
 
-  function requestSwap(world, puppeteerRaw, puppetRaw, now, requestId) {
+  function requestSwap(world, puppeteerRaw, puppetRaw, now, requestId, initiatedAt) {
+    const puppeteerId = memberNumber(puppeteerRaw);
+    const puppetId = memberNumber(puppetRaw);
+    if (!puppeteerId || !puppetId || !validNow(now) || !validTransactionId(requestId)) {
+      return failure(world, "INVALID_ARGUMENT", "Valid member numbers, transaction ID and timestamp are required.");
+    }
+    if (!validNow(initiatedAt) || now < initiatedAt + TRANSFER_CONFIRM_DELAY_MS) {
+      return failure(world, "TRANSFER_NOT_READY", "Transfer Control must be confirmed on the same button after three seconds.");
+    }
+    if (now - initiatedAt > REQUEST_TTL_MS) {
+      return failure(world, "TRANSFER_CONFIRM_EXPIRED", "The Transfer Control confirmation expired. Start again.");
+    }
+    return requestSwapCore(world, puppeteerId, puppetId, now, requestId, initiatedAt);
+  }
+
+  function requestSwapCore(world, puppeteerRaw, puppetRaw, now, requestId, initiatedAt) {
     const puppeteerId = memberNumber(puppeteerRaw);
     const puppetId = memberNumber(puppetRaw);
     if (!puppeteerId || !puppetId || !validNow(now) || !validTransactionId(requestId)) {
@@ -2846,7 +3153,13 @@
       return failure(world, "BLOCKED", "Block Puppeteer prevents swap requests.");
     }
     if (puppeteer.domBlocked) {
-      return failure(world, "DOM_BLOCKED", "Your Puppeteer has blocked your Dom Client. You cannot start Swap Control until it is removed.");
+      return failure(world, "DOM_BLOCKED", "Your Puppeteer has blocked your Dom Client. You cannot start Transfer Control until it is removed.");
+    }
+    if (isSafemodeProtected(puppeteer, now)) {
+      return failure(world, "SAFEMODE_ACTIVE", "Safemode is active. Use a temporary or permanent override before transferring control.");
+    }
+    if (isSafemodeProtected(puppet, now)) {
+      return failure(world, "TARGET_SAFEMODE_ACTIVE", "This player's Safemode is active and blocks control transfers.");
     }
     if (!activeBond(state, puppeteerId, puppetId)) return failure(world, "NOT_BONDED", "Only an existing Puppeteer can propose a swap with their Puppet.");
     if (puppeteer.seal) return failure(world, "SEALED", "A sealed Puppet cannot use Puppeteer features.");
@@ -2867,6 +3180,12 @@
     puppet.cooldowns[puppeteerId] = cooldownUntil;
     const tx = makeTransaction(state, "swap", puppeteerId, puppetId, now, requestId);
     if (!tx) return failure(world, "DUPLICATE_REQUEST", "That transaction is already pending.");
+    tx.acceptedBy = [puppeteerId];
+    tx.confirmedBy = [puppeteerId];
+    tx.acceptReadyAt = now;
+    tx.confirmReadyAt = now;
+    tx.requesterInitiatedAt = initiatedAt;
+    setPairLocks(state, tx, true);
     return success(state, { transaction: clone(tx) });
   }
 
@@ -2888,17 +3207,23 @@
     if (state.accounts[actor].blocked) {
       return failure(world, "BLOCKED", "Block Puppeteer prevents accepting requests.");
     }
+    if (isSafemodeProtected(state.accounts[actor], now)) {
+      return failure(world, "SAFEMODE_ACTIVE", "Safemode is active. Use a temporary or permanent override before accepting requests.");
+    }
 
     if (tx.kind === "bond") {
       if (actor !== tx.target || tx.phase !== "requested") {
         return failure(world, "FORBIDDEN", "Only the requested player can accept this request.");
       }
       if (now < tx.acceptReadyAt) {
-        return failure(world, "ACCEPT_NOT_READY", "The five-second review delay has not finished. You can still decline now.");
+        return failure(world, "ACCEPT_NOT_READY", "The review delay has not finished.");
       }
     } else {
+      if (actor !== tx.target) {
+        return failure(world, "FORBIDDEN", "Only the receiving Puppet can accept a Transfer Control request.");
+      }
       if (tx.phase !== "requested" && tx.phase !== "accepting") {
-        return failure(world, "FORBIDDEN", "Both swap participants must accept before confirming.");
+        return failure(world, "FORBIDDEN", "This transfer is no longer waiting for acceptance.");
       }
     }
 
@@ -2928,8 +3253,21 @@
 
     tx.phase = "accepted";
     tx.acceptedAt = now;
-    tx.confirmReadyAt = now + CONFIRM_DELAY_MS;
     tx.acceptedBy = [...new Set(tx.acceptedBy)];
+    if (tx.kind === "swap") {
+      // The initiating controller already confirmed the transfer on the same
+      // button after three seconds. The receiving Puppet's immediate Accept is
+      // its only consent step; both prepare/finalize steps still run atomically.
+      tx.confirmedBy = [...new Set([...tx.confirmedBy, tx.requester, actor])]
+        .sort((a, b) => Number(a) - Number(b));
+      tx.confirmReadyAt = now;
+      tx.phase = "confirmed";
+      tx.acceptedAt = now;
+      tx.expiresAt = now + REQUEST_TTL_MS;
+      setPairLocks(state, tx, true);
+      return success(state, { transaction: clone(tx), confirmReadyAt: now });
+    }
+    tx.confirmReadyAt = now + CONFIRM_DELAY_MS;
     tx.expiresAt = now + REQUEST_TTL_MS;
     setPairLocks(state, tx, true);
     return success(state, { transaction: clone(tx), confirmReadyAt: tx.confirmReadyAt });
@@ -2963,7 +3301,7 @@
       return success(state, { expired: true, transaction: clone(tx) });
     }
     if (now < tx.confirmReadyAt) {
-      return failure(world, "CONFIRM_NOT_READY", "The five-second confirmation delay has not finished.");
+      return failure(world, "CONFIRM_NOT_READY", "The three-second confirmation delay has not finished.");
     }
     if (tx.confirmedBy.includes(actor)) return failure(world, "ALREADY_CONFIRMED", "This player has already confirmed.");
     if (!revisionsMatch(state, tx)) {
@@ -3123,7 +3461,7 @@
     return success(state, { expired });
   }
 
-  function releaseBond(world, senderRaw, puppetRaw) {
+  function releaseBondCore(world, senderRaw, puppetRaw) {
     const sender = memberNumber(senderRaw);
     const puppetId = memberNumber(puppetRaw);
     if (!sender || !puppetId) return failure(world, "INVALID_ARGUMENT", "Valid member numbers are required.");
@@ -3143,6 +3481,19 @@
     parent.revision += 1;
     child.revision += 1;
     return success(state, { released: { puppeteer: sender, puppet: puppetId } });
+  }
+
+  function releaseBond(world, senderRaw, puppetRaw, now, initiatedAt) {
+    if (!validNow(now) || !validNow(initiatedAt)) {
+      return failure(world, "INVALID_ARGUMENT", "Valid timestamps are required for Release confirmation.");
+    }
+    if (now < initiatedAt + RELEASE_CONFIRM_DELAY_MS) {
+      return failure(world, "RELEASE_NOT_READY", "Release must be confirmed on the same button after three seconds.");
+    }
+    if (now - initiatedAt > REQUEST_TTL_MS) {
+      return failure(world, "RELEASE_CONFIRM_EXPIRED", "The Release confirmation expired. Start again.");
+    }
+    return releaseBondCore(world, senderRaw, puppetRaw);
   }
 
   function setLocalBlock(world, actorRaw, enabledRaw, now) {
@@ -3193,6 +3544,106 @@
     record.allowRequests = enabledRaw;
     record.revision += 1;
     return success(state, { allowRequests: enabledRaw, cancelledTransactions });
+  }
+
+  function getSafemode(world, actorRaw, now) {
+    const actor = memberNumber(actorRaw);
+    if (!actor || !validNow(now)) {
+      return failure(world, "INVALID_ARGUMENT", "A valid member number and timestamp are required.");
+    }
+    const record = world && world.accounts ? world.accounts[actor] : null;
+    if (!record) return failure(world, "ACCOUNT_MISSING", "The account record is required.");
+    return { ok: true, code: "OK", message: "", ...safemodeStatusFor(record, now) };
+  }
+
+  function setSafemode(world, actorRaw, enabledRaw, now) {
+    const actor = memberNumber(actorRaw);
+    if (!actor || typeof enabledRaw !== "boolean" || !validNow(now)) {
+      return failure(world, "INVALID_ARGUMENT", "A valid member number, boolean state and timestamp are required.");
+    }
+    const state = clone(world);
+    const record = ensureAccount(state, actor);
+    const sm = normalizeSafemode(record.safemode);
+    const cancelledTransactions = [];
+    if (sm.enabled === enabledRaw && (enabledRaw || !sm.override)) {
+      sm.highWater = Math.max(sm.highWater || 0, now);
+      record.safemode = sm;
+      return success(state, {
+        safemode: safemodeStatusFor(record, now),
+        cancelledTransactions
+      });
+    }
+    sm.enabled = enabledRaw;
+    sm.override = null;
+    sm.highWater = Math.max(sm.highWater || 0, now);
+    if (enabledRaw) {
+      // Enabling Safemode cancels any pending request involving this account.
+      for (const tx of Object.values(state.transactions)) {
+        if (!tx || tx.phase === "completed" || tx.phase === "cancelled") continue;
+        if (tx.requester !== actor && tx.target !== actor) continue;
+        cancelMutable(state, tx, "SAFEMODE", now);
+        cancelledTransactions.push(tx.id);
+      }
+    }
+    record.safemode = sm;
+    record.revision += 1;
+    return success(state, {
+      safemode: safemodeStatusFor(record, now),
+      cancelledTransactions
+    });
+  }
+
+  function setSafemodeOverride(world, actorRaw, modeRaw, durationRaw, now) {
+    const actor = memberNumber(actorRaw);
+    const mode = String(modeRaw || "");
+    if (!actor || !validNow(now) ||
+        !["temporary", "permanent", "off"].includes(mode)) {
+      return failure(world, "INVALID_ARGUMENT", "A valid member number, override mode and timestamp are required.");
+    }
+    const state = clone(world);
+    const record = ensureAccount(state, actor);
+    const sm = normalizeSafemode(record.safemode);
+    const effectiveNow = Math.max(now, sm.highWater || 0);
+    sm.highWater = effectiveNow;
+    if (mode === "off") {
+      if (!sm.override) {
+        record.safemode = sm;
+        return success(state, { safemode: safemodeStatusFor(record, now), changed: false });
+      }
+      sm.override = null;
+      record.safemode = sm;
+      record.revision += 1;
+      return success(state, { safemode: safemodeStatusFor(record, now), changed: true });
+    }
+    if (!sm.enabled) {
+      return failure(world, "SAFEMODE_DISABLED", "Enable Safemode before selecting an override.");
+    }
+    if (mode === "permanent") {
+      sm.override = { mode: "permanent", setAt: effectiveNow };
+    } else {
+      const duration = Number(durationRaw);
+      if (!Number.isFinite(duration) || duration < SAFEMODE_MIN_OVERRIDE_MS ||
+          duration > SAFEMODE_MAX_OVERRIDE_MS) {
+        return failure(world, "INVALID_DURATION", "Choose a temporary override from one minute to thirty days.");
+      }
+      sm.override = {
+        mode: "temporary",
+        setAt: effectiveNow,
+        expiresAt: effectiveNow + Math.round(duration)
+      };
+    }
+    record.safemode = sm;
+    record.revision += 1;
+    return success(state, { safemode: safemodeStatusFor(record, now), changed: true });
+  }
+
+  // Updates the rollback high-water mark and restores Safemode when a timed
+  // override has expired. High-water changes do not bump revision; expiry does.
+  function touchSafemode(world, now) {
+    if (!validNow(now)) return failure(world, "INVALID_ARGUMENT", "A valid timestamp is required.");
+    const state = clone(world);
+    const result = touchSafemodeMutable(state, now);
+    return success(state, { changed: result.changed, restored: result.restored });
   }
 
   function emergencyRelease(world, actorRaw, now) {
@@ -3448,9 +3899,13 @@
       }
     }
     const clearedDomBlocks = revalidateDomBlocksMutable(state);
+    const safemodeTouch = touchSafemodeMutable(state, now);
     const consistencyIssue = graphError(state);
     if (consistencyIssue) return failure(state, "RECONCILE_INCOMPLETE", "Relationship reconciliation remains inconsistent: " + consistencyIssue);
-    return success(state, { cleared, cyclesCleared, cancelled, orphanedLocks, clearedDomBlocks });
+    return success(state, {
+      cleared, cyclesCleared, cancelled, orphanedLocks, clearedDomBlocks,
+      safemodeRestored: safemodeTouch.restored
+    });
   }
 
   // A Puppeteer may block a Puppet's Dom Client only while that Puppet has no
@@ -3579,7 +4034,7 @@
       case "request":
         return requestBond(world, sender, packet.target, now, packet.transactionId);
       case "swap":
-        return requestSwap(world, sender, packet.puppet, now, packet.transactionId);
+        return requestSwapCore(world, sender, packet.puppet, now, packet.transactionId, null);
       case "accept":
         return acceptRequest(world, sender, packet.transactionId, now);
       case "decline":
@@ -3593,7 +4048,7 @@
       case "cancel":
         return cancelTransaction(world, sender, packet.transactionId, now);
       case "release":
-        return releaseBond(world, sender, packet.puppet);
+        return releaseBondCore(world, sender, packet.puppet);
       case "safeword":
         return emergencyRelease(world, sender, now);
       case "seal":
@@ -3645,6 +4100,13 @@
       if (rawRecord.allowRequests === undefined) state.accounts[id].allowRequests = true;
       else if (typeof rawRecord.allowRequests !== "boolean") {
         return failure(state, "ACCOUNT_RECORD_INVALID", "An account record has an invalid Allow Tether Requests value.");
+      }
+      if (rawRecord.safemode === undefined || rawRecord.safemode === null) {
+        state.accounts[id].safemode = safemodeDefaults();
+      } else if (typeof rawRecord.safemode !== "object" || Array.isArray(rawRecord.safemode)) {
+        return failure(state, "ACCOUNT_RECORD_INVALID", "An account record has an invalid Safemode value.");
+      } else {
+        state.accounts[id].safemode = normalizeSafemode(rawRecord.safemode);
       }
     }
 
@@ -3698,7 +4160,11 @@
     REQUEST_TTL_MS,
     ACCEPT_DELAY_MS,
     CONFIRM_DELAY_MS,
+    RELEASE_CONFIRM_DELAY_MS,
+    TRANSFER_CONFIRM_DELAY_MS,
     REQUEST_COOLDOWN_MS,
+    SAFEMODE_MIN_OVERRIDE_MS,
+    SAFEMODE_MAX_OVERRIDE_MS,
     createWorld,
     memberNumber,
     snapshot,
@@ -3720,6 +4186,10 @@
     expireTransactions,
     releaseBond,
     setAllowRequests,
+    getSafemode,
+    setSafemode,
+    setSafemodeOverride,
+    touchSafemode,
     setLocalBlock,
     setDomBlock,
     canBlockDom,

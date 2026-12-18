@@ -38,6 +38,7 @@
       sealedPuppets: [],
       blocked: false,
       domBlocked: null,
+      safemode: { enabled: false, override: null, highWater: 0 },
       allowRequests: true,
       blockedMembers: [],
       cooldowns: {},
@@ -54,6 +55,23 @@
         (value.at === undefined || Number.isFinite(value.at)));
   }
 
+  function validSafemode(value) {
+    if (value === undefined || value === null) return true;
+    if (!isObject(value)) return false;
+    if (value.enabled !== undefined && typeof value.enabled !== "boolean") return false;
+    if (value.highWater !== undefined &&
+        (typeof value.highWater !== "number" || !Number.isFinite(value.highWater))) return false;
+    if (value.override !== undefined && value.override !== null) {
+      if (!isObject(value.override)) return false;
+      if (value.override.mode === "permanent") return true;
+      if (value.override.mode === "temporary") {
+        return Number.isFinite(value.override.expiresAt);
+      }
+      return false;
+    }
+    return true;
+  }
+
   function validRelationship(record, expectedMember) {
     return isObject(record) &&
       record.schemaVersion === RELATIONSHIP_SCHEMA &&
@@ -64,6 +82,7 @@
       Array.isArray(record.sealedPuppets) &&
       (record.blocked === undefined || typeof record.blocked === "boolean") &&
       validDomBlock(record.domBlocked) &&
+      validSafemode(record.safemode) &&
       (record.allowRequests === undefined || typeof record.allowRequests === "boolean") &&
       Array.isArray(record.blockedMembers) &&
       isObject(record.cooldowns) &&
@@ -150,6 +169,7 @@
         peers: {},
         features: {},
         controlSettings: {},
+        lastControlledPeer: null,
         panelPositions: null,
         journal: [],
         journalAcked: [],
@@ -161,11 +181,14 @@
           existing.memberNumber !== memberNumber ||
           !validRelationship(existing.relationship, memberNumber) ||
           !isObject(existing.peers) || !isObject(existing.features) ||
-          !isObject(existing.migrations)) {
+          !isObject(existing.migrations) ||
+          (existing.lastControlledPeer !== undefined && existing.lastControlledPeer !== null &&
+            !validMember(existing.lastControlledPeer))) {
         throw new Error("Saved Puppet Client account data is invalid or from an unsupported version. It was left untouched.");
       }
       data = clone(existing);
       data.controlSettings = isObject(data.controlSettings) ? data.controlSettings : {};
+      data.lastControlledPeer = data.lastControlledPeer ? validMember(data.lastControlledPeer) : null;
       data.panelPositions = cleanPositions(data.panelPositions);
       // Never silently discard durable journal entries on load. Every entry
       // in the journal is unacknowledged critical relationship state.
@@ -192,6 +215,14 @@
     if (!Array.isArray(data.journalAcked)) data.journalAcked = [];
     if (data.relationship.domBlocked === undefined) {
       data.relationship.domBlocked = null;
+      migrationChanged = true;
+    }
+    if (data.relationship.safemode === undefined) {
+      data.relationship.safemode = { enabled: false, override: null, highWater: 0 };
+      migrationChanged = true;
+    }
+    if (data.lastControlledPeer === undefined) {
+      data.lastControlledPeer = null;
       migrationChanged = true;
     }
     for (const peer of Object.values(data.peers)) {
@@ -403,6 +434,16 @@
           softLimit: MAX_JOURNAL_ENTRIES,
           healthy: count <= MAX_JOURNAL_ENTRIES
         };
+      },
+      getLastControlledPeer() {
+        return data.lastControlledPeer || null;
+      },
+      setLastControlledPeer(peerRaw) {
+        const peer = peerRaw == null ? null : validMember(peerRaw);
+        if (peerRaw != null && !peer) throw new TypeError("Last controlled peer must be a valid member number.");
+        if (peer === data.lastControlledPeer) return true;
+        mutate(next => { next.lastControlledPeer = peer; });
+        return true;
       },
       getPanelPositions: () => clone(data.panelPositions),
       setPanelPositions(value) {

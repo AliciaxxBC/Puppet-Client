@@ -3,6 +3,8 @@
   "use strict";
 
   const ROOT = window;
+  const LAYERS = ROOT.PuppetClientLayers || {};
+  const TYPE_OVERLAY_Z = Number(LAYERS.TYPE_OVERLAY) || 2147483600;
   if (!ROOT.PuppetClientPuppetFeatures) {
     console.error("[Puppet Client Type] Puppet composer unavailable.");
     return;
@@ -145,7 +147,7 @@
 
         style = make("style");
         style.textContent = [
-          "#pc-type-overlay{position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;box-sizing:border-box;padding:24px;overflow:auto;background:rgba(12,7,15,.82);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);pointer-events:auto;font-family:Arial,Helvetica,sans-serif;color:#fff1f8}",
+          "#pc-type-overlay{position:fixed;inset:0;z-index:" + TYPE_OVERLAY_Z + ";display:flex;align-items:center;justify-content:center;box-sizing:border-box;padding:24px;overflow:auto;background:rgba(12,7,15,.82);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);pointer-events:auto;font-family:Arial,Helvetica,sans-serif;color:#fff1f8}",
           "#pc-type-overlay.lt-blackout{background:#000;backdrop-filter:none;-webkit-backdrop-filter:none}",
           "#pc-type-overlay *{box-sizing:border-box}",
           ".lt-panel{width:min(660px,100%);padding:clamp(22px,4vw,38px);border:1px solid rgba(255,164,211,.62);border-radius:26px;background:linear-gradient(145deg,rgba(49,20,43,.98),rgba(22,12,25,.99));box-shadow:0 24px 90px rgba(0,0,0,.62),0 0 42px rgba(226,91,157,.16);text-align:center}",
