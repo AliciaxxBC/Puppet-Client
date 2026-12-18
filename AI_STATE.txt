@@ -26,9 +26,9 @@ ARCHITECTURE
 - Features/Controls/ and Features/Executors/: retained six features. README and Documentation describe architecture/install. Target has no PROJECT_KNOWLEDGE.txt.
 
 PROGRESS
-- Phase A: DONE — target non-empty; source/docs and read-only legacy, BCX and SDK references reviewed; plan approved. Base commit: 03a856d915ac6caa402806119080e7d482141df7. Plan commit: 2122dcd4a56835ffadd9a8d31e47c100c18e776b.
-- Phase B: DONE — one loader now resolves reform; @downloadURL and @updateURL point to reform; SDK-first registration, four-bundle order, pre-login panel and six feature modules preserved. README and architecture docs updated. MANAGER PASS. Code commit: d30ecf8697b626b988e4f28c0eeea3551112ac20.
-- Phase C: TODO — audit pure bond engine, sender-verified protocol, storage and reconnect/anti-spam edge cases.
+- Phase A: DONE — target non-empty; source/docs and read-only legacy, BCX and SDK references reviewed; plan approved. Base: 03a856d915ac6caa402806119080e7d482141df7. Plan commit: 2122dcd4a56835ffadd9a8d31e47c100c18e776b.
+- Phase B: DONE — reform installer/CHANNEL and both update URLs now target reform; SDK-first registration, four-bundle order, pre-login panel and six features preserved. Docs aligned; MANAGER PASS. Code commit: d30ecf8697b626b988e4f28c0eeea3551112ac20.
+- Phase C: DONE — pure engine/session audited and hardened: active-child Seal check, child-side orphan-seal reconciliation, safe blocklist/transaction coordination, bounded complete ancestry bundles, strict request target and duplicate handling, target-authenticated denial, known-peer-only record replies, and correct Seal-vs-Release verification. Runtime-1/runtime-2 regenerated. MANAGER PASS (source review). Code commit: cf562a463677e806e0583e7aa0ea950889377cd4.
 - Phase D: TODO — audit/complete universal self-profile menu, dialogs, confirmation and floating-panel integration.
 - Phase E: TODO — product-wide naming sweep, explicit migrations and obsolete-file cleanup.
 - Phase F: TODO — rule-by-rule MANAGER audit, reform-to-main merge and release links.
@@ -37,12 +37,13 @@ PROGRESS
 ASSUMPTIONS & OPEN QUESTIONS
 - Existing ExtensionSettings records are canonical persisted state; peer records are snapshots trusted only after mutual record reconciliation.
 - Import the old member-scoped Text Overlay value and known panel/bubble positions only. Old controller presets referenced generated listener IDs and cannot be safely assigned to member accounts; old presence messages did not prove bonds. Those presets and assumed relationships are not migrated.
-- Current raw Bondage Club Dialog source was not retrievable from the public GitLab host during Phase A. BCX source confirms hook priorities and the live button-array coordinate approach; current-game placement still requires in-game observation.
-- No new user decision is needed before continuing; preserve the design rules above.
+- Current raw Bondage Club Dialog source was not retrievable from the public GitLab host during Phase A. BCX source confirms hook priorities and live button-array coordinate approach; actual current-game placement still requires in-game observation.
+- Account snapshots exchanged by clients are not server-signed. Server envelopes authenticate sender identity, but a modified client can misrepresent its own stored graph; true server-enforced bonds are outside this client-only design.
+- No new user decision is needed before continuing; preserve these rules.
 
 KNOWN ISSUES
 - Real Bondage Club boot, login mod listing, profile button display/click, BCX coexistence, panel rendering, CSP behavior, room/account-beep delivery, ExtensionSettings sync, room/relog behavior and two/three-account flows are NOT TESTED.
 - Client-side consent/authorization is not a server-enforced security boundary; an offline or modified client can ignore local rules. Cross-account writes cannot be atomic.
 
 NEXT STEP
-Phase C: read the full engine/session/storage/transport files and inspect actual protocol transitions. Fix only concrete gaps against the design rules, keep the engine pure, update generated bundles after source changes, and record MANAGER evidence in AI_STATE.txt.
+Phase D: read the full profile-menu, dialog and panel sources again; compare hook order/coordinates with BCX and game source evidence; complete missing explicit decline/cancel/reopen paths without redesigning the existing panel; rebuild affected bundles and record MANAGER evidence in AI_STATE.txt.
