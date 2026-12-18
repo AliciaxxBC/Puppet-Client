@@ -1,56 +1,33 @@
 # Puppet Client
 
-Puppet Client is being reformed into one userscript shared by every player. A player may be both a Puppeteer and a Puppet through consented, saved bonds; installs do not determine roles.
+Puppet Client is one shared Bondage Club userscript. Every player installs the same code and can be a Puppeteer, a Puppet, or both through consented, saved bonds.
 
-## Development installer
+## Install
 
-The current test build is on the `reform` branch:
-
-`https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/reform/Puppet-Client.user.js`
-
-Install this one script in Violentmonkey. Disable/remove the earlier separate role-specific userscripts first. The userscript has one pinned Bondage Club Mod SDK 1.2.0 dependency and fetches its own source modules from one pinned `reform` commit on every page load.
-
-The final production installer will use `main` only after all phases pass and the verified merge is complete:
+Install the single userscript:
 
 `https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/main/Puppet-Client.user.js`
 
-## Current development status
+Disable the previous separate Lucy DOM and Lucy SUB userscripts before installing. The loader uses `@grant none`, has no `@require`, and bundles Mod SDK 1.2.0 as a first-loaded source module. It registers Puppet Client before loading the remaining modules. It then downloads the 24 application/runtime modules from the current `main` commit.
 
-The current branch includes:
-- One loader and one local runtime startup for every player.
-- The existing floating control panel, which starts minimised.
-- The six existing controls and local effects: Luck, Blindness, Sedate, Type, Words and Text Overlay.
-- A pure, tested relationship engine for request/consent/confirm, sole Puppeteer, cycles, release, seal, trade, two-sided preparation/finalization and reconnect reconciliation.
-- A self-profile Puppeteer menu button using the BCX-compatible Mod SDK dialog-menu hooks.
-- Plain-text request, Accept/Decline, swap and five-second Confirm dialogs.
+## Included functionality
 
-**Important:** The profile UI is currently a Phase D development surface. Account-synced ExtensionSettings, relationship network messaging and the live session adapter are still to be completed in Phase E. Relationship action buttons remain disabled until that service is attached. Do not treat this branch as a finished in-game bond system yet.
+- Pre-login floating Puppeteer panel, minimised by default; only the Seal state hides it.
+- Self-profile menu entry for bond request, incoming requests, bond list, release, seal, swap and block actions.
+- Bond engine with independent Accept and five-second Confirm actions, sole-Puppeteer rules, cycles, swap preparation/finalisation, offline rollback and reconnect reconciliation.
+- Six local controls/effects: Luck, Blindness, Sedate, Type, Words and Text Overlay.
+- Member-scoped account persistence through `Player.ExtensionSettings.PuppetClient`.
 
-## Profile menu and BCX coexistence
+## Startup diagnostics
 
-The profile entry is added only when the local player's own character is open in the main Items or Permissions profile mode. It is appended to the current `DialogMenuButton` array only when the calculated slot is still inside the profile canvas. Because the live array is inspected after BCX's button-build hooks, Puppet Client places its entry to the left of existing BCX/game buttons instead of assuming a fixed index. Clicks use the current array index and the game's own hitbox coordinates.
-
-Names and player-supplied text in relationship dialogs are assigned with `textContent`, never HTML. The five-second Confirm countdown only enables the button; a separate click is always required.
-
-## Architecture
-
-- `Puppet-Client.user.js`: sole userscript loader and account-runtime startup.
-- `Core/`: Puppeteer/Puppet compatibility cores, Mod SDK registration, transport, pure bond engine and feature composers.
-- `UI/Profile-Menu.js`: self-profile menu button and live BCX-compatible hooks.
-- `UI/Bond-Dialogs.js`: relationship request, accept/decline, swap, countdown, confirm and status dialogs.
-- `UI/Control-Panel.js`: existing searchable Control catalogue.
-- `Features/Controls/`: six user-facing controls.
-- `Features/Executors/`: six local game-side effects.
-- `Tests/`: Node test suites for relationship logic and profile UI behaviour.
+The browser console uses the `[Puppet Client]` prefix for each startup stage. Missing game globals and startup failures are reported there and in a dismissible on-screen error badge. Profile menu placement failures also show the badge rather than silently overlapping an existing icon.
 
 ## Verification
 
-Run the repository tests with:
+Run the reduced regression suite with `npm test`. It retains the loader/SDK bootstrap checks and pure bond-engine rules. These tests do not substitute for an actual game session.
 
-`npm test`
+Live verification is still required for the game's login-screen mod list, profile rendering, BCX coexistence, Content Security Policy, AccountBeep delivery and account-settings persistence.
 
-GitHub Actions runs `node --test Tests/*.test.js` on pushes to `reform` and pull requests to `main`. Repository tests and mocked hooks do not establish live-game compatibility. In-game verification with two or three accounts, with and without BCX, is still required.
+## Limits
 
-## Important limits
-
-The script runs in each player's browser. A player can disable or modify their own client, so the addon cannot enforce a relationship against an offline or modified client. Bondage Club clients also cannot make a truly atomic transaction across two different players' account settings; the engine uses pending snapshots, two-sided commits and fail-closed reconciliation, but a network failure can temporarily leave a pending state until reconnect.
+The addon runs in each player's browser. A player can disable or modify their own client, so it cannot enforce a relationship against an offline or modified client. Separate account settings cannot be written in one atomic server transaction; pending snapshots and reconnect reconciliation are fail-closed safeguards, not true distributed atomicity.
