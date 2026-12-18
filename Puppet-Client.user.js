@@ -240,6 +240,10 @@
     }
 
     function detachAccountRuntime() {
+      // A popup must not retain an old account's transaction or action handler
+      // after logout, relogin, or a switch to another member number.
+      try { ROOT.PuppetBondDialogs?.close?.(); } catch {}
+      try { ROOT.PuppetBondDialogs?.setActionHandler?.(null); } catch {}
       try { unsubscribeRelationshipChanges?.(); } catch {}
       unsubscribeRelationshipChanges = null;
       try { controller?.syncBondedParticipants?.([]); } catch {}
@@ -338,6 +342,7 @@
         } catch (error) {
           ROOT.LucySUBFeatures.stop();
           nextListener.stop();
+          try { ROOT.PuppetBondDialogs?.close?.(); } catch {}
           try { unsubscribeRelationshipChanges?.(); } catch {}
           unsubscribeRelationshipChanges = null;
           relationshipSession?.stop?.();

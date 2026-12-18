@@ -66,7 +66,8 @@
 
     let record = null;
     try {
-      record = ROOT.PuppetBondSession?.getLocalRecord?.() || null;
+      // Never display persisted-but-unverified parent/child edges in the menu.
+      record = ROOT.PuppetBondSession?.getVerifiedRecord?.() || null;
     } catch (error) {
       console.warn("[Puppet Client] Could not read the relationship snapshot:", error);
     }

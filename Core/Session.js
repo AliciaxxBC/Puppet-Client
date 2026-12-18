@@ -799,6 +799,20 @@
         Engine.activeBond(world, ownId, peer));
     }
 
+    // Only show relationships independently reconciled against the other
+    // account during this login. The persisted local record alone is not proof.
+    function getVerifiedRecord() {
+      const record = getLocalRecord();
+      if (!record) return null;
+      record.parent = record.parent && isVerifiedPuppeteer(record.parent.memberNumber)
+        ? record.parent
+        : null;
+      record.children = (record.children || []).filter(child =>
+        isVerifiedPuppet(child.memberNumber)
+      );
+      return record;
+    }
+
     function reconciliationPeerIds() {
       const ids = new Set(directPeerIds());
       for (const record of baseRecords()) {
@@ -903,6 +917,7 @@
       handleMessage: handleRelationshipPacket,
       handleAction: localAction,
       getLocalRecord,
+      getVerifiedRecord,
       getWorld: () => clone(world),
       isVerifiedPuppeteer,
       isVerifiedPuppet,

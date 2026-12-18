@@ -36,6 +36,7 @@ function bootProfile(options = {}) {
       showMenu(data) { openedMenu = data; return true; },
       close() {}
     },
+    PuppetBondSession: options.session || null,
     LucyModSDK: {
       api: {
         hookFunction(name, priority, handler) {
@@ -343,4 +344,35 @@ test("swap request dialog offers explicit Accept and Decline", () => {
   const labels = env.findButtons().map(button => button.textContent);
   assert.ok(labels.includes("Accept trade"));
   assert.ok(labels.includes("Decline"));
+});
+
+
+test("profile menu reads only the Session's verified relationship snapshot", () => {
+  let localRecordRead = false;
+  let verifiedRead = false;
+  const session = {
+    getLocalRecord() {
+      localRecordRead = true;
+      throw new Error("The unfiltered local record must not be used by the profile menu.");
+    },
+    getVerifiedRecord() {
+      verifiedRead = true;
+      return {
+        memberNumber: "12345",
+        parent: null,
+        children: [{ memberNumber: "54321", name: "Verified Puppet" }],
+        blockedMembers: []
+      };
+    }
+  };
+  const env = bootProfile({ session });
+  env.window.DialogMenuButton = ["Exit", "PuppetClient"];
+  env.setMousePosition({ x: 1775, y: 15, width: 90, height: 90 });
+  assert.equal(env.get("DialogMenuButtonClick", 10).handler([], () => false), true);
+  assert.equal(verifiedRead, true);
+  assert.equal(localRecordRead, false);
+  assert.deepEqual(
+    Array.from(env.openedMenu.record.children, child => child.memberNumber),
+    ["54321"]
+  );
 });

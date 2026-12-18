@@ -410,3 +410,36 @@ test("seal, blocks and request cooldown survive Session reload", () => {
   reloadedB.session.stop();
   c.session.stop();
 });
+
+
+test("getVerifiedRecord hides persisted bonds until both accounts reconcile", () => {
+  const clock = { value: 1000000 };
+  const bus = new FakeBus();
+  const a = createClient(1001, [1001, 1002], bus, clock);
+  const b = createClient(1002, [1001, 1002], bus, clock);
+  completeBond(a, b, clock, 1002);
+
+  assert.deepEqual(
+    a.session.getVerifiedRecord().children.map(child => String(child.memberNumber)),
+    ["1002"]
+  );
+  assert.equal(b.session.getVerifiedRecord().parent.memberNumber, "1001");
+
+  a.session.stop();
+  b.session.stop();
+  const reloadedA = createClient(1001, [1001, 1002], bus, clock, a.store);
+  assert.equal(reloadedA.session.getLocalRecord().children.length, 1);
+  assert.equal(reloadedA.session.getVerifiedRecord().children.length, 0,
+    "the cached local edge must not be shown before remote confirmation");
+
+  const reloadedB = createClient(1002, [1001, 1002], bus, clock, b.store);
+  reloadedA.session.reconcile();
+  assert.deepEqual(
+    reloadedA.session.getVerifiedRecord().children.map(child => String(child.memberNumber)),
+    ["1002"]
+  );
+  assert.equal(reloadedB.session.getVerifiedRecord().parent.memberNumber, "1001");
+
+  reloadedA.session.stop();
+  reloadedB.session.stop();
+});

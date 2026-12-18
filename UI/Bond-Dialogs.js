@@ -257,7 +257,7 @@
       }
     }
     if (!actionHandler) {
-      setStatus("The profile menu is installed, but network and saved-account integration are still being connected. Relationship actions are disabled in this phase.");
+      setStatus("The account relationship session is not active. Reconnect before using relationship actions.", true);
     }
     return true;
   }
