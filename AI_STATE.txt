@@ -72,31 +72,23 @@ DESIGN RULES:
 - Replace all legacy controller/listener/product naming in files, code, UI, comments and storage keys. No old product name remains in the final working tree.
 
 ARCHITECTURE:
-Phase B unified implementation (work on reform; main remains at 265cc6eba85e18195f6da73d0f06f878edebdf8d):
-- One installable root file, Puppet-Client.user.js, loads all internal modules from a single pinned reform commit and owns the one Mod SDK dependency.
-- Core/ contains the former controller core, local effect core, shared transport, one SDK registration and both feature composers.
-- UI/ contains the existing searchable, alphabetic, two-column Control Panel. The floating window is created before login and starts minimised.
-- Features/Controls/ contains the six existing control surfaces: Luck, Blindness, Sedate, Type, Words and Text Overlay. Features/Executors/ contains their six local effects.
-- Both local cores use the actual Player.MemberNumber as transport identity before connecting. The controller supports changing its pre-login placeholder identity before transport attach. Transport sender identity comes only from ChatRoomMessage.Sender.
-- README and Documentation describe the single development installer on reform and the later main installer. Backups and optional demo scripts are removed from the working runtime tree.
-- This is still Phase B only: relationship-aware authorisation, bond engine, profile menu and account-synced bond records are not yet implemented.
-
-Target architecture after Phase B:
-- One root loader and one account runtime. All players run the same code; local role is derived from the verified saved relationship graph, never from install type or a peer's role claim.
-- Core/Bond-Engine.js is pure and owns request/consent/confirm, active edge, release, seal, swap, cycle/sole-parent validation, timeouts and reconciliation decisions.
-- Core/Storage.js owns versioned per-account ExtensionSettings records and safe migration. Core/Transport.js owns only server-authenticated message envelopes and the versioned message protocol.
-- Core/App.js starts one local runtime, composes features, routes authorized commands to verified bonded Puppets and cleans up on room changes/unload.
-- UI/Profile-Menu.js adds the self-only button. UI/Bond-Dialogs.js handles explicit consent and confirmations. UI/Puppeteer-Panel.js and UI/Control-Panel.js retain the familiar minimized dashboard and all six existing controls.
-- Features/Controls/ contains the former controller-side editors. Features/Executors/ contains local game-side effects. No feature can bypass Core authorization.
-- Tests/ holds deterministic Node tests with at least three simulated clients. README and Documentation describe the single loader, storage, protocol, limits and install process.
+Current reform implementation (last verified commit e9064f0494602083e1837d4b249553cc3faf0ff1; main remains at 265cc6eba85e18195f6da73d0f06f878edebdf8d):
+- Puppet-Client.user.js is the only installable userscript. The development loader fetches 20 modules from one pinned reform commit and owns the single Mod SDK 1.2.0 dependency. The production loader must resolve main after Phase F.
+- Core/ contains Controller-Core.js, Listener-Core.js, Transport.js, Mod-SDK.js, Controller-Features.js, Listener-Features.js and the pure Bond-Engine.js. Both local cores use Player.MemberNumber as identity; transport trusts only ChatRoomMessage.Sender.
+- Core/Bond-Engine.js is version 1 and has no screen, game, DOM, timer or storage dependency. It validates account/member IDs, request/accept/confirm, five-second Confirm gating, sole-parent, verified ancestry, loop prevention, release, seal, block/cooldown, two-party swap Accept/Confirm, prepared/finalized commits, per-account transaction snapshots, hydration and reconnect reconciliation.
+- Each simulated account record has parent, children, seal, sealedPuppets, blockedMembers, cooldowns, revision, pendingTransactionId and a pendingTransaction snapshot. hydrateWorld reconstructs a working graph from per-account snapshots; reconnect reconciliation clears one-sided edges, seal mismatches, orphaned/incomplete transactions and corrupted cycles. New bonds/swaps remain inactive until both simulated participants finalize.
+- Tests/Bond-Engine.test.js contains 41 Node tests, including a three-client fake network and adversarial sender, concurrency, spam, offline swap, reconnect and corrupted-cycle cases. package.json exposes node --test; .github/workflows/bond-engine.yml runs the suite on reform pushes and main pull requests. The current head's GitHub Actions test job passed.
+- UI/ contains the preserved Control-Panel.js. Features/Controls/ and Features/Executors/ contain the six original control surfaces and local effects. The floating panel is pre-login and starts minimised. Old install paths, backups and demo scripts were removed.
+- README and Documentation describe the single development installer and module layout. PROJECT_KNOWLEDGE.txt has been replaced by this state file.
+- The bond engine is loaded by the single userscript but is not yet wired into the live transport, profile UI, local-storage lifecycle or command authorization. There is no account Store module yet. Phase D implements the profile entry and consent UI; Phase E wires ExtensionSettings and renames all legacy identifiers.
 
 PROGRESS:
 A. Plan approval — DONE (Manager PASS; Breaker PASS); last verified plan commit e4fc4c6a72081ac1becfa55b6d44ad779237889f.
 B. One loader and code restructure — DONE (Manager PASS; Breaker PASS; 20/20 active JS parse checks); last verified implementation commit 710f1383f760b78a189559d6e5194a5d2bc3906c.
-C. Bond engine and multi-client tests — IN PROGRESS; last verified commit 710f1383f760b78a189559d6e5194a5d2bc3906c.
-D. Profile menu, popups and five-second confirmations — TODO; last verified commit 710f1383f760b78a189559d6e5194a5d2bc3906c.
-E. Renaming, docs, migration and final cleanup — TODO; last verified commit 710f1383f760b78a189559d6e5194a5d2bc3906c.
-F. Final Manager/Breaker review, merge and install links — TODO; last verified commit 710f1383f760b78a189559d6e5194a5d2bc3906c.
+C. Bond engine and multi-client tests — DONE (Manager PASS; Breaker PASS; 41/41 native Node tests in GitHub Actions); last verified implementation commit e9064f0494602083e1837d4b249553cc3faf0ff1.
+D. Profile menu, popups and five-second confirmations — IN PROGRESS; last verified commit e9064f0494602083e1837d4b249553cc3faf0ff1.
+E. Renaming, account ExtensionSettings, migration and final cleanup — TODO; last verified commit e9064f0494602083e1837d4b249553cc3faf0ff1.
+F. Final Manager/Breaker review, merge and install links — TODO; last verified commit e9064f0494602083e1837d4b249553cc3faf0ff1.
 ASSUMPTIONS AND OPEN QUESTIONS:
 - ExtensionSettings is the selected server-synced account store because BCX uses Player.ExtensionSettings and ServerPlayerExtensionSettingsSync. Confirm the current live game accepts the PuppetClient key and survives relog/device switching before calling persistence PASS.
 - BCX's current source shows DialogMenuButtonBuild, a shared DialogMenuButton array and click hitboxes indexed from the right edge. The exact safe insertion point and available icon slot must be confirmed against the current game build and real client; do not assume a fixed BCX index.
@@ -107,11 +99,11 @@ ASSUMPTIONS AND OPEN QUESTIONS:
 - Phase A has Manager PASS and Breaker PASS. Implementation remains isolated to reform until Phase F.
 
 KNOWN ISSUES:
-- Phase B now has one loader, but old display strings, globals, module IDs and storage-key prefixes remain until Phase E renaming.
-- Phase B retains the old controller/listener command model solely to preserve the six features. Bond authorization and the profile relationship menu do not exist yet; this development build is not the final relationship product.
-- Panel/control preferences and Text Overlay still use legacy localStorage. Phase C/D/E must add and validate account-synced ExtensionSettings storage and explicitly handle the legacy migration limits above.
-- Twenty active JavaScript files passed V8 parse-only syntax checks. No file was executed in a real Bondage Club client. Current game hook signatures, BCX coexistence, live room delivery, account persistence and profile layout are NOT TESTED.
+- The bond engine is tested in isolation but is not yet called by the live runtime. Existing commands still use the legacy controller/listener peer model and are not bond-authorized; do not treat this branch as ready for real control.
+- Profile menu and consent dialogs are not implemented yet. Existing GUI strings, globals, module IDs, files and storage prefixes still contain legacy terms until Phase E.
+- Panel/control preferences and Text Overlay still use legacy localStorage. Account ExtensionSettings, per-Puppet feature persistence and safe Text Overlay migration are not wired yet.
+- 41 Node tests passed in GitHub Actions and the pure engine passed an additional V8 adversarial pass. None of the user scripts has been exercised in a live Bondage Club client. Current game hook signatures, BCX coexistence, live room/account-beep delivery, ExtensionSettings persistence and profile layout are NOT TESTED.
 - The plan's distributed commit caveat remains: account settings on two different players cannot be saved atomically by a client-side mod; rollback/reconciliation is best-effort with fail-closed behaviour.
 
 NEXT STEP:
-BUILDER starts Phase C by implementing Core/Bond-Engine.js as a pure module with explicit request/consent/confirm, active bond, sole-parent, cycle, release, seal, projected swap, revision-lock and reconciliation transitions. Add Node built-in tests with at least three simulated accounts and adversarial fake transports. Do not add screen or game code to the engine.
+Phase C is approved. BUILDER starts Phase D by re-reading the current BCX DialogMenuButtonBuild/DialogMenuButtonClick implementation and current Bondage Club dialog/profile source, then adding a self-profile-only Puppet Client entry through the shared Mod SDK hook API. Add the relationship menu shell and plain-text request/accept/decline/confirm dialogs; Confirm must have a real five-second disabled countdown and a separate click. Recalculate placement against the current button array on every build; do not hard-code an index or overlap BCX.
