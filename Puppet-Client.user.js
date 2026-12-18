@@ -2,7 +2,7 @@
 // @name         Puppet Client
 // @namespace    https://github.com/AliciaxxBC/Puppet-Client
 // @description  One shared Bondage Club client for Puppeteer/Puppet features.
-// @version      0.5.0
+// @version      0.5.1
 // @include      /^https:\/\/(?:[a-z0-9-]+\.)*(?:bondageprojects\.elementfx\.com|bondage-europe\.com|bondageeurope\.com|bondageprojects\.com|bondage-asia\.com)(?:\/.*)?$/
 // @exclude      *://*/changelog.html*
 // @run-at       document-end
@@ -280,6 +280,9 @@
         .filter(child => relationshipSession.isVerifiedPuppet(child.memberNumber))
         .map(child => ({ memberNumber: child.memberNumber, name: child.name || String(child.memberNumber) }));
       puppeteer.syncBondedParticipants(puppets);
+      // Seal is live relationship state: update the local Puppeteer panel
+      // whenever peer reconciliation or a release/seal packet changes it.
+      puppeteer.setSealed(relationshipSession.isSealed());
     }
 
     function detachAccountRuntime() {
