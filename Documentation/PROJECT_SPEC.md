@@ -6,7 +6,7 @@ One shared Bondage Club userscript. Every account can be a Puppeteer, a Puppet, 
 
 ## Permanent installer and loading
 
-`Puppet-Client.user.js` is the only installer (v0.10.0). It uses `@grant none`, `@run-at document-end`, page injection, and no `@require`. The release branch constant is `CHANNEL = "main"`.
+`Puppet-Client.user.js` is the only installer (loader v0.10.1). It uses `@grant none`, `@run-at document-end`, page injection, and no `@require`. The release branch constant is `CHANNEL = "main"`. The loader verifies bundle byte sizes and SHA-256 with a `new TextEncoder()` instance.
 
 On every page load the loader resolves the newest main commit, downloads and validates `dist/manifest.json` from that commit, then downloads and verifies every allowed bundle (path/order allow-list, byte size, IIFE format, SHA-256) before executing any code. Network failures retry with bounded exponential backoff. A manifest `minLoaderVersion` stops an incompatible loader with a clear error. A page-session guard prevents duplicate loaders/applications. After validation it executes the bootstrap, verifies Mod SDK 1.2.0 and Puppet Client registration, then loads runtime-1/2/3 sequentially. The panel is created before login; the account runtime attaches after required game globals exist.
 
@@ -41,4 +41,4 @@ A Puppet has at most one Puppeteer. A Puppeteer can control multiple Puppets. A 
 
 ## Verification boundary
 
-`npm test` passes 85 tests covering engine/protocol, loader manifest/bundle integrity, layer ordering, UI VM DOM tests, Safemode persistence/rollback, transfer/release gates, remembered selection, session room reconciliation/release, and storage/journal/peer-preservation. Real Bondage Club login, browser layout, live delivery, ExtensionSettings server sync, real multi-account flows and BCX/Divine coexistence are NOT TESTED in the live game. See `Documentation/TETHERING_SPEC.md` and `PROGRESS.md`.
+`npm test` passes 95 tests covering engine/protocol, loader manifest/bundle integrity (including mocked-browser loader startup, UTF-8 byte encoding, failure handling and newer-build auto-update), layer ordering, UI VM DOM tests, Safemode persistence/rollback, transfer/release gates, remembered selection, session room reconciliation/release, and storage/journal/peer-preservation. Real Bondage Club login, browser layout, live delivery, ExtensionSettings server sync, real multi-account flows and BCX/Divine coexistence are NOT TESTED in the live game. See `Documentation/TETHERING_SPEC.md` and `PROGRESS.md`.

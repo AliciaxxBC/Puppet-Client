@@ -2,7 +2,7 @@
 
 ## Installer and generated delivery
 
-- `Puppet-Client.user.js` — only userscript/permanent loader v0.10.0; resolves the release `main` commit, validates `dist/manifest.json`, verifies bundle size/SHA-256, retries downloads and embeds the shared account runtime.
+- `Puppet-Client.user.js` — only userscript/permanent loader v0.10.1; resolves the release `main` commit, validates `dist/manifest.json`, verifies bundle size/SHA-256 with a `new TextEncoder()` instance, retries downloads and embeds the shared account runtime.
 - `dist/manifest.json` — machine-readable build manifest (version, build ID, minimum loader version, allowed bundle order, sizes and SHA-256 hashes).
 - `dist/Puppet-Client.bootstrap.js` — Mod SDK vendor and Puppet Client registration.
 - `dist/Puppet-Client.runtime-1.js` to `runtime-3.js` — ordered application bundles.
@@ -29,9 +29,9 @@
 
 ## Build, tests and handoff
 
-- `package.json` — package metadata (0.10.0), bundle build and test commands.
+- `package.json` — package metadata (0.10.1), bundle build and test commands.
 - `Tests/Bond-Engine.test.js` — engine/protocol regressions, including Safemode, transfer and release gates.
-- `Tests/Loader.test.js` — loader contract, manifest/bundle hash matching and no-profile-remnant checks.
+- `Tests/Loader.test.js` — loader contract, manifest/bundle hash matching, mocked-browser permanent-loader startup tests (UTF-8 encoding, size/hash/404 failures, retries, API fallback, duplicate guard, newer-build auto-update) and no-profile-remnant checks.
 - `Tests/Layers.test.js` — centralized layer ordering and feature wiring checks.
 - `Tests/UI.test.js` — VM DOM tests for the Tethering tab, popup gates, same-button confirmations, Safemode controls and removed Synchronisation section.
 - `Tests/Core-DomBlock.test.js` — immediate Dom Client block/restore and remembered last-controlled participant restoration.
