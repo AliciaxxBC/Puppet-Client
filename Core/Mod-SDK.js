@@ -22,8 +22,7 @@
 
   const sdk = ROOT.bcModSdk;
   if (!sdk || typeof sdk.registerMod !== "function") {
-    console.error("[Puppet Client Mod SDK] Bondage Club Mod SDK 1.2.0 is unavailable.");
-    return;
+    throw new Error("Bondage Club Mod SDK 1.2.0 is unavailable after the vendor bootstrap.");
   }
 
   try {
@@ -31,11 +30,7 @@
       ? sdk.getModsInfo()
       : [];
     if (registeredMods.some(mod => mod && mod.name === IDENTITY.name)) {
-      console.error(
-        "[Puppet Client Mod SDK] The Puppet Client identity is already registered outside this loader; " +
-        "refusing to register a duplicate instance."
-      );
-      return;
+      throw new Error("The PuppetClient identity is already registered outside this loader; refusing a second registration.");
     }
 
     const api = sdk.registerMod(IDENTITY);
@@ -48,10 +43,11 @@
     ROOT.PuppetClientModSDK = registration;
 
     console.info(
-      "[Puppet Client Mod SDK] Registered " + IDENTITY.fullName +
-      " v" + IDENTITY.version + " before account login."
+      "[Puppet Client] Mod SDK registered as " + IDENTITY.fullName +
+      " (" + IDENTITY.name + ") v" + IDENTITY.version + " before login."
     );
   } catch (error) {
-    console.error("[Puppet Client Mod SDK] Registration failed:", error);
+    console.error("[Puppet Client] Mod SDK registration failed:", error);
+    throw error;
   }
 })();

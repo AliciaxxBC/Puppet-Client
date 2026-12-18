@@ -16,6 +16,7 @@ test("the single reform userscript parses and advertises the expected install/up
   assert.match(source, /^\/\/ @name\s+Puppet Client$/m);
   assert.match(source, /^\/\/ @downloadURL\s+https:\/\/raw\.githubusercontent\.com\/AliciaxxBC\/Puppet-Client\/reform\/Puppet-Client\.user\.js$/m);
   assert.match(source, /^\/\/ @updateURL\s+https:\/\/raw\.githubusercontent\.com\/AliciaxxBC\/Puppet-Client\/reform\/Puppet-Client\.user\.js$/m);
+  assert.doesNotMatch(source, /^\/\/ @require/m);
   assert.equal((source.match(/const CHANNEL\s*=/g) || []).length, 1);
   assert.match(source, /const CHANNEL\s*=\s*"reform";/);
 });
@@ -27,7 +28,7 @@ test("the loader fetches every existing source module from one reform commit", (
   const arrayEnd = source.indexOf("];", arrayStart);
   assert.ok(arrayStart >= 0 && arrayEnd > arrayStart, "loader source manifest must be a complete array");
   const entries = JSON.parse(source.slice(arrayStart, arrayEnd + 1));
-  assert.equal(entries.length, 24);
+  assert.equal(entries.length, 25);
   assert.equal(new Set(entries.map(entry => entry.path)).size, entries.length);
   for (const entry of entries) {
     assert.equal(typeof entry.path, "string");

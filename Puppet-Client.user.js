@@ -13,7 +13,6 @@
 // @homepageURL  https://github.com/AliciaxxBC/Puppet-Client
 // @downloadURL  https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/reform/Puppet-Client.user.js
 // @updateURL    https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/reform/Puppet-Client.user.js
-// @require      https://cdn.jsdelivr.net/npm/bondage-club-mod-sdk@1.2.0/dist/bcmodsdk.js
 // ==/UserScript==
 
 
@@ -26,7 +25,7 @@
   const API_URL="https://api.github.com/repos/"+REPOSITORY+"/git/ref/heads/"+CHANNEL;
   const RAW_BASE="https://raw.githubusercontent.com/"+REPOSITORY;
   const BOOTSTRAP_KEY="__PUPPET_CLIENT_REMOTE_LOADER__";
-  const SOURCES=[{"path":"Core/Mod-SDK.js"},{"path":"Core/Storage.js"},{"path":"Core/Puppeteer-Core.js"},{"path":"Core/Puppet-Core.js"},{"path":"Core/Transport.js"},{"path":"Core/Bond-Engine.js"},{"path":"UI/Bond-Dialogs.js"},{"path":"Core/Session.js"},{"path":"UI/Profile-Menu.js"},{"path":"Core/Puppeteer-Features.js"},{"path":"UI/Control-Panel.js"},{"path":"Core/Puppet-Features.js"},{"path":"Features/Executors/Luck.js"},{"path":"Features/Executors/Sedate.js"},{"path":"Features/Executors/Blindness.js"},{"path":"Features/Executors/Type.js"},{"path":"Features/Executors/Words.js"},{"path":"Features/Executors/Text-Overlay.js"},{"path":"Features/Controls/Luck.js"},{"path":"Features/Controls/Sedate.js"},{"path":"Features/Controls/Blindness.js"},{"path":"Features/Controls/Type.js"},{"path":"Features/Controls/Words.js"},{"path":"Features/Controls/Text-Overlay.js"}];
+  const SOURCES=[{"path":"Core/Vendor-Mod-SDK.js"},{"path":"Core/Mod-SDK.js"},{"path":"Core/Storage.js"},{"path":"Core/Puppeteer-Core.js"},{"path":"Core/Puppet-Core.js"},{"path":"Core/Transport.js"},{"path":"Core/Bond-Engine.js"},{"path":"UI/Bond-Dialogs.js"},{"path":"Core/Session.js"},{"path":"UI/Profile-Menu.js"},{"path":"Core/Puppeteer-Features.js"},{"path":"UI/Control-Panel.js"},{"path":"Core/Puppet-Features.js"},{"path":"Features/Executors/Luck.js"},{"path":"Features/Executors/Sedate.js"},{"path":"Features/Executors/Blindness.js"},{"path":"Features/Executors/Type.js"},{"path":"Features/Executors/Words.js"},{"path":"Features/Executors/Text-Overlay.js"},{"path":"Features/Controls/Luck.js"},{"path":"Features/Controls/Sedate.js"},{"path":"Features/Controls/Blindness.js"},{"path":"Features/Controls/Type.js"},{"path":"Features/Controls/Words.js"},{"path":"Features/Controls/Text-Overlay.js"}];
   const MIN_SOURCE_LENGTH=500;
   if(ROOT[BOOTSTRAP_KEY]){
     console.info(PREFIX,"Loader already started on this page; skipping duplicate execution.");
@@ -92,22 +91,22 @@
     }
   }
 
-  async function downloadSources(){
-    const ref=await resolveChannelCommit();
-    const stamp=Date.now().toString(36);
-    const sources=await Promise.all(SOURCES.map(async(entry,index)=>{
-      const url=RAW_BASE+"/"+ref+"/"+entry.path+"?puppetFresh="+stamp+"-"+index;
-      log("Downloading",entry.path);
-      const response=await fetch(url,{method:"GET",cache:"no-store",credentials:"omit",mode:"cors"});
-      if(!response.ok)throw new Error(entry.path+" download failed with HTTP "+response.status+".");
-      const source=await response.text();
-      const trimmed=source.trimStart().toLowerCase();
-      if(source.length<MIN_SOURCE_LENGTH)throw new Error(entry.path+" is unexpectedly small ("+source.length+" characters).");
-      if(trimmed.startsWith("<!doctype html")||trimmed.startsWith("<html"))throw new Error(entry.path+" returned HTML instead of JavaScript.");
-      if(!source.includes("(() =>"))throw new Error(entry.path+" did not contain the expected IIFE module wrapper.");
-      return {path:entry.path,url,source};
-    }));
-    return {ref,sources};
+  async function downloadSource(entry,index,ref,stamp){
+    const url=RAW_BASE+"/"+ref+"/"+entry.path+"?puppetFresh="+stamp+"-"+index;
+    log("Downloading",entry.path);
+    const response=await fetch(url,{method:"GET",cache:"no-store",credentials:"omit",mode:"cors"});
+    if(!response.ok)throw new Error(entry.path+" download failed with HTTP "+response.status+".");
+    const source=await response.text();
+    const trimmed=source.trimStart().toLowerCase();
+    if(source.length<MIN_SOURCE_LENGTH)throw new Error(entry.path+" is unexpectedly small ("+source.length+" characters).");
+    if(trimmed.startsWith("<!doctype html")||trimmed.startsWith("<html"))throw new Error(entry.path+" returned HTML instead of JavaScript.");
+    if(!source.includes("(() =>"))throw new Error(entry.path+" did not contain the expected IIFE module wrapper.");
+    return {path:entry.path,url,source};
+  }
+
+  async function downloadSources(ref,stamp,startIndex){
+    const entries=SOURCES.slice(startIndex);
+    return Promise.all(entries.map((entry,offset)=>downloadSource(entry,startIndex+offset,ref,stamp)));
   }
 
   function findNonce(){
@@ -484,21 +483,50 @@
     log("Waiting for document.body before creating the panel or loading modules.");
     await waitForDocumentBody();
     log("document.body is ready.");
-    const result=await downloadSources();
-    state.commit=result.ref;
-    state.status="executing";
-    log("All",result.sources.length,"source files downloaded and validated from",result.ref+".");
+
+    const ref=await resolveChannelCommit();
+    state.commit=ref;
+    const stamp=Date.now().toString(36);
     const nonce=findNonce();
     if(nonce)log("A page CSP nonce was found; using nonce-authorised inline execution where permitted.");
     else log("No page CSP nonce found; using Blob or cache-busted external-script execution.");
-    for(const file of result.sources){
+
+    state.status="registering";
+    for(let index=0;index<2;index++){
+      const file=await downloadSource(SOURCES[index],index,ref,stamp);
       await executeSource(file,nonce);
       state.executed+=1;
-      log("Loaded",file.path,"("+state.executed+"/"+result.sources.length+").");
+      log("Loaded bootstrap module",file.path,"("+state.executed+"/"+SOURCES.length+").");
+    }
+    if(!ROOT.bcModSdk||typeof ROOT.bcModSdk.registerMod!=="function"){
+      throw new Error("Mod SDK v1.2.0 did not expose window.bcModSdk.registerMod.");
+    }
+    const registration=ROOT.PuppetClientModSDK;
+    if(!registration?.api||typeof registration.api.hookFunction!=="function"){
+      throw new Error("Puppet Client did not register a usable Mod SDK identity. Check for an existing duplicate PuppetClient registration.");
+    }
+    const registered=ROOT.bcModSdk.getModsInfo?.().some(mod=>mod&&mod.name==="PuppetClient");
+    if(!registered)throw new Error("Puppet Client registration is missing from bcModSdk.getModsInfo().");
+    log("Mod SDK registered before login:",registration.identity.fullName,"v"+registration.identity.version);
+
+    state.status="downloading";
+    const remaining=await downloadSources(ref,stamp,2);
+    log("Downloaded and validated",remaining.length,"application modules from",ref+".");
+    state.status="executing";
+    for(const file of remaining){
+      await executeSource(file,nonce);
+      state.executed+=1;
+      log("Loaded module",file.path,"("+state.executed+"/"+SOURCES.length+").");
+    }
+    if(!ROOT.PuppetProfileMenu){
+      throw new Error("Profile hooks did not install (PuppetProfileMenu is missing).");
+    }
+    if(!ROOT.PuppetClientPuppeteer){
+      throw new Error("Puppeteer panel module did not create its runtime.");
     }
     startRuntime();
     state.status="ready";
-    log("Unified account runtime monitor started.");
+    log("Module loading complete; account runtime monitor started.");
   }
 
   start().catch(error=>{
