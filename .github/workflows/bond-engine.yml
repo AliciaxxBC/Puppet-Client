@@ -1,9 +1,10 @@
-name: Bond engine and profile UI tests
+name: Puppet Client core regression tests
 
 on:
   push:
     branches:
       - reform
+      - main
   pull_request:
     branches:
       - main
@@ -21,5 +22,5 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Run Node test suite
-        run: node --test Tests/*.test.js
+      - name: Run loader and bond-engine regression tests
+        run: npm test
