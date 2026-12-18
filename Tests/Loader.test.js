@@ -13,7 +13,8 @@ const source = fs.readFileSync(loaderPath, "utf8");
 test("the single main userscript parses and advertises the expected install/update URLs", () => {
   assert.doesNotThrow(() => new vm.Script(source, { filename: "Puppet-Client.user.js" }));
   assert.match(source, /^\/\/ ==UserScript==/);
-  assert.match(source, /^\/\/ @name\s+Puppet Client$/m);
+  assert.equal(source.includes("// @name         Puppet Client"), true);
+  assert.equal(source.includes("// @version      0.2.0"), true);
   assert.match(source, /^\/\/ @downloadURL\s+https:\/\/raw\.githubusercontent\.com\/AliciaxxBC\/Puppet-Client\/main\/Puppet-Client\.user\.js$/m);
   assert.match(source, /^\/\/ @updateURL\s+https:\/\/raw\.githubusercontent\.com\/AliciaxxBC\/Puppet-Client\/main\/Puppet-Client\.user\.js$/m);
   assert.doesNotMatch(source, /^\/\/ @require/m);
