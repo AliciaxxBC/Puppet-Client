@@ -1173,7 +1173,6 @@
       onSelectionChange,
 
       updateParticipant,
-      setParticipantStatus,
       createWorkspace,
 
       attachTransport: setTransport,
