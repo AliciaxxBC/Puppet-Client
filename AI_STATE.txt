@@ -2,7 +2,7 @@ PROJECT IDENTITY
 - Project: Puppet Client.
 - Repository: https://github.com/AliciaxxBC/Puppet-Client
 - Release branch: main.
-- Development branch: tethering-finalise (implementation commit 37824f45473c91ec84e20adc9dbb6ff51d8eb376).
+- Development branch: tethering-finalise (feature commit 37824f4, docs commit 3d95f76, merged by PR #1).
 - Current userscript: Puppet-Client.user.js (version 0.7.0, CHANNEL = "main").
 - Installation URL: https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/main/Puppet-Client.user.js
 
@@ -63,10 +63,12 @@ KNOWN ISSUES / LIMITATIONS
 - Client-side limits remain: each player controls their own browser; per-account writes are not atomic; peer snapshots are not server-signed.
 
 DEPLOYMENT
-- Implementation on tethering-finalise at 37824f45473c91ec84e20adc9dbb6ff51d8eb376.
-- main release commit/merge: pending final merge and CI verification; update this line after merge.
+- PR: https://github.com/AliciaxxBC/Puppet-Client/pull/1 (merged).
+- main merge commit: 9187aff6c8efc2b96f55e7392b451b5fcce88010.
+- Release version: 0.7.0. Loader channel: main.
+- Main CI on the merge commit and final docs commit: verify with GitHub Actions after push; PR branch checks passed for 37824f4 + 3d95f76.
+- Raw main artifacts: verify Puppet-Client.user.js and four dist bundles after the final push.
 
 NEXT ACTIONS
-1. Push tethering-finalise, open PR, wait for tests/CI, merge to main.
-2. Verify raw.githubusercontent.com main files match the merged commit.
-3. Run the live-game checklist from G1 on two or three accounts with BCX and Divine installed, then record exact results here.
+1. Confirm raw.githubusercontent.com main files match the final main commit and GitHub Actions passes.
+2. Run the live-game checklist from G1 on two or three accounts with BCX and Divine installed, then record exact results here.
