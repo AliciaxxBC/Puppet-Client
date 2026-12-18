@@ -102,7 +102,7 @@ Branch `permanent-loader-safemode`, created from `main` at `6e7a252`.
 | 3 — Safemode | Complete | see feature commit | `npm test` pass | Added separate persisted Safemode state with temporary (absolute expiry + high-water) and permanent override, manual restore, automatic expiry restore, monotonic session clock, rollback resistance; blocks new requests/accepts/transfers but never Release or Safeword. Safeword regression check added. |
 | 4 — Layering, GUI and Synchronisation removal | Complete | see feature commit | `npm test` pass | Added `Core/Layers.js`; Blindness/Words below menu, active Text Overlay above menu, popups above overlays. Release same-button 3 s gate in dashboard/panel/engine. Safemode UI with remaining/expiry; removed bottom Synchronisation section while keeping journal/sync engine and status error info. |
 | 5 — Automatic reconnection | Complete | see feature commit | `npm test` pass | Persisted `lastControlledPeer`, restored only when verified/bonded/authorized/unblocked/not sealed; dashboard auto-selects without manual reselection; release/block/unauthorized clear target; remembered peer prioritised in reconciliation; duplicate-handshake prevention kept. |
-| 6 — Integration, docs and release | In progress | see release commit | `npm test`: 85 pass, 0 fail | Updated loader, layering, engine, UI, persistence and session tests; docs updated. Release pending. |
+| 6 — Integration, docs and release | Complete | `bc6fc60`, `47780f5`, `10b24ff`, merge `6cb425d` | `npm test`: 85 pass, 0 fail; PR #4 checks pass; main CI 50402383760 | Normalized build line endings for deterministic Windows/Linux dist. Pushed `permanent-loader-safemode`, opened PR #4, checks passed, merged into `main` as `6cb425d` (build `50a9fa3e6aa20cac`). Raw main loader, manifest and all four bundles matched the merge commit byte-for-byte. |
 
 ### Task 3 changes
 
@@ -117,4 +117,5 @@ Branch `permanent-loader-safemode`, created from `main` at `6e7a252`.
 - `UI/Tethering-Panel.js`: immediate Yes/Accept popup, 3 s Confirm only, Transfer wording, same-button Transfer Control and Release gates, Safemode UI, removed Synchronisation section, status feedback retained.
 - `Tests/Bond-Engine.test.js`, `Tests/Loader.test.js`, `Tests/Layers.test.js` (new), `Tests/UI.test.js`, `Tests/Core-DomBlock.test.js`, `Tests/Session-Reconcile.test.js`, `Tests/Persistence.test.js` updated for the new requirements.
 - `package.json`: version 0.10.0; test script includes Layers.
+- Release: PR https://github.com/AliciaxxBC/Puppet-Client/pull/4 merged into `main` as `6cb425d2684e59fb67ef2eede1b7002e0bebeacd`; CI run 50402383760 passed; raw main loader `b1af1b36...`, manifest `247d7a64...`, bootstrap `ab51c1c2...`, runtime-1 `1120ec02...`, runtime-2 `4ff034e6...`, runtime-3 `6faacb50...` all MATCHED the merge commit.
 - Remaining: live Bondage Club verification (G1).

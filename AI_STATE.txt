@@ -66,9 +66,13 @@ KNOWN ISSUES / LIMITATIONS
 - Legacy seal can still hide the panel for old saved data; new UI does not create seals.
 
 DEPLOYMENT
-- Development branch: permanent-loader-safemode (to be pushed).
-- Release version: 0.10.0. Loader channel: main.
-- PR/merge/CI/raw artifact verification: pending release completion. Update this section with exact commit SHA, PR URL, merge status, CI run and raw SHA-256 matches after merging.
+- Development branch: permanent-loader-safemode (pushed; deleted after merge).
+- Release version: 0.10.0; manifest build 50a9fa3e6aa20cac. Loader channel: main.
+- Implementation commits: bc6fc60 (feature/bundles), 47780f5 (docs), 10b24ff (deterministic line endings/build).
+- PR: https://github.com/AliciaxxBC/Puppet-Client/pull/4 (checks passed, state MERGED).
+- Merge to main: 6cb425d2684e59fb67ef2eede1b7002e0bebeacd.
+- Main CI: run 50402383760 passed on merge commit (build, dist diff check, 85 tests).
+- Raw main artifacts verified at 6cb425d: loader b1af1b36, manifest 247d7a64, bootstrap ab51c1c2, runtime-1 1120ec02, runtime-2 4ff034e6, runtime-3 6faacb50 all MATCH committed blobs; manifest buildId 50a9fa3e6aa20cac.
 
 NEXT ACTIONS
 1. Commit and push branch; open PR into main; wait for checks; merge.
