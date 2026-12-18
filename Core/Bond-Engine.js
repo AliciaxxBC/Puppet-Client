@@ -49,6 +49,7 @@
       blockedMembers: [],
       cooldowns: {},
       pendingTransactionId: null,
+      pendingTransaction: null,
       pendingBond: null,
       settings: {}
     };
@@ -189,9 +190,12 @@
     for (const id of [tx.requester, tx.target]) {
       const record = state.accounts[id];
       if (!record) continue;
-      if (value) record.pendingTransactionId = tx.id;
-      else if (record.pendingTransactionId === tx.id) {
+      if (value) {
+        record.pendingTransactionId = tx.id;
+        record.pendingTransaction = clone(tx);
+      } else if (record.pendingTransactionId === tx.id) {
         record.pendingTransactionId = null;
+        record.pendingTransaction = null;
         record.pendingBond = null;
       }
     }
@@ -365,6 +369,7 @@
     const requiredAcceptances = tx.kind === "swap" ? 2 : 1;
     if (tx.acceptedBy.length < requiredAcceptances) {
       tx.phase = "accepting";
+      setPairLocks(state, tx, true);
       return success(state, {
         transaction: clone(tx),
         awaitingAcceptanceFrom: tx.requester
@@ -375,6 +380,7 @@
     tx.acceptedAt = now;
     tx.confirmReadyAt = now + CONFIRM_DELAY_MS;
     tx.expiresAt = now + REQUEST_TTL_MS;
+    setPairLocks(state, tx, true);
     return success(state, { transaction: clone(tx), confirmReadyAt: tx.confirmReadyAt });
   }
 
@@ -413,6 +419,7 @@
     tx.confirmedBy.push(actor);
     tx.confirmedBy.sort((a, b) => Number(a) - Number(b));
     tx.phase = tx.confirmedBy.length === 2 ? "confirmed" : "confirming";
+    setPairLocks(state, tx, true);
     return success(state, { transaction: clone(tx) });
   }
 
@@ -461,6 +468,7 @@
       phase: "prepared"
     };
     tx.phase = tx.preparedBy.length === 2 ? "prepared" : "preparing";
+    setPairLocks(state, tx, true);
     return success(state, { transaction: clone(tx) });
   }
 
@@ -531,6 +539,7 @@
       applyTransactionMutable(state, tx, now);
     } else {
       tx.phase = "finalizing";
+      setPairLocks(state, tx, true);
     }
     return success(state, { transaction: clone(tx), active: tx.phase === "completed" });
   }
@@ -719,7 +728,17 @@
         cancelled.push(tx.id);
       }
     }
-    return success(state, { cleared, cancelled });
+    const orphanedLocks = [];
+    for (const record of Object.values(state.accounts)) {
+      if (record.pendingTransactionId || record.pendingTransaction) {
+        orphanedLocks.push(record.memberNumber);
+        record.pendingTransactionId = null;
+        record.pendingTransaction = null;
+        record.pendingBond = null;
+        record.revision += 1;
+      }
+    }
+    return success(state, { cleared, cancelled, orphanedLocks });
   }
 
   function receive(world, envelope, packet, now) {
@@ -757,6 +776,67 @@
     }
   }
 
+  function hydrateWorld(accountRecords) {
+    if (!Array.isArray(accountRecords)) {
+      return failure(createWorld(), "INVALID_RECORDS", "Account records must be an array.");
+    }
+    const state = { schemaVersion: VERSION, accounts: {}, transactions: {} };
+    const conflicts = [];
+    const orphanedLocks = [];
+
+    for (const rawRecord of accountRecords) {
+      if (!rawRecord || typeof rawRecord !== "object") {
+        return failure(state, "ACCOUNT_RECORD_INVALID", "An account record is not an object.");
+      }
+      const id = memberNumber(rawRecord.memberNumber);
+      if (!id || rawRecord.schemaVersion !== VERSION) {
+        return failure(state, "ACCOUNT_RECORD_INVALID", "An account record has an invalid member number or schema version.");
+      }
+      if (state.accounts[id]) {
+        return failure(state, "DUPLICATE_ACCOUNT_RECORD", "More than one snapshot was supplied for the same account.");
+      }
+      state.accounts[id] = clone(rawRecord);
+    }
+
+    // Missing peer snapshots are represented by empty records so reconciliation
+    // can fail closed and remove one-sided bonds/seals instead of getting stuck.
+    for (const record of Object.values(state.accounts)) {
+      if (record.parent) ensureAccount(state, record.parent.memberNumber);
+      for (const child of record.children || []) ensureAccount(state, child.memberNumber);
+      for (const sealed of record.sealedPuppets || []) ensureAccount(state, sealed.memberNumber);
+      if (record.pendingTransaction && record.pendingTransaction.requester) {
+        ensureAccount(state, record.pendingTransaction.requester);
+        ensureAccount(state, record.pendingTransaction.target);
+      }
+    }
+
+    for (const [id, record] of Object.entries(state.accounts)) {
+      const transactionId = record.pendingTransactionId;
+      const pending = record.pendingTransaction;
+      if (!transactionId && !pending) continue;
+      if (!transactionId || !pending || pending.id !== transactionId ||
+          (pending.requester !== id && pending.target !== id)) {
+        orphanedLocks.push(id);
+        continue;
+      }
+      const existing = state.transactions[transactionId];
+      if (!existing) {
+        state.transactions[transactionId] = clone(pending);
+      } else if (JSON.stringify(existing) !== JSON.stringify(pending)) {
+        conflicts.push(transactionId);
+      }
+    }
+
+    for (const id of conflicts) {
+      const tx = state.transactions[id];
+      if (tx) {
+        tx.phase = "pending_record_mismatch";
+        tx.cancelReason = "PENDING_RECORD_MISMATCH";
+      }
+    }
+    return success(state, { conflicts, orphanedLocks });
+  }
+
   function snapshot(world, rawId) {
     const id = memberNumber(rawId);
     return id && world.accounts[id] ? clone(world.accounts[id]) : null;
@@ -791,6 +871,7 @@
     authorizeCommand,
     reconcilePair,
     reconcileAll,
+    hydrateWorld,
     receive
   });
 });

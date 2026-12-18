@@ -503,3 +503,81 @@ test("message replay cannot repeat Accept or Confirm state transitions", () => {
   mustFail(a.confirm("replay", readyAt + 1), "ALREADY_CONFIRMED");
   assert.equal(net.world.transactions.replay.confirmedBy.length, 1);
 });
+
+
+test("pending transaction snapshots are mirrored into both participants' account records", () => {
+  let state = must(Bond.requestBond(createAccounts("1", "2"), "1", "2", 0, "persist-pending"));
+  assert.equal(state.accounts["1"].pendingTransactionId, "persist-pending");
+  assert.equal(state.accounts["2"].pendingTransactionId, "persist-pending");
+  assert.deepEqual(state.accounts["1"].pendingTransaction, state.accounts["2"].pendingTransaction);
+
+  state = must(Bond.acceptRequest(state, "2", "persist-pending", 1));
+  assert.deepEqual(state.accounts["1"].pendingTransaction, state.transactions["persist-pending"]);
+  assert.deepEqual(state.accounts["2"].pendingTransaction, state.transactions["persist-pending"]);
+
+  const readyAt = 1 + Bond.CONFIRM_DELAY_MS;
+  state = must(Bond.confirmTransaction(state, "1", "persist-pending", readyAt));
+  assert.deepEqual(state.accounts["1"].pendingTransaction, state.transactions["persist-pending"]);
+  assert.deepEqual(state.accounts["2"].pendingTransaction, state.transactions["persist-pending"]);
+});
+
+test("reconnect hydrates account snapshots and cancels an unfinished handshake", () => {
+  let state = must(Bond.requestBond(createAccounts("1", "2"), "1", "2", 0, "hydrate-pending"));
+  state = must(Bond.acceptRequest(state, "2", "hydrate-pending", 1));
+  const restored = Bond.hydrateWorld([
+    Bond.snapshot(state, "1"),
+    Bond.snapshot(state, "2")
+  ]);
+  assert.equal(restored.ok, true);
+  assert.equal(restored.state.transactions["hydrate-pending"].phase, "accepted");
+  const reconciled = must(Bond.reconcileAll(restored.state, 10_000));
+  assert.equal(reconciled.transactions["hydrate-pending"].phase, "cancelled");
+  assert.equal(reconciled.accounts["1"].pendingTransactionId, null);
+  assert.equal(reconciled.accounts["2"].pendingTransactionId, null);
+  assert.equal(Bond.activeBond(reconciled, "1", "2"), false);
+});
+
+test("reconnect with mismatching pending transaction snapshots cancels the transaction", () => {
+  let state = must(Bond.requestBond(createAccounts("1", "2"), "1", "2", 0, "hydrate-conflict"));
+  const one = Bond.snapshot(state, "1");
+  const two = Bond.snapshot(state, "2");
+  two.pendingTransaction.phase = "confirming";
+  const restored = Bond.hydrateWorld([one, two]);
+  assert.equal(restored.ok, true);
+  assert.deepEqual(restored.conflicts, ["hydrate-conflict"]);
+  const reconciled = must(Bond.reconcileAll(restored.state, 1_000));
+  assert.equal(reconciled.transactions["hydrate-conflict"].phase, "cancelled");
+  assert.equal(reconciled.accounts["1"].pendingTransactionId, null);
+  assert.equal(reconciled.accounts["2"].pendingTransactionId, null);
+});
+
+test("a Puppet reconnecting without the Puppeteer's account record is freed", () => {
+  const state = makeBond(createAccounts("1", "2"), "1", "2", "local-puppet-only", 0);
+  const puppetOnly = Bond.hydrateWorld([Bond.snapshot(state, "2")]);
+  assert.equal(puppetOnly.ok, true);
+  assert.ok(puppetOnly.state.accounts["1"]);
+  const reconciled = must(Bond.reconcileAll(puppetOnly.state, 50_000));
+  assert.equal(reconciled.accounts["2"].parent, null);
+  assert.equal(Bond.activeBond(reconciled, "1", "2"), false);
+});
+
+test("a Puppeteer reconnecting without the Puppet's account record removes the child link", () => {
+  const state = makeBond(createAccounts("1", "2"), "1", "2", "local-holder-only", 0);
+  const puppeteerOnly = Bond.hydrateWorld([Bond.snapshot(state, "1")]);
+  assert.equal(puppeteerOnly.ok, true);
+  const reconciled = must(Bond.reconcileAll(puppeteerOnly.state, 50_000));
+  assert.equal(reconciled.accounts["1"].children.length, 0);
+  assert.equal(Bond.activeBond(reconciled, "1", "2"), false);
+});
+
+test("orphaned pending locks without a transaction snapshot are cleared on reconnect", () => {
+  const record = Bond.snapshot(createAccounts("1"), "1");
+  record.pendingTransactionId = "missing-transaction";
+  record.pendingTransaction = null;
+  const restored = Bond.hydrateWorld([record]);
+  assert.equal(restored.ok, true);
+  assert.deepEqual(restored.orphanedLocks, ["1"]);
+  const reconciled = must(Bond.reconcileAll(restored.state, 100));
+  assert.equal(reconciled.accounts["1"].pendingTransactionId, null);
+  assert.equal(reconciled.accounts["1"].pendingTransaction, null);
+});
