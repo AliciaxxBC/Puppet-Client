@@ -1060,7 +1060,7 @@
         text("div", "Ready", "pc-status")
       );
 
-      bubble = text("button", "L");
+      bubble = text("button", "P");
       bubble.id = "pc-bubble";
       bubble.type = "button";
       bubble.title = "Restore Puppet Client";

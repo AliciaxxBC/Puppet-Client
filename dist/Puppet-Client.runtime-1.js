@@ -1364,7 +1364,7 @@
         text("div", "Ready", "pc-status")
       );
 
-      bubble = text("button", "L");
+      bubble = text("button", "P");
       bubble.id = "pc-bubble";
       bubble.type = "button";
       bubble.title = "Restore Puppet Client";
@@ -1520,7 +1520,7 @@
 
 
 /* Puppet Client Puppet Core: generic puppet, command registry and request/response handling.
- * Load before PUPPET-Executors.js. Supply a transport implementing send/subscribe.
+ * Load before the feature executor modules. Supply a transport implementing send/subscribe.
  */
 (() => {
   "use strict";
