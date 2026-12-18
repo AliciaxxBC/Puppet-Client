@@ -1,4 +1,4 @@
-name: Bond engine tests
+name: Bond engine and profile UI tests
 
 on:
   push:
@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 jobs:
-  bond-engine:
+  tests:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -21,5 +21,5 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Run bond engine tests
-        run: node --test Tests/Bond-Engine.test.js
+      - name: Run Node test suite
+        run: node --test Tests/*.test.js

@@ -1,67 +1,61 @@
-# Puppet Client — Phase B architecture
+# Puppet Client — current architecture and profile UI
 
-## Purpose and current phase
+## Goal
 
-Puppet Client is consolidating the former paired runtime into one userscript shared by all players. Every account loads the same code. The eventual Puppeteer/Puppet role is a relationship, not an installer role. Phase B is a structural migration only: it preserves the six existing feature controls and local executors. Consent, bonds and the profile relationship menu are introduced only in later phases.
+All players install one userscript and run the same code. Roles come from consented Puppeteer/Puppet bonds, not separate controller/listener installations. The current development branch preserves the six original control features while introducing the bond engine and profile UI.
 
-## One installer and account startup
+## Single loader and local runtime
 
-`Puppet-Client.user.js` is the only installable userscript. It:
-1. registers the one shared Mod SDK identity before login;
-2. downloads all listed modules from one resolved `reform` commit (the production channel will be `main) after merge);
-3. validates the complete source set before executing any module;
-4. loads the pre-login floating panel;
-5. waits for the logged-in account and then starts both the local control interface and local effect runtime.
+`Puppet-Client.user.js` is the sole installer. It registers one Mod SDK identity, downloads every source module from one pinned `reform` commit, validates the complete set before execution and then starts the pre-login UI. Once Player.MemberNumber is available, the existing controller and listener cores use that same member number as their transport identity. The floating panel appears before login and starts minimised.
 
-Both local cores use the actual `Player.MemberNumber` as their runtime identity before attaching transport. The controller core keeps its pre-login UI and exposes a one-time identity reset before transport connection. The transport maps incoming senders from the game envelope's `Sender` value, so the member number is also the valid targeted-message recipient. A local account ignores its own messages; remote controller and effect runtimes use the same member number for the same player.
+The only third-party userscript dependency is `bondage-club-mod-sdk@1.2.0`.
 
-The only third-party userscript dependency is `bondage-club-mod-sdk@1.2.0). All internal modules are fetched freshly by the root loader; no other installable userscript or source `@require` is needed.
+## Profile menu and BCX integration
 
-## File responsibilities
+`UI/Profile-Menu.js` uses Mod SDK `hookFunction` rather than replacing game functions.
 
-### Core
-- `Core/Controller-Core.js`: existing dashboard, participant list, command requests/timeouts, workspace registry, local UI positioning, pre-login panel creation and transport lifecycle.
-- `Core/Listener-Core.js`: local command runtime, controller discovery, response deduplication/cache, presence metadata, heartbeat and executor registry.
-- `Core/Transport.js`: one server-message adapter shared by both local cores. It normalises inbound identity from `ChatRoomMessage.Sender`; packet-body identity is not the sender authority.
-- `Core/Mod-SDK.js`: single SDK registration and shared hook API.
-- `Core/Controller-Features.js` and `Core/Listener-Features.js`: module composers.
+- It hooks `DialogMenuButtonBuild` at priority 1. The Mod SDK calls higher priorities first, so this hook calls `next(args)` and appends its unique `PuppetClient` name only after the vanilla and BCX build hooks have completed.
+- It adds the button only for `C.ID === 0), matching `C.MemberNumber` to `Player.MemberNumber`, with a focused group and the main `items` or `permissions` dialog mode. Other characters and extended, color, struggle, locking, activity and crafting subscreens are excluded.
+- It checks the current `DialogMenuButton` array length and the actual game hitbox equation `x = 1885 - index * 110`, width 90. The button is appended to the end of the current list, which places it to the left of existing BCX/game buttons. If the next slot would leave the 2000px profile canvas, the button is not added rather than overlapping or rendering off-screen.
+- It hooks `DialogMenuButtonClick` at priority 10, resolves the current button index at click time, tests the corresponding game hitbox and consumes only its own click. All other clicks continue to BCX and the game.
+- It supplies `DialogMenuPuppetClient` through the same `InterfaceTextGet` extension point BCX uses for menu labels and redirects `Icons/PuppetClient.png` to the built-in `Icons/Heart.png` image through `DrawGetImage`.
 
-### UI
-- `UI/Control-Panel.js`: the existing searchable, alphabetically sorted, two-column feature catalogue and detail workspaces.
-- The existing floating panel still begins minimised and retains its separate draggable panel/bubble positions.
+The button is installed before login and uses the same code for every account. The profile button has been checked with mocked BCX hooks and without them; real-game visual placement and live coexistence remain NOT TESTED.
 
-### Features
-- `Features/Controls/` contains the six existing control surfaces: Luck, Blindness, Sedate, Type, Words and Text Overlay.
-- `Features/Executors/` contains the local game-side effects for those same six features. Each executor runs on the account that owns the effect.
-- Blindness preview assets remain byte-for-byte copies of the original images.
+## Bond dialogs
 
-## Current command model and security boundary
+`UI/Bond-Dialogs.js` renders a centered relationship dialog over the game UI. All player names, numbers and messages are assigned with `textContent`. It exposes `setActionHandler` for the upcoming session/storage integration.
 
-Phase B preserves the old command names and local feature behavior while replacing random ephemeral runtime identifiers with actual account member numbers. **This is transitional and is not yet a consent or bond authorization system.** Do not treat this build as the final relationship product; Phase C/D add the bond engine and gate control commands on verified bonds.
+Dialogs include:
+- Incoming request with requester name/member number, sole-Puppeteer statement, Accept and Decline.
+- Incoming swap proposal and the initiator's second Accept step.
+- A Confirm prompt with a disabled five-second countdown. When the countdown ends, the control becomes enabled but no action happens until the user clicks it.
+- Cancel controls while a transaction is pending and plain-text waiting/status screens.
 
-The transport accepts hidden room messages only when the game's envelope supplies a valid positive sender member number. Message body fields cannot override that sender. The current feature command protocol itself is inherited from the earlier code and will be replaced by the versioned relationship protocol in Phase C.
+Relationship buttons are disabled while the live bond/session service is not attached. Phase D deliberately does not pretend that the network or persistent account layer is already connected.
 
-## Retained features
+## Relationship engine
 
-| Feature | Control side | Local effect |
-|---|---|---|
-| Luck | enable and weighting value | outgoing ActionDice weighting |
-| Blindness | blur/blackout, area and strength | click-through room/chat overlays |
-| Sedate | escape, interaction and communication switches | Mod SDK hooks and blocked-action feedback |
-| Type | sentence, repetition, blackout and strict settings | full-screen local typing task |
-| Words | allowance and remaining counter | outgoing word counter and automatic Sedate communication lock |
-| Text Overlay | text, colour, font, placement and preview | plain-text click-through overlay with per-account persistence |
+`Core/Bond-Engine.js` is a pure versioned state machine. It uses explicit timestamps and an authenticated sender envelope and has no screen, game, DOM, timer or storage dependency. It covers request expiry/cooldown/blocking, sole-parent validation, ancestry-cycle checks, two-sided consent/confirmation/preparation/finalization, release, seal, swap projection/rollback and reconnect mismatch recovery.
 
-The optional in-memory demos and historical backups are not part of the production tree.
+Every player's pending transaction snapshot is mirrored into their account record. Rehydration compares both copies and reconciliation clears one-sided bonds, stale seals, incomplete transactions, orphaned locks and corrupted cycles. New bonds and reverse swaps are not active until the two simulated participants finalize.
 
-## SDK hooks retained
+The engine is tested with three simulated accounts. Its account storage and network protocol have not yet been connected to the game runtime.
 
-- Shared transport: `ChatRoomMessage`.
-- Luck: `ServerSend`.
-- Sedate: `InterfaceTextGet`, `DrawGetImage`, `DialogMenuButtonBuild`, `DialogMenuButtonClick`, item menu callbacks, chat/command/emote/whisper and beep send hooks.
+## Existing controls
 
-Features continue to reuse one SDK API and remove only their own hooks during cleanup.
+The six existing controls and their local executors are retained:
+- Luck: weighted outgoing ActionDice.
+- Blindness: click-through Room/Chat blur and blackout overlays.
+- Sedate: movement, interaction and communication restrictions.
+- Type: full-screen typing task with repetitions and strict input.
+- Words: outgoing word allowance and automatic Sedate communication lock.
+- Text Overlay: styled plain-text layer with preview and confirmations.
 
-## Validation
+The original control panel stays searchable, alphabetic and two-column. It starts minimised.
 
-Repository-side syntax and isolated tests can detect parse errors and logic regressions. They do not prove the current Bondage Club build exposes every hook or that layout placement works with other mods. Real-game checks with two or three accounts remain required for the profile menu, bonds, server-synced storage and the final control authorization. No such live test is claimed from Phase B.
+## Current limitations and testing
+
+Phase D has a profile menu and interaction dialogs but the action handler is not connected to the live relationship protocol. Phase E must add account-synced `Player.ExtensionSettings.PuppetClient`, `ServerPlayerExtensionSettingsSync`, migration and a server-authenticated PUPPET/1 transport/session adapter; it must then gate all feature commands by the verified bond engine.
+
+The script runs on each player's client, so a player can turn it off or modify it. Client code cannot enforce a bond against a modified/offline client. Two different accounts also cannot be written in one atomic server transaction; pending snapshots and reconnect reconciliation provide fail-closed recovery but not an absolute simultaneous-commit guarantee.

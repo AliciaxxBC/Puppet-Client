@@ -1,52 +1,41 @@
-# Violentmonkey installation — one userscript
+# Violentmonkey loader — one userscript
 
 ## Development build
 
-Install this single userscript:
+Install this single userscript while testing the `reform` branch:
 
 `https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/reform/Puppet-Client.user.js`
 
-The development installer is pinned to the `reform` branch. On every page load it resolves one commit SHA from the GitHub refs API, downloads and validates the entire source list from that commit with caching disabled, and only then executes modules sequentially. If ref lookup is unavailable, it uses cache-busted raw URLs on the same branch.
+Disable/remove the older separate DOM and SUB loaders first. The single installer has one pinned third-party dependency, Mod SDK 1.2.0. Internal source modules are downloaded with caching disabled from one resolved `reform` commit on every page load.
 
-The userscript has one pinned third-party dependency:
-
-`https://cdn.jsdelivr.net/npm/bondage-club-mod-sdk@1.2.0/dist/bcmodsdk.js`
-
-No second addon userscript should be installed. Disable/remove the older separate loader scripts before testing this unified build; otherwise both old and new runtimes may be active together.
-
-## Module order
+## Source execution order
 
 1. `Core/Mod-SDK.js`
 2. `Core/Controller-Core.js`
 3. `Core/Listener-Core.js`
 4. `Core/Transport.js`
-5. `Core/Controller-Features.js`
-6. `UI/Control-Panel.js`
-7. `Core/Listener-Features.js`
-8. `Features/Executors/Luck.js`
-9. `Features/Executors/Sedate.js`
-10. `Features/Executors/Blindness.js`
-11. `Features/Executors/Type.js`
-12. `Features/Executors/Words.js`
-13. `Features/Executors/Text-Overlay.js`
-14. `Features/Controls/Luck.js`
-15. `Features/Controls/Sedate.js`
-16. `Features/Controls/Blindness.js`
-17. `Features/Controls/Type.js`
-18. `Features/Controls/Words.js`
-19. `Features/Controls/Text-Overlay.js`
+5. `Core/Bond-Engine.js`
+6. `UI/Bond-Dialogs.js`
+7. `UI/Profile-Menu.js`
+8. `Core/Controller-Features.js`
+9. `UI/Control-Panel.js`
+10. `Core/Listener-Features.js`
+11–16. `Features/Executors/` — Luck, Sedate, Blindness, Type, Words and Text Overlay.
+17–22. `Features/Controls/` — Luck, Sedate, Blindness, Type, Words and Text Overlay.
 
-## Runtime startup
+The loader downloads and validates the full list before executing any module.
 
-The floating panel is built at document end, before login, and starts minimised. After login, the same local account starts both the UI/controller core and the local feature executor core. Both use the server-recognised account member number as their transport identity. The SDK registration is performed once before the loader waits for account login.
+## Profile button testing
+
+The profile menu hook loads before account login. It uses the same BCX-compatible SDK hooks on every client. It adds a self-only button on the main Items/Permissions screen when a focused group is selected. It appends after the current menu array if a visible slot remains; otherwise it declines to add the button. It is intentionally absent on other characters and extended/item-specific submenus.
 
 ## Production channel
 
-After all phases pass Manager and Breaker review and the final merge is completed, the production installer will be:
+Do not install the production URL until Phase F has passed and the branch has been merged:
 
 `https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/main/Puppet-Client.user.js`
 
-The production loader will then resolve and fetch `main) on each page load. Do not use the development link as the production loader until Phase F is complete.
+The production loader will then resolve and fetch the newest `main) source set on every page load.
 
 ## CSP limitations
 

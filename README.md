@@ -1,49 +1,56 @@
 # Puppet Client
 
-Puppet Client is being restructured as **one userscript shared by every player**. Each installed player runs the same local account runtime, the same control panel and the same feature modules. A player can eventually be both a Puppeteer and a Puppet; roles will come from consented player-to-player bonds, not from separate installs.
+Puppet Client is being reformed into one userscript shared by every player. A player may be both a Puppeteer and a Puppet through consented, saved bonds; installs do not determine roles.
 
-## Development install
+## Development installer
 
-The current development installer is on the `reform` branch:
+The current test build is on the `reform` branch:
 
-[Install Puppet Client (reform)](https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/reform/Puppet-Client.user.js)
+`https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/reform/Puppet-Client.user.js`
 
-Install that single script in Violentmonkey. It has one pinned Bondage Club Mod SDK 1.2.0 dependency and fetches its own source modules from the same `reform` commit on every page load. You do not install individual source files.
+Install this one script in Violentmonkey. Disable/remove the former separate DOM and SUB loaders first. The userscript has one pinned Bondage Club Mod SDK 1.2.0 dependency and fetches its own source modules from one pinned `reform` commit on every page load.
 
-**Do not install both of the former two-script versions alongside this build.** Disable/remove those older scripts first to avoid duplicate runtimes. The production installer will point to `main) after the final verified merge:
+The final production installer will use `main` only after all phases pass and the verified merge is complete:
 
 `https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/main/Puppet-Client.user.js`
 
-## Current Phase B contents
+## Current development status
 
-Phase B consolidates the old paired runtime into one loader and one local account runtime. The existing floating panel still starts minimised, and the six existing features remain in the tree:
+The current branch includes:
+- One loader and one local runtime startup for every player.
+- The existing floating control panel, which starts minimised.
+- The six existing controls and local effects: Luck, Blindness, Sedate, Type, Words and Text Overlay.
+- A pure, tested relationship engine for request/consent/confirm, sole Puppeteer, cycles, release, seal, trade, two-sided preparation/finalization and reconnect reconciliation.
+- A self-profile Puppeteer menu button using the BCX-compatible Mod SDK dialog-menu hooks.
+- Plain-text request, Accept/Decline, swap and five-second Confirm dialogs.
 
-| Feature | Behaviour retained |
-|---|---|
-| Luck | Weighted outgoing ActionDice results. |
-| Blindness | Click-through blur and blackout overlays, with Room/Chat coverage. |
-| Sedate | Local escape, interaction and communication restrictions. |
-| Type | Full-screen sentence task, repetitions, blackout and strict input. |
-| Words | Outgoing word allowance and automatic communication restriction. |
-| Text Overlay | Styled plain text overlay, preview, per-account state and confirmations. |
+**Important:** The profile UI is currently a Phase D development surface. Account-synced ExtensionSettings, relationship network messaging and the live session adapter are still to be completed in Phase E. Relationship action buttons remain disabled until that service is attached. Do not treat this branch as a finished in-game bond system yet.
 
-The old controller window and feature catalogue are retained during this restructuring. The profile bond menu and relationship engine are later phases; this Phase B build is a development build and is not the final consent-based product.
+## Profile menu and BCX coexistence
 
-## Target architecture
+The profile entry is added only when the local player's own character is open in the main Items or Permissions profile mode. It is appended to the current `DialogMenuButton` array only when the calculated slot is still inside the profile canvas. Because the live array is inspected after BCX's button-build hooks, Puppet Client places its entry to the left of existing BCX/game buttons instead of assuming a fixed index. Clicks use the current array index and the game's own hitbox coordinates.
 
-- `Puppet-Client.user.js`: the only installer, source loader and account-runtime startup.
-- `Core/`: controller/listener core adapters, SDK registration, unified transport and feature registries.
-- `UI/`: the floating control panel and catalogue.
-- `Features/Controls/`: user-facing controls for the six feature modules.
-- `Features/Executors/`: local effects applied on the account that owns them.
-- `Tests/`: isolated bond-engine and multi-client tests (added in Phase C).
+Names and player-supplied text in relationship dialogs are assigned with `textContent`, never HTML. The five-second Confirm countdown only enables the button; a separate click is always required.
 
-## Verification status
+## Architecture
 
-Static repository checks and simulated protocol tests will be recorded by phase in `AI_STATE.txt). Profile-screen placement, SDK hooks, extension-settings persistence and real account-to-account behaviour require live Bondage Club testing; repository-side checks will not be described as in-game proof.
+- `Puppet-Client.user.js`: sole userscript loader and account-runtime startup.
+- `Core/`: controller/listener compatibility cores, Mod SDK registration, transport, pure bond engine and feature composers.
+- `UI/Profile-Menu.js`: self-profile menu button and live BCX-compatible hooks.
+- `UI/Bond-Dialogs.js`: relationship request, accept/decline, swap, countdown, confirm and status dialogs.
+- `UI/Control-Panel.js`: existing searchable Control catalogue.
+- `Features/Controls/`: six user-facing controls.
+- `Features/Executors/`: six local game-side effects.
+- `Tests/`: Node test suites for relationship logic and profile UI behaviour.
+
+## Verification
+
+Run the repository tests with:
+
+`npm test`
+
+GitHub Actions runs `node --test Tests/*.test.js` on pushes to `reform` and pull requests to `main`. Repository tests and mocked hooks do not establish live-game compatibility. In-game verification with two or three accounts, with and without BCX, is still required.
 
 ## Important limits
 
-The script runs in each player's browser. A player can disable or modify their own client, so the addon cannot enforce a relationship against a client that is offline or modified. A Bondage Club client also cannot perform a truly atomic transaction across two different players' account settings; interrupted relationship changes must fail closed and reconcile when both sides reconnect.
-
-See [AI_STATE.txt](AI_STATE.txt) for the architecture, rules, phase status, migration limits and next task.
+The script runs in each player's browser. A player can disable or modify their own client, so the addon cannot enforce a relationship against an offline or modified client. Bondage Club clients also cannot make a truly atomic transaction across two different players' account settings; the engine uses pending snapshots, two-sided commits and fail-closed reconciliation, but a network failure can temporarily leave a pending state until reconnect.
