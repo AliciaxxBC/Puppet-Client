@@ -290,6 +290,9 @@ test("Confirm starts disabled and only enables after a full five-second countdow
   assert.ok(confirm);
   assert.equal(confirm.disabled, true);
   confirm.click();
+  // Simulate a direct/programmatic handler invocation that bypasses the
+  // browser's normal disabled-button suppression.
+  confirm.listeners.click[0]({ target: confirm });
   assert.equal(actions.length, 0);
 
   env.setNow(14999);
