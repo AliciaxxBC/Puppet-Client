@@ -261,8 +261,12 @@
 
       if (
         packet.kind === "hello" &&
-        packet.metadata?.role === "controller"
+        packet.metadata?.role === "puppeteer"
       ) {
+        if (!controllerIsAuthorized(sender)) {
+          controllers.delete(sender);
+          return;
+        }
         controllers.set(sender, {
           id: sender,
           label: packet.label || sender,
@@ -286,8 +290,12 @@
 
       if (
         packet.kind === "presence" &&
-        packet.metadata?.role === "controller"
+        packet.metadata?.role === "puppeteer"
       ) {
+        if (!controllerIsAuthorized(sender)) {
+          controllers.delete(sender);
+          return;
+        }
         const previous = controllers.get(sender);
 
         controllers.set(sender, {

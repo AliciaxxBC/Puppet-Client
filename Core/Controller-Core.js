@@ -102,6 +102,7 @@
     let unsubscribeTransport = null;
     let heartbeatTimer = null;
     let stopped = false;
+    let sealed = false;
     let authorizeParticipant = typeof options.authorizeParticipant === "function"
       ? options.authorizeParticipant : () => false;
     let requestSequence = 0;
@@ -207,6 +208,20 @@
       }
       renderDashboard();
       return true;
+    }
+
+    function setSealed(value) {
+      sealed = value === true;
+      if (sealed) {
+        selectedId = null;
+        if (panel) panel.hidden = true;
+        if (bubble) bubble.hidden = true;
+        renderDashboard();
+        return true;
+      }
+      setMinimized(true);
+      renderDashboard();
+      return false;
     }
 
     const text = (tag, value, className) => {
@@ -550,6 +565,9 @@
       participantId = selectedId,
       featureId = ""
     ) {
+      if (sealed) {
+        throw new Error("Puppeteer controls are sealed on this account.");
+      }
       if (!participantId) {
         throw new Error("Select a Puppet before sending a command.");
       }
@@ -967,6 +985,12 @@
     }
 
     function setMinimized(value) {
+      if (sealed) {
+        minimized = true;
+        if (panel) panel.hidden = true;
+        if (bubble) bubble.hidden = true;
+        return;
+      }
       minimized = Boolean(value);
       panel.hidden = minimized;
       bubble.hidden = !minimized;
@@ -1321,7 +1345,8 @@
       setUiPositions,
 
       minimize: () => setMinimized(true),
-      restore: () => setMinimized(false),
+      restore: () => { if (!sealed) setMinimized(false); },
+      setSealed,
 
       stop,
 
