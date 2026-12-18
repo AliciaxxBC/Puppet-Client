@@ -195,11 +195,29 @@ test("forged sender and role in packet body are ignored in favour of server enve
   let state = makeBond(createAccounts("1", "2"), "1", "2", "forgery", 0);
   const result = Bond.receive(state,
     { sender: "2" },
-    { kind: "release", puppet: "2", sender: "1", role: "puppeteer", from: "1" },
+    { version: Bond.VERSION, kind: "release", puppet: "2", sender: "1", role: "puppeteer", from: "1" },
     20_000
   );
   mustFail(result, "NOT_BONDED");
   assert.equal(Bond.activeBond(result.state, "1", "2"), true);
+});
+
+test("versioned receive rejects unsupported message versions", () => {
+  const state = createAccounts("1", "2");
+  const result = Bond.receive(state, { sender: "1" }, {
+    version: Bond.VERSION + 1,
+    kind: "request",
+    target: "2",
+    transactionId: "wrong-version"
+  }, 0);
+  mustFail(result, "BAD_VERSION");
+  assert.equal(result.state.transactions["wrong-version"], undefined);
+});
+
+test("transaction identifiers are bounded and reject unsafe characters", () => {
+  const state = createAccounts("1", "2");
+  mustFail(Bond.requestBond(state, "1", "2", 0, "bad id"), "INVALID_ARGUMENT");
+  mustFail(Bond.requestBond(state, "1", "2", 0, "x".repeat(129)), "INVALID_ARGUMENT");
 });
 
 test("cancelled or offline swap keeps the original bond and drops the reverse proposal", () => {

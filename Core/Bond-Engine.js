@@ -33,6 +33,10 @@
     return Number.isFinite(value) && value >= 0;
   }
 
+  function validTransactionId(value) {
+    return typeof value === "string" && /^[A-Za-z0-9._:-]{1,128}$/.test(value);
+  }
+
   function newAccount(id) {
     return {
       schemaVersion: VERSION,
@@ -201,7 +205,7 @@
   }
 
   function makeTransaction(state, kind, requesterId, targetId, now, id) {
-    if (!id || state.transactions[id]) return null;
+    if (!validTransactionId(id) || state.transactions[id]) return null;
     const requester = state.accounts[requesterId];
     const target = state.accounts[targetId];
     const tx = {
@@ -225,7 +229,11 @@
       originalBond: kind === "swap" ? {
         puppeteer: requesterId,
         puppet: targetId,
-        bondId: requester.children.find(x => x.memberNumber === targetId).bondId
+        bondId: requester.children.find(x => x.memberNumber === targetId).bondId,
+        puppeteerRevision: requester.revision,
+        puppetRevision: target.revision,
+        puppeteerSealedPuppetEntry: clone(requester.sealedPuppets.find(x => x.memberNumber === targetId) || null),
+        puppetSeal: clone(target.seal)
       } : null
     };
     state.transactions[id] = tx;
@@ -253,7 +261,7 @@
   function requestBond(world, requesterRaw, targetRaw, now, requestId) {
     const requesterId = memberNumber(requesterRaw);
     const targetId = memberNumber(targetRaw);
-    if (!requesterId || !targetId || !validNow(now) || typeof requestId !== "string" || !requestId.trim()) {
+    if (!requesterId || !targetId || !validNow(now) || !validTransactionId(requestId)) {
       return failure(world, "INVALID_ARGUMENT", "Valid member numbers, request ID and timestamp are required.");
     }
     const state = clone(world);
@@ -282,7 +290,7 @@
   function requestSwap(world, puppeteerRaw, puppetRaw, now, requestId) {
     const puppeteerId = memberNumber(puppeteerRaw);
     const puppetId = memberNumber(puppetRaw);
-    if (!puppeteerId || !puppetId || !validNow(now) || typeof requestId !== "string" || !requestId.trim()) {
+    if (!puppeteerId || !puppetId || !validNow(now) || !validTransactionId(requestId)) {
       return failure(world, "INVALID_ARGUMENT", "Valid member numbers, transaction ID and timestamp are required.");
     }
     const state = clone(world);
@@ -687,6 +695,9 @@
     const sender = memberNumber(envelope && envelope.sender);
     if (!sender || !packet || typeof packet !== "object" || !validNow(now)) {
       return failure(world, "INVALID_ENVELOPE", "A valid server sender envelope, packet and timestamp are required.");
+    }
+    if (packet.version !== VERSION) {
+      return failure(world, "BAD_VERSION", "The relationship message version is unsupported.");
     }
     // Sender and role fields inside the packet are deliberately ignored.
     switch (packet.kind) {
