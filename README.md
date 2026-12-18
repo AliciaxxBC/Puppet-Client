@@ -8,7 +8,7 @@ Install the single userscript:
 
 `https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/main/Puppet-Client.user.js`
 
-Disable the previous separate Lucy DOM and Lucy SUB userscripts before installing. The loader uses `@grant none`, has no `@require`, and bundles Mod SDK 1.2.0 as a first-loaded source module. It registers Puppet Client before loading the remaining modules. It then downloads the 24 application/runtime modules from the current `main` commit.
+Disable the previous separate Lucy DOM and Lucy SUB userscripts before installing. The loader uses `@grant none`, has no `@require`, and bundles Mod SDK 1.2.0 as a first-loaded source module. It registers Puppet Client before loading the remaining modules. It then downloads the 23 remaining application/runtime modules from the current `main` commit.
 
 ## Included functionality
 
