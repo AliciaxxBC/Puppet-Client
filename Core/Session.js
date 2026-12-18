@@ -291,7 +291,9 @@
       if (!tx || tx.phase !== "completed") return;
       const peerId = tx.requester === ownId ? tx.target : tx.requester;
       const record = localRecord();
-      verifiedPeers.delete(peerId);
+      // Completion notifications may be re-entered while the peer is still
+      // finishing its own finalize callback. Do not revoke a verified peer on
+      // every publish; mutual account-record reconciliation owns verification.
       setName(peerId, nameFor(peerId));
       sendToPeer({
         kind: "bond-active",

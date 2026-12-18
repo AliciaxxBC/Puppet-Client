@@ -70,8 +70,8 @@ class FakeBus {
   }
 }
 
-function createClient(memberNumber, roomMembers, bus, clock) {
-  const store = new FakeStore(memberNumber);
+function createClient(memberNumber, roomMembers, bus, clock, existingStore = null) {
+  const store = existingStore || new FakeStore(memberNumber);
   const events = [];
   const dialogs = {
     showIncomingRequest: data => events.push({ type: "incoming-request", data }),
@@ -126,6 +126,12 @@ test("three clients complete a two-sided bond; packet-body sender is never trust
   const txId = a.store.getRelationshipRecord().pendingTransactionId;
   assert.ok(txId);
   assert.equal(b.store.getRelationshipRecord().pendingTransactionId, txId);
+
+  const duplicate = a.session.handleAction({
+    type: "request", targetMemberNumber: 202, targetName: "Player 202"
+  });
+  assert.equal(duplicate.ok, false);
+  assert.equal(b.events.filter(event => event.type === "incoming-request").length, 1);
 
   const accepted = b.session.handleAction({ type: "accept", transactionId: txId });
   assert.equal(accepted.ok, true);
@@ -187,4 +193,66 @@ test("three clients complete a two-sided bond; packet-body sender is never trust
   a.session.stop();
   b.session.stop();
   c.session.stop();
+});
+
+
+test("three-client handshake also completes when the recipient confirms first", () => {
+  const clock = { value: 200000 };
+  const bus = new FakeBus();
+  const a = createClient(111, [111, 222, 333], bus, clock);
+  const b = createClient(222, [111, 222, 333], bus, clock);
+  const c = createClient(333, [111, 222, 333], bus, clock);
+
+  assert.equal(a.session.handleAction({
+    type: "request", targetMemberNumber: 222, targetName: "Player 222"
+  }).ok, true);
+  const txId = a.store.getRelationshipRecord().pendingTransactionId;
+  assert.ok(txId);
+  assert.equal(b.session.handleAction({ type: "accept", transactionId: txId }).ok, true);
+
+  clock.value += Engine.CONFIRM_DELAY_MS + 1;
+  assert.equal(b.session.handleAction({ type: "confirm", transactionId: txId }).ok, true);
+  assert.equal(Engine.activeBond(b.session.getWorld(), "111", "222"), false);
+  assert.equal(a.session.handleAction({ type: "confirm", transactionId: txId }).ok, true);
+
+  assert.equal(Engine.activeBond(a.session.getWorld(), "111", "222"), true);
+  assert.equal(Engine.activeBond(b.session.getWorld(), "111", "222"), true);
+  assert.equal(a.session.isVerifiedPuppet("222"), true);
+  assert.equal(b.session.isVerifiedPuppeteer("111"), true);
+
+  a.session.stop();
+  b.session.stop();
+  c.session.stop();
+});
+
+test("offline during confirmation expires and rolls back both account snapshots on reconnect", () => {
+  const clock = { value: 300000 };
+  const bus = new FakeBus();
+  const a = createClient(401, [401, 402], bus, clock);
+  const b = createClient(402, [401, 402], bus, clock);
+
+  assert.equal(a.session.handleAction({
+    type: "request", targetMemberNumber: 402, targetName: "Player 402"
+  }).ok, true);
+  const txId = a.store.getRelationshipRecord().pendingTransactionId;
+  assert.ok(txId);
+  assert.equal(b.session.handleAction({ type: "accept", transactionId: txId }).ok, true);
+
+  clock.value += Engine.CONFIRM_DELAY_MS + 1;
+  assert.equal(a.session.handleAction({ type: "confirm", transactionId: txId }).ok, true);
+  assert.ok(a.store.getRelationshipRecord().pendingTransactionId);
+  assert.ok(b.store.getRelationshipRecord().pendingTransactionId);
+
+  b.session.stop();
+  clock.value += Engine.REQUEST_TTL_MS + 1;
+  bus.tick(401);
+  assert.equal(a.store.getRelationshipRecord().pendingTransactionId, null);
+  assert.equal(Engine.activeBond(a.session.getWorld(), "401", "402"), false);
+
+  const reconnectedB = createClient(402, [401, 402], bus, clock, b.store);
+  assert.equal(reconnectedB.store.getRelationshipRecord().pendingTransactionId, null);
+  assert.equal(Engine.activeBond(reconnectedB.session.getWorld(), "401", "402"), false);
+
+  a.session.stop();
+  reconnectedB.session.stop();
 });
