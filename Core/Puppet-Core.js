@@ -29,7 +29,7 @@
     function puppeteerIsAuthorized(memberNumber) {
       try { return authorizePuppeteer(String(memberNumber)) === true; }
       catch (error) {
-        console.warn("[Puppet Client] Controller authorization check failed closed.", error);
+        console.warn("[Puppet Client] Puppeteer authorization check failed closed.", error);
         return false;
       }
     }

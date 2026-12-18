@@ -249,7 +249,7 @@
       try { puppeteer?.syncBondedParticipants?.([]); } catch {}
       if (puppeteer && puppeteer.getTransport?.()) {
         try { puppeteer.attachTransport(null); } catch (error) {
-          console.warn("[Puppet Client] Controller transport cleanup failed:", error);
+          console.warn("[Puppet Client] Puppeteer transport cleanup failed:", error);
         }
       }
       try { relationshipSession?.stop?.(); } catch (error) {
@@ -263,7 +263,7 @@
         console.warn("[Puppet Client] Executor cleanup failed:", error);
       }
       try { puppetRuntime?.stop?.(); } catch (error) {
-        console.warn("[Puppet Client] Local puppetRuntime cleanup failed:", error);
+        console.warn("[Puppet Client] Puppet runtime cleanup failed:", error);
       }
       try { puppeteerTransport?.close?.(); } catch {}
       try { puppetTransport?.close?.(); } catch {}
@@ -317,7 +317,7 @@
           metadata: { name: playerName },
           authorizePuppeteer: id => relationshipSession?.isVerifiedPuppeteer(id) === true
         });
-        const nextControllerTransport = ROOT.PuppetClientTransport.create({
+        const nextPuppeteerTransport = ROOT.PuppetClientTransport.create({
           role: "puppeteer",
           localId: nextMember
         });
@@ -337,7 +337,7 @@
           void nextPuppet.restorePersistedCommands().catch(error =>
             console.error("[Puppet Client] Saved Puppet feature settings could not be restored.", error)
           );
-          puppeteer.attachTransport(nextControllerTransport);
+          puppeteer.attachTransport(nextPuppeteerTransport);
           nextPuppet.attachTransport(nextPuppetTransport);
         } catch (error) {
           ROOT.PuppetClientPuppetFeatures.stop();
@@ -348,14 +348,14 @@
           relationshipSession?.stop?.();
           relationshipSession = null;
           ROOT.PuppetBondDialogs?.setActionHandler?.(null);
-          nextControllerTransport.close();
+          nextPuppeteerTransport.close();
           nextPuppetTransport.close();
           puppeteer.attachTransport(null);
           throw error;
         }
 
         puppetRuntime = nextPuppet;
-        puppeteerTransport = nextControllerTransport;
+        puppeteerTransport = nextPuppeteerTransport;
         puppetTransport = nextPuppetTransport;
         memberNumber = nextMember;
         console.info("[Puppet Client] Unified account runtime connected for member " + nextMember + ".");

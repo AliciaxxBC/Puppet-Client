@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const source = fs.readFileSync(require.resolve("../Core/Puppeteer-Core.js"), "utf8");
 
-function makeController() {
+function makePuppeteer() {
   const window = {};
   vm.runInNewContext(source, {
     window, console, document: undefined,
@@ -19,15 +19,15 @@ function makeController() {
     subscribe(handler) { receive = handler; return () => { receive = null; }; }
   };
   const authorized = new Set(["202"]);
-  const controller = window.PuppetClientPuppeteerCore.create({
+  const puppeteer = window.PuppetClientPuppeteerCore.create({
     id: "101", authorizeParticipant: id => authorized.has(String(id)), requestTimeoutMs: 1000
   });
-  controller.attachTransport(transport);
-  return { controller, sent, deliver: packet => receive?.(packet), authorized };
+  puppeteer.attachTransport(transport);
+  return { puppeteer, sent, deliver: packet => receive?.(packet), authorized };
 }
 
-test("controller list is sourced from verified bonds and sends without discovery", () => {
-  const env = makeController();
+test("Puppeteer list is sourced from verified bonds and sends without discovery", () => {
+  const env = makePuppeteer();
   assert.equal(env.sent.length, 0, "transport attach must not send hello/presence");
   assert.equal(env.puppeteer.getParticipants().length, 0);
   env.puppeteer.syncBondedParticipants([
