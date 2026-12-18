@@ -238,7 +238,8 @@ function requestBond(from, to) {
 
 function completeBond(from, to, clock) {
   const transactionId = requestBond(from, to);
-  assert.equal(to.session.handleAction({ type: "accept", transactionId }).ok, true);
+  const acceptance = to.session.handleAction({ type: "accept", transactionId });
+  assert.equal(acceptance.ok, true, acceptance.message || "recipient could not accept request");
   clock.value += Engine.CONFIRM_DELAY_MS + 1;
   assert.equal(to.session.handleAction({ type: "confirm", transactionId }).ok, true);
   assert.equal(from.session.handleAction({ type: "confirm", transactionId }).ok, true);
@@ -291,6 +292,8 @@ test("real Transport + Session complete a cross-room bond and route by server se
 
   // Keep the sealed A->B bond intact; release a separate C->A relationship
   // so release behavior is tested independently of the seal restriction.
+  c.room = "room-a";
+  server.refreshRooms();
   completeBond(c, a, clock);
   assert.equal(c.session.handleAction({
     type: "release",
