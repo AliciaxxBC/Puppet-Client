@@ -19,6 +19,96 @@ function createAccounts(...ids) {
   return Bond.createWorld(ids);
 }
 
+
+class FakeClient {
+  constructor(memberNumber, network) {
+    this.id = String(memberNumber);
+    this.network = network;
+    this.online = true;
+  }
+
+  sendTo(targetId, packet, now) {
+    return this.network.send(this, this.network.clients.get(String(targetId)), packet, now);
+  }
+
+  peer(transactionId) {
+    const tx = this.network.world.transactions[transactionId];
+    if (!tx || (this.id !== tx.requester && this.id !== tx.target)) {
+      throw new Error("Client does not belong to this transaction.");
+    }
+    return this.id === tx.requester ? tx.target : tx.requester;
+  }
+
+  request(targetId, transactionId, now) {
+    return this.sendTo(targetId, {
+      kind: "request",
+      target: String(targetId),
+      transactionId
+    }, now);
+  }
+
+  requestSwap(puppetId, transactionId, now) {
+    return this.sendTo(puppetId, {
+      kind: "swap",
+      puppet: String(puppetId),
+      transactionId
+    }, now);
+  }
+
+  accept(transactionId, now) {
+    return this.sendTo(this.peer(transactionId), { kind: "accept", transactionId }, now);
+  }
+
+  decline(transactionId, now) {
+    return this.sendTo(this.peer(transactionId), { kind: "decline", transactionId }, now);
+  }
+
+  confirm(transactionId, now) {
+    return this.sendTo(this.peer(transactionId), { kind: "confirm", transactionId }, now);
+  }
+
+  prepare(transactionId, now) {
+    return this.sendTo(this.peer(transactionId), { kind: "prepare", transactionId }, now);
+  }
+
+  finalize(transactionId, now) {
+    return this.sendTo(this.peer(transactionId), { kind: "finalize", transactionId }, now);
+  }
+
+  cancel(transactionId, now, reason) {
+    return this.sendTo(this.peer(transactionId), { kind: "cancel", transactionId, reason }, now);
+  }
+}
+
+class FakeNetwork {
+  constructor(...memberNumbers) {
+    this.world = createAccounts(...memberNumbers);
+    this.clients = new Map(memberNumbers.map(id => [String(id), new FakeClient(id, this)]));
+  }
+
+  send(sender, recipient, packet, now) {
+    if (!sender || !sender.online || !recipient || !recipient.online) {
+      return { ok: false, code: "OFFLINE", state: this.world };
+    }
+    // The test transport writes the authenticated connection identity into the
+    // envelope. Packet body sender/from/role fields are never consulted.
+    const result = Bond.receive(
+      this.world,
+      { sender: sender.id },
+      { version: Bond.VERSION, ...packet },
+      now
+    );
+    this.world = result.state || this.world;
+    return result;
+  }
+
+  tick(now) {
+    const result = Bond.expireTransactions(this.world, now);
+    this.world = result.state;
+    return result;
+  }
+}
+
 function makeBond(world, puppeteer, puppet, transactionId, startedAt = 0) {
   let state = must(Bond.requestBond(world, puppeteer, puppet, startedAt, transactionId));
   state = must(Bond.acceptRequest(state, puppet, transactionId, startedAt + 1));
@@ -306,4 +396,110 @@ test("stale revision during a pending transaction cancels before activation", ()
   assert.equal(result.ok, true);
   assert.equal(result.transaction.phase, "cancelled");
   assert.equal(Bond.activeBond(result.state, "1", "2"), false);
+});
+
+
+test("three fake clients complete a bond through authenticated targeted messages", () => {
+  const net = new FakeNetwork("1", "2", "3");
+  const a = net.clients.get("1");
+  const b = net.clients.get("2");
+  const request = a.request("2", "fake-AB", 0);
+  assert.equal(request.ok, true);
+  assert.equal(request.transaction.requester, "1");
+
+  must(b.accept("fake-AB", 1));
+  const readyAt = 1 + Bond.CONFIRM_DELAY_MS;
+  must(a.confirm("fake-AB", readyAt));
+  must(b.confirm("fake-AB", readyAt));
+  must(a.prepare("fake-AB", readyAt + 1));
+  must(b.prepare("fake-AB", readyAt + 1));
+  must(a.finalize("fake-AB", readyAt + 2));
+  must(b.finalize("fake-AB", readyAt + 2));
+
+  assert.equal(Bond.activeBond(net.world, "1", "2"), true);
+  assert.equal(Bond.activeBond(net.world, "2", "1"), false);
+  assert.equal(Bond.activeBond(net.world, "2", "3"), false);
+});
+
+test("three fake clients cannot create a simultaneous A-B, B-C, C-A transaction cycle", () => {
+  const net = new FakeNetwork("1", "2", "3");
+  const a = net.clients.get("1");
+  const b = net.clients.get("2");
+  const c = net.clients.get("3");
+
+  must(a.request("2", "race-AB", 0));
+  mustFail(b.request("3", "race-BC", 0), "TRANSACTION_BUSY");
+  mustFail(c.request("1", "race-CA", 0), "TRANSACTION_BUSY");
+  mustFail(b.request("1", "race-BA", 0), "TRANSACTION_BUSY");
+
+  assert.equal(Bond.activeBond(net.world, "1", "2"), false);
+  assert.equal(Bond.activeBond(net.world, "2", "3"), false);
+  assert.equal(Bond.activeBond(net.world, "3", "1"), false);
+});
+
+test("three fake clients reject a competing requester and repeated request spam", () => {
+  const net = new FakeNetwork("1", "2", "3");
+  const a = net.clients.get("1");
+  const b = net.clients.get("2");
+  const c = net.clients.get("3");
+
+  must(a.request("2", "spam-first", 0));
+  mustFail(a.request("2", "spam-repeat", 1), "TRANSACTION_BUSY");
+  mustFail(c.request("2", "spam-compete", 1), "TRANSACTION_BUSY");
+  mustFail(b.request("1", "spam-reverse", 1), "TRANSACTION_BUSY");
+  assert.equal(net.world.transactions["spam-repeat"], undefined);
+  assert.equal(net.world.transactions["spam-compete"], undefined);
+});
+
+test("fake client going offline during a swap leaves the original bond active after expiry", () => {
+  let world = makeBond(createAccounts("1", "2", "3"), "1", "2", "offline-base", 0);
+  world = makeBond(world, "2", "3", "offline-child", 20_000);
+  const net = new FakeNetwork("1", "2", "3");
+  net.world = world;
+  const a = net.clients.get("1");
+  const b = net.clients.get("2");
+
+  must(a.requestSwap("2", "offline-swap", 40_000));
+  must(b.accept("offline-swap", 40_001));
+  must(a.accept("offline-swap", 40_002));
+  const readyAt = 40_002 + Bond.CONFIRM_DELAY_MS;
+  must(a.confirm("offline-swap", readyAt));
+  must(b.confirm("offline-swap", readyAt));
+  must(a.prepare("offline-swap", readyAt + 1));
+  must(b.prepare("offline-swap", readyAt + 1));
+  must(a.finalize("offline-swap", readyAt + 2));
+
+  b.online = false;
+  const offlineSend = b.finalize("offline-swap", readyAt + 3);
+  assert.equal(offlineSend.ok, false);
+  assert.equal(offlineSend.code, "OFFLINE");
+
+  net.tick(readyAt + 2 + Bond.REQUEST_TTL_MS);
+  assert.equal(net.world.transactions["offline-swap"].phase, "cancelled");
+  assert.equal(Bond.activeBond(net.world, "1", "2"), true);
+  assert.equal(Bond.activeBond(net.world, "2", "1"), false);
+  assert.equal(Bond.activeBond(net.world, "2", "3"), true);
+});
+
+test("reconnect clears a one-sided seal-only record", () => {
+  let state = makeBond(createAccounts("1", "2"), "1", "2", "seal-reconnect", 0);
+  state.accounts["1"].children = [];
+  state.accounts["2"].parent = null;
+  state.accounts["1"].sealedPuppets = [{ memberNumber: "2", bondId: "bond:seal-reconnect" }];
+  const result = must(Bond.reconcileAll(state, 20_000));
+  assert.equal(result.accounts["1"].sealedPuppets.length, 0);
+  assert.equal(result.accounts["2"].seal, null);
+});
+
+test("message replay cannot repeat Accept or Confirm state transitions", () => {
+  const net = new FakeNetwork("1", "2");
+  const a = net.clients.get("1");
+  const b = net.clients.get("2");
+  must(a.request("2", "replay", 0));
+  must(b.accept("replay", 1));
+  mustFail(b.accept("replay", 2), "FORBIDDEN");
+  const readyAt = 1 + Bond.CONFIRM_DELAY_MS;
+  must(a.confirm("replay", readyAt));
+  mustFail(a.confirm("replay", readyAt + 1), "ALREADY_CONFIRMED");
+  assert.equal(net.world.transactions.replay.confirmedBy.length, 1);
 });

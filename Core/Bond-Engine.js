@@ -655,6 +655,7 @@
     const child = state.accounts[childId];
     if (!parent || !child) return failure(world, "ACCOUNT_MISSING", "Both account records are required.");
     const listed = pairEntry(parent, childId);
+    const parentSealEntry = parent.sealedPuppets.find(x => x.memberNumber === childId) || null;
     const pointsToParent = !!(child.parent && child.parent.memberNumber === parentId);
     const matched = pointsToParent && !!listed &&
       child.parent.bondId === listed.bondId;
@@ -673,6 +674,9 @@
     let changed = false;
     if (listed) {
       parent.children = parent.children.filter(x => x.memberNumber !== childId);
+      changed = true;
+    }
+    if (parentSealEntry) {
       parent.sealedPuppets = parent.sealedPuppets.filter(x => x.memberNumber !== childId);
       changed = true;
     }
@@ -698,6 +702,7 @@
     for (const record of Object.values(state.accounts)) {
       if (record.parent) pairs.add(record.parent.memberNumber + ":" + record.memberNumber);
       for (const child of record.children || []) pairs.add(record.memberNumber + ":" + child.memberNumber);
+      for (const sealed of record.sealedPuppets || []) pairs.add(record.memberNumber + ":" + sealed.memberNumber);
     }
     const cleared = [];
     for (const pair of pairs) {
