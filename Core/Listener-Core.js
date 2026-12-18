@@ -319,11 +319,11 @@
         return;
       }
 
-      if (
-        packet.kind === "command" &&
-        controllers.has(sender) &&
-        controllerIsAuthorized(sender)
-      ) {
+      if (packet.kind === "command" && controllers.has(sender)) {
+        if (!controllerIsAuthorized(sender)) {
+          controllers.delete(sender);
+          return;
+        }
         void runCommand(packet);
       }
     }
