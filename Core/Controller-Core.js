@@ -115,7 +115,7 @@
     let activeFeature = "dashboard";
     let dragCleanup = [];
 
-    const UI_POSITION_KEY = "lucy.ui.positions.v1";
+    const UI_POSITION_KEY = "puppetclient.ui.positions.v1";
     function readUiPositions() {
       try {
         const saved = JSON.parse(localStorage.getItem(UI_POSITION_KEY) || "{}");
@@ -132,8 +132,26 @@
     function saveUiPosition(kind,target) {
       const rect=target.getBoundingClientRect();
       uiPositions[kind]={left:Math.round(rect.left),top:Math.round(rect.top)};
-      try { localStorage.setItem(UI_POSITION_KEY,JSON.stringify(uiPositions)); }
-      catch { /* Position remains valid for this page when storage is unavailable. */ }
+      const store = ROOT.PuppetClientAccountStore;
+      try {
+        if (store && typeof store.setPanelPositions === "function") {
+          store.setPanelPositions(uiPositions);
+        } else {
+          localStorage.setItem(UI_POSITION_KEY,JSON.stringify(uiPositions));
+        }
+      } catch (error) {
+        console.warn("[Puppet Client] Could not persist panel position:", error);
+      }
+    }
+
+    function setUiPositions(value) {
+      const valid = item => item && Number.isFinite(item.left) && Number.isFinite(item.top)
+        ? { left:item.left, top:item.top } : null;
+      uiPositions.panel = valid(value && value.panel);
+      uiPositions.bubble = valid(value && value.bubble);
+      if (panel && uiPositions.panel) restoreUiPosition("panel", panel);
+      if (bubble && uiPositions.bubble) restoreUiPosition("bubble", bubble);
+      return true;
     }
 
     function restoreUiPosition(kind,target) {
@@ -591,7 +609,7 @@
       try {
         return JSON.parse(
           localStorage.getItem(
-            `lucy.settings.${featureId}.${participantId}`
+            `puppetclient.settings.${featureId}.${participantId}`
           ) || "{}"
         );
       } catch {
@@ -616,7 +634,7 @@
 
       try {
         localStorage.setItem(
-          `lucy.settings.${featureId}.${participantId}`,
+          `puppetclient.settings.${featureId}.${participantId}`,
           JSON.stringify(data)
         );
       } catch {
@@ -1271,6 +1289,7 @@
       attachTransport: setTransport,
       getTransport: () => transport,
       setIdentity,
+      setUiPositions,
 
       minimize: () => setMinimized(true),
       restore: () => setMinimized(false),

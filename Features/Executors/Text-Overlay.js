@@ -4,11 +4,10 @@
 
   const ROOT = window;
   if (!ROOT.LucySUBFeatures) {
-    console.error("[Lucy Text Overlay] SUB composer is unavailable.");
+    console.error("[Puppet Client Text Overlay] SUB composer is unavailable.");
     return;
   }
 
-  const STORAGE_PREFIX = "lucy.text-overlay.v1.";
   const MAX_TEXT_CHARS = 280;
   const FONTS = Object.freeze({
     system: "system-ui, -apple-system, Segoe UI, sans-serif",
@@ -40,14 +39,6 @@
       offsetX: 0,
       offsetY: 0
     };
-  }
-
-  function accountStorageKey() {
-    const memberNumber = Number(ROOT.Player && ROOT.Player.MemberNumber);
-    if (!Number.isSafeInteger(memberNumber) || memberNumber <= 0) {
-      throw new Error("Cannot identify the Sub account for Text Overlay storage.");
-    }
-    return STORAGE_PREFIX + String(memberNumber);
   }
 
   function sanitiseStored(value) {
@@ -143,7 +134,11 @@
     id: "text-overlay",
 
     register(listener) {
-      const storageKey = accountStorageKey();
+      const accountStore = ROOT.PuppetClientAccountStore;
+      if (!accountStore || typeof accountStore.getFeatureState !== "function" ||
+          typeof accountStore.setFeatureState !== "function") {
+        throw new Error("Puppet Client account storage must be ready before Text Overlay installs.");
+      }
       let state = defaults();
       let revision = 0;
       let closed = false;
@@ -151,16 +146,13 @@
       let textNode = null;
 
       try {
-        const saved = localStorage.getItem(storageKey);
-        if (saved) {
-          const stored = JSON.parse(saved);
+        const stored = accountStore.getFeatureState("text-overlay");
+        if (stored) {
           state = sanitiseStored(stored);
-          if (Number.isSafeInteger(stored?.revision) && stored.revision >= 0) {
-            revision = stored.revision;
-          }
+          if (Number.isSafeInteger(stored.revision) && stored.revision >= 0) revision = stored.revision;
         }
       } catch (error) {
-        console.warn("[Lucy Text Overlay] Could not restore this account's saved overlay:", error);
+        console.warn("[Puppet Client Text Overlay] Could not restore this account's saved overlay:", error);
       }
 
       function snapshot() {
@@ -169,10 +161,10 @@
 
       function save(next, nextRevision) {
         try {
-          localStorage.setItem(storageKey, JSON.stringify({ ...next, revision: nextRevision }));
+          accountStore.setFeatureState("text-overlay", { ...next, revision: nextRevision });
         } catch (error) {
-          throw new Error("Could not save Text Overlay for this Sub account: " +
-            (error && error.message ? error.message : "browser storage is unavailable."));
+          throw new Error("Could not save Text Overlay to this Puppet account: " +
+            (error && error.message ? error.message : "account synchronisation is unavailable."));
         }
       }
 
@@ -279,5 +271,5 @@
     }
   });
 
-  console.info("[Lucy Text Overlay] SUB executor registered.");
+  console.info("[Puppet Client Text Overlay] SUB executor registered.");
 })();

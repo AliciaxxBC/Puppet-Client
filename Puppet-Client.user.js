@@ -26,7 +26,7 @@
   const API_URL="https://api.github.com/repos/"+REPOSITORY+"/git/ref/heads/"+CHANNEL;
   const RAW_BASE="https://raw.githubusercontent.com/"+REPOSITORY;
   const BOOTSTRAP_KEY="__PUPPET_CLIENT_REMOTE_LOADER__";
-  const SOURCES=[{"path":"Core/Mod-SDK.js"},{"path":"Core/Controller-Core.js"},{"path":"Core/Listener-Core.js"},{"path":"Core/Transport.js"},{"path":"Core/Bond-Engine.js"},{"path":"UI/Bond-Dialogs.js"},{"path":"UI/Profile-Menu.js"},{"path":"Core/Controller-Features.js"},{"path":"UI/Control-Panel.js"},{"path":"Core/Listener-Features.js"},{"path":"Features/Executors/Luck.js"},{"path":"Features/Executors/Sedate.js"},{"path":"Features/Executors/Blindness.js"},{"path":"Features/Executors/Type.js"},{"path":"Features/Executors/Words.js"},{"path":"Features/Executors/Text-Overlay.js"},{"path":"Features/Controls/Luck.js"},{"path":"Features/Controls/Sedate.js"},{"path":"Features/Controls/Blindness.js"},{"path":"Features/Controls/Type.js"},{"path":"Features/Controls/Words.js"},{"path":"Features/Controls/Text-Overlay.js"}];
+  const SOURCES=[{"path":"Core/Mod-SDK.js"},{"path":"Core/Storage.js"},{"path":"Core/Controller-Core.js"},{"path":"Core/Listener-Core.js"},{"path":"Core/Transport.js"},{"path":"Core/Bond-Engine.js"},{"path":"UI/Bond-Dialogs.js"},{"path":"UI/Profile-Menu.js"},{"path":"Core/Controller-Features.js"},{"path":"UI/Control-Panel.js"},{"path":"Core/Listener-Features.js"},{"path":"Features/Executors/Luck.js"},{"path":"Features/Executors/Sedate.js"},{"path":"Features/Executors/Blindness.js"},{"path":"Features/Executors/Type.js"},{"path":"Features/Executors/Words.js"},{"path":"Features/Executors/Text-Overlay.js"},{"path":"Features/Controls/Luck.js"},{"path":"Features/Controls/Sedate.js"},{"path":"Features/Controls/Blindness.js"},{"path":"Features/Controls/Type.js"},{"path":"Features/Controls/Words.js"},{"path":"Features/Controls/Text-Overlay.js"}];
   const MIN_SOURCE_LENGTH=500;
   if(ROOT[BOOTSTRAP_KEY]){
     console.info(PREFIX,"Loader already started on this page; skipping duplicate execution.");
@@ -210,6 +210,7 @@
     let stopped = false;
     let memberNumber = null;
     let listener = null;
+    let accountStore = null;
     let controllerTransport = null;
     let listenerTransport = null;
     let retryAt = 0;
@@ -241,6 +242,8 @@
       try { controllerTransport?.close?.(); } catch {}
       try { listenerTransport?.close?.(); } catch {}
       listener = null;
+      if (ROOT.PuppetClientAccountStore === accountStore) delete ROOT.PuppetClientAccountStore;
+      accountStore = null;
       controllerTransport = null;
       listenerTransport = null;
       memberNumber = null;
@@ -263,7 +266,10 @@
       try {
         // The pre-login floating panel is already built. Re-identify that same
         // controller before attaching a transport, keeping its UI and controls.
+        accountStore = ROOT.PuppetClientStorage.create(nextMember);
+        ROOT.PuppetClientAccountStore = accountStore;
         controller.setIdentity(nextMember);
+        controller.setUiPositions(accountStore.getPanelPositions());
 
         const nextListener = ROOT.LucySUBCore.create({
           id: nextMember,
@@ -309,6 +315,8 @@
         console.error("[Puppet Client] Account runtime startup failed; retrying after cleanup.", error);
         try { ROOT.LucySUBFeatures?.stop?.(); } catch {}
         try { listener?.stop?.(); } catch {}
+        if (ROOT.PuppetClientAccountStore === accountStore) delete ROOT.PuppetClientAccountStore;
+        accountStore = null;
         try { controllerTransport?.close?.(); } catch {}
         try { listenerTransport?.close?.(); } catch {}
         try { controller.attachTransport(null); } catch {}
