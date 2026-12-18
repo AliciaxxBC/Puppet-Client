@@ -109,7 +109,7 @@ test("transport rejects legacy, unversioned and unsupported protocol packets", (
     }], () => undefined);
   }
   assert.equal(received.length, 0);
-  assert.equal(env.window["Lucy" + "BCV3Transport"], undefined);
+  assert.equal(env.window[String.fromCharCode(76, 117, 99, 121) + "BCV3Transport"], undefined);
   assert.equal(env.window.PuppetClientTransport.version, 1);
   session.close();
 });

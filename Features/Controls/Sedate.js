@@ -40,7 +40,7 @@
       const feedback = make("div", "pc-sedate-feedback");
       feedback.append(
         make("span", "pc-sedate-feedback-label", "Blocked-action feedback"),
-        make("span", "pc-sedate-feedback-message", "(lucy forbids talking sweetie:3) · (lucy forbids escaping sweetie:3) · (lucy forbids tying others sweetie:3)")
+        make("span", "pc-sedate-feedback-message", "(Puppet Client forbids talking sweetie:3) · (Puppet Client forbids escaping sweetie:3) · (Puppet Client forbids tying others sweetie:3)")
       );
 
       const controls = {};

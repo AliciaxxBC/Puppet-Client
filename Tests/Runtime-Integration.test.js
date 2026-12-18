@@ -11,7 +11,7 @@ function makeController() {
     window, console, document: undefined,
     Map, Set, Object, String, Number, Math, Date, JSON,
     Promise, TypeError, Error, RangeError, setTimeout, clearTimeout
-  }, { filename: "Controller-Core.js" });
+  }, { filename: "Puppeteer-Core.js" });
   let receive = null;
   const sent = [];
   const transport = {
