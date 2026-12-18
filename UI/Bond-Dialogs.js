@@ -231,14 +231,28 @@
       for (const player of players) {
         const row = make("div", "pbd-row");
         row.appendChild(make("div", "", memberLabel(player.name, player.memberNumber)));
-        row.appendChild(button("Request Puppeteer", () => {
-          const result = sendAction({
-            type: "request",
-            targetMemberNumber: player.memberNumber,
-            targetName: player.name
-          });
-          if (result !== false) setStatus("Request handed to the relationship service. It is not a bond until both players complete the confirmation steps.");
-        }, "primary", !actionHandler));
+        const blocked = (record?.blockedMembers || []).map(String).includes(String(player.memberNumber));
+        const actions = make("div", "pbd-actions");
+        actions.append(
+          button(blocked ? "Unblock requests" : "Block requests", () => {
+            const result = sendAction({
+              type: blocked ? "unblock" : "block",
+              memberNumber: player.memberNumber
+            });
+            if (result !== false) setStatus(blocked
+              ? "This player can request a bond again."
+              : "Requests from this player are blocked on your account.");
+          }, "", !actionHandler),
+          button("Request Puppeteer", () => {
+            const result = sendAction({
+              type: "request",
+              targetMemberNumber: player.memberNumber,
+              targetName: player.name
+            });
+            if (result !== false) setStatus("Request handed to the relationship service. It is not a bond until both players complete the confirmation steps.");
+          }, "primary", !actionHandler)
+        );
+        row.appendChild(actions);
         requests.appendChild(row);
       }
     }

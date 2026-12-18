@@ -1,0 +1,802 @@
+/* Puppet Client relationship session.
+ * The engine remains pure; this module connects account storage, authenticated
+ * transport envelopes and the plain-text relationship dialogs.
+ */
+(() => {
+  "use strict";
+  const ROOT = window;
+  const Engine = ROOT.PuppetBondEngine;
+  const KEY = "PuppetBondSession";
+  const VERSION = Engine && Engine.VERSION;
+  const MAX_PEERS = 24;
+
+  function memberNumber(value) {
+    const n = Number(value);
+    return Number.isSafeInteger(n) && n > 0 ? String(n) : null;
+  }
+
+  function clone(value) {
+    return value == null ? value : JSON.parse(JSON.stringify(value));
+  }
+
+  function validAccountRecord(value, expectedId = null) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+    const id = memberNumber(value.memberNumber);
+    return !!id && (!expectedId || id === String(expectedId)) &&
+      value.schemaVersion === VERSION &&
+      Number.isSafeInteger(value.revision) && value.revision >= 0 &&
+      (value.parent === null || (value.parent && typeof value.parent === "object")) &&
+      Array.isArray(value.children) &&
+      Array.isArray(value.sealedPuppets) &&
+      Array.isArray(value.blockedMembers) &&
+      value.cooldowns && typeof value.cooldowns === "object" &&
+      value.settings && typeof value.settings === "object";
+  }
+
+  function create(options = {}) {
+    if (!Engine || !ROOT.PuppetClientStorage || !ROOT.PuppetClientTransport) {
+      throw new Error("Bond engine, account storage and PUPPET/1 transport must load before the relationship session.");
+    }
+    const ownId = memberNumber(options.memberNumber || ROOT.Player?.MemberNumber);
+    const store = options.store || ROOT.PuppetClientAccountStore;
+    const transport = options.transport || ROOT.PuppetClientTransport.createSession();
+    const dialogs = options.dialogs || ROOT.PuppetBondDialogs || null;
+    if (!ownId || !store || store.memberNumber !== ownId ||
+        typeof transport.subscribe !== "function") {
+      throw new TypeError("The relationship session requires the current account store and transport.");
+    }
+
+    const now = typeof options.now === "function" ? options.now : Date.now;
+    const setIntervalFn = options.setInterval || setInterval;
+    const clearIntervalFn = options.clearInterval || clearInterval;
+    const verifiedPeers = new Set();
+    const pendingOutgoing = new Map();
+    const peerNames = new Map();
+    const waitingForRecords = new Map();
+    let world = null;
+    let active = true;
+    let timer = null;
+    let unsubscribe = null;
+
+    function baseRecords() {
+      return store.getAllRecords().filter(record =>
+        validAccountRecord(record) && record.memberNumber !== ownId
+      );
+    }
+
+    function hydrate(records = store.getAllRecords()) {
+      const unique = new Map();
+      for (const record of records) {
+        if (!validAccountRecord(record)) continue;
+        unique.set(String(record.memberNumber), clone(record));
+      }
+      const own = unique.get(ownId) || store.getRelationshipRecord();
+      if (!validAccountRecord(own, ownId)) throw new Error("The current account relationship record is invalid.");
+      unique.set(ownId, clone(own));
+      const hydrated = Engine.hydrateWorld([...unique.values()]);
+      if (!hydrated.ok) throw new Error(hydrated.message || hydrated.code);
+      return hydrated.state;
+    }
+
+    function saveWorld(nextWorld = world) {
+      if (!nextWorld || !nextWorld.accounts || !nextWorld.accounts[ownId]) {
+        throw new Error("Cannot save a relationship graph without this account's record.");
+      }
+      const own = Engine.snapshot(nextWorld, ownId);
+      const peers = Object.values(nextWorld.accounts)
+        .filter(record => record && record.memberNumber !== ownId)
+        .slice(0, MAX_PEERS);
+      store.saveWorldRecords(own, peers);
+      world = nextWorld;
+      syncSealedState();
+      return true;
+    }
+
+    function localRecord() {
+      return world && Engine.snapshot(world, ownId);
+    }
+
+    function roomCharacters() {
+      return Array.isArray(ROOT.ChatRoomCharacter) ? ROOT.ChatRoomCharacter : [];
+    }
+
+    function findRoomCharacter(id) {
+      return roomCharacters().find(character =>
+        String(Number(character?.MemberNumber)) === String(id)
+      ) || null;
+    }
+
+    function nameFor(id) {
+      const key = String(id);
+      const character = findRoomCharacter(key);
+      if (character) {
+        const name = String(character.Nickname || character.Name || "").trim();
+        if (name) {
+          peerNames.set(key, name);
+          return name;
+        }
+      }
+      return peerNames.get(key) || "Player";
+    }
+
+    function setName(id, name) {
+      const key = memberNumber(id);
+      const value = typeof name === "string" ? name.trim().slice(0, 80) : "";
+      if (key && value) peerNames.set(key, value);
+    }
+
+    function directPeerIds(record = localRecord()) {
+      if (!record) return [];
+      const ids = new Set();
+      if (record.parent && memberNumber(record.parent.memberNumber)) {
+        ids.add(String(record.parent.memberNumber));
+      }
+      for (const child of record.children || []) {
+        const id = memberNumber(child && child.memberNumber);
+        if (id) ids.add(id);
+      }
+      return [...ids];
+    }
+
+    function relationPairFor(peerId, record = localRecord()) {
+      if (record?.parent && String(record.parent.memberNumber) === String(peerId)) {
+        return [String(peerId), ownId];
+      }
+      if ((record?.children || []).some(item => String(item.memberNumber) === String(peerId))) {
+        return [ownId, String(peerId)];
+      }
+      return null;
+    }
+
+    function syncSealedState() {
+      const sealed = !!(localRecord() && localRecord().seal);
+      try { ROOT.LucyDOM?.setSealed?.(sealed); }
+      catch (error) { console.warn("[Puppet Client] Could not update sealed controls.", error); }
+    }
+
+    function sendRoom(packet, target) {
+      return transport.sendRoom({ ...packet, version: VERSION }, target);
+    }
+
+    function sendBeep(packet, target) {
+      return transport.sendBeep({ ...packet, version: VERSION }, target);
+    }
+
+    function sendToPeer(packet, target, preferRoom = false) {
+      const id = memberNumber(target);
+      if (!id) return false;
+      if (preferRoom && findRoomCharacter(id)) return sendRoom(packet, id);
+      return sendBeep(packet, id);
+    }
+
+    function transactionFor(id) {
+      const record = world && world.accounts[id];
+      if (!record || !record.pendingTransactionId) return null;
+      return world.transactions[record.pendingTransactionId] ||
+        record.pendingTransaction || null;
+    }
+
+    function persistAndPublish(peerId, packet, preferRoom = false) {
+      saveWorld();
+      if (peerId) sendToPeer(packet, peerId, preferRoom);
+      return true;
+    }
+
+    function requestGraphBundle() {
+      const records = new Map();
+      let cursor = ownId;
+      for (let count = 0; cursor && count < 10; count += 1) {
+        const record = cursor === ownId
+          ? localRecord()
+          : Engine.snapshot(world, cursor);
+        if (!record || !validAccountRecord(record, cursor)) break;
+        records.set(cursor, record);
+        const parent = record.parent && memberNumber(record.parent.memberNumber);
+        cursor = parent;
+      }
+      return [...records.values()].map(clone);
+    }
+
+    function generateTransactionId(targetId) {
+      return "pc-" + ownId + "-" + targetId + "-" +
+        now().toString(36) + "-" + Math.random().toString(36).slice(2, 9);
+    }
+
+    function buildIncomingWorld(sender, packet) {
+      const remote = packet.accountRecords;
+      if (!Array.isArray(remote) || remote.length > 10) return null;
+      const records = store.getAllRecords().filter(record => validAccountRecord(record));
+      const senderRecord = remote.find(record =>
+        validAccountRecord(record, sender)
+      );
+      if (!senderRecord) return null;
+      const previouslyKnown = store.getPeerRecord(sender);
+      if (previouslyKnown && validAccountRecord(previouslyKnown, sender) &&
+          senderRecord.revision < previouslyKnown.revision) return null;
+      const combined = records.filter(record => record.memberNumber !== sender);
+      for (const record of remote) {
+        if (!validAccountRecord(record)) continue;
+        if (record.memberNumber === sender || combined.some(item => item.memberNumber === record.memberNumber)) {
+          const index = combined.findIndex(item => item.memberNumber === record.memberNumber);
+          if (index >= 0) combined.splice(index, 1);
+        }
+        combined.push(clone(record));
+      }
+      const next = hydrate(combined);
+      const existing = next.accounts[sender];
+      if (!existing || senderRecord.revision < existing.revision) return null;
+      return next;
+    }
+
+    function applySnapshot(peerId, peerRecord) {
+      if (!validAccountRecord(peerRecord, peerId)) return { ok: false, code: "INVALID_PEER_RECORD" };
+      const records = store.getAllRecords().filter(record =>
+        validAccountRecord(record) && record.memberNumber !== peerId
+      );
+      records.push(clone(peerRecord));
+      const hydrated = hydrate(records);
+      if (!hydrated.accounts[peerId]) return { ok: false, code: "PEER_MISSING" };
+      world = hydrated;
+      return { ok: true, state: world };
+    }
+
+    function showIncomingRequest(sender, packet) {
+      if (!dialogs) return;
+      setName(sender, packet.requesterName || nameFor(sender));
+      dialogs.showIncomingRequest({
+        requesterMemberNumber: Number(sender),
+        requesterName: nameFor(sender),
+        transactionId: String(packet.transactionId || "")
+      });
+    }
+
+    function showIncomingSwap(sender, packet) {
+      if (!dialogs) return;
+      setName(sender, packet.requesterName || nameFor(sender));
+      dialogs.showIncomingSwapRequest({
+        requesterMemberNumber: Number(sender),
+        requesterName: nameFor(sender),
+        transactionId: String(packet.transactionId || "")
+      });
+    }
+
+    function transactionSnapshot(tx) {
+      return tx ? clone(tx) : null;
+    }
+
+    function showConfirm(tx, peerId) {
+      if (!dialogs || !tx) return;
+      dialogs.showConfirm({
+        transactionId: tx.id,
+        kind: tx.kind,
+        readyAt: tx.confirmReadyAt,
+        otherName: nameFor(peerId),
+        otherMemberNumber: Number(peerId)
+      });
+    }
+
+    function showStatus(title, message, isError = false) {
+      dialogs?.showMessage?.(title, message, isError);
+    }
+
+    function sendTransactionEvent(kind, peerId, txId, extra = {}) {
+      return sendToPeer({
+        kind,
+        transactionId: txId,
+        ...extra
+      }, peerId);
+    }
+
+    function publishCompleted(tx) {
+      if (!tx || tx.phase !== "completed") return;
+      const peerId = tx.requester === ownId ? tx.target : tx.requester;
+      const record = localRecord();
+      verifiedPeers.delete(peerId);
+      setName(peerId, nameFor(peerId));
+      sendToPeer({
+        kind: "bond-active",
+        transactionId: tx.id,
+        record
+      }, peerId);
+    }
+
+    function advanceTransaction(txId) {
+      if (!active) return;
+      const tx = transactionFor(ownId);
+      if (!tx || tx.id !== txId || tx.phase === "cancelled" || tx.phase === "completed") return;
+      const peerId = tx.requester === ownId ? tx.target : tx.requester;
+      if (tx.phase === "confirmed" || tx.phase === "preparing") {
+        if (!tx.preparedBy.includes(ownId)) {
+          const result = Engine.prepareTransaction(world, ownId, txId, now());
+          if (!result.ok) {
+            showStatus("Relationship cancelled", result.message || result.code, true);
+            saveWorld(result.state || world);
+            return;
+          }
+          saveWorld(result.state);
+          sendTransactionEvent("prepare", peerId, txId);
+        }
+      }
+      const next = transactionFor(ownId);
+      if (next && (next.phase === "prepared" || next.phase === "finalizing") &&
+          !next.finalizedBy.includes(ownId)) {
+        const result = Engine.finalizeTransaction(world, ownId, txId, now());
+        if (!result.ok) {
+          showStatus("Relationship cancelled", result.message || result.code, true);
+          saveWorld(result.state || world);
+          return;
+        }
+        saveWorld(result.state);
+        sendTransactionEvent("finalize", peerId, txId);
+        if (result.active) publishCompleted(result.transaction);
+      }
+    }
+
+    function localAction(action) {
+      if (!active || !world) return false;
+      const type = String(action.type || "");
+      const nowValue = now();
+      const id = memberNumber(action.memberNumber || action.puppetMemberNumber);
+      let result = null;
+      let peerId = id;
+      let message = null;
+
+      if (type === "request") {
+        const target = memberNumber(action.targetMemberNumber);
+        if (!target || target === ownId || !findRoomCharacter(target)) {
+          return { ok: false, message: "Select a player in your current room." };
+        }
+        if (pendingOutgoing.has(target)) {
+          return { ok: false, message: "A request to this player is already pending." };
+        }
+        if (localRecord()?.pendingTransactionId) {
+          return { ok: false, message: "Another relationship transaction is already pending." };
+        }
+        const probe = Engine.requestBond(world, ownId, target, nowValue, generateTransactionId(target));
+        if (!probe.ok) return { ok: false, message: probe.message || probe.code };
+        const txId = probe.transaction.id;
+        const requesterName = String(ROOT.Player?.Nickname || ROOT.Player?.Name || "Player");
+        const bundle = requestGraphBundle();
+        saveWorld(probe.state);
+        pendingOutgoing.set(target, { transactionId: txId, expiresAt: nowValue + Engine.REQUEST_TTL_MS });
+        if (!sendRoom({
+          kind: "request",
+          target,
+          transactionId: txId,
+          requesterName,
+          accountRecords: bundle
+        }, target)) {
+          pendingOutgoing.delete(target);
+          const rollback = Engine.cancelTransaction(world, ownId, txId, now(), "SEND_FAILED");
+          if (rollback.ok) saveWorld(rollback.state);
+          return { ok: false, message: "The request could not be sent in this room." };
+        }
+        return { ok: true, message: "Request sent. It creates no bond unless the other player Accepts and both players Confirm." };
+      }
+
+      if (type === "block") {
+        const target = memberNumber(action.memberNumber || action.targetMemberNumber);
+        if (!target) return false;
+        result = Engine.blockPlayer(world, ownId, target, nowValue);
+        peerId = null;
+      } else if (type === "unblock") {
+        const target = memberNumber(action.memberNumber || action.targetMemberNumber);
+        if (!target || typeof Engine.unblockPlayer !== "function") return false;
+        result = Engine.unblockPlayer(world, ownId, target);
+        peerId = null;
+      } else if (type === "accept") {
+        const txId = String(action.transactionId || "");
+        const tx = transactionFor(ownId);
+        if (!tx || tx.id !== txId) return { ok: false, message: "That request is no longer pending." };
+        result = Engine.acceptRequest(world, ownId, txId, nowValue);
+        if (result.ok && result.transaction) {
+          const peer = result.transaction.requester === ownId
+            ? result.transaction.target : result.transaction.requester;
+          peerId = peer;
+          message = { kind: "accept", transactionId: txId };
+          if (result.transaction.phase === "accepted") showConfirm(result.transaction, peer);
+        }
+      } else if (type === "decline") {
+        const txId = String(action.transactionId || "");
+        result = Engine.declineRequest(world, ownId, txId, nowValue);
+        const tx = result.transaction;
+        if (result.ok && tx) {
+          peerId = tx.requester;
+          message = { kind: "decline", transactionId: txId };
+        }
+      } else if (type === "confirm") {
+        const txId = String(action.transactionId || "");
+        result = Engine.confirmTransaction(world, ownId, txId, nowValue);
+        const tx = result.transaction;
+        if (result.ok && tx) {
+          peerId = tx.requester === ownId ? tx.target : tx.requester;
+          message = { kind: "confirm", transactionId: txId };
+        }
+      } else if (type === "cancel") {
+        const txId = String(action.transactionId || "");
+        result = Engine.cancelTransaction(world, ownId, txId, nowValue, action.reason || "CANCELLED");
+        const tx = result.transaction;
+        if (result.ok && tx) {
+          peerId = tx.requester === ownId ? tx.target : tx.requester;
+          message = { kind: "cancel", transactionId: txId, reason: action.reason || "CANCELLED" };
+        }
+      } else if (type === "release") {
+        const target = id;
+        result = Engine.releaseBond(world, ownId, target);
+        peerId = target;
+        message = { kind: "release", puppet: target };
+      } else if (type === "seal") {
+        const target = id;
+        result = Engine.sealPuppet(world, ownId, target, nowValue);
+        peerId = target;
+        message = { kind: "seal", puppet: target };
+      } else if (type === "swap") {
+        const target = id;
+        if (!target) return false;
+        const txId = generateTransactionId(target);
+        result = Engine.requestSwap(world, ownId, target, nowValue, txId);
+        peerId = target;
+        if (result.ok) {
+          const requesterName = String(ROOT.Player?.Nickname || ROOT.Player?.Name || "Player");
+          message = {
+            kind: "swap",
+            puppet: target,
+            transactionId: txId,
+            requesterName,
+            accountRecords: requestGraphBundle()
+          };
+        }
+      } else {
+        return false;
+      }
+
+      if (!result || !result.ok) {
+        return { ok: false, message: result?.message || result?.code || "The relationship action was rejected." };
+      }
+      saveWorld(result.state);
+      if (message && peerId) sendToPeer(message, peerId, type === "swap");
+      if (type === "confirm" && result.transaction) {
+        advanceTransaction(result.transaction.id);
+      }
+      if ((type === "release" || type === "seal") && peerId) {
+        // The receiver independently applies the same engine operation to its
+        // locally saved reciprocal pair; no UI role or packet-body sender is trusted.
+        verifiedPeers.delete(peerId);
+        sendToPeer({ kind: "bond-sync", record: localRecord() }, peerId);
+      }
+      return result.transaction && result.transaction.phase === "accepted"
+        ? { ok: true, confirmReadyAt: result.transaction.confirmReadyAt }
+        : { ok: true, result: clone(result) };
+    }
+
+    function mergeRequestPending(sender, packet) {
+      if (!validAccountRecord(packet.record, sender)) return false;
+      const remote = packet.record;
+      const previouslyKnown = store.getPeerRecord(sender);
+      if (previouslyKnown && validAccountRecord(previouslyKnown, sender) &&
+          remote.revision < previouslyKnown.revision) return false;
+      const tx = remote.pendingTransaction;
+      if (!tx || tx.id !== packet.transactionId ||
+          tx.requester !== ownId || tx.target !== sender ||
+          tx.phase !== "requested" || tx.expiresAt <= now()) return false;
+      const own = localRecord();
+      if (!own || (own.pendingTransactionId && own.pendingTransactionId !== tx.id)) return false;
+      if (own.revision !== tx.revisions[ownId]) return false;
+      const ownPending = {
+        ...clone(own),
+        pendingTransactionId: tx.id,
+        pendingTransaction: clone(tx),
+        pendingBond: null
+      };
+      const records = store.getAllRecords().filter(record =>
+        validAccountRecord(record) && record.memberNumber !== ownId && record.memberNumber !== sender
+      );
+      records.push(ownPending, clone(remote));
+      const hydrated = Engine.hydrateWorld(records);
+      if (!hydrated.ok) return false;
+      world = hydrated.state;
+      saveWorld();
+      pendingOutgoing.delete(sender);
+      if (dialogs) dialogs.showWaiting(
+        "Request received",
+        "Your request is pending. The other player must still Accept and both players must Confirm.",
+        tx.id
+      );
+      return true;
+    }
+
+    function handleIncomingRequest(sender, packet, isSwap = false) {
+      if (String(packet.target || packet.puppet || "") !== ownId &&
+          String(packet.puppet || "") !== ownId) return;
+      if (!Array.isArray(packet.accountRecords) || packet.accountRecords.length > 10) return;
+      const incomingWorld = buildIncomingWorld(sender, packet);
+      if (!incomingWorld) return;
+      world = incomingWorld;
+      const kind = isSwap ? "swap" : "request";
+      const enginePacket = {
+        version: VERSION,
+        kind,
+        transactionId: String(packet.transactionId || ""),
+        ...(isSwap ? { puppet: ownId } : { target: ownId })
+      };
+      const result = Engine.receive(world, { sender }, enginePacket, now());
+      if (!result.ok) {
+        sendToPeer({ kind: "request-denied", transactionId: enginePacket.transactionId,
+          reason: result.code }, sender);
+        return;
+      }
+      saveWorld(result.state);
+      const record = localRecord();
+      sendToPeer({
+        kind: "request-pending",
+        transactionId: enginePacket.transactionId,
+        record
+      }, sender);
+      setName(sender, packet.requesterName || nameFor(sender));
+      if (isSwap) showIncomingSwap(sender, packet);
+      else showIncomingRequest(sender, packet);
+    }
+
+    function handleRelationshipPacket(message) {
+      const sender = memberNumber(message.sender);
+      const packet = message.packet;
+      if (!sender || sender === ownId || !packet ||
+          packet.protocol !== "PUPPET/1" || packet.version !== VERSION ||
+          !active) return;
+
+      if (packet.kind === "record-request") {
+        sendBeep({ kind: "record-response", record: localRecord() }, sender);
+        return;
+      }
+      if (packet.kind === "record-response" || packet.kind === "bond-active" ||
+          packet.kind === "bond-sync") {
+        if (packet.kind === "bond-active") {
+          const tx = world.transactions[String(packet.transactionId || "")];
+          if (!tx || tx.phase !== "completed") return;
+        }
+        const record = packet.record;
+        if (!validAccountRecord(record, sender)) return;
+        waitingForRecords.delete(sender);
+        const pair = relationPairFor(sender);
+        if (!pair && packet.kind !== "record-response") return;
+        const applied = applySnapshot(sender, record);
+        if (!applied.ok) return;
+        if (pair) {
+          const reconciled = Engine.reconcilePair(world, pair[0], pair[1]);
+          if (reconciled.ok) {
+            world = reconciled.state;
+            if (reconciled.status === "matched" &&
+                Engine.activeBond(world, pair[0], pair[1])) {
+              verifiedPeers.add(sender);
+            } else {
+              verifiedPeers.delete(sender);
+            }
+            saveWorld();
+          }
+        }
+        if (packet.kind === "bond-active") {
+          sendBeep({ kind: "record-response", record: localRecord() }, sender);
+        }
+        return;
+      }
+      if (packet.kind === "request") {
+        handleIncomingRequest(sender, packet, false);
+        return;
+      }
+      if (packet.kind === "swap") {
+        handleIncomingRequest(sender, packet, true);
+        return;
+      }
+      if (packet.kind === "request-pending") {
+        mergeRequestPending(sender, packet);
+        return;
+      }
+      if (packet.kind === "request-denied") {
+        pendingOutgoing.delete(sender);
+        const txId = String(packet.transactionId || "");
+        const current = transactionFor(ownId);
+        if (current && current.id === txId) {
+          const cancelled = Engine.cancelTransaction(world, ownId, txId, now(), "REQUEST_REJECTED");
+          if (cancelled.ok) saveWorld(cancelled.state);
+        }
+        showStatus("Request not accepted", "The request was rejected: " + String(packet.reason || "request denied") + ".", true);
+        return;
+      }
+
+      const tx = transactionFor(ownId);
+      const transactionKinds = new Set([
+        "accept", "decline", "confirm", "prepare", "finalize", "cancel"
+      ]);
+      if (transactionKinds.has(packet.kind)) {
+        const result = Engine.receive(world, { sender }, {
+          version: VERSION,
+          kind: packet.kind,
+          transactionId: String(packet.transactionId || ""),
+          reason: packet.reason
+        }, now());
+        if (!result.ok) return;
+        world = result.state;
+        saveWorld();
+        const currentTx = result.transaction ||
+          (packet.transactionId && world.transactions[packet.transactionId]);
+        if (packet.kind === "accept" && currentTx) {
+          const peer = currentTx.requester === ownId ? currentTx.target : currentTx.requester;
+          if (currentTx.kind === "swap" && currentTx.acceptedBy.length < 2 && dialogs) {
+            dialogs.showSwapAcceptance({
+              transactionId: currentTx.id,
+              otherName: nameFor(peer),
+              otherMemberNumber: Number(peer)
+            });
+          } else if (currentTx.phase === "accepted") {
+            showConfirm(currentTx, peer);
+          }
+        }
+        if (packet.kind === "decline" || packet.kind === "cancel" ||
+            currentTx?.phase === "cancelled") {
+          pendingOutgoing.delete(sender);
+          showStatus("Relationship cancelled",
+            currentTx?.cancelReason === "EXPIRED"
+              ? "No answer arrived before the request expired. No bond was created."
+              : "The request or transaction was cancelled. No new bond was created.");
+        }
+        if (currentTx && currentTx.phase === "confirmed") advanceTransaction(currentTx.id);
+        if (currentTx && (currentTx.phase === "prepared" || currentTx.phase === "finalizing")) {
+          advanceTransaction(currentTx.id);
+        }
+        if (currentTx && currentTx.phase === "completed") {
+          pendingOutgoing.delete(sender);
+          publishCompleted(currentTx);
+        }
+        return;
+      }
+
+      if (packet.kind === "release" || packet.kind === "seal") {
+        const result = Engine.receive(world, { sender }, {
+          version: VERSION,
+          kind: packet.kind,
+          puppet: packet.puppet
+        }, now());
+        if (!result.ok) return;
+        saveWorld(result.state);
+        verifiedPeers.delete(sender);
+        sendBeep({ kind: "bond-sync", record: localRecord() }, sender);
+        return;
+      }
+    }
+
+    function nameRoomPlayers() {
+      for (const character of roomCharacters()) {
+        const id = memberNumber(character && character.MemberNumber);
+        if (id) setName(id, String(character.Nickname || character.Name || ""));
+      }
+    }
+
+    function getLocalRecord() {
+      const source = localRecord();
+      if (!source) return null;
+      const record = clone(source);
+      if (record.parent) {
+        record.parent.name = nameFor(record.parent.memberNumber);
+      }
+      record.children = (record.children || []).map(child => ({
+        ...child,
+        name: nameFor(child.memberNumber)
+      }));
+      return record;
+    }
+
+    function isVerifiedPuppeteer(id) {
+      const peer = memberNumber(id);
+      const record = localRecord();
+      return !!(peer && verifiedPeers.has(peer) &&
+        record?.parent && String(record.parent.memberNumber) === peer &&
+        Engine.activeBond(world, peer, ownId) &&
+        !record.seal);
+    }
+
+    function isVerifiedPuppet(id) {
+      const peer = memberNumber(id);
+      const record = localRecord();
+      return !!(peer && verifiedPeers.has(peer) &&
+        (record?.children || []).some(child => String(child.memberNumber) === peer) &&
+        Engine.activeBond(world, ownId, peer));
+    }
+
+    function reconcileKnownPeers() {
+      if (!active) return;
+      nameRoomPlayers();
+      for (const peer of directPeerIds()) {
+        sendBeep({ kind: "record-request" }, peer);
+        waitingForRecords.set(peer, now() + 15000);
+      }
+    }
+
+    function expireAndRetry() {
+      if (!active || !world) return;
+      const current = now();
+      const expiredResult = Engine.expireTransactions(world, current);
+      if (expiredResult.ok && expiredResult.expired.length) {
+        world = expiredResult.state;
+        for (const txId of expiredResult.expired) {
+          const tx = world.transactions[txId];
+          const peer = tx && (tx.requester === ownId ? tx.target : tx.requester);
+          if (peer) sendToPeer({ kind: "cancel", transactionId: txId, reason: "EXPIRED" }, peer);
+          showStatus("Request expired", "No answer arrived before the 60-second request window ended. No bond was created.");
+        }
+        saveWorld();
+      }
+      for (const [peer, expiry] of waitingForRecords) {
+        if (current >= expiry) {
+          waitingForRecords.delete(peer);
+          verifiedPeers.delete(peer);
+        }
+      }
+      for (const [peer, pending] of pendingOutgoing) {
+        if (current >= pending.expiresAt) {
+          pendingOutgoing.delete(peer);
+          showStatus("Request expired", "No answer arrived within 60 seconds. No bond was created.");
+        }
+      }
+      for (const peer of directPeerIds()) {
+        if (!verifiedPeers.has(peer) && !waitingForRecords.has(peer)) {
+          sendBeep({ kind: "record-request" }, peer);
+          waitingForRecords.set(peer, current + 15000);
+        }
+      }
+    }
+
+    function startup() {
+      world = hydrate();
+      const reconciled = Engine.reconcileAll(world, now());
+      if (!reconciled.ok) throw new Error(reconciled.message || reconciled.code);
+      world = reconciled.state;
+      saveWorld();
+      verifiedPeers.clear();
+      nameRoomPlayers();
+      reconcileKnownPeers();
+      timer = setIntervalFn(expireAndRetry, 1000);
+    }
+
+    function stop() {
+      if (!active) return;
+      active = false;
+      if (timer !== null) clearIntervalFn(timer);
+      timer = null;
+      if (unsubscribe) {
+        try { unsubscribe(); } catch {}
+        unsubscribe = null;
+      }
+      try { transport.close?.(); } catch {}
+      verifiedPeers.clear();
+      pendingOutgoing.clear();
+      waitingForRecords.clear();
+      if (ROOT[KEY] === api) delete ROOT[KEY];
+      if (ROOT.PuppetBondSession === api) delete ROOT.PuppetBondSession;
+    }
+
+    const api = Object.freeze({
+      memberNumber: ownId,
+      start: startup,
+      stop,
+      handleMessage: handleRelationshipPacket,
+      handleAction: localAction,
+      getLocalRecord,
+      getWorld: () => clone(world),
+      isVerifiedPuppeteer,
+      isVerifiedPuppet,
+      isSealed: () => !!(localRecord() && localRecord().seal),
+      getVerifiedPeers: () => [...verifiedPeers],
+      reconcile: reconcileKnownPeers,
+      setName
+    });
+
+    ROOT[KEY] = api;
+    ROOT.PuppetBondSession = api;
+    unsubscribe = transport.subscribe(handleRelationshipPacket);
+    startup();
+    return api;
+  }
+
+  ROOT.PuppetClientSession = Object.freeze({ create });
+  console.info("[Puppet Client] Relationship session module ready.");
+})();

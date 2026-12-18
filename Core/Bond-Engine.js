@@ -684,6 +684,20 @@
     return success(state, { blockedMembers: [...record.blockedMembers] });
   }
 
+  function unblockPlayer(world, actorRaw, blockedRaw) {
+    const actor = memberNumber(actorRaw);
+    const blocked = memberNumber(blockedRaw);
+    if (!actor || !blocked || actor === blocked) {
+      return failure(world, "INVALID_ARGUMENT", "Valid, different member numbers are required.");
+    }
+    const state = clone(world);
+    const record = ensureAccount(state, actor);
+    const previousLength = record.blockedMembers.length;
+    record.blockedMembers = record.blockedMembers.filter(id => id !== blocked);
+    if (record.blockedMembers.length !== previousLength) record.revision += 1;
+    return success(state, { blockedMembers: [...record.blockedMembers] });
+  }
+
   function authorizeCommand(world, actualSenderRaw, puppetRaw) {
     const sender = memberNumber(actualSenderRaw);
     const puppetId = memberNumber(puppetRaw);
@@ -934,6 +948,7 @@
     releaseBond,
     sealPuppet,
     blockPlayer,
+    unblockPlayer,
     authorizeCommand,
     reconcilePair,
     reconcileAll,
