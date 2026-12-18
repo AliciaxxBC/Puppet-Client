@@ -16,7 +16,7 @@ DESIGN RULES:
 - A player controls their own client and can disable or modify the addon. Never claim the addon can enforce a bond against a modified/offline client. Document this limit. No old Lucy/Dom/Sub product name may remain in final shipped code, UI, paths, files or storage prefixes.
 
 ARCHITECTURE:
-Current reform base: 442e96403bb9a42128db39a1e0e599b192c77812. Production main remains 265cc6eba85e18195f6da73d0f06f878edebdf8d. The main copy was verified to have the same root tree as read-only source commit 93b8f85aea2b6993eddb09a1b21618a43ccd195c.
+Current reform base: a1659fc3f6384a61af41f722f7f4443230dcd578 (Stage 4 CI verified). Production main remains unchanged. The main copy was verified to have the same root tree as read-only source commit 93b8f85aea2b6993eddb09a1b21618a43ccd195c.
 - Puppet-Client.user.js: single userscript, pre-login shell, ordered module fetch/bootstrap, Mod SDK dependency, logged-in account lifecycle and cleanup. Current reform loader loads 24 modules from reform.
 - Core/Bond-Engine.js: pure v1 relationship graph/state machine: request/accept/decline/confirm, five-second Confirm, sole-parent, verified ancestry, loop prevention, release, seal, block/cooldown/unblock, two-party swap, prepare/finalize, snapshot hydration and reconnect reconciliation.
 - Core/Storage.js: versioned Player.ExtensionSettings.PuppetClient records, account identity checks, sync and safe Text Overlay/panel-position migration. Peer records are cached for reconciliation; legacy browser values remain for recovery.
@@ -26,7 +26,7 @@ Current reform base: 442e96403bb9a42128db39a1e0e599b192c77812. Production main r
 - UI/Profile-Menu.js: own-profile button via Mod SDK. UI/Bond-Dialogs.js: request/Accept/Decline/swap/Confirm/status. UI/Control-Panel.js and floating panel preserve existing controls and minimized startup.
 - Features/Controls/ and Features/Executors/: six control/effect pairs. Current tree still has legacy naming in globals, comments, storage prefixes and two Blindness asset filenames; rename/audit remains unfinished.
 - package.json uses Node's built-in test runner; .github/workflows/bond-engine.yml runs Tests/*.test.js. Current suite has 72 tests for engine, profile UI, storage/migration, command authorization, block/unblock, PUPPET/1 transport and multi-client session behavior.
-- Latest CI run 50205161608 on base 442e964 failed 1/72: a controller that loses bond authorization remained listed after its next command. This checkpoint makes the listener delete that sender immediately. The fix is pending a fresh CI run.
+- Latest CI run 50205350841 on a1659fc3f6384a61af41f722f7f4443230dcd578 passed 72/72 tests. Listener immediately evicts a controller when a command arrives after authorization is lost; heartbeat also removes stale/unbonded controllers. Both controller and listener endpoints enforce protocol version 1 and recheck the session bond callback.
 - No live Bondage Club test has been run. Game hook signatures, BCX coexistence, live hidden-room/AccountBeep, account ExtensionSettings persistence and profile layout require in-game verification.
 
 PROGRESS:
@@ -34,7 +34,7 @@ A. Plan and architecture — DONE; Manager/Breaker review approved the phased de
 B. One userscript, loader and restructured modules — DONE; 20/20 active JavaScript parse checks; last verified commit 710f1383f760b78a189559d6e5194a5d2bc3906c.
 C. Pure bond engine and initial adversarial tests — DONE; 41/41 engine tests passed in GitHub Actions; last verified commit e9064f0494602083e1837d4b249553cc3faf0ff1.
 D. Own-profile menu, consent dialogs and five-second Confirm — DONE; 15/15 profile UI tests passed; last verified commit d2e2eb4aaffc14a3b75c358040de2713be8b9fea.
-E. Account storage, PUPPET/1 session/runtime, feature authorization and full legacy-name cleanup — IN PROGRESS; latest base 442e96403bb9a42128db39a1e0e599b192c77812. Latest CI is 71/72, with the listener authorization eviction failure described above. Manager/Breaker review of the integrated transaction service is still required.
+E. Account storage, PUPPET/1 session/runtime, and feature authorization — IN PROGRESS. Stages 1–4 completed on reform: transport 5/5, Session integration/rollback tests pass, and feature authorization + sender/replay checks pass. Latest full CI run 50205350841 is 72/72. Source review confirms release/seal/swap use Bond-Engine and server-envelope sender. Stage 5 must remove the runtime's old hello/presence/heartbeat discovery while retaining authenticated feature commands. Legacy-name/global/path/asset/storage migration remains.
 F. Final syntax/security checks, live-game verification, merge and install links — TODO; main remains unchanged.
 
 ASSUMPTIONS AND OPEN QUESTIONS:
@@ -46,10 +46,10 @@ ASSUMPTIONS AND OPEN QUESTIONS:
 - Old Text Overlay and panel-position values may migrate from the current browser. Old Puppeteer drafts keyed by generated peer IDs cannot be mapped safely to permanent member numbers and may need to be recreated.
 
 KNOWN ISSUES:
-- The current patch evicts a connected Puppeteer immediately when a feature-command packet arrives after its bond callback returns false; it is not CI-verified yet.
+- The current CI-verified authorization patch evicts a connected Puppeteer immediately when a feature-command packet arrives after its bond callback returns false and removes it during heartbeat cleanup.
 - Legacy naming remains in code globals, UI strings/comments, storage prefixes and Blindness asset filenames. Complete audit and migration-compatible rename still required.
 - No live Bondage Club test: profile placement, BCX coexistence, live room/AccountBeep delivery, ExtensionSettings sync, relog/device persistence, panel hiding and six-feature restore are NOT TESTED.
 - Client-side cooperation and cross-account atomicity have the limitations above.
 
 NEXT STEP:
-Commit this Listener-Core authorization eviction patch and this state file on top of the current reform head. Run the entire GitHub Actions suite; fix all failures and record the actual CI run. Then Manager/Breaker audit swap, release, seal, duplicate/spam, offline and reconnect scenarios. Complete legacy-name/global/path/asset/storage-key cleanup with migration tests. Finally run syntax checks and arrange real two/three-account in-game verification. Do not merge to main until every Phase F gate passes.
+STEP 5 — REMOVE OLD PEER DISCOVERY FROM THE ACCOUNT RUNTIME. Inspect Puppet-Client.user.js, Controller-Core.js, Listener-Core.js and UI consumers. Remove hello/presence/heartbeat as a source of player identity or authorisation. Populate the Puppeteer list from Session's mutually reconciled account children/verified peers; let feature commands be accepted only by the Session bond callback plus the Transport's server-envelope sender. Preserve command request/response and timeout behaviour; no online/offline claim should depend on presence. If any legacy code still needs discovery, identify exactly what and why before retaining it. Test runtime with three clients and commit/push this stage before Step 6.
