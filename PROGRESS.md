@@ -1,71 +1,60 @@
 # Puppet Client — progress record
 
-Chronological implementation record for the tethering finalisation work.
-Release branch: `main`. Development branch for this work: `tethering-finalise`.
+Chronological implementation record for the in-GUI tethering rebuild.
+Release branch: `main`. Development branch: `tethering-gui-persistence`.
 
 | Stage | Status | Commit | Tests | Notes |
 |---|---|---|---|---|
-| 0 — Baseline and branch | Complete | base `a95df81` | `npm test`: 49 pass, 0 fail | Created `tethering-finalise` from latest `main`. Inspected engine, session, transport, storage, profile menu, dialogs, runtime and bundles. |
-| 1 — Relationship engine and storage | Complete | `37824f4` | `npm test`: 62 pass, 0 fail | Added persistent `allowRequests` (default true), engine-enforced five-second Accept gate (`ACCEPT_NOT_READY`), safe cancellation of pending incoming requests when requests are disabled, legacy record hydration, and storage migration that keeps feature settings. |
-| 2 — Session and transport | Complete | `37824f4` | `npm test`: 62 pass, 0 fail | Routed `allowRequests` actions through the existing session/account store, propagated cancellation to peers, passed `acceptReadyAt` to the incoming popup, and mapped request-denial reason codes to clear messages. Existing `PUPPET/1` transport, sender verification, correlation and reconciliation are unchanged. |
-| 3 — Profile and relationship UI | Complete | `37824f4` | `npm test`: 62 pass, 0 fail | Rebuilt own-profile Puppeteer Control Centre (identity, status, TETHERED BY, YOUR PUPPETS, Allow Tether Requests toggle, Block Puppeteer, room request list). Rebuilt peer Request Tether screen. Incoming popup now has immediate No and a disabled Yes gate with a five-second countdown, followed by a separate five-second Confirm screen. Unified user-facing wording to Puppeteer/Puppet/Tether. |
-| 4 — Profile placement and lifecycle | Complete | `37824f4` | `npm test`: 62 pass, 0 fail | Preferred slot is to the left of the live `DialogMenuButton` row using the live array index; when that slot would clip, the fallback inserts at index 0 (start/top). Duplicate removal, Block Puppeteer hiding, click routing by live index, and hook/safety cleanup are covered by UI tests. BCX/Divine coexistence is implemented and unit-checked; live game check remains unverified. |
-| 5 — Full integration and build | Complete | `37824f4` | `npm test`: 62 pass, 0 fail; `node --check` all sources + 4 dist bundles: pass | Version set to `0.7.0`. Rebuilt all four dist bundles with `npm run build:bundles`. Single userscript loader and SDK registration unchanged. |
-| 6 — Red-team / automated lifecycle tests | Complete (automation only) | `37824f4` | `npm test`: 62 pass, 0 fail | Expanded engine/protocol tests for premature Yes, premature Confirm, expired request rejection, disabled requests cancellation, allowRequests migration, multi-client protocol, cycles, swap rollback, replay/forgery, Safeword, Block Puppeteer. Added `Tests/UI.test.js` DOM harness for profile placement, click routing, countdown states, toggle persistence, peer request feedback, safety dock and storage migration. Live Bondage Club session: NOT TESTED. |
-| 7 — Final review and release | Complete | merge `9187aff`, docs `64c90da` | PR checks pass; `npm test`: 62 pass, 0 fail; main CI runs 50383312823 and 50383369856 pass | Reviewed PR #1 diff, merged `tethering-finalise` into `main` as `9187aff6c8efc2b96f55e7392b451b5fcce88010`. Raw main loader and four dist bundles matched commit `64c90da`. Live game verification still not available. |
+| 0 — Audit and branch | Complete | base `48499f3` | baseline `npm test`: 62 pass | Created `tethering-gui-persistence` from latest `main`; confirmed push access; inspected engine, session, storage, transport, panel, profile menu, dialogs, features and bundles. |
+| 1 — Engine and Dom Client blocking | Complete | see feature commit | `npm test`: 70 pass, 0 fail | Added `domBlocked` to account records; `setDomBlock`, `canBlockDom`, `isDomBlocked`, `revalidateDomBlocks`; engine rejects blocking a Puppet with own Puppets (`TARGET_HAS_PUPPETS`) and blocks outgoing requests/swap/release/commands while Dom Client is blocked (`DOM_BLOCKED`); release/Safeword clear blocks; reconciliation clears invalid blocks without deleting relationships; `dom-block`/`dom-unblock` receive cases use envelope sender. |
+| 2 — Durable storage and recovery | Complete | see feature commit | `npm test`: 70 pass, 0 fail | Storage schema 2 with additive migration from schema 1; `domBlocked` default; durable idempotent journal with append/ack; write read-back verification, 3 retries and rollback; Session journal retry, `event-ack`, notices, `getUiSnapshot`, `canBlockDom`, `isDomBlocked`. |
+| 3 — In-panel GUI integration | Complete | see feature commit | `npm test`: 70 pass, 0 fail | Created `UI/Tethering-Panel.js` registered as the "Tethering" tab in the existing Puppet Client panel. Status, Tethered By, Your Puppets, room player selector, request, incoming No/Yes gate, separate Confirm screen with own gate, Swap Control, Release, Block/Unblock Dom Client, Allow Tether Requests, Safeword, pending transactions, journal/recovery, Reconcile Now. Reuses `pc-*` styling. |
+| 4 — Remove profile integration | Complete | see feature commit | `npm test`: 70 pass, 0 fail | Deleted `UI/Profile-Menu.js` and `UI/Bond-Dialogs.js`; removed profile readiness check and all dialog wiring from loader/runtime; updated bundles; tests assert no profile hook or popup remnants in Core/UI/dist. |
+| 5 — Tests and red-team checks | Complete (automation only) | see feature commit | `npm test`: 70 pass, 0 fail; `node --check` pass | Added engine tests for Dom Client default/eligibility/crafted packets/authorization/reconciliation/swap preservation; new `Tests/Persistence.test.js` for migration, journal, write failure rollback, reload/offline Safeword reconciliation, dom block invalidation; rewrote `Tests/UI.test.js` for the Tethering tab and lifecycle cleanup. |
+| 6 — Release preparation | In progress | pending | pending | Update docs, commit, push, open PR, merge to `main`, verify CI and raw artifacts. |
 
 ## Stage details
 
-### Stage 1 — Engine and storage
+### Stage 1 — Engine and Dom Client blocking
 
-Files: `Core/Bond-Engine.js`, `Core/Storage.js`, `Tests/Bond-Engine.test.js`.
+Files: `Core/Bond-Engine.js`, `Tests/Bond-Engine.test.js`.
 
-- `allowRequests` added to account records; legacy records hydrate as enabled.
-- New bond transactions store `acceptReadyAt = now + 5000`; `acceptRequest` rejects early `Yes` with `ACCEPT_NOT_READY`. Decline is still immediate.
-- `setAllowRequests(actor, false)` cancels pending incoming bond transactions with reason `REQUESTS_DISABLED` and unlocks both accounts.
-- Storage validates/migrates missing `allowRequests` and `blocked` without discarding existing feature settings.
-- New tests: 5 (incoming gate, late expiry rejection, allowRequests default/outgoing, disable cancellation, legacy hydration).
+- Account record gained `domBlocked: null | { by, at }`; hydrate validates/defaults it.
+- `setDomBlock(puppeteer, puppet, enabled, now)` enforces active tether and `TARGET_HAS_PUPPETS`; unblock allowed for blocking Puppeteer or the Puppet; removes block on Release and Safeword.
+- `authorizeCommand`, `requestBond`, `requestSwap`, `releaseBond` reject `DOM_BLOCKED`.
+- `reconcileAll`/`reconcilePair` clear invalid blocks and preserve relationships.
+- `receive` handles `dom-block` / `dom-unblock` using envelope sender only.
+- Nested chain and Swap Control tests preserve unrelated Puppets.
 
-### Stage 2 — Session
+### Stage 2 — Storage, journal and Session
 
-Files: `Core/Session.js`.
+Files: `Core/Storage.js`, `Core/Session.js`, `Tests/Persistence.test.js`.
 
-- New `allowRequests` action persists through `Engine.setAllowRequests` and `saveWorld`.
-- Cancelled incoming requests send authenticated `cancel` packets with reason `REQUESTS_DISABLED`.
-- Incoming popup receives engine-owned `acceptReadyAt`.
-- `request-denied` and expired/cancelled accept/confirm results now show clear messages instead of false success.
-- Exposed `isRequestsAllowed()` for runtime/UI consumers.
+- Schema 2 additive migration; repeat-safe; features/control settings/positions kept.
+- Sync verifies read-back, retries 3 times, rolls back on failure.
+- Journal append is idempotent by event ID; `ackJournal` removes acknowledged IDs.
+- Session appends journal entries for Release, Safeword, Dom block/unblock; retries unacknowledged events; acknowledges received events; exposes UI snapshot and helpers.
+- Removed all dialog/popup callbacks from Session.
 
-### Stage 3 — UI
+### Stage 3 — Tethering tab
 
-Files: `UI/Bond-Dialogs.js`, `Core/Puppeteer-Core.js`, `Features/Controls/*.js`.
+Files: `UI/Tethering-Panel.js`, `Core/Puppeteer-Core.js`, `Puppet-Client.user.js`, `Tests/UI.test.js`.
 
-- Own profile: Puppeteer Control Centre with identity, role, live tether status, TETHERED BY, YOUR PUPPETS (View/Swap Control/Release), Allow Tether Requests, Block Puppeteer, room request list.
-- Peer profile: Request Tether with explanation and feedback.
-- Incoming request: No immediately available; Yes disabled with countdown; separate Confirm screen with its own disabled countdown.
-- Visible "bond" wording replaced with "tether" in dialogs, dashboard and control feature messages.
+- Tab registered as feature `tethering`, title `Tethering`.
+- Full tether management and safety UI inside the panel; no floating UI.
+- Panel `setDomBlocked` disables Dom actions and keeps the panel; dashboard wording points to the Tethering tab.
+- Runtime binds tab refresh on session creation and resets state on account detach/error.
 
-### Stage 4 — Placement
+### Stage 4 — Profile removal
 
-Files: `UI/Profile-Menu.js`, `Tests/UI.test.js`.
+Files: deleted `UI/Profile-Menu.js`, `UI/Bond-Dialogs.js`; updated `scripts/build-bundles.js`, `Puppet-Client.user.js`, `dist/*`, `Tests/Loader.test.js`.
 
-- Preferred left-side slot appended against the live game button array and coordinate grid.
-- Fallback index 0 (start/top) when the left slot would clip outside the canvas.
-- Click routing derives coordinates from the same live index; blocked users remove all copies; stop removes hooks and closes dialogs.
+- No `DialogMenuButtonBuild`, `DialogMenuButtonClick`, `PuppetProfileMenu`, `PuppetBondDialogs`, profile overlay or safety dock remains in Core/UI/dist.
+- `Features/Executors/Sedate.js` keeps its existing game item-menu restriction hooks; these are not profile integration.
 
-### Stage 5 — Build
+### Stage 5 — Verification
 
-- `npm run build:bundles` rebuilt `dist/Puppet-Client.bootstrap.js` (unchanged), `runtime-1`, `runtime-2`, `runtime-3`.
-- `node --check` passed on the loader, all `Core/UI/Features` sources and all four dist bundles.
-- Version: `0.7.0` in `Puppet-Client.user.js` and `package.json`.
-
-### Stage 6 — Automated and UI tests
-
-Commands:
-
-- `npm test` → 62 tests, 62 pass, 0 fail.
-- `node --test Tests/Bond-Engine.test.js` → engine/protocol cases.
-- `node --test Tests/UI.test.js` → VM-based DOM harness and profile hook tests.
-- `node --test Tests/Loader.test.js` → single userscript and bundle manifest checks.
-
-Not verified: live Bondage Club login, real profile placement with BCX/Divine installed, live network delivery, ExtensionSettings server sync, real two/three-account flows.
+- `npm run build:bundles`: four bundles generated.
+- `npm test`: 70 tests, 70 pass, 0 fail.
+- `node --check` on loader, changed sources and all four bundles: pass.
+- Live Bondage Club, real browser view, live delivery and server sync: NOT TESTED.
