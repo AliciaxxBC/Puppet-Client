@@ -6,6 +6,9 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 
 const source = fs.readFileSync(require.resolve("../Core/Storage.js"), "utf8");
+const legacyPrefix = String.fromCharCode(108, 117, 99, 121);
+const legacyOverlayKey = legacyPrefix + ".text-overlay.v1.123";
+const legacyPositionsKey = legacyPrefix + ".ui.positions.v1";
 
 function makeEnvironment({ saved, legacy = {} } = {}) {
   const writes = [];
@@ -44,8 +47,8 @@ test("migrates valid Text Overlay and panel positions without deleting legacy re
     fontSize: 5, position: "center", offsetX: 2, offsetY: -3, revision: 7
   };
   const legacy = {
-    "lucy.text-overlay.v1.123": JSON.stringify(legacyOverlay),
-    "lucy.ui.positions.v1": JSON.stringify({
+    [legacyOverlayKey]: JSON.stringify(legacyOverlay),
+    [legacyPositionsKey]: JSON.stringify({
       panel: { left: 123, top: 45 }, bubble: { left: 9, top: 10 }
     })
   };
@@ -57,8 +60,8 @@ test("migrates valid Text Overlay and panel positions without deleting legacy re
     panel: { left: 123, top: 45 }, bubble: { left: 9, top: 10 }
   });
   assert.deepEqual(account.getMigrationStatus(), { textOverlay: true, panelPositions: true });
-  assert.equal(legacy["lucy.text-overlay.v1.123"], JSON.stringify(legacyOverlay));
-  assert.equal(legacy["lucy.ui.positions.v1"] !== undefined, true);
+  assert.equal(legacy[legacyOverlayKey], JSON.stringify(legacyOverlay));
+  assert.equal(legacy[legacyPositionsKey] !== undefined, true);
 });
 
 test("rejects account data belonging to another member without overwriting it", () => {

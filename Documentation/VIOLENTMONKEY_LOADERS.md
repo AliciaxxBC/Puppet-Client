@@ -6,20 +6,20 @@ Install this single userscript while testing the `reform` branch:
 
 `https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/reform/Puppet-Client.user.js`
 
-Disable/remove the older separate DOM and SUB loaders first. The single installer has one pinned third-party dependency, Mod SDK 1.2.0. Internal source modules are downloaded with caching disabled from one resolved `reform` commit on every page load.
+Disable/remove the earlier separate controller and Puppet userscripts first. The single installer has one pinned third-party dependency, Mod SDK 1.2.0. Internal source modules are downloaded with caching disabled from one resolved `reform` commit on every page load.
 
 ## Source execution order
 
 1. `Core/Mod-SDK.js`
-2. `Core/Controller-Core.js`
-3. `Core/Listener-Core.js`
+2. `Core/Puppeteer-Core.js`
+3. `Core/Puppet-Core.js`
 4. `Core/Transport.js`
 5. `Core/Bond-Engine.js`
 6. `UI/Bond-Dialogs.js`
 7. `UI/Profile-Menu.js`
-8. `Core/Controller-Features.js`
+8. `Core/Puppeteer-Features.js`
 9. `UI/Control-Panel.js`
-10. `Core/Listener-Features.js`
+10. `Core/Puppet-Features.js`
 11–16. `Features/Executors/` — Luck, Sedate, Blindness, Type, Words and Text Overlay.
 17–22. `Features/Controls/` — Luck, Sedate, Blindness, Type, Words and Text Overlay.
 

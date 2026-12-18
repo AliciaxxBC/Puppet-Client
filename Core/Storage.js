@@ -141,7 +141,7 @@
 
     let migrationChanged = false;
     if (!data.migrations.textOverlay && !data.features["text-overlay"]) {
-      const oldOverlay = cleanTextOverlay(readLegacy("LEGACY_PREFIX.text-overlay.v1." + memberNumber));
+      const oldOverlay = cleanTextOverlay(readLegacy(LEGACY_KEY_PREFIX + ".text-overlay.v1." + memberNumber));
       if (oldOverlay) {
         data.features["text-overlay"] = oldOverlay;
         data.migrations.textOverlay = true;
@@ -149,7 +149,7 @@
       }
     }
     if (!data.migrations.panelPositions && !data.panelPositions) {
-      const oldPositions = cleanPositions(readLegacy("LEGACY_PREFIX.ui.positions.v1"));
+      const oldPositions = cleanPositions(readLegacy(LEGACY_KEY_PREFIX + ".ui.positions.v1"));
       if (oldPositions) {
         data.panelPositions = oldPositions;
         data.migrations.panelPositions = true;

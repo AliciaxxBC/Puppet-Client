@@ -6,12 +6,12 @@
 
 ## Core
 
-- `Core/Controller-Core.js` — retained floating control window, dashboard, commands, workspaces and transport lifecycle. It builds before login and supports replacing its placeholder ID with the actual member number before connecting.
-- `Core/Listener-Core.js` — retained local effect runtime, command registry, sender discovery, request de-duplication, response cache and heartbeat.
+- `Core/Puppeteer-Core.js` — retained floating control window, dashboard, commands, workspaces and transport lifecycle. It builds before login and supports replacing its placeholder ID with the actual member number before connecting.
+- `Core/Puppet-Core.js` — retained local effect runtime, command registry, verified participant routing, request de-duplication and response cache.
 - `Core/Transport.js` — hidden-room-message adapter for the retained feature protocol. Incoming sender identity is taken from the server-supplied `ChatRoomMessage.Sender`.
 - `Core/Mod-SDK.js` — one Mod SDK registration shared by all feature hooks.
-- `Core/Bond-Engine.js` — pure version-1 relationship state machine with no DOM, game or network dependencies.
-- `Core/Controller-Features.js` and `Core/Listener-Features.js` — module composers for the existing feature controls and effects.
+- `Core/Bond-Engine.js` — pure version-1 relationship state machine with no browser UI, game or network dependencies.
+- `Core/Puppeteer-Features.js` and `Core/Puppet-Features.js` — module composers for the existing feature controls and effects.
 
 ## User interface
 
@@ -22,7 +22,7 @@
 ## Features
 
 - `Features/Controls/Luck.js`, `Blindness.js`, `Sedate.js`, `Type.js`, `Words.js`, `Text-Overlay.js` — six existing control surfaces.
-- `Features/Controls/assets/lucy-blindness-chat.webp` and `lucy-blindness-room.webp` — existing preview assets.
+- `Features/Controls/assets/pc-blindness-chat.webp` and `pc-blindness-room.webp` — existing preview assets.
 - `Features/Executors/Luck.js`, `Blindness.js`, `Sedate.js`, `Type.js`, `Words.js`, `Text-Overlay.js` — matching local game effects.
 
 ## Tests and documentation

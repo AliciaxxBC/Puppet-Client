@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 
-const source = fs.readFileSync(require.resolve("../Core/Listener-Core.js"), "utf8");
+const source = fs.readFileSync(require.resolve("../Core/Puppet-Core.js"), "utf8");
 
 function makeListener(allowed) {
   const window = {};
@@ -20,7 +20,7 @@ function makeListener(allowed) {
     subscribe(handler) { receive = handler; return () => { receive = null; }; },
     close() {}
   };
-  const listener = window.LucySUBCore.create({
+  const listener = window.PuppetClientPuppetCore.create({
     id: "200",
     heartbeatMs: 60000,
     authorizeController: id => allowed(id) === true

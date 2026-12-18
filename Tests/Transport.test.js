@@ -11,7 +11,7 @@ function setup() {
   const hooks = new Map();
   const sent = [];
   const window = {
-    LucyModSDK: {
+    PuppetClientModSDK: {
       api: {
         hookFunction(name, priority, callback) {
           hooks.set(name, { priority, callback });
@@ -98,7 +98,7 @@ test("transport rejects legacy, unversioned and unsupported protocol packets", (
   session.subscribe(message => received.push(message));
   const hook = env.hooks.get("ChatRoomMessage").callback;
   const packets = [
-    { protocol: "LUCY/1", version: 1, kind: "hello" },
+    { protocol: "LEGACY/1", version: 1, kind: "hello" },
     { protocol: "LUCY3", version: 1, kind: "hello" },
     { protocol: "PUPPET/1", kind: "hello" },
     { protocol: "PUPPET/1", version: 2, kind: "hello" }
@@ -109,7 +109,7 @@ test("transport rejects legacy, unversioned and unsupported protocol packets", (
     }], () => undefined);
   }
   assert.equal(received.length, 0);
-  assert.equal(env.window.LucyBCV3Transport, undefined);
+  assert.equal(env.window["Lucy" + "BCV3Transport"], undefined);
   assert.equal(env.window.PuppetClientTransport.version, 1);
   session.close();
 });

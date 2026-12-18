@@ -49,7 +49,7 @@ class FakeGameServer {
         client.syncCalls = (client.syncCalls || 0) + 1;
         return true;
       },
-      LucyModSDK: {
+      PuppetClientModSDK: {
         api: {
           hookFunction: (name, priority, callback) => {
             const fn = typeof priority === "function" ? priority : callback;

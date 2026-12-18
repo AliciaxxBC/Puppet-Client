@@ -3,7 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
-const source = fs.readFileSync(require.resolve("../Core/Controller-Core.js"), "utf8");
+const source = fs.readFileSync(require.resolve("../Core/Puppeteer-Core.js"), "utf8");
 
 function makeController() {
   const window = {};
@@ -19,7 +19,7 @@ function makeController() {
     subscribe(handler) { receive = handler; return () => { receive = null; }; }
   };
   const authorized = new Set(["202"]);
-  const controller = window.LucyDOMCore.create({
+  const controller = window.PuppetClientPuppeteerCore.create({
     id: "101", authorizeParticipant: id => authorized.has(String(id)), requestTimeoutMs: 1000
   });
   controller.attachTransport(transport);

@@ -8,7 +8,7 @@ The current test build is on the `reform` branch:
 
 `https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/reform/Puppet-Client.user.js`
 
-Install this one script in Violentmonkey. Disable/remove the former separate DOM and SUB loaders first. The userscript has one pinned Bondage Club Mod SDK 1.2.0 dependency and fetches its own source modules from one pinned `reform` commit on every page load.
+Install this one script in Violentmonkey. Disable/remove the earlier separate controller and Puppet userscripts first. The userscript has one pinned Bondage Club Mod SDK 1.2.0 dependency and fetches its own source modules from one pinned `reform` commit on every page load.
 
 The final production installer will use `main` only after all phases pass and the verified merge is complete:
 
@@ -35,7 +35,7 @@ Names and player-supplied text in relationship dialogs are assigned with `textCo
 ## Architecture
 
 - `Puppet-Client.user.js`: sole userscript loader and account-runtime startup.
-- `Core/`: controller/listener compatibility cores, Mod SDK registration, transport, pure bond engine and feature composers.
+- `Core/`: Puppeteer/Puppet compatibility cores, Mod SDK registration, transport, pure bond engine and feature composers.
 - `UI/Profile-Menu.js`: self-profile menu button and live BCX-compatible hooks.
 - `UI/Bond-Dialogs.js`: relationship request, accept/decline, swap, countdown, confirm and status dialogs.
 - `UI/Control-Panel.js`: existing searchable Control catalogue.

@@ -37,7 +37,7 @@ function bootProfile(options = {}) {
       close() {}
     },
     PuppetBondSession: options.session || null,
-    LucyModSDK: {
+    PuppetClientModSDK: {
       api: {
         hookFunction(name, priority, handler) {
           const entry = { name, priority, handler, removed: false };

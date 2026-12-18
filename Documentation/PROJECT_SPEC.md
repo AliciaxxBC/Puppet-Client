@@ -2,11 +2,11 @@
 
 ## Goal
 
-All players install one userscript and run the same code. Roles come from consented Puppeteer/Puppet bonds, not separate controller/listener installations. The current development branch preserves the six original control features while introducing the bond engine and profile UI.
+All players install one userscript and run the same code. Roles come from consented Puppeteer/Puppet bonds, not separate separate role-specific installations. The current development branch preserves the six original control features while introducing the bond engine and profile UI.
 
 ## Single loader and local runtime
 
-`Puppet-Client.user.js` is the sole installer. It registers one Mod SDK identity, downloads every source module from one pinned `reform` commit, validates the complete set before execution and then starts the pre-login UI. Once Player.MemberNumber is available, the existing controller and listener cores use that same member number as their transport identity. The floating panel appears before login and starts minimised.
+`Puppet-Client.user.js` is the sole installer. It registers one Mod SDK identity, downloads every source module from one pinned `reform` commit, validates the complete set before execution and then starts the pre-login UI. Once Player.MemberNumber is available, the Puppeteer and Puppet runtime cores use that same member number as their transport identity. The floating panel appears before login and starts minimised.
 
 The only third-party userscript dependency is `bondage-club-mod-sdk@1.2.0`.
 
@@ -36,7 +36,7 @@ Relationship buttons are disabled while the live bond/session service is not att
 
 ## Relationship engine
 
-`Core/Bond-Engine.js` is a pure versioned state machine. It uses explicit timestamps and an authenticated sender envelope and has no screen, game, DOM, timer or storage dependency. It covers request expiry/cooldown/blocking, sole-parent validation, ancestry-cycle checks, two-sided consent/confirmation/preparation/finalization, release, seal, swap projection/rollback and reconnect mismatch recovery.
+`Core/Bond-Engine.js` is a pure versioned state machine. It uses explicit timestamps and an authenticated sender envelope and has no screen, game, browser UI, timer or storage dependency. It covers request expiry/cooldown/blocking, sole-parent validation, ancestry-cycle checks, two-sided consent/confirmation/preparation/finalization, release, seal, swap projection/rollback and reconnect mismatch recovery.
 
 Every player's pending transaction snapshot is mirrored into their account record. Rehydration compares both copies and reconciliation clears one-sided bonds, stale seals, incomplete transactions, orphaned locks and corrupted cycles. New bonds and reverse swaps are not active until the two simulated participants finalize.
 
