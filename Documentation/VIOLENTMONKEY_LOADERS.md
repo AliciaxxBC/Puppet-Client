@@ -12,7 +12,7 @@ After this one-time installation, new application releases on `main` load automa
 
 ## Loader contract
 
-- One `.user.js` file, version `0.10.0`, `@grant none`, `@run-at document-end`, `@inject-into page`, `@noframes`.
+- One `.user.js` file, version `0.10.1` (loader code; application bundle version comes from `package.json`/manifest), `@grant none`, `@run-at document-end`, `@inject-into page`, `@noframes`.
 - `@downloadURL` and `@updateURL` both target the main-branch installer. Userscript-manager metadata updates are separate from automatic application loading and are needed only if the bootstrap itself changes.
 - No third-party `@require`; Mod SDK 1.2.0 is bundled and loaded first.
 - Exactly one branch selector: `CHANNEL = "main"`.
@@ -27,7 +27,7 @@ After this one-time installation, new application releases on `main` load automa
    - minimum compatible loader version (stops safely with an update message if older);
    - exactly the four allowed bundle paths in the required order. A manifest cannot redirect execution to an arbitrary URL;
    - positive byte sizes and SHA-256 hashes for every bundle.
-4. Download all required bundles from the same commit with cache-busting query parameters, and verify byte size, minimum length, JavaScript format (no HTML error page), IIFE wrapper and SHA-256 before executing any code.
+4. Download all required bundles from the same commit with cache-busting query parameters, and verify byte size, minimum length, JavaScript format (no HTML error page), IIFE wrapper and SHA-256 before executing any code. Byte size and SHA-256 input use a real `new TextEncoder()` instance (v0.10.1 fix; earlier v0.10.0 called `.encode` on the constructor and failed with `encoder.encode is not a function`).
 5. Execute the bootstrap bundle (Mod SDK, then Puppet Client registration). Verify `window.bcModSdk`, the registration API and the `PuppetClient` registered identity.
 6. Execute the three runtime bundles in dependency order, then verify the central layer module, Tethering tab and panel exist.
 7. Start the pre-login panel/runtime monitor. Account and room services attach after login when game globals are ready.

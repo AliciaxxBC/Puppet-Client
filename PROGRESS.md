@@ -119,3 +119,25 @@ Branch `permanent-loader-safemode`, created from `main` at `6e7a252`.
 - `package.json`: version 0.10.0; test script includes Layers.
 - Release: PR https://github.com/AliciaxxBC/Puppet-Client/pull/4 merged into `main` as `6cb425d2684e59fb67ef2eede1b7002e0bebeacd`; CI run 50402383760 passed; raw main loader `b1af1b36...`, manifest `247d7a64...`, bootstrap `ab51c1c2...`, runtime-1 `1120ec02...`, runtime-2 `4ff034e6...`, runtime-3 `6faacb50...` all MATCHED the merge commit.
 - Remaining: live Bondage Club verification (G1).
+
+## Task 4 — Permanent loader startup failure repair and AI context rebuild (version 0.10.1)
+
+Branch `fix/loader-encoder-startup`, created from `main` at `74a8229`.
+
+| Stage | Status | Commit | Tests | Notes |
+|---|---|---|---|---|
+| 0 — Full audit | Complete | base `74a8229` | baseline `npm test` pass after LF `dist/` rebuild (initial Windows CRLF checkout made bundle-size test fail) | Read loader, build script, workflow, all Core/UI/Features modules by header/global map, docs and all 7 test files. Confirmed root cause of `encoder.encode is not a function`. |
+| 1 — Encoding repair | Complete | `7d19cce` | `npm test`: 95 pass, 0 fail; `node --check` pass | Root cause: `ROOT.TextEncoder` is the constructor; `TextEncoder` has no static `encode()`. Added `getUtf8Encoder()` using `new Encoder()` and validating `instance.encode`; sha256Hex and downloadBundle require it; removed `source.length` fallback. Bumped loader/package to 0.10.1 and manifest `minLoaderVersion` to 0.10.1. |
+| 2 — Loader verification and repair | Complete | `7d19cce` | Loader tests: 15 pass | Added mocked-browser VM integration tests against the real `Puppet-Client.user.js`: UTF-8/Unicode byte validation, char-length rejection, hash mismatch, missing bundle/404 fail-closed, transient retry, API fallback to cache-busted main, unchanged loader starts newer build without reinstall, duplicate guard, execution order. Added `.gitattributes` (`dist/** -text`) for LF determinism. |
+| 3 — Startup compatibility | Complete | `7d19cce` | `npm test`: 95 pass | Audited loader execution routes (nonce inline, Blob, external), Mod SDK gate, pre-login monitor, account attach/detach, duplicate guard. No other confirmed startup defects found. Old 0.10.0 installed loader now stops at manifest `minLoaderVersion` with a clear update message if it reaches the new manifest. |
+| 4 — AI context rebuild | Complete | docs commit (this commit) | `npm test`: 95 pass | Rewrote `AI_STATE.txt` from verified source with sections A–J (identity, architecture, ownership, lifecycle, loader/update, workflow, rules, known issues, recent changes, agent instructions). Updated `Documentation/PROJECT_SPEC.md`, `Documentation/VIOLENTMONKEY_LOADERS.md`, `Documentation/FILE_INVENTORY.md` to 0.10.1 and the loader encoding fix. |
+| 5 — Final integration | Complete (branch pushed; merge pending) | `7d19cce`, `31c8c7e`, final docs commit | `npm run build:bundles` pass; `git diff --exit-code -- dist` pass; `npm test`: 95 pass | Branch `fix/loader-encoder-startup` pushed to `origin`. Merge into `main` and hosted raw artifact verification follow this commit. Live Bondage Club verification remains NOT TESTED. |
+
+### Task 4 details
+
+- Original error: `Puppet Client could not start: encoder.encode is not a function`.
+- Root cause: `Puppet-Client.user.js` assigned `const encoder = ROOT.TextEncoder || ...` (the constructor) and called `encoder.encode(...)` in `downloadBundle()` and `sha256Hex()`. Browsers expose `encode` only on `TextEncoder` instances.
+- Fix: `new TextEncoder()` instance via `getUtf8Encoder()`; explicit error if UTF-8 encoding/SHA-256 is unavailable; no silent character-length fallback.
+- Files: `Puppet-Client.user.js`, `package.json`, `scripts/build-bundles.js`, `dist/manifest.json`, `Tests/Loader.test.js`, `.gitattributes`, `AI_STATE.txt`, `PROGRESS.md`, `Documentation/VIOLENTMONKEY_LOADERS.md`, `Documentation/PROJECT_SPEC.md`, `Documentation/FILE_INVENTORY.md`.
+- Distribution: app bundles unchanged; manifest regenerated for version 0.10.1 and `minLoaderVersion` 0.10.1 (buildId unchanged because bundle hashes are unchanged).
+- Remaining: live Bondage Club verification (G1); existing 0.10.0 installations need their userscript manager's `@updateURL` auto-update check to fetch loader 0.10.1.

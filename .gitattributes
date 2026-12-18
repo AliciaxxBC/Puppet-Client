@@ -1,0 +1,3 @@
+# Generated delivery files are byte-for-byte hashed by dist/manifest.json.
+# Keep their LF line endings on every platform so local checks match CI.
+dist/** -text

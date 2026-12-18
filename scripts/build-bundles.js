@@ -7,7 +7,7 @@ const crypto = require("node:crypto");
 const ROOT = path.resolve(__dirname, "..");
 const MANIFEST_VERSION = 1;
 const CHANNEL = "main";
-const MIN_LOADER_VERSION = "0.10.0";
+const MIN_LOADER_VERSION = "0.10.1";
 const BUNDLES = {
   "dist/Puppet-Client.bootstrap.js": [
     "Core/Vendor-Mod-SDK.js",
