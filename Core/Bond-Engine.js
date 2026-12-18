@@ -158,6 +158,31 @@
 
   // With parent -> child direction, adding requester -> target closes a cycle
   // exactly when target is already in requester's Puppeteer-parent chain.
+  function findCycleEdges(state) {
+    const edges = new Set();
+    for (const start of Object.keys(state.accounts)) {
+      const order = [];
+      const positions = new Map();
+      let cursor = start;
+      while (cursor && state.accounts[cursor]) {
+        if (positions.has(cursor)) {
+          const cycleNodes = order.slice(positions.get(cursor));
+          for (const childId of cycleNodes) {
+            const parentId = state.accounts[childId]?.parent?.memberNumber;
+            if (parentId) edges.add(String(parentId) + ":" + childId);
+          }
+          break;
+        }
+        positions.set(cursor, order.length);
+        order.push(cursor);
+        const record = state.accounts[cursor];
+        if (!record.parent) break;
+        cursor = memberNumber(record.parent.memberNumber);
+      }
+    }
+    return [...edges];
+  }
+
   function createsCycle(state, requesterId, targetId) {
     let cursor = requesterId;
     const seen = new Set();
@@ -605,6 +630,8 @@
     if (!activeBond(state, sender, puppetId)) {
       return failure(world, "NOT_BONDED", "Only the current Puppeteer can release an active bond.");
     }
+    const ancestryIssue = ancestryProblem(state, sender, puppetId);
+    if (ancestryIssue) return failure(world, ancestryIssue, "The relationship ancestry is not verified; release is blocked until reconciliation.");
     removeBondMutable(state, sender, puppetId);
     parent.revision += 1;
     child.revision += 1;
@@ -622,6 +649,8 @@
     if (locked(parent) || locked(child)) return failure(world, "TRANSACTION_BUSY", "A relationship transaction is pending.");
     if (parent.seal) return failure(world, "SEALED", "A sealed Puppet cannot use Puppeteer features.");
     if (!activeBond(state, sender, puppetId)) return failure(world, "NOT_BONDED", "Only the Puppet's current Puppeteer can seal them.");
+    const ancestryIssue = ancestryProblem(state, sender, puppetId);
+    if (ancestryIssue) return failure(world, ancestryIssue, "The relationship ancestry is not verified; sealing is blocked until reconciliation.");
     if (parent.seal) return failure(world, "SEALED", "A sealed Puppet cannot use Puppeteer features.");
     if (Array.isArray(child.children) && child.children.length > 0) {
       return failure(world, "PUPPET_HAS_PUPPETS", "This Puppet controls other players. Release those bonds before sealing them.");
@@ -665,6 +694,8 @@
     if (puppeteer.seal) return failure(world, "SEALED", "A sealed Puppet cannot access Puppeteer features.");
     if (locked(puppeteer) || locked(puppet)) return failure(world, "TRANSACTION_BUSY", "Relationship verification is pending.");
     if (!activeBond(world, sender, puppetId)) return failure(world, "NOT_BONDED", "Commands are accepted only from the Puppet's verified Puppeteer.");
+    const ancestryIssue = ancestryProblem(world, sender, puppetId);
+    if (ancestryIssue) return failure(world, ancestryIssue, "The relationship ancestry is not verified; control is blocked until reconciliation.");
     return success(world, { authorized: true, puppeteer: sender, puppet: puppetId });
   }
 
@@ -745,6 +776,14 @@
       state = result.state;
       if (result.status === "one_sided_bond_cleared" || result.status === "seal_mismatch_cleared") cleared.push(pair);
     }
+    const cyclesCleared = findCycleEdges(state);
+    for (const pair of cyclesCleared) {
+      const [parentId, childId] = pair.split(":");
+      if (removeBondMutable(state, parentId, childId)) {
+        state.accounts[parentId].revision += 1;
+        state.accounts[childId].revision += 1;
+      }
+    }
     const cancelled = [];
     for (const tx of Object.values(state.transactions)) {
       if (tx.phase !== "completed" && tx.phase !== "cancelled") {
@@ -762,7 +801,9 @@
         record.revision += 1;
       }
     }
-    return success(state, { cleared, cancelled, orphanedLocks });
+    const consistencyIssue = graphError(state);
+    if (consistencyIssue) return failure(state, "RECONCILE_INCOMPLETE", "Relationship reconciliation remains inconsistent: " + consistencyIssue);
+    return success(state, { cleared, cyclesCleared, cancelled, orphanedLocks });
   }
 
   function receive(world, envelope, packet, now) {

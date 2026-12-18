@@ -481,6 +481,29 @@ test("fake client going offline during a swap leaves the original bond active af
   assert.equal(Bond.activeBond(net.world, "2", "3"), true);
 });
 
+test("reconnect breaks a mutually matching but corrupted three-player cycle", () => {
+  const state = createAccounts("1", "2", "3");
+  state.accounts["1"].parent = { memberNumber: "3", bondId: "C-A" };
+  state.accounts["1"].children = [{ memberNumber: "2", bondId: "A-B" }];
+  state.accounts["2"].parent = { memberNumber: "1", bondId: "A-B" };
+  state.accounts["2"].children = [{ memberNumber: "3", bondId: "B-C" }];
+  state.accounts["3"].parent = { memberNumber: "2", bondId: "B-C" };
+  state.accounts["3"].children = [{ memberNumber: "1", bondId: "C-A" }];
+
+  assert.equal(Bond.graphError(state), "RELATIONSHIP_CYCLE");
+  mustFail(Bond.authorizeCommand(state, "1", "2"), "CYCLE");
+
+  const result = Bond.reconcileAll(state, 10_000);
+  assert.equal(result.ok, true, result.code + ": " + result.message);
+  assert.equal(result.cyclesCleared.length, 3);
+  const reconciled = result.state;
+  assert.equal(Bond.graphError(reconciled), null);
+  for (const id of ["1", "2", "3"]) {
+    assert.equal(reconciled.accounts[id].parent, null);
+    assert.deepEqual(reconciled.accounts[id].children, []);
+  }
+});
+
 test("reconnect clears a one-sided seal-only record", () => {
   let state = makeBond(createAccounts("1", "2"), "1", "2", "seal-reconnect", 0);
   state.accounts["1"].children = [];
