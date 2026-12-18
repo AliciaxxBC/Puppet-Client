@@ -16,7 +16,7 @@
     try { previous.stop(); } catch {}
   }
 
-  const sdk = ROOT.LucyModSDK?.api;
+  const sdk = ROOT.PuppetClientModSDK?.api;
   if (!sdk || typeof sdk.hookFunction !== "function") {
     console.error("[Puppet Client] Mod SDK is unavailable; profile menu was not installed.");
     return;

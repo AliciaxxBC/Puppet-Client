@@ -26,7 +26,7 @@
   const API_URL="https://api.github.com/repos/"+REPOSITORY+"/git/ref/heads/"+CHANNEL;
   const RAW_BASE="https://raw.githubusercontent.com/"+REPOSITORY;
   const BOOTSTRAP_KEY="__PUPPET_CLIENT_REMOTE_LOADER__";
-  const SOURCES=[{"path":"Core/Mod-SDK.js"},{"path":"Core/Storage.js"},{"path":"Core/Controller-Core.js"},{"path":"Core/Listener-Core.js"},{"path":"Core/Transport.js"},{"path":"Core/Bond-Engine.js"},{"path":"UI/Bond-Dialogs.js"},{"path":"Core/Session.js"},{"path":"UI/Profile-Menu.js"},{"path":"Core/Controller-Features.js"},{"path":"UI/Control-Panel.js"},{"path":"Core/Listener-Features.js"},{"path":"Features/Executors/Luck.js"},{"path":"Features/Executors/Sedate.js"},{"path":"Features/Executors/Blindness.js"},{"path":"Features/Executors/Type.js"},{"path":"Features/Executors/Words.js"},{"path":"Features/Executors/Text-Overlay.js"},{"path":"Features/Controls/Luck.js"},{"path":"Features/Controls/Sedate.js"},{"path":"Features/Controls/Blindness.js"},{"path":"Features/Controls/Type.js"},{"path":"Features/Controls/Words.js"},{"path":"Features/Controls/Text-Overlay.js"}];
+  const SOURCES=[{"path":"Core/Mod-SDK.js"},{"path":"Core/Storage.js"},{"path":"Core/Puppeteer-Core.js"},{"path":"Core/Puppet-Core.js"},{"path":"Core/Transport.js"},{"path":"Core/Bond-Engine.js"},{"path":"UI/Bond-Dialogs.js"},{"path":"Core/Session.js"},{"path":"UI/Profile-Menu.js"},{"path":"Core/Puppeteer-Features.js"},{"path":"UI/Control-Panel.js"},{"path":"Core/Puppet-Features.js"},{"path":"Features/Executors/Luck.js"},{"path":"Features/Executors/Sedate.js"},{"path":"Features/Executors/Blindness.js"},{"path":"Features/Executors/Type.js"},{"path":"Features/Executors/Words.js"},{"path":"Features/Executors/Text-Overlay.js"},{"path":"Features/Controls/Luck.js"},{"path":"Features/Controls/Sedate.js"},{"path":"Features/Controls/Blindness.js"},{"path":"Features/Controls/Type.js"},{"path":"Features/Controls/Words.js"},{"path":"Features/Controls/Text-Overlay.js"}];
   const MIN_SOURCE_LENGTH=500;
   if(ROOT[BOOTSTRAP_KEY]){
     console.info(PREFIX,"Loader already started on this page; skipping duplicate execution.");
@@ -43,9 +43,9 @@
     return new Promise(resolve=>document.addEventListener("DOMContentLoaded",resolve,{once:true}));
   }
 
-  async function resolveMainCommit(){
+  async function resolveChannelCommit(){
     try{
-      const response=await fetch(API_URL+"?lucyFresh="+Date.now(),{
+      const response=await fetch(API_URL+"?puppetFresh="+Date.now(),{
         method:"GET",cache:"no-store",credentials:"omit",mode:"cors",
         headers:{Accept:"application/vnd.github+json"}
       });
@@ -62,10 +62,10 @@
   }
 
   async function downloadSources(){
-    const ref=await resolveMainCommit();
+    const ref=await resolveChannelCommit();
     const stamp=Date.now().toString(36);
     const sources=await Promise.all(SOURCES.map(async(entry,index)=>{
-      const url=RAW_BASE+"/"+ref+"/"+entry.path+"?lucyFresh="+stamp+"-"+index;
+      const url=RAW_BASE+"/"+ref+"/"+entry.path+"?puppetFresh="+stamp+"-"+index;
       log("Downloading",entry.path);
       const response=await fetch(url,{method:"GET",cache:"no-store",credentials:"omit",mode:"cors"});
       if(!response.ok)throw new Error(entry.path+" download failed with HTTP "+response.status+".");
@@ -217,17 +217,17 @@
     let listenerTransport = null;
     let retryAt = 0;
     let pageHideHandler = null;
-    const controller = ROOT.LucyDOM;
+    const puppeteer = ROOT.PuppetClientPuppeteer;
 
     function gameIsReady() {
       const member = Number(ROOT.Player?.MemberNumber);
       return Number.isSafeInteger(member) && member > 0 &&
         typeof ROOT.ServerSend === "function" &&
         typeof ROOT.ChatRoomMessage === "function" &&
-        !!ROOT.LucyDOM && typeof ROOT.LucyDOM.setIdentity === "function" &&
-        !!ROOT.LucySUBCore && !!ROOT.LucySUBFeatures &&
+        !!ROOT.PuppetClientPuppeteer && typeof ROOT.PuppetClientPuppeteer.setIdentity === "function" &&
+        !!ROOT.PuppetClientPuppetCore && !!ROOT.PuppetClientPuppetFeatures &&
         !!ROOT.PuppetClientTransport && !!ROOT.PuppetClientSession &&
-        !!ROOT.PuppetBondDialogs && !!ROOT.LucyModSDK?.api;
+        !!ROOT.PuppetBondDialogs && !!ROOT.PuppetClientModSDK?.api;
     }
 
     function syncBondedPuppets(snapshot) {
@@ -236,7 +236,7 @@
       const puppets = (record?.children || [])
         .filter(child => relationshipSession.isVerifiedPuppet(child.memberNumber))
         .map(child => ({ memberNumber: child.memberNumber, name: child.name || String(child.memberNumber) }));
-      controller.syncBondedParticipants(puppets);
+      puppeteer.syncBondedParticipants(puppets);
     }
 
     function detachAccountRuntime() {
@@ -247,8 +247,8 @@
       try { unsubscribeRelationshipChanges?.(); } catch {}
       unsubscribeRelationshipChanges = null;
       try { controller?.syncBondedParticipants?.([]); } catch {}
-      if (controller && controller.getTransport?.()) {
-        try { controller.attachTransport(null); } catch (error) {
+      if (controller && puppeteer.getTransport?.()) {
+        try { puppeteer.attachTransport(null); } catch (error) {
           console.warn("[Puppet Client] Controller transport cleanup failed:", error);
         }
       }
@@ -259,7 +259,7 @@
       try { ROOT.PuppetBondDialogs?.setActionHandler?.(null); } catch {}
       try { controller?.setAuthorization?.(() => false); } catch {}
       try { controller?.setSealed?.(false); } catch {}
-      try { ROOT.LucySUBFeatures?.stop?.(); } catch (error) {
+      try { ROOT.PuppetClientPuppetFeatures?.stop?.(); } catch (error) {
         console.warn("[Puppet Client] Executor cleanup failed:", error);
       }
       try { listener?.stop?.(); } catch (error) {
@@ -294,16 +294,16 @@
         // controller before attaching a transport, keeping its UI and controls.
         accountStore = ROOT.PuppetClientStorage.create(nextMember);
         ROOT.PuppetClientAccountStore = accountStore;
-        controller.setIdentity(nextMember);
-        controller.setUiPositions(accountStore.getPanelPositions());
+        puppeteer.setIdentity(nextMember);
+        puppeteer.setUiPositions(accountStore.getPanelPositions());
 
         relationshipSession = ROOT.PuppetClientSession.create({
           memberNumber: nextMember,
           store: accountStore,
           dialogs: ROOT.PuppetBondDialogs
         });
-        controller.setAuthorization(id => relationshipSession?.isVerifiedPuppet(id) === true);
-        controller.setSealed(relationshipSession.isSealed());
+        puppeteer.setAuthorization(id => relationshipSession?.isVerifiedPuppet(id) === true);
+        puppeteer.setSealed(relationshipSession.isSealed());
         unsubscribeRelationshipChanges = relationshipSession.subscribeChanges(snapshot =>
           syncBondedPuppets(snapshot)
         );
@@ -311,7 +311,7 @@
           relationshipSession ? relationshipSession.handleAction(action) : false
         );
 
-        const nextListener = ROOT.LucySUBCore.create({
+        const nextListener = ROOT.PuppetClientPuppetCore.create({
           id: nextMember,
           label: playerName,
           metadata: { name: playerName },
@@ -326,7 +326,7 @@
           localId: nextMember
         });
 
-        const installs = ROOT.LucySUBFeatures.compose(nextListener);
+        const installs = ROOT.PuppetClientPuppetFeatures.compose(nextListener);
         const failed = installs.filter(item => !item.installed);
         if (failed.length) {
           throw new Error("Local feature modules failed to install: " +
@@ -337,10 +337,10 @@
           void nextListener.restorePersistedCommands().catch(error =>
             console.error("[Puppet Client] Saved Puppet feature settings could not be restored.", error)
           );
-          controller.attachTransport(nextControllerTransport);
+          puppeteer.attachTransport(nextControllerTransport);
           nextListener.attachTransport(nextListenerTransport);
         } catch (error) {
-          ROOT.LucySUBFeatures.stop();
+          ROOT.PuppetClientPuppetFeatures.stop();
           nextListener.stop();
           try { ROOT.PuppetBondDialogs?.close?.(); } catch {}
           try { unsubscribeRelationshipChanges?.(); } catch {}
@@ -350,7 +350,7 @@
           ROOT.PuppetBondDialogs?.setActionHandler?.(null);
           nextControllerTransport.close();
           nextListenerTransport.close();
-          controller.attachTransport(null);
+          puppeteer.attachTransport(null);
           throw error;
         }
 
@@ -371,13 +371,13 @@
         try { ROOT.PuppetBondDialogs?.setActionHandler?.(null); } catch {}
         try { controller?.setAuthorization?.(() => false); } catch {}
         try { controller?.setSealed?.(false); } catch {}
-        try { ROOT.LucySUBFeatures?.stop?.(); } catch {}
+        try { ROOT.PuppetClientPuppetFeatures?.stop?.(); } catch {}
         try { listener?.stop?.(); } catch {}
         if (ROOT.PuppetClientAccountStore === accountStore) delete ROOT.PuppetClientAccountStore;
         accountStore = null;
         try { controllerTransport?.close?.(); } catch {}
         try { listenerTransport?.close?.(); } catch {}
-        try { controller.attachTransport(null); } catch {}
+        try { puppeteer.attachTransport(null); } catch {}
         listener = null;
         controllerTransport = null;
         listenerTransport = null;

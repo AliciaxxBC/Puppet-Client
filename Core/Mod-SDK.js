@@ -32,7 +32,7 @@
       : [];
     if (registeredMods.some(mod => mod && mod.name === IDENTITY.name)) {
       console.error(
-        "[Puppet Client Mod SDK] The PuppetClientPuppet identity is already registered outside this loader; " +
+        "[Puppet Client Mod SDK] The Puppet Client identity is already registered outside this loader; " +
         "refusing to register a duplicate instance."
       );
       return;
