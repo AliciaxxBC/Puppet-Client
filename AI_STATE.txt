@@ -57,6 +57,13 @@ KNOWN ISSUES / LIMITATIONS
 - Low: Legacy seal can still hide the panel for old saved data; new UI does not create seals.
 - Client-side limits: each player controls their own browser; per-account writes are not atomic; peer snapshots are not server-signed; disabled script cannot receive live messages.
 
+DEPLOYMENT
+- PR: https://github.com/AliciaxxBC/Puppet-Client/pull/2 (merged).
+- Feature commit: ce608ee; docs commit: b2cf3df; merge to main: cd64ee31883876bcfe6704e01a176048b3ed09e9.
+- Release version: 0.8.0. Loader channel: main.
+- PR checks: tests pass. Main CI: run 50387411746 on merge cd64ee3 (verify final status in GitHub Actions).
+- Raw main artifacts verified against merge commit cd64ee3: Puppet-Client.user.js 593d4b7b, bootstrap f8370e09, runtime-1 150b30c7, runtime-2 647cb0ee, runtime-3 1825fc71 MATCH.
+
 NEXT ACTIONS
-1. Complete release to main and verify CI and raw artifacts.
-2. Run live-game checklist G1 on two or three accounts, then record exact observations here.
+1. Run live-game checklist G1 on two or three accounts, then record exact observations here.
+2. Fix any live-only layout, delivery or reconciliation issues found.

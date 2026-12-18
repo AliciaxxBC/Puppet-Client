@@ -11,7 +11,7 @@ Release branch: `main`. Development branch: `tethering-gui-persistence`.
 | 3 — In-panel GUI integration | Complete | see feature commit | `npm test`: 70 pass, 0 fail | Created `UI/Tethering-Panel.js` registered as the "Tethering" tab in the existing Puppet Client panel. Status, Tethered By, Your Puppets, room player selector, request, incoming No/Yes gate, separate Confirm screen with own gate, Swap Control, Release, Block/Unblock Dom Client, Allow Tether Requests, Safeword, pending transactions, journal/recovery, Reconcile Now. Reuses `pc-*` styling. |
 | 4 — Remove profile integration | Complete | see feature commit | `npm test`: 70 pass, 0 fail | Deleted `UI/Profile-Menu.js` and `UI/Bond-Dialogs.js`; removed profile readiness check and all dialog wiring from loader/runtime; updated bundles; tests assert no profile hook or popup remnants in Core/UI/dist. |
 | 5 — Tests and red-team checks | Complete (automation only) | see feature commit | `npm test`: 70 pass, 0 fail; `node --check` pass | Added engine tests for Dom Client default/eligibility/crafted packets/authorization/reconciliation/swap preservation; new `Tests/Persistence.test.js` for migration, journal, write failure rollback, reload/offline Safeword reconciliation, dom block invalidation; rewrote `Tests/UI.test.js` for the Tethering tab and lifecycle cleanup. |
-| 6 — Release preparation | In progress | pending | pending | Update docs, commit, push, open PR, merge to `main`, verify CI and raw artifacts. |
+| 6 — Release preparation | Complete | feature `ce608ee`, docs `b2cf3df`, merge `cd64ee3` | PR #2 checks pass; `npm test`: 70 pass, 0 fail; main CI 50387411746 | Pushed `tethering-gui-persistence`, opened PR #2, checks passed, merged into `main` as `cd64ee31883876bcfe6704e01a176048b3ed09e9`. Raw main loader and all four dist bundles matched the merge commit byte-for-byte. |
 
 ## Stage details
 
@@ -58,3 +58,11 @@ Files: deleted `UI/Profile-Menu.js`, `UI/Bond-Dialogs.js`; updated `scripts/buil
 - `npm test`: 70 tests, 70 pass, 0 fail.
 - `node --check` on loader, changed sources and all four bundles: pass.
 - Live Bondage Club, real browser view, live delivery and server sync: NOT TESTED.
+
+### Stage 6 — Release
+
+- Push: `tethering-gui-persistence` pushed to `origin`.
+- PR: https://github.com/AliciaxxBC/Puppet-Client/pull/2 (checks passed).
+- Merge into `main`: `cd64ee31883876bcfe6704e01a176048b3ed09e9`.
+- Raw main artifacts matched the merge commit: loader `593d4b7b...`, bootstrap `f8370e09...`, runtime-1 `150b30c7...`, runtime-2 `647cb0ee...`, runtime-3 `1825fc71...`.
+- Remaining: manual live-game verification (G1).
