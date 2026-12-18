@@ -293,9 +293,10 @@
       return next;
     }
 
-    function applySnapshot(peerId, peerRecord) {
+    function applySnapshot(peerId, peerRecord, allowOneSidedCorrection = false) {
       if (!validAccountRecord(peerRecord, peerId)) return { ok: false, code: "INVALID_PEER_RECORD" };
-      if (isStaleOrConflictingRecord(peerRecord, store.getPeerRecord(peerId))) {
+      if (isStaleOrConflictingRecord(peerRecord, store.getPeerRecord(peerId)) &&
+          !(allowOneSidedCorrection && !relationPairFor(peerId))) {
         return { ok: false, code: "STALE_OR_CONFLICTING_PEER_RECORD" };
       }
       const records = store.getAllRecords().filter(record =>
@@ -616,6 +617,11 @@
           !active) return;
 
       if (packet.kind === "record-request") {
+        // Compare both persisted account records immediately on reconnect;
+        // the requester does not need to wait for the periodic revalidation.
+        if (validAccountRecord(packet.record, sender)) {
+          processPeerRecord(sender, packet.record, "record-request");
+        }
         sendToPeer({ kind: "record-response", record: localRecord() }, sender, true);
         return;
       }
@@ -626,38 +632,7 @@
           const tx = world.transactions[String(packet.transactionId || "")];
           if (!tx || tx.phase !== "completed") return;
         }
-        const record = packet.record;
-        if (!validAccountRecord(record, sender)) return;
-        const pair = relationPairFromSnapshot(sender, record);
-        if (!pair && packet.kind !== "record-response") return;
-        if (!pair) {
-          const changed = verifiedPeers.delete(sender);
-          waitingForRecords.delete(sender);
-          lastPeerSyncAt.set(sender, now());
-          if (changed) notifyChange();
-          return;
-        }
-        const applied = applySnapshot(sender, record);
-        if (!applied.ok) return;
-        const reconciled = Engine.reconcilePair(world, pair[0], pair[1]);
-        if (!reconciled.ok) return;
-        world = reconciled.state;
-        if (reconciled.status === "matched" &&
-            Engine.activeBond(world, pair[0], pair[1])) {
-          verifiedPeers.add(sender);
-        } else {
-          verifiedPeers.delete(sender);
-        }
-        saveWorld();
-        waitingForRecords.delete(sender);
-        lastPeerSyncAt.set(sender, now());
-        if (reconciled.status === "one_sided_bond_cleared" ||
-            reconciled.status === "seal_mismatch_cleared") {
-          sendToPeer({ kind: "bond-sync", record: localRecord() }, sender, true);
-        }
-        if (packet.kind === "bond-active") {
-          sendToPeer({ kind: "record-response", record: localRecord() }, sender, true);
-        }
+        processPeerRecord(sender, packet.record, packet.kind);
         return;
       }
       if (packet.kind === "request") {
@@ -746,6 +721,46 @@
       }
     }
 
+    function processPeerRecord(sender, record, packetKind) {
+      if (!validAccountRecord(record, sender)) return false;
+      const localPair = relationPairFor(sender);
+      const pair = relationPairFromSnapshot(sender, record);
+      if (!pair) {
+        const changed = verifiedPeers.delete(sender);
+        waitingForRecords.delete(sender);
+        lastPeerSyncAt.set(sender, now());
+        if (changed) notifyChange();
+        return true;
+      }
+
+      // A stale record can only be used as a corrective input when this
+      // account no longer claims the edge. Reconciliation can then clear the
+      // remote one-sided claim, but can never recreate a verified bond.
+      const allowOneSidedCorrection = !localPair && !!pair;
+      const applied = applySnapshot(sender, record, allowOneSidedCorrection);
+      if (!applied.ok) return false;
+      const reconciled = Engine.reconcilePair(world, pair[0], pair[1]);
+      if (!reconciled.ok) return false;
+      world = reconciled.state;
+      if (reconciled.status === "matched" &&
+          Engine.activeBond(world, pair[0], pair[1])) {
+        verifiedPeers.add(sender);
+      } else {
+        verifiedPeers.delete(sender);
+      }
+      saveWorld();
+      waitingForRecords.delete(sender);
+      lastPeerSyncAt.set(sender, now());
+      if (reconciled.status === "one_sided_bond_cleared" ||
+          reconciled.status === "seal_mismatch_cleared") {
+        sendToPeer({ kind: "bond-sync", record: localRecord() }, sender, true);
+      }
+      if (packetKind === "bond-active") {
+        sendToPeer({ kind: "record-response", record: localRecord() }, sender, true);
+      }
+      return true;
+    }
+
     function nameRoomPlayers() {
       for (const character of roomCharacters()) {
         const id = memberNumber(character && character.MemberNumber);
@@ -796,7 +811,7 @@
     function requestPeerRecord(peerId, current = now()) {
       const peer = memberNumber(peerId);
       if (!peer || waitingForRecords.has(peer)) return false;
-      sendToPeer({ kind: "record-request" }, peer, true);
+      sendToPeer({ kind: "record-request", record: localRecord() }, peer, true);
       waitingForRecords.set(peer, current + RECORD_RESPONSE_TIMEOUT_MS);
       return true;
     }
