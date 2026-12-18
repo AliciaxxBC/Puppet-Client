@@ -1,7 +1,8 @@
 PROJECT IDENTITY
 - Project name: Puppet Client.
 - Repository: https://github.com/AliciaxxBC/Puppet-Client
-- Current branch: reform-universal (development branch from main commit 101f7f6).
+- Current branch: main (released merge commit a4ef93f7ba3053c544eb931ab2b75f46674407bf).
+- Development branch: reform-universal (feature commit 11b9433).
 - Current architecture: one unified userscript loader, four ordered delivery bundles, pure bond engine, session/transport/storage layer, universal profile and dialogs, shared local panel and executors.
 - Current userscript entry point: Puppet-Client.user.js (release version 0.6.0, CHANNEL = "main").
 - Current protocol version: PUPPET/1, message version 1, relationship schema version 1.
@@ -46,13 +47,14 @@ IMPLEMENTED AND VERIFIED
 - Integration-tested (simulated multi-client pure-engine protocol): PASS within Bond-Engine tests for three fake clients, concurrent requests, spam/replay rejection and offline swap.
 - Source/static checks: `npm run build:bundles` PASS; `node --check` on loader, all Core/UI/Features sources and all four dist bundles PASS (30 files).
 - Real-game-tested: NOT TESTED. No live Bondage Club session was available.
-- Deployment: raw GitHub main artifact must be verified after merge/push.
+- Deployment verified: GitHub main ref = a4ef93f7ba3053c544eb931ab2b75f46674407bf; raw.githubusercontent.com main files for Puppet-Client.user.js and all four dist bundles matched committed blobs exactly.
+- CI verified: GitHub Actions "Puppet Client core regression tests" run 50378528447 completed success after a transient checkout 503 rerun; build and tests passed on commit a4ef93f.
 
 KNOWN ISSUES
 - High: Real Bondage Club behavior is not observed. Profile placement, peer profile access, BCX coexistence, CSP execution, hidden-room/account-beep delivery, ExtensionSettings sync, relog reconciliation and multi-account UI flows are unverified.
 - Medium: No browser/DOM automated tests exist for UI modules. Static syntax and loader tests only cover them.
 - Low: Legacy engine access-block (`seal`) remains for saved-state compatibility but is removed from the normal user-facing menu.
-- Low: GitHub Actions workflow now runs on push and PR, but deployment is direct raw-GitHub serving of committed dist files, not GitHub Pages.
+- Low: Deployment is direct raw-GitHub serving of committed dist files, not GitHub Pages. The loader resolves main on every page load and the verified raw files match the committed main artifacts.
 
 DECISIONS
 - Preserve the existing working unified raw-GitHub loader instead of replacing it with GitHub Pages or separate role installers.
