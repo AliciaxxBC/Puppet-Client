@@ -50,6 +50,7 @@
     const setIntervalFn = options.setInterval || setInterval;
     const clearIntervalFn = options.clearInterval || clearInterval;
     const verifiedPeers = new Set();
+    const changeListeners = new Set();
     const pendingOutgoing = new Map();
     const peerNames = new Map();
     const waitingForRecords = new Map();
@@ -78,6 +79,26 @@
       return hydrated.state;
     }
 
+    function changeSnapshot() {
+      return { record: getLocalRecord(), verifiedPeers: [...verifiedPeers] };
+    }
+
+    function notifyChange() {
+      const snapshot = changeSnapshot();
+      for (const handler of [...changeListeners]) {
+        try { handler(snapshot); }
+        catch (error) { console.warn("[Puppet Client] Relationship change subscriber failed.", error); }
+      }
+    }
+
+    function subscribeChanges(handler) {
+      if (typeof handler !== "function") throw new TypeError("Relationship change subscriber must be a function.");
+      changeListeners.add(handler);
+      try { handler(changeSnapshot()); }
+      catch (error) { console.warn("[Puppet Client] Initial relationship snapshot failed.", error); }
+      return () => changeListeners.delete(handler);
+    }
+
     function saveWorld(nextWorld = world) {
       if (!nextWorld || !nextWorld.accounts || !nextWorld.accounts[ownId]) {
         throw new Error("Cannot save a relationship graph without this account's record.");
@@ -89,6 +110,7 @@
       store.saveWorldRecords(own, peers);
       world = nextWorld;
       syncSealedState();
+      notifyChange();
       return true;
     }
 
@@ -122,7 +144,10 @@
     function setName(id, name) {
       const key = memberNumber(id);
       const value = typeof name === "string" ? name.trim().slice(0, 80) : "";
-      if (key && value) peerNames.set(key, value);
+      if (key && value && peerNames.get(key) !== value) {
+        peerNames.set(key, value);
+        notifyChange();
+      }
     }
 
     function directPeerIds(record = localRecord()) {
@@ -464,6 +489,7 @@
         // The receiver independently applies the same engine operation to its
         // locally saved reciprocal pair; no UI role or packet-body sender is trusted.
         verifiedPeers.delete(peerId);
+        notifyChange();
         sendToPeer({ kind: "bond-sync", record: localRecord() }, peerId);
       }
       return result.transaction && result.transaction.phase === "accepted"
@@ -661,6 +687,7 @@
         if (!result.ok) return;
         saveWorld(result.state);
         verifiedPeers.delete(sender);
+        notifyChange();
         sendBeep({ kind: "bond-sync", record: localRecord() }, sender);
         return;
       }
@@ -727,12 +754,14 @@
         }
         saveWorld();
       }
+      let verificationChanged = false;
       for (const [peer, expiry] of waitingForRecords) {
         if (current >= expiry) {
           waitingForRecords.delete(peer);
-          verifiedPeers.delete(peer);
+          verificationChanged = verifiedPeers.delete(peer) || verificationChanged;
         }
       }
+      if (verificationChanged) notifyChange();
       for (const [peer, pending] of pendingOutgoing) {
         if (current >= pending.expiresAt) {
           pendingOutgoing.delete(peer);
@@ -754,6 +783,7 @@
       world = reconciled.state;
       saveWorld();
       verifiedPeers.clear();
+      notifyChange();
       nameRoomPlayers();
       reconcileKnownPeers();
       timer = setIntervalFn(expireAndRetry, 1000);
@@ -770,6 +800,7 @@
       }
       try { transport.close?.(); } catch {}
       verifiedPeers.clear();
+      changeListeners.clear();
       pendingOutgoing.clear();
       waitingForRecords.clear();
       if (ROOT[KEY] === api) delete ROOT[KEY];
@@ -789,6 +820,7 @@
       isSealed: () => !!(localRecord() && localRecord().seal),
       getVerifiedPeers: () => [...verifiedPeers],
       reconcile: reconcileKnownPeers,
+      subscribeChanges,
       setName
     });
 

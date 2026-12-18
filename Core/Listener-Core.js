@@ -19,11 +19,9 @@
     const controllers = new Map();
     const responseCache = new Map();
     const inFlight = new Map();
-    const presenceProviders = new Set();
 
     let transport = null;
     let unsubscribe = null;
-    let heartbeat = null;
     let active = true;
     const authorizeController = typeof options.authorizeController === "function"
       ? options.authorizeController : () => false;
@@ -36,11 +34,6 @@
       }
     }
 
-    const heartbeatMs = Math.max(1000, Number(options.heartbeatMs) || 10000);
-    const controllerTimeoutMs = Math.max(
-      heartbeatMs,
-      Number(options.controllerTimeoutMs) || 35000
-    );
     const responseCacheSize = Math.max(
       1,
       Math.floor(Number(options.responseCacheSize) || 100)
@@ -68,29 +61,6 @@
         const oldestKey = responseCache.keys().next().value;
         responseCache.delete(oldestKey);
       }
-    }
-
-    function getPresenceMetadata() {
-      const metadata = {};
-      for (const provider of [...presenceProviders]) {
-        try {
-          const value = provider();
-          if (value && typeof value === "object" && !Array.isArray(value)) {
-            Object.assign(metadata, value);
-          }
-        } catch (error) {
-          console.warn("[Puppet Client Puppet] Presence metadata provider failed:", error);
-        }
-      }
-      return metadata;
-    }
-
-    function registerPresenceProvider(provider) {
-      if (typeof provider !== "function") {
-        throw new TypeError("Presence metadata provider must be a function.");
-      }
-      presenceProviders.add(provider);
-      return () => presenceProviders.delete(provider);
     }
 
     function createResponse(request, status, result, error) {
@@ -251,170 +221,39 @@
     }
 
     function receive(packet) {
-      if (
-        !active ||
-        !packet ||
-        packet.protocol !== PROTOCOL ||
-        packet.version !== MESSAGE_VERSION ||
-        typeof packet.kind !== "string"
-      ) {
-        return;
-      }
-
+      if (!active || !packet || packet.protocol !== PROTOCOL ||
+          packet.version !== MESSAGE_VERSION || packet.kind !== "command") return;
       if (packet.to && String(packet.to) !== listenerId) return;
-
       const sender = String(packet.from || "");
-
       if (!sender || sender === listenerId) return;
-
-      if (
-        packet.kind === "hello" &&
-        packet.metadata?.role === "puppeteer"
-      ) {
-        if (!controllerIsAuthorized(sender)) {
-          controllers.delete(sender);
-          return;
-        }
-        controllers.set(sender, {
-          id: sender,
-          label: packet.label || sender,
-          metadata: { ...packet.metadata },
-          lastSeen: Date.now()
-        });
-
-        send({
-          kind: "hello",
-          to: sender,
-          label: options.label || "Puppet",
-          metadata: {
-            ...(options.metadata || {}),
-            ...getPresenceMetadata(),
-            role: "puppet"
-          }
-        });
-
-        return;
-      }
-
-      if (
-        packet.kind === "presence" &&
-        packet.metadata?.role === "puppeteer"
-      ) {
-        if (!controllerIsAuthorized(sender)) {
-          controllers.delete(sender);
-          return;
-        }
-        const previous = controllers.get(sender);
-
-        controllers.set(sender, {
-          id: sender,
-          label: packet.label || previous?.label || sender,
-          metadata: {
-            ...(previous?.metadata || {}),
-            ...packet.metadata
-          },
-          lastSeen: Date.now()
-        });
-
-        return;
-      }
-
-      if (
-        packet.kind === "goodbye" &&
-        controllers.has(sender)
-      ) {
+      if (!controllerIsAuthorized(sender)) {
         controllers.delete(sender);
         return;
       }
-
-      if (packet.kind === "command" && controllers.has(sender)) {
-        if (!controllerIsAuthorized(sender)) {
-          controllers.delete(sender);
-          return;
-        }
-        void runCommand(packet);
-      }
-    }
-
-    function stopHeartbeat() {
-      if (heartbeat !== null) {
-        clearInterval(heartbeat);
-        heartbeat = null;
-      }
-    }
-
-    function startHeartbeat() {
-      stopHeartbeat();
-
-      if (!active || !transport) return;
-
-      heartbeat = setInterval(() => {
-        if (!active || !transport) return;
-
-        const cutoff = Date.now() - controllerTimeoutMs;
-
-        for (const [id, controller] of controllers) {
-          if (!controllerIsAuthorized(id) || controller.lastSeen < cutoff) {
-            controllers.delete(id);
-          }
-        }
-
-        announce();
-      }, heartbeatMs);
+      controllers.set(sender, { id: sender, label: sender, metadata: {}, lastSeen: Date.now() });
+      void runCommand(packet);
     }
 
     function attachTransport(nextTransport) {
-      // Validate before disturbing the currently attached transport.
       if (nextTransport !== null && nextTransport !== undefined) {
-        if (
-          typeof nextTransport.send !== "function" ||
-          typeof nextTransport.subscribe !== "function"
-        ) {
-          throw new TypeError(
-            "Transport must provide send(packet) and subscribe(handler)."
-          );
+        if (typeof nextTransport.send !== "function" ||
+            typeof nextTransport.subscribe !== "function") {
+          throw new TypeError("Transport must provide send(packet) and subscribe(handler).");
         }
       }
-
       let nextUnsubscribe = null;
-
       if (nextTransport) {
         nextUnsubscribe = nextTransport.subscribe(receive);
-
         if (typeof nextUnsubscribe !== "function") {
-          throw new TypeError(
-            "Transport subscribe(handler) must return an unsubscribe function."
-          );
+          throw new TypeError("Transport subscribe(handler) must return an unsubscribe function.");
         }
       }
-
-      stopHeartbeat();
-
       if (unsubscribe) {
-        try {
-          unsubscribe();
-        } catch (error) {
-          console.warn("[Puppet Client Puppet] Previous transport unsubscribe failed:", error);
-        }
+        try { unsubscribe(); }
+        catch (error) { console.warn("[Puppet Client Puppet] Previous transport unsubscribe failed:", error); }
       }
-
       transport = nextTransport || null;
       unsubscribe = nextUnsubscribe;
-
-      if (transport) {
-        send({
-          kind: "hello",
-          label: options.label || "Puppet",
-          metadata: {
-            ...(options.metadata || {}),
-            ...getPresenceMetadata(),
-            role: "puppet"
-          }
-        });
-
-        startHeartbeat();
-      }
-
       return true;
     }
 
@@ -496,66 +335,20 @@
       catch { return null; }
     }
 
-    function announce(extraMetadata = {}, targetControllerId = null) {
-      if (
-        !extraMetadata ||
-        typeof extraMetadata !== "object" ||
-        Array.isArray(extraMetadata)
-      ) {
-        throw new TypeError("Presence metadata must be an object.");
-      }
-
-      let target = null;
-      if (targetControllerId !== null && targetControllerId !== undefined) {
-        target = String(targetControllerId).trim();
-        if (!target || !controllers.has(target)) return false;
-      }
-
-      return send({
-        kind: "presence",
-        ...(target ? { to: target } : {}),
-        label: options.label || "Puppet",
-        metadata: {
-          role: "puppet",
-          ...(options.metadata || {}),
-          ...extraMetadata
-        }
-      });
-    }
-
     function stop() {
       if (!active) return;
-
-      // Send goodbye while the transport is still active.
-      send({
-        kind: "goodbye",
-        metadata: { role: "puppet" }
-      });
-
       active = false;
-
-      stopHeartbeat();
-
       if (unsubscribe) {
-        try {
-          unsubscribe();
-        } catch (error) {
-          console.warn("[Puppet Client Puppet] Transport unsubscribe failed:", error);
-        }
+        try { unsubscribe(); }
+        catch (error) { console.warn("[Puppet Client Puppet] Transport unsubscribe failed:", error); }
       }
-
       unsubscribe = null;
       transport = null;
-
       commands.clear();
       controllers.clear();
-      presenceProviders.clear();
       responseCache.clear();
       inFlight.clear();
-
-      if (ROOT.LucySUB === api) {
-        delete ROOT.LucySUB;
-      }
+      if (ROOT.LucySUB === api) delete ROOT.LucySUB;
     }
 
     const api = Object.freeze({
@@ -563,7 +356,6 @@
       protocol: PROTOCOL,
       registerCommand,
       unregisterCommand,
-      registerPresenceProvider,
       getCommands: () => [...commands.keys()],
       getControllers: () =>
         [...controllers.values()].map(item => ({
@@ -571,7 +363,6 @@
           metadata: { ...item.metadata }
         })),
       attachTransport,
-      announce,
       restorePersistedCommands,
       stop
     });

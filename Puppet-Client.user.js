@@ -212,6 +212,7 @@
     let listener = null;
     let accountStore = null;
     let relationshipSession = null;
+    let unsubscribeRelationshipChanges = null;
     let controllerTransport = null;
     let listenerTransport = null;
     let retryAt = 0;
@@ -229,7 +230,19 @@
         !!ROOT.PuppetBondDialogs && !!ROOT.LucyModSDK?.api;
     }
 
+    function syncBondedPuppets(snapshot) {
+      if (!controller || !relationshipSession) return;
+      const record = snapshot?.record || relationshipSession.getLocalRecord();
+      const puppets = (record?.children || [])
+        .filter(child => relationshipSession.isVerifiedPuppet(child.memberNumber))
+        .map(child => ({ memberNumber: child.memberNumber, name: child.name || String(child.memberNumber) }));
+      controller.syncBondedParticipants(puppets);
+    }
+
     function detachAccountRuntime() {
+      try { unsubscribeRelationshipChanges?.(); } catch {}
+      unsubscribeRelationshipChanges = null;
+      try { controller?.syncBondedParticipants?.([]); } catch {}
       if (controller && controller.getTransport?.()) {
         try { controller.attachTransport(null); } catch (error) {
           console.warn("[Puppet Client] Controller transport cleanup failed:", error);
@@ -287,6 +300,9 @@
         });
         controller.setAuthorization(id => relationshipSession?.isVerifiedPuppet(id) === true);
         controller.setSealed(relationshipSession.isSealed());
+        unsubscribeRelationshipChanges = relationshipSession.subscribeChanges(snapshot =>
+          syncBondedPuppets(snapshot)
+        );
         ROOT.PuppetBondDialogs.setActionHandler(action =>
           relationshipSession ? relationshipSession.handleAction(action) : false
         );
@@ -322,6 +338,8 @@
         } catch (error) {
           ROOT.LucySUBFeatures.stop();
           nextListener.stop();
+          try { unsubscribeRelationshipChanges?.(); } catch {}
+          unsubscribeRelationshipChanges = null;
           relationshipSession?.stop?.();
           relationshipSession = null;
           ROOT.PuppetBondDialogs?.setActionHandler?.(null);
@@ -340,6 +358,9 @@
       } catch (error) {
         retryAt = Date.now() + 3000;
         console.error("[Puppet Client] Account runtime startup failed; retrying after cleanup.", error);
+        try { unsubscribeRelationshipChanges?.(); } catch {}
+        unsubscribeRelationshipChanges = null;
+        try { controller?.syncBondedParticipants?.([]); } catch {}
         try { relationshipSession?.stop?.(); } catch {}
         relationshipSession = null;
         try { ROOT.PuppetBondDialogs?.setActionHandler?.(null); } catch {}

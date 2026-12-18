@@ -10,7 +10,7 @@
   let selectedLabel=null, detailBody=null, detailTitle=null, detailDescription=null;
   const make=(tag,cls,value)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(value!==undefined)n.textContent=String(value);return n;};
   function selected(){return featureApi?.getSelectedParticipant?.()||null;}
-  function updateTarget(){if(!selectedLabel)return;const p=selected();selectedLabel.textContent=p?"Target listener: "+(p.label||p.id)+" · ID "+p.id:"Target listener: none selected — choose one on Dashboard";}
+  function updateTarget(){if(!selectedLabel)return;const p=selected();selectedLabel.textContent=p?"Target Puppet: "+(p.label||p.id)+" · ID "+p.id:"Target Puppet: none selected — choose one on Dashboard";}
   function render(){
     if(!grid)return;
     const q=String(search?.value||"").trim().toLocaleLowerCase();
@@ -77,7 +77,7 @@
     `;
     document.head.appendChild(style);
     indexView=make("section");
-    indexView.append(make("h1","lucy-control-heading","Control"),make("p","lucy-control-intro","Search and open controls for your selected listener."));
+    indexView.append(make("h1","lucy-control-heading","Control"),make("p","lucy-control-intro","Search and open controls for your selected Puppet."));
     selectedLabel=make("div","lucy-control-target");indexView.appendChild(selectedLabel);
     search=make("input","lucy-control-search");search.type="search";search.placeholder="Search your controls…";search.setAttribute("aria-label","Search controls");search.addEventListener("input",render);indexView.appendChild(search);
     grid=make("div","lucy-control-grid");indexView.appendChild(grid);

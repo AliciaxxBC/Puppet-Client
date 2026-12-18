@@ -83,16 +83,6 @@
     const selectionListeners = new Set();
     const pending = new Map();
 
-    const heartbeatMs = Math.max(
-      1000,
-      Number(options.heartbeatMs) || 10000
-    );
-
-    const participantTimeoutMs = Math.max(
-      heartbeatMs * 2,
-      Number(options.participantTimeoutMs) || 35000
-    );
-
     const requestTimeoutMs = Math.max(
       1000,
       Number(options.requestTimeoutMs) || 15000
@@ -101,7 +91,6 @@
     let selectedId = null;
     let transport = null;
     let unsubscribeTransport = null;
-    let heartbeatTimer = null;
     let stopped = false;
     let sealed = false;
     let authorizeParticipant = typeof options.authorizeParticipant === "function"
@@ -241,6 +230,49 @@
       }));
     }
 
+    function syncBondedParticipants(records) {
+      if (!Array.isArray(records)) throw new TypeError("Bonded Puppet records must be an array.");
+      const next = new Map();
+      for (const record of records) {
+        if (!record || typeof record !== "object") continue;
+        const numericId = Number(record.memberNumber ?? record.id);
+        if (!Number.isSafeInteger(numericId) || numericId <= 0) continue;
+        const id = String(numericId);
+        if (!participantIsAuthorized(id)) continue;
+        const previous = participants.get(id);
+        const label = String(record.name || record.label || previous?.label || id).trim().slice(0, 80) || id;
+        next.set(id, {
+          id, label, bonded: true,
+          lastResponse: previous?.lastResponse || "Mutually verified bond",
+          metadata: { ...(previous?.metadata || {}), role: "puppet" }
+        });
+      }
+      for (const [id, previous] of participants) {
+        if (next.has(id)) continue;
+        for (const [requestId, request] of pending) {
+          if (String(request.packet.to) !== id) continue;
+          clearTimeout(request.timer);
+          pending.delete(requestId);
+          emitResponse({
+            protocol: PROTOCOL, version: MESSAGE_VERSION, kind: "response",
+            from: id, to: controllerId, requestId,
+            feature: request.packet.feature, command: request.packet.command,
+            status: "error", result: null,
+            error: { code: "BOND_REVOKED", message: "The mutually verified Puppet bond no longer exists." }
+          });
+        }
+        notifyStatus({ ...previous, bonded: false, lastResponse: "Relationship no longer verified" });
+      }
+      participants.clear();
+      for (const item of next.values()) {
+        participants.set(item.id, item);
+        notifyStatus({ ...item, metadata: { ...item.metadata } });
+      }
+      if (selectedId && !participants.has(selectedId)) setSelected(null);
+      renderDashboard();
+      return participantSnapshot();
+    }
+
     function updateParticipant(id, patch = {}) {
       const key = idFor(id);
 
@@ -250,8 +282,7 @@
 
       const previous = participants.get(key) || {
         id: key,
-        online: false,
-        lastSeen: 0,
+        bonded: false,
         metadata: {}
       };
 
@@ -270,28 +301,6 @@
       renderDashboard();
 
       return { ...next, metadata: { ...next.metadata } };
-    }
-
-    function setParticipantStatus(id, online, patch = {}) {
-      const isOnline = Boolean(online);
-
-      const statusPatch = {
-        ...patch,
-        online: isOnline
-      };
-
-      // Only a real online update refreshes the last-seen timestamp.
-      if (isOnline) {
-        statusPatch.lastSeen = Date.now();
-      }
-
-      const peer = updateParticipant(id, statusPatch);
-
-      if (!peer.online && selectedId === peer.id) {
-        setSelected(null);
-      }
-
-      return peer;
     }
 
     function setSelected(id) {
@@ -335,97 +344,34 @@
             record.result?.message ||
             record.error?.message ||
             record.status ||
-            "Response received",
-          lastSeen: Date.now(),
-          online: true
+            "Response received"
         });
       }
     }
 
     function receive(packet) {
-      if (
-        stopped ||
-        !packet ||
-        packet.protocol !== PROTOCOL ||
-        packet.version !== MESSAGE_VERSION ||
-        typeof packet.kind !== "string"
-      ) {
-        return;
-      }
-
-      if (packet.to && String(packet.to) !== controllerId) {
-        return;
-      }
-
+      if (stopped || !packet || packet.protocol !== PROTOCOL ||
+          packet.version !== MESSAGE_VERSION || packet.kind !== "response") return;
+      if (packet.to && String(packet.to) !== controllerId) return;
       const sender = String(packet.from || "");
-
-      if (!sender || sender === controllerId || sender === "undefined") {
+      if (!sender || sender === controllerId || sender === "undefined") return;
+      if (!participantIsAuthorized(sender)) {
+        participants.delete(sender);
+        if (selectedId === sender) setSelected(null);
+        renderDashboard();
         return;
       }
-
-      if (packet.kind === "hello" || packet.kind === "presence") {
-        // A server-authenticated Puppet is still ignored unless the local bond authorises it.
-        if (packet.metadata?.role !== "puppet" || !participantIsAuthorized(sender)) return;
-
-        updateParticipant(sender, {
-          online: true,
-          lastSeen: Date.now(),
-          label: packet.label || sender,
-          metadata: packet.metadata || {}
-        });
-
-        if (packet.kind === "hello") {
-          sendPacket({
-            kind: "presence",
-            to: sender,
-            label: options.label || "Puppeteer",
-            metadata: { role: "puppeteer" }
-          });
-        }
-
-        return;
-      }
-
-      if (packet.kind === "goodbye") {
-        // Ignore goodbye packets from unknown senders.
-        if (!participants.has(sender)) return;
-
-        setParticipantStatus(sender, false, {
-          lastResponse: "Disconnected"
-        });
-
-        return;
-      }
-
-      if (packet.kind === "response") {
-        if (!participantIsAuthorized(sender)) {
-          participants.delete(sender);
-          if (selectedId === sender) setSelected(null);
-          renderDashboard();
-          return;
-        }
-        const requestId =
-          packet.requestId == null ? "" : String(packet.requestId);
-
-        if (!requestId) return;
-
-        const request = pending.get(requestId);
-        if (!request) return;
-
-        // A response must match the exact participant and request.
-        if (String(request.packet.to) !== sender) return;
-        if (String(packet.to || "") !== controllerId) return;
-        if (String(packet.feature || "") !== request.packet.feature) return;
-        if (String(packet.command || "") !== request.packet.command) return;
-
-        if (!participants.has(sender)) return;
-
-        clearTimeout(request.timer);
-        pending.delete(requestId);
-
-        setParticipantStatus(sender, true);
-        emitResponse(packet);
-      }
+      const requestId = packet.requestId == null ? "" : String(packet.requestId);
+      if (!requestId) return;
+      const request = pending.get(requestId);
+      if (!request || String(request.packet.to) !== sender) return;
+      if (String(packet.to || "") !== controllerId ||
+          String(packet.feature || "") !== request.packet.feature ||
+          String(packet.command || "") !== request.packet.command ||
+          !participants.has(sender)) return;
+      clearTimeout(request.timer);
+      pending.delete(requestId);
+      emitResponse(packet);
     }
 
     function sendPacket(fields) {
@@ -446,44 +392,6 @@
         console.error("[Puppet Client Puppeteer] Transport send failed:", error);
         return false;
       }
-    }
-
-    function stopHeartbeat() {
-      if (heartbeatTimer !== null) {
-        clearInterval(heartbeatTimer);
-        heartbeatTimer = null;
-      }
-    }
-
-    function startHeartbeat() {
-      stopHeartbeat();
-
-      if (stopped || !transport) return;
-
-      heartbeatTimer = setInterval(() => {
-        if (stopped || !transport) return;
-
-        const cutoff = Date.now() - participantTimeoutMs;
-
-        for (const peer of [...participants.values()]) {
-          if (!participantIsAuthorized(peer.id)) {
-            participants.delete(peer.id);
-            if (selectedId === peer.id) setSelected(null);
-            notifyStatus({ ...peer, online: false, lastResponse: "Relationship no longer verified" });
-          } else if (peer.online && peer.lastSeen < cutoff) {
-            setParticipantStatus(peer.id, false, {
-              lastResponse: "Heartbeat lost"
-            });
-          }
-        }
-        renderDashboard();
-
-        sendPacket({
-          kind: "presence",
-          label: options.label || "Puppeteer",
-          metadata: { role: "puppeteer" }
-        });
-      }, heartbeatMs);
     }
 
     function setIdentity(nextId) {
@@ -535,8 +443,6 @@
         }
       }
 
-      stopHeartbeat();
-
       if (unsubscribeTransport) {
         try {
           unsubscribeTransport();
@@ -547,27 +453,6 @@
 
       transport = nextTransport || null;
       unsubscribeTransport = nextUnsubscribe;
-
-      if (transport) {
-        sendPacket({
-          kind: "hello",
-          label: options.label || "Puppeteer",
-          metadata: { role: "puppeteer" }
-        });
-
-        for (const peer of participants.values()) {
-          if (!peer.online) continue;
-
-          sendPacket({
-            kind: "presence",
-            to: peer.id,
-            label: options.label || "Puppeteer",
-            metadata: { role: "puppeteer" }
-          });
-        }
-
-        startHeartbeat();
-      }
 
       updateConnectionStatus();
       return true;
@@ -590,9 +475,8 @@
       }
 
       const peer = participants.get(String(participantId));
-
-      if (!peer || !peer.online) {
-        throw new Error("The selected participant is offline.");
+      if (!peer || !peer.bonded || !participantIsAuthorized(participantId)) {
+        throw new Error("Control is allowed only for a mutually verified Puppet bond.");
       }
 
       if (typeof command !== "string" || !command.trim()) {
@@ -738,8 +622,7 @@
         onParticipantStatus,
 
         updateParticipant,
-        setParticipantStatus,
-        createWorkspace,
+          createWorkspace,
 
         getSetting: (key, fallback, participantId = selectedId) => {
           const settings = readSettings(featureId, participantId);
@@ -898,82 +781,35 @@
 
     function renderDashboard() {
       if (!dashboard) return;
-
       const total = participants.size;
-      const online = [...participants.values()].filter(
-        item => item.online
-      ).length;
-
       const summary = dashboard.querySelector("[data-summary]");
       const list = dashboard.querySelector("[data-participants]");
-
       if (!summary || !list) return;
-
-      summary.textContent = `${online} online · ${total} discovered`;
+      summary.textContent = total + (total === 1 ? " bonded Puppet" : " bonded Puppets");
       list.replaceChildren();
-
-      if (!participants.size) {
-        list.appendChild(
-          text(
-            "p",
-            "No listeners discovered yet. Connect a transport or start the local demo.",
-            "lucy-muted"
-          )
-        );
-      }
-
-      for (
-        const peer of [...participants.values()].sort(
-          (a, b) =>
-            Number(b.online) - Number(a.online) ||
-            b.lastSeen - a.lastSeen
-        )
-      ) {
-        const card = text(
-          "article",
-          undefined,
-          `lucy-peer${selectedId === peer.id ? " selected" : ""}`
-        );
-
+      if (!total) list.appendChild(text(
+        "p", "No mutually verified Puppet bonds yet. Make a bond from a player's profile.", "lucy-muted"
+      ));
+      for (const peer of [...participants.values()].sort((a, b) =>
+        String(a.label || a.id).localeCompare(String(b.label || b.id))
+      )) {
+        const card = text("article", undefined, `lucy-peer${selectedId === peer.id ? " selected" : ""}`);
         const row = text("div", undefined, "lucy-peer-row");
         const name = text("strong", peer.label || peer.id);
-
-        const badge = text(
-          "span",
-          peer.online ? "ONLINE" : "OFFLINE",
-          peer.online ? "lucy-online" : "lucy-offline"
-        );
-
-        row.append(name, badge);
+        row.append(name, text("span", "BONDED", "lucy-online"));
         card.appendChild(row);
-
-        card.appendChild(
-          text(
-            "p",
-            `ID ${peer.id} · ${peer.lastResponse || "Ready"}`,
-            "lucy-muted"
-          )
-        );
-
-        const select = text(
-          "button",
-          selectedId === peer.id ? "Selected" : "Select",
-          "lucy-button"
-        );
-
+        card.appendChild(text("p", `ID ${peer.id} · ${peer.lastResponse || "Mutually verified bond"}`, "lucy-muted"));
+        const select = text("button", selectedId === peer.id ? "Selected" : "Select", "lucy-button");
         select.type = "button";
-        select.disabled = !peer.online;
-
+        select.disabled = !peer.bonded || !participantIsAuthorized(peer.id);
         select.addEventListener("click", () => {
           setSelected(peer.id);
           renderDashboard();
           updateSelectionLabel();
         });
-
         card.appendChild(select);
         list.appendChild(card);
       }
-
       updateSelectionLabel();
     }
 
@@ -986,15 +822,15 @@
         : null;
 
       label.textContent = peer
-        ? `${peer.label || peer.id} · ${peer.online ? "connected" : "offline"}`
-        : "No participant selected";
+        ? `${peer.label || peer.id} · mutually verified bond`
+        : "No Puppet selected";
     }
 
     function updateConnectionStatus() {
       if (!statusLine) return;
 
       statusLine.textContent = transport
-        ? "Transport ready · waiting for listeners"
+        ? "PUPPET/1 transport ready · bonded Puppet list"
         : "No transport connected";
     }
 
@@ -1167,7 +1003,7 @@
       dashboard.appendChild(
         text(
           "p",
-          "Connection overview and participant selection.",
+          "Mutually verified Puppet bonds and selection.",
           "lucy-muted"
         )
       );
@@ -1189,7 +1025,7 @@
       selection.appendChild(text("strong", "Selected participant"));
 
       selection.appendChild(
-        text("p", "No participant selected", "lucy-muted")
+        text("p", "No Puppet selected", "lucy-muted")
       );
 
       selection.lastChild.dataset.selection = "";
@@ -1198,12 +1034,12 @@
       const participantsCard = text("div", undefined, "lucy-card");
 
       participantsCard.appendChild(
-        text("strong", "Participants", "lucy-title")
+        text("strong", "Bonded Puppets", "lucy-title")
       );
 
       const summary = text(
         "p",
-        "0 online · 0 discovered",
+        "0 bonded Puppets",
         "lucy-muted"
       );
 
@@ -1250,20 +1086,7 @@
     function stop() {
       if (stopped) return;
 
-      // Notify connected listeners before disabling outgoing messages.
-      for (const item of participants.values()) {
-        if (item.online) {
-          sendPacket({
-            kind: "goodbye",
-            to: item.id,
-            metadata: { role: "puppeteer" }
-          });
-        }
-      }
-
       stopped = true;
-
-      stopHeartbeat();
 
       if (unsubscribeTransport) {
         try {
@@ -1328,12 +1151,13 @@
           : null,
 
       getParticipants: participantSnapshot,
+      syncBondedParticipants,
 
       selectParticipant: id => {
         const key = String(id);
         const item = participants.get(key);
 
-        if (!item || !item.online || !participantIsAuthorized(key)) return false;
+        if (!item || !item.bonded || !participantIsAuthorized(key)) return false;
 
         setSelected(key);
         renderDashboard();
