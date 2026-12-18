@@ -1,5 +1,5 @@
 
-/* Puppet Client Puppeteer UI Core: generic controller UI, feature registry and transport protocol.
+/* Puppet Client Puppeteer UI Core: Puppeteer role UI, feature registry and transport protocol.
  * Load before Puppeteer UI-Features.js. No platform-specific APIs are used here.
  */
 (() => {
@@ -66,14 +66,14 @@
     });
 
     return {
-      controller: endpoints[0],
+      puppeteer: endpoints[0],
       puppet: endpoints[1]
     };
   }
 
   function create(options = {}) {
-    let controllerId = String(
-      options.id || `controller-${Math.random().toString(36).slice(2, 9)}`
+    let puppeteerId = String(
+      options.id || `puppeteer-${Math.random().toString(36).slice(2, 9)}`
     );
 
     const features = new Map();
@@ -255,7 +255,7 @@
           pending.delete(requestId);
           emitResponse({
             protocol: PROTOCOL, version: MESSAGE_VERSION, kind: "response",
-            from: id, to: controllerId, requestId,
+            from: id, to: puppeteerId, requestId,
             feature: request.packet.feature, command: request.packet.command,
             status: "error", result: null,
             error: { code: "BOND_REVOKED", message: "The mutually verified Puppet bond no longer exists." }
@@ -352,9 +352,9 @@
     function receive(packet) {
       if (stopped || !packet || packet.protocol !== PROTOCOL ||
           packet.version !== MESSAGE_VERSION || packet.kind !== "response") return;
-      if (packet.to && String(packet.to) !== controllerId) return;
+      if (packet.to && String(packet.to) !== puppeteerId) return;
       const sender = String(packet.from || "");
-      if (!sender || sender === controllerId || sender === "undefined") return;
+      if (!sender || sender === puppeteerId || sender === "undefined") return;
       if (!participantIsAuthorized(sender)) {
         participants.delete(sender);
         if (selectedId === sender) setSelected(null);
@@ -365,7 +365,7 @@
       if (!requestId) return;
       const request = pending.get(requestId);
       if (!request || String(request.packet.to) !== sender) return;
-      if (String(packet.to || "") !== controllerId ||
+      if (String(packet.to || "") !== puppeteerId ||
           String(packet.feature || "") !== request.packet.feature ||
           String(packet.command || "") !== request.packet.command ||
           !participants.has(sender)) return;
@@ -385,7 +385,7 @@
           ...fields,
           protocol: PROTOCOL,
           version: MESSAGE_VERSION,
-          from: controllerId,
+          from: puppeteerId,
           sentAt: Date.now()
         });
       } catch (error) {
@@ -397,13 +397,13 @@
     function setIdentity(nextId) {
       const value = String(nextId ?? "").trim();
       if (!/^[1-9][0-9]*$/.test(value)) {
-        throw new TypeError("Controller identity must be a positive Bondage Club member number.");
+        throw new TypeError("Puppeteer identity must be a positive Bondage Club member number.");
       }
       if (transport) {
-        throw new Error("Controller identity cannot change while its transport is attached.");
+        throw new Error("Puppeteer identity cannot change while its transport is attached.");
       }
-      if (controllerId === value) return false;
-      controllerId = value;
+      if (puppeteerId === value) return false;
+      puppeteerId = value;
       for (const request of pending.values()) clearTimeout(request.timer);
       pending.clear();
       if (selectedId !== null) setSelected(null);
@@ -415,7 +415,7 @@
 
     function setTransport(nextTransport) {
       if (stopped) {
-        throw new Error("Cannot attach a transport to a stopped Puppet Client controller.");
+        throw new Error("Cannot attach a transport to a stopped Puppet Client Puppeteer.");
       }
 
       // Validate the replacement before changing the current connection.
@@ -487,7 +487,7 @@
       const normalizedFeature = String(featureId || "");
 
       const requestId =
-        `${controllerId}:${Date.now().toString(36)}:${++requestSequence}`;
+        `${puppeteerId}:${Date.now().toString(36)}:${++requestSequence}`;
 
       const packet = {
         kind: "command",
@@ -509,7 +509,7 @@
           protocol: PROTOCOL,
           kind: "response",
           from: String(participantId),
-          to: controllerId,
+          to: puppeteerId,
           requestId,
           feature: normalizedFeature,
           command: normalizedCommand,
@@ -935,14 +935,14 @@
       style.id = "pc-core-style";
 
       style.textContent = `
-        #pc-controller{position:fixed;z-index:2147483000;left:50%;top:10vh;transform:translateX(-50%);width:min(760px,94vw);height:min(760px,82vh);min-height:360px;display:flex;flex-direction:column;overflow:hidden;background:#0b080c;color:#f8eaf2;border:1px solid #e85a9e;border-radius:16px;box-shadow:0 12px 50px #000b,0 0 28px #e85a9e33;font:14px/1.45 system-ui,Segoe UI,sans-serif}
-        #pc-controller[hidden],#pc-bubble[hidden]{display:none}#pc-controller *{box-sizing:border-box}#pc-head{display:flex;align-items:center;justify-content:space-between;padding:13px 16px;background:#160e16;border-bottom:1px solid #48243a;cursor:move;touch-action:none;user-select:none}#pc-brand{font-weight:800;letter-spacing:2px;color:#ff8fc6}#pc-subtitle{font-size:11px;color:#a9909e}#pc-main{min-height:0;flex:1;display:grid;grid-template-columns:170px 1fr}#pc-nav{padding:12px 9px;background:#100b11;border-right:1px solid #382132;overflow:auto}.pc-nav-button{width:100%;text-align:left;background:transparent;color:#cbb6c3;border:1px solid transparent;border-radius:8px;padding:9px 10px;margin:2px 0;cursor:pointer}.pc-nav-button:hover,.pc-nav-button.active{color:#ffd2e8;background:#2a1423;border-color:#824365}.pc-nav-button.active{box-shadow:inset 2px 0 #ff77ba}#pc-stage{min-width:0;overflow:auto;padding:17px;scrollbar-color:#884365 #120d12}.pc-workspace[hidden]{display:none}.pc-card{background:#151017;border:1px solid #48273b;border-radius:12px;padding:14px;margin-bottom:12px}.pc-title{font-size:18px;color:#ff9bcc;margin:0 0 8px}.pc-muted{color:#bba5b3;font-size:12px;margin:5px 0}.pc-status{color:#ffb5d8;font-size:11px;padding:8px 14px;border-top:1px solid #382132}.pc-peer{background:#1b121b;border:1px solid #48273b;border-radius:10px;padding:12px;margin:8px 0}.pc-peer.selected{border-color:#f47cb6;background:#271522}.pc-peer-row{display:flex;justify-content:space-between;align-items:center;gap:8px}.pc-online{color:#ff8fc6;font-size:10px;font-weight:800}.pc-offline{color:#92818b;font-size:10px;font-weight:800}.pc-button{background:#291522;color:#ffc1df;border:1px solid #985075;border-radius:7px;padding:8px 11px;cursor:pointer;font-weight:700}.pc-button:hover:not(:disabled){background:#451b33;border-color:#ff8fc6}.pc-button:disabled{opacity:.45;cursor:not-allowed}.pc-field{display:grid;gap:6px;margin:12px 0}.pc-field input,.pc-field textarea{background:#100c11;color:#ffe4f1;border:1px solid #68415a;border-radius:7px;padding:8px}.pc-result{white-space:pre-wrap;overflow-wrap:anywhere;color:#f7d8e8;background:#100b11;border-radius:7px;padding:10px;min-height:38px}#pc-bubble{position:fixed;z-index:2147483001;right:26px;bottom:26px;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:#100b11;border:2px solid #f47cb6;color:#ff8fc6;font:bold 21px system-ui;box-shadow:0 0 22px #ef6da555;cursor:grab;touch-action:none;user-select:none}@media(max-width:560px){#pc-main{grid-template-columns:112px 1fr}#pc-stage{padding:10px}#pc-head{padding:10px}}
+        #pc-puppeteer{position:fixed;z-index:2147483000;left:50%;top:10vh;transform:translateX(-50%);width:min(760px,94vw);height:min(760px,82vh);min-height:360px;display:flex;flex-direction:column;overflow:hidden;background:#0b080c;color:#f8eaf2;border:1px solid #e85a9e;border-radius:16px;box-shadow:0 12px 50px #000b,0 0 28px #e85a9e33;font:14px/1.45 system-ui,Segoe UI,sans-serif}
+        #pc-puppeteer[hidden],#pc-bubble[hidden]{display:none}#pc-puppeteer *{box-sizing:border-box}#pc-head{display:flex;align-items:center;justify-content:space-between;padding:13px 16px;background:#160e16;border-bottom:1px solid #48243a;cursor:move;touch-action:none;user-select:none}#pc-brand{font-weight:800;letter-spacing:2px;color:#ff8fc6}#pc-subtitle{font-size:11px;color:#a9909e}#pc-main{min-height:0;flex:1;display:grid;grid-template-columns:170px 1fr}#pc-nav{padding:12px 9px;background:#100b11;border-right:1px solid #382132;overflow:auto}.pc-nav-button{width:100%;text-align:left;background:transparent;color:#cbb6c3;border:1px solid transparent;border-radius:8px;padding:9px 10px;margin:2px 0;cursor:pointer}.pc-nav-button:hover,.pc-nav-button.active{color:#ffd2e8;background:#2a1423;border-color:#824365}.pc-nav-button.active{box-shadow:inset 2px 0 #ff77ba}#pc-stage{min-width:0;overflow:auto;padding:17px;scrollbar-color:#884365 #120d12}.pc-workspace[hidden]{display:none}.pc-card{background:#151017;border:1px solid #48273b;border-radius:12px;padding:14px;margin-bottom:12px}.pc-title{font-size:18px;color:#ff9bcc;margin:0 0 8px}.pc-muted{color:#bba5b3;font-size:12px;margin:5px 0}.pc-status{color:#ffb5d8;font-size:11px;padding:8px 14px;border-top:1px solid #382132}.pc-peer{background:#1b121b;border:1px solid #48273b;border-radius:10px;padding:12px;margin:8px 0}.pc-peer.selected{border-color:#f47cb6;background:#271522}.pc-peer-row{display:flex;justify-content:space-between;align-items:center;gap:8px}.pc-online{color:#ff8fc6;font-size:10px;font-weight:800}.pc-offline{color:#92818b;font-size:10px;font-weight:800}.pc-button{background:#291522;color:#ffc1df;border:1px solid #985075;border-radius:7px;padding:8px 11px;cursor:pointer;font-weight:700}.pc-button:hover:not(:disabled){background:#451b33;border-color:#ff8fc6}.pc-button:disabled{opacity:.45;cursor:not-allowed}.pc-field{display:grid;gap:6px;margin:12px 0}.pc-field input,.pc-field textarea{background:#100c11;color:#ffe4f1;border:1px solid #68415a;border-radius:7px;padding:8px}.pc-result{white-space:pre-wrap;overflow-wrap:anywhere;color:#f7d8e8;background:#100b11;border-radius:7px;padding:10px;min-height:38px}#pc-bubble{position:fixed;z-index:2147483001;right:26px;bottom:26px;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:#100b11;border:2px solid #f47cb6;color:#ff8fc6;font:bold 21px system-ui;box-shadow:0 0 22px #ef6da555;cursor:grab;touch-action:none;user-select:none}@media(max-width:560px){#pc-main{grid-template-columns:112px 1fr}#pc-stage{padding:10px}#pc-head{padding:10px}}
       `;
 
       document.head.appendChild(style);
 
       panel = text("div");
-      panel.id = "pc-controller";
+      panel.id = "pc-puppeteer";
       panel.tabIndex = -1;
 
       const header = text("header");
@@ -1136,7 +1136,7 @@
     }
 
     const api = Object.freeze({
-      get id() { return controllerId; },
+      get id() { return puppeteerId; },
       protocol: PROTOCOL,
 
       registerFeature,
@@ -1207,7 +1207,7 @@
     protocol: PROTOCOL
   });
 
-  // Preserve the existing automatic controller creation behavior.
+  // Preserve the existing automatic puppeteer creation behavior.
   if (typeof document !== "undefined" && !ROOT.PuppetClientPuppeteer) {
     ROOT.PuppetClientPuppeteer = create();
   }

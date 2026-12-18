@@ -4,7 +4,7 @@
   const ROOT=window, STYLE_ID="pc-control-panel-style";
   ROOT.PuppetClientControlPanel?.stop?.();
   const controls=new Map();
-  const controller=ROOT.PuppetClientPuppeteer;
+  const puppeteer=ROOT.PuppetClientPuppeteer;
   let unregisterFeature=null, activeControl=null, activeCleanup=null, api=null;
   let featureApi=null, indexView=null, detailView=null, grid=null, search=null;
   let selectedLabel=null, detailBody=null, detailTitle=null, detailDescription=null;
@@ -97,9 +97,9 @@
   }
   function unregisterControl(id){id=String(id);if(!controls.has(id))return false;if(activeControl===id)close();controls.delete(id);render();return true;}
   function stop(){close();unregisterFeature?.();unregisterFeature=null;controls.clear();document.getElementById(STYLE_ID)?.remove();if(ROOT.PuppetClientControlPanel===api)delete ROOT.PuppetClientControlPanel;}
-  if(!controller||typeof controller.registerFeature!=="function"){console.error("[Puppet Client Control] DOM core unavailable.");return;}
+  if(!puppeteer||typeof puppeteer.registerFeature!=="function"){console.error("[Puppet Client Control] Puppeteer core unavailable.");return;}
   api=Object.freeze({registerControl,unregisterControl,getControls:()=>[...controls.values()].map(({mount,...x})=>({...x})),stop});
   ROOT.PuppetClientControlPanel=api;
-  unregisterFeature=controller.registerFeature({id:"control",title:"Control",mount});
+  unregisterFeature=puppeteer.registerFeature({id:"control",title:"Control",mount});
   console.info("[Puppet Client Control] Workspace ready.");
 })();

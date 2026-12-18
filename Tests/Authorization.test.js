@@ -20,15 +20,15 @@ function makeListener(allowed) {
     subscribe(handler) { receive = handler; return () => { receive = null; }; },
     close() {}
   };
-  const listener = window.PuppetClientPuppetCore.create({
+  const puppet = window.PuppetClientPuppetCore.create({
     id: "200",
     heartbeatMs: 60000,
-    authorizeController: id => allowed(id) === true
+    authorizePuppeteer: id => allowed(id) === true
   });
-  listener.registerCommand("luck.set", payload => payload.value);
-  listener.attachTransport(transport);
+  puppet.registerCommand("luck.set", payload => payload.value);
+  puppet.attachTransport(transport);
   return {
-    listener,
+    puppet,
     receive: packet => receive(packet),
     receiveFrom: (serverSender, packet) => receive({
       ...packet,
@@ -52,22 +52,22 @@ test("unbonded and wrong-role senders cannot register as Puppeteers", () => {
   env.receiveFrom("999", packet("command", "100", {
     requestId: "forged", command: "luck.set", feature: "luck", payload: {}
   }));
-  assert.equal(env.listener.getControllers().length, 0);
-  env.listener.stop();
+  assert.equal(env.puppet.getPuppeteers().length, 0);
+  env.puppet.stop();
 });
 
 test("a verified Puppeteer can send commands, but losing authorization blocks later commands", async () => {
   let allowed = true;
   const env = makeListener(id => id === "100" && allowed);
   let executions = 0;
-  env.listener.unregisterCommand("luck.set");
-  env.listener.registerCommand("luck.set", () => { executions += 1; return true; });
+  env.puppet.unregisterCommand("luck.set");
+  env.puppet.registerCommand("luck.set", () => { executions += 1; return true; });
   assert.equal(env.outbound.length, 0, "transport attach must not announce presence");
-  assert.equal(env.listener.getControllers().length, 0);
+  assert.equal(env.puppet.getPuppeteers().length, 0);
   const command = { requestId: "one", command: "luck.set", feature: "luck", payload: {} };
   env.receiveFrom("100", packet("command", "999", command));
-  assert.equal(env.listener.getControllers().length, 1);
-  assert.equal(env.listener.getControllers()[0].id, "100");
+  assert.equal(env.puppet.getPuppeteers().length, 1);
+  assert.equal(env.puppet.getPuppeteers()[0].id, "100");
   env.receiveFrom("100", packet("command", "999", command));
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(executions, 1);
@@ -81,6 +81,6 @@ test("a verified Puppeteer can send commands, but losing authorization blocks la
   }));
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(executions, 1);
-  assert.equal(env.listener.getControllers().length, 0);
-  env.listener.stop();
+  assert.equal(env.puppet.getPuppeteers().length, 0);
+  env.puppet.stop();
 });

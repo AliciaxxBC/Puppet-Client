@@ -209,12 +209,12 @@
     let timer = null;
     let stopped = false;
     let memberNumber = null;
-    let listener = null;
+    let puppetRuntime = null;
     let accountStore = null;
     let relationshipSession = null;
     let unsubscribeRelationshipChanges = null;
-    let controllerTransport = null;
-    let listenerTransport = null;
+    let puppeteerTransport = null;
+    let puppetTransport = null;
     let retryAt = 0;
     let pageHideHandler = null;
     const puppeteer = ROOT.PuppetClientPuppeteer;
@@ -231,7 +231,7 @@
     }
 
     function syncBondedPuppets(snapshot) {
-      if (!controller || !relationshipSession) return;
+      if (!puppeteer || !relationshipSession) return;
       const record = snapshot?.record || relationshipSession.getLocalRecord();
       const puppets = (record?.children || [])
         .filter(child => relationshipSession.isVerifiedPuppet(child.memberNumber))
@@ -246,8 +246,8 @@
       try { ROOT.PuppetBondDialogs?.setActionHandler?.(null); } catch {}
       try { unsubscribeRelationshipChanges?.(); } catch {}
       unsubscribeRelationshipChanges = null;
-      try { controller?.syncBondedParticipants?.([]); } catch {}
-      if (controller && puppeteer.getTransport?.()) {
+      try { puppeteer?.syncBondedParticipants?.([]); } catch {}
+      if (puppeteer && puppeteer.getTransport?.()) {
         try { puppeteer.attachTransport(null); } catch (error) {
           console.warn("[Puppet Client] Controller transport cleanup failed:", error);
         }
@@ -257,28 +257,28 @@
       }
       relationshipSession = null;
       try { ROOT.PuppetBondDialogs?.setActionHandler?.(null); } catch {}
-      try { controller?.setAuthorization?.(() => false); } catch {}
-      try { controller?.setSealed?.(false); } catch {}
+      try { puppeteer?.setAuthorization?.(() => false); } catch {}
+      try { puppeteer?.setSealed?.(false); } catch {}
       try { ROOT.PuppetClientPuppetFeatures?.stop?.(); } catch (error) {
         console.warn("[Puppet Client] Executor cleanup failed:", error);
       }
-      try { listener?.stop?.(); } catch (error) {
-        console.warn("[Puppet Client] Local listener cleanup failed:", error);
+      try { puppetRuntime?.stop?.(); } catch (error) {
+        console.warn("[Puppet Client] Local puppetRuntime cleanup failed:", error);
       }
-      try { controllerTransport?.close?.(); } catch {}
-      try { listenerTransport?.close?.(); } catch {}
-      listener = null;
+      try { puppeteerTransport?.close?.(); } catch {}
+      try { puppetTransport?.close?.(); } catch {}
+      puppetRuntime = null;
       if (ROOT.PuppetClientAccountStore === accountStore) delete ROOT.PuppetClientAccountStore;
       accountStore = null;
-      controllerTransport = null;
-      listenerTransport = null;
+      puppeteerTransport = null;
+      puppetTransport = null;
       memberNumber = null;
     }
 
     function startForCurrentAccount() {
       if (stopped || !gameIsReady()) return false;
       const nextMember = String(Number(ROOT.Player.MemberNumber));
-      if (memberNumber === nextMember && listener) return true;
+      if (memberNumber === nextMember && puppetRuntime) return true;
 
       if (memberNumber !== null) detachAccountRuntime();
 
@@ -291,7 +291,7 @@
 
       try {
         // The pre-login floating panel is already built. Re-identify that same
-        // controller before attaching a transport, keeping its UI and controls.
+        // puppeteer before attaching a transport, keeping its UI and controls.
         accountStore = ROOT.PuppetClientStorage.create(nextMember);
         ROOT.PuppetClientAccountStore = accountStore;
         puppeteer.setIdentity(nextMember);
@@ -311,22 +311,22 @@
           relationshipSession ? relationshipSession.handleAction(action) : false
         );
 
-        const nextListener = ROOT.PuppetClientPuppetCore.create({
+        const nextPuppet = ROOT.PuppetClientPuppetCore.create({
           id: nextMember,
           label: playerName,
           metadata: { name: playerName },
-          authorizeController: id => relationshipSession?.isVerifiedPuppeteer(id) === true
+          authorizePuppeteer: id => relationshipSession?.isVerifiedPuppeteer(id) === true
         });
         const nextControllerTransport = ROOT.PuppetClientTransport.create({
           role: "puppeteer",
           localId: nextMember
         });
-        const nextListenerTransport = ROOT.PuppetClientTransport.create({
+        const nextPuppetTransport = ROOT.PuppetClientTransport.create({
           role: "puppet",
           localId: nextMember
         });
 
-        const installs = ROOT.PuppetClientPuppetFeatures.compose(nextListener);
+        const installs = ROOT.PuppetClientPuppetFeatures.compose(nextPuppet);
         const failed = installs.filter(item => !item.installed);
         if (failed.length) {
           throw new Error("Local feature modules failed to install: " +
@@ -334,14 +334,14 @@
         }
 
         try {
-          void nextListener.restorePersistedCommands().catch(error =>
+          void nextPuppet.restorePersistedCommands().catch(error =>
             console.error("[Puppet Client] Saved Puppet feature settings could not be restored.", error)
           );
           puppeteer.attachTransport(nextControllerTransport);
-          nextListener.attachTransport(nextListenerTransport);
+          nextPuppet.attachTransport(nextPuppetTransport);
         } catch (error) {
           ROOT.PuppetClientPuppetFeatures.stop();
-          nextListener.stop();
+          nextPuppet.stop();
           try { ROOT.PuppetBondDialogs?.close?.(); } catch {}
           try { unsubscribeRelationshipChanges?.(); } catch {}
           unsubscribeRelationshipChanges = null;
@@ -349,14 +349,14 @@
           relationshipSession = null;
           ROOT.PuppetBondDialogs?.setActionHandler?.(null);
           nextControllerTransport.close();
-          nextListenerTransport.close();
+          nextPuppetTransport.close();
           puppeteer.attachTransport(null);
           throw error;
         }
 
-        listener = nextListener;
-        controllerTransport = nextControllerTransport;
-        listenerTransport = nextListenerTransport;
+        puppetRuntime = nextPuppet;
+        puppeteerTransport = nextControllerTransport;
+        puppetTransport = nextPuppetTransport;
         memberNumber = nextMember;
         console.info("[Puppet Client] Unified account runtime connected for member " + nextMember + ".");
         return true;
@@ -365,22 +365,22 @@
         console.error("[Puppet Client] Account runtime startup failed; retrying after cleanup.", error);
         try { unsubscribeRelationshipChanges?.(); } catch {}
         unsubscribeRelationshipChanges = null;
-        try { controller?.syncBondedParticipants?.([]); } catch {}
+        try { puppeteer?.syncBondedParticipants?.([]); } catch {}
         try { relationshipSession?.stop?.(); } catch {}
         relationshipSession = null;
         try { ROOT.PuppetBondDialogs?.setActionHandler?.(null); } catch {}
-        try { controller?.setAuthorization?.(() => false); } catch {}
-        try { controller?.setSealed?.(false); } catch {}
+        try { puppeteer?.setAuthorization?.(() => false); } catch {}
+        try { puppeteer?.setSealed?.(false); } catch {}
         try { ROOT.PuppetClientPuppetFeatures?.stop?.(); } catch {}
-        try { listener?.stop?.(); } catch {}
+        try { puppetRuntime?.stop?.(); } catch {}
         if (ROOT.PuppetClientAccountStore === accountStore) delete ROOT.PuppetClientAccountStore;
         accountStore = null;
-        try { controllerTransport?.close?.(); } catch {}
-        try { listenerTransport?.close?.(); } catch {}
+        try { puppeteerTransport?.close?.(); } catch {}
+        try { puppetTransport?.close?.(); } catch {}
         try { puppeteer.attachTransport(null); } catch {}
-        listener = null;
-        controllerTransport = null;
-        listenerTransport = null;
+        puppetRuntime = null;
+        puppeteerTransport = null;
+        puppetTransport = null;
         memberNumber = null;
         return false;
       }

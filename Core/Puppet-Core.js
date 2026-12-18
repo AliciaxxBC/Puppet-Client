@@ -11,23 +11,23 @@
   const MESSAGE_VERSION = 1;
 
   function create(options = {}) {
-    const listenerId = String(
+    const puppetId = String(
       options.id || `puppet-${Math.random().toString(36).slice(2, 9)}`
     );
 
     const commands = new Map();
-    const controllers = new Map();
+    const puppeteers = new Map();
     const responseCache = new Map();
     const inFlight = new Map();
 
     let transport = null;
     let unsubscribe = null;
     let active = true;
-    const authorizeController = typeof options.authorizeController === "function"
-      ? options.authorizeController : () => false;
+    const authorizePuppeteer = typeof options.authorizePuppeteer === "function"
+      ? options.authorizePuppeteer : () => false;
 
-    function controllerIsAuthorized(memberNumber) {
-      try { return authorizeController(String(memberNumber)) === true; }
+    function puppeteerIsAuthorized(memberNumber) {
+      try { return authorizePuppeteer(String(memberNumber)) === true; }
       catch (error) {
         console.warn("[Puppet Client] Controller authorization check failed closed.", error);
         return false;
@@ -47,7 +47,7 @@
           ...fields,
           protocol: PROTOCOL,
           version: MESSAGE_VERSION,
-          from: listenerId,
+          from: puppetId,
           sentAt: Date.now()
         });
       } catch (error) {
@@ -68,7 +68,7 @@
         protocol: PROTOCOL,
         version: MESSAGE_VERSION,
         kind: "response",
-        from: listenerId,
+        from: puppetId,
         to: String(request.from),
         requestId: String(request.requestId),
         feature: request.feature || "",
@@ -91,11 +91,11 @@
       const command = String(packet.command || "");
       const feature = packet.feature || "";
       const handler = commands.get(command);
-      const controller = controllers.get(sender);
+      const puppeteer = puppeteers.get(sender);
 
-      if (!controller) return;
-      if (!controllerIsAuthorized(sender)) {
-        controllers.delete(sender);
+      if (!puppeteer) return;
+      if (!puppeteerIsAuthorized(sender)) {
+        puppeteers.delete(sender);
         return;
       }
 
@@ -133,12 +133,12 @@
       }
 
       const context = Object.freeze({
-        controllerId: sender,
-        listenerId,
+        puppeteerId: sender,
+        puppetId,
         feature,
         command,
         requestId,
-        metadata: { ...controller.metadata },
+        metadata: { ...puppeteer.metadata },
         respond
       });
 
@@ -186,8 +186,8 @@
       if (!requestId) return;
 
       const sender = String(packet.from || "");
-      if (!sender || !controllers.has(sender) || !controllerIsAuthorized(sender)) {
-        if (sender) controllers.delete(sender);
+      if (!sender || !puppeteers.has(sender) || !puppeteerIsAuthorized(sender)) {
+        if (sender) puppeteers.delete(sender);
         return;
       }
 
@@ -223,14 +223,14 @@
     function receive(packet) {
       if (!active || !packet || packet.protocol !== PROTOCOL ||
           packet.version !== MESSAGE_VERSION || packet.kind !== "command") return;
-      if (packet.to && String(packet.to) !== listenerId) return;
+      if (packet.to && String(packet.to) !== puppetId) return;
       const sender = String(packet.from || "");
-      if (!sender || sender === listenerId) return;
-      if (!controllerIsAuthorized(sender)) {
-        controllers.delete(sender);
+      if (!sender || sender === puppetId) return;
+      if (!puppeteerIsAuthorized(sender)) {
+        puppeteers.delete(sender);
         return;
       }
-      controllers.set(sender, { id: sender, label: sender, metadata: {}, lastSeen: Date.now() });
+      puppeteers.set(sender, { id: sender, label: sender, metadata: {}, lastSeen: Date.now() });
       void runCommand(packet);
     }
 
@@ -311,8 +311,8 @@
             !saved.command.endsWith(".set")) continue;
         const handler = commands.get(saved.command);
         const context = Object.freeze({
-          controllerId: null,
-          listenerId,
+          puppeteerId: null,
+          puppetId,
           feature: featureId,
           command: saved.command,
           requestId: "restore",
@@ -345,20 +345,20 @@
       unsubscribe = null;
       transport = null;
       commands.clear();
-      controllers.clear();
+      puppeteers.clear();
       responseCache.clear();
       inFlight.clear();
       if (ROOT.PuppetClientPuppet === api) delete ROOT.PuppetClientPuppet;
     }
 
     const api = Object.freeze({
-      id: listenerId,
+      id: puppetId,
       protocol: PROTOCOL,
       registerCommand,
       unregisterCommand,
       getCommands: () => [...commands.keys()],
-      getControllers: () =>
-        [...controllers.values()].map(item => ({
+      getPuppeteers: () =>
+        [...puppeteers.values()].map(item => ({
           ...item,
           metadata: { ...item.metadata }
         })),
