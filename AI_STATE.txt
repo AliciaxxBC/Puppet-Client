@@ -77,7 +77,9 @@ E. Account storage, PUPPET/1 session/runtime, discovery removal, feature authori
 F. Final code review and test install link — DONE. Real-game acceptance and any merge to `main` remain reserved for the user.
 
 NEXT STEP:
-STEP 2 — DIAGNOSTICS AND BOOT REPAIR. Diagnosis from real source comparison:
+STEP 2 — DIAGNOSTICS AND BODY-READY BOOT GUARD — COMMITTED at 23ba50dd8a76115ada0df1c3d9239fd7e01751c4. Loader now logs under `[Puppet Client]`, waits for `document.body` rather than treating `document.head` as sufficient, logs exact missing runtime globals once per change, shows a dismissible on-screen error badge for loader/runtime startup failures, and logs panel creation/profile hook installation milestones. This does not yet solve the SDK dependency; next stage removes `@require` and loads a vendored Mod SDK before app modules.
+
+DIAGNOSIS FROM REAL SOURCE COMPARISON:
 - The loader relied on an external `@require` CDN SDK, then silently gated ALL post-login startup on `window.bcModSdk`/PuppetClientModSDK. Core/Mod-SDK.js returns without registering if the SDK global is absent; the runtime then polls `gameIsReady()` every 500ms with no missing-global diagnostic. This is the direct code path that explains no login registration, no profile hook and no account runtime; actual failure of the user's CDN request is NOT confirmed because no browser console was supplied.
 - All 24 modules are downloaded in parallel before any execute; only after all finish does the first source register the SDK. It is not a robust pre-login registration sequence.
 - The module loader only waits for documentElement/head, while Puppeteer-Core immediately appends the floating panel to document.body. No body-ready guard exists; a thrown module error is not shown on-screen.
