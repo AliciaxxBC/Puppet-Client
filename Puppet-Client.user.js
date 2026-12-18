@@ -2,7 +2,7 @@
 // @name         Puppet Client
 // @namespace    https://github.com/AliciaxxBC/Puppet-Client
 // @description  One shared Bondage Club client for Puppeteer/Puppet features.
-// @version      0.9.0
+// @version      0.10.0
 // @include      /^https:\/\/(?:[a-z0-9-]+\.)*(?:bondageprojects\.elementfx\.com|bondage-europe\.com|bondageeurope\.com|bondageprojects\.com|bondage-asia\.com)(?:\/.*)?$/
 // @exclude      *://*/changelog.html*
 // @run-at       document-end
@@ -25,8 +25,15 @@
   const API_URL="https://api.github.com/repos/"+REPOSITORY+"/git/ref/heads/"+CHANNEL;
   const RAW_BASE="https://raw.githubusercontent.com/"+REPOSITORY;
   const BOOTSTRAP_KEY="__PUPPET_CLIENT_REMOTE_LOADER__";
-  const SOURCES=[{"path":"dist/Puppet-Client.bootstrap.js"},{"path":"dist/Puppet-Client.runtime-1.js"},{"path":"dist/Puppet-Client.runtime-2.js"},{"path":"dist/Puppet-Client.runtime-3.js"}];
+  const LOADER_VERSION="0.10.0";
+  const MANIFEST_PATH="dist/manifest.json";
+  const MANIFEST_VERSION=1;
+  const ALLOWED_BUNDLES=["dist/Puppet-Client.bootstrap.js","dist/Puppet-Client.runtime-1.js","dist/Puppet-Client.runtime-2.js","dist/Puppet-Client.runtime-3.js"];
   const MIN_SOURCE_LENGTH=500;
+  const FETCH_ATTEMPTS=3;
+  const RETRY_BASE_MS=500;
+  const RETRY_MAX_MS=4000;
+  const START_ATTEMPTS=3;
   if(ROOT[BOOTSTRAP_KEY]){
     console.info(PREFIX,"Loader already started on this page; skipping duplicate execution.");
     return;
@@ -75,40 +82,124 @@
 
   ROOT.PuppetClientShowError = showErrorBadge;
 
+  function sleep(ms){
+    return new Promise(resolve=>setTimeout(resolve,ms));
+  }
+
+  async function fetchWithRetry(url,read,label){
+    let lastError=null;
+    for(let attempt=1;attempt<=FETCH_ATTEMPTS;attempt+=1){
+      try{
+        const response=await fetch(url,{method:"GET",cache:"no-store",credentials:"omit",mode:"cors"});
+        if(!response.ok)throw new Error(label+" returned HTTP "+response.status+".");
+        return await read(response);
+      }catch(error){
+        lastError=error;
+        if(attempt<FETCH_ATTEMPTS){
+          const delayMs=Math.min(RETRY_MAX_MS,RETRY_BASE_MS*Math.pow(2,attempt-1));
+          warn(label+" failed (attempt "+attempt+"/"+FETCH_ATTEMPTS+"); retrying in "+delayMs+" ms.",error);
+          await sleep(delayMs);
+        }
+      }
+    }
+    throw lastError instanceof Error?lastError:new Error(label+" failed.");
+  }
+
   async function resolveChannelCommit(){
     try{
-      const response=await fetch(API_URL+"?puppetFresh="+Date.now(),{
-        method:"GET",cache:"no-store",credentials:"omit",mode:"cors",
-        headers:{Accept:"application/vnd.github+json"}
-      });
-      if(!response.ok)throw new Error("GitHub ref lookup returned HTTP "+response.status+".");
-      const data=await response.json();
-      const sha=data&&data.object&&data.object.sha;
-      if(typeof sha!=="string"||!/^[0-9a-f]{40}$/i.test(sha))throw new Error("GitHub main ref response did not contain a commit SHA.");
-      log("Resolved "+CHANNEL+" to",sha+".");
-      return sha;
+      return await fetchWithRetry(API_URL+"?puppetFresh="+Date.now(),async response=>{
+        const data=await response.json();
+        const sha=data&&data.object&&data.object.sha;
+        if(typeof sha!=="string"||!/^[0-9a-f]{40}$/i.test(sha))throw new Error("GitHub main ref response did not contain a commit SHA.");
+        log("Resolved "+CHANNEL+" to",sha+".");
+        return sha;
+      },"GitHub ref lookup");
     }catch(error){
-      warn("Could not resolve a pinned "+CHANNEL+" commit; falling back to cache-busted "+CHANNEL+" URLs.",error);
+      warn("Could not resolve a pinned "+CHANNEL+" commit; using cache-busted "+CHANNEL+" URLs with manifest hash verification.",error);
       return CHANNEL;
     }
   }
 
-  async function downloadSource(entry,index,ref,stamp){
-    const url=RAW_BASE+"/"+ref+"/"+entry.path+"?puppetFresh="+stamp+"-"+index;
-    log("Downloading",entry.path);
-    const response=await fetch(url,{method:"GET",cache:"no-store",credentials:"omit",mode:"cors"});
-    if(!response.ok)throw new Error(entry.path+" download failed with HTTP "+response.status+".");
-    const source=await response.text();
-    const trimmed=source.trimStart().toLowerCase();
-    if(source.length<MIN_SOURCE_LENGTH)throw new Error(entry.path+" is unexpectedly small ("+source.length+" characters).");
-    if(trimmed.startsWith("<!doctype html")||trimmed.startsWith("<html"))throw new Error(entry.path+" returned HTML instead of JavaScript.");
-    if(!source.includes("(() =>"))throw new Error(entry.path+" did not contain the expected IIFE module wrapper.");
-    return {path:entry.path,url,source};
+  function parseVersion(value){
+    if(typeof value!=="string")return null;
+    const match=/^(\d+)\.(\d+)\.(\d+)$/.exec(value.trim());
+    if(!match)return null;
+    return [Number(match[1]),Number(match[2]),Number(match[3])];
   }
 
-  async function downloadSources(ref,stamp,startIndex){
-    const entries=SOURCES.slice(startIndex);
-    return Promise.all(entries.map((entry,offset)=>downloadSource(entry,startIndex+offset,ref,stamp)));
+  function compareVersions(left,right){
+    for(let index=0;index<3;index+=1){
+      if(left[index]!==right[index])return left[index]-right[index];
+    }
+    return 0;
+  }
+
+  function validateManifest(value){
+    if(!value||typeof value!=="object"||Array.isArray(value))throw new Error("Build manifest is not a JSON object.");
+    if(value.manifestVersion!==MANIFEST_VERSION)throw new Error("Build manifest version "+String(value.manifestVersion)+" is incompatible with loader v"+LOADER_VERSION+".");
+    if(value.channel!==CHANNEL)throw new Error("Build manifest channel is not "+CHANNEL+".");
+    if(typeof value.version!=="string"||parseVersion(value.version)===null)throw new Error("Build manifest has no valid application version.");
+    if(typeof value.buildId!=="string"||!/^[0-9a-f]{8,64}$/i.test(value.buildId))throw new Error("Build manifest has no valid build identifier.");
+    const minimum=parseVersion(value.minLoaderVersion);
+    if(!minimum)throw new Error("Build manifest has no valid minimum loader version.");
+    const current=parseVersion(LOADER_VERSION);
+    if(compareVersions(current,minimum)<0)throw new Error("This installed Puppet Client loader v"+LOADER_VERSION+" is older than the minimum compatible loader v"+value.minLoaderVersion+". Update the one-time userscript.");
+    if(!Array.isArray(value.bundles)||value.bundles.length!==ALLOWED_BUNDLES.length)throw new Error("Build manifest does not list the required Puppet Client bundles.");
+    value.bundles.forEach((entry,index)=>{
+      if(!entry||typeof entry!=="object")throw new Error("Build manifest contains an invalid bundle entry.");
+      if(entry.path!==ALLOWED_BUNDLES[index])throw new Error("Build manifest bundle "+String(entry.path)+" is not allowed at position "+(index+1)+".");
+      if(entry.order!==index+1)throw new Error("Build manifest bundle order is invalid for "+entry.path+".");
+      if(!Number.isInteger(entry.bytes)||entry.bytes<=0)throw new Error("Build manifest has an invalid size for "+entry.path+".");
+      if(typeof entry.sha256!=="string"||!/^[0-9a-f]{64}$/i.test(entry.sha256))throw new Error("Build manifest has no valid SHA-256 for "+entry.path+".");
+    });
+    return value;
+  }
+
+  async function fetchManifest(ref,stamp){
+    const url=RAW_BASE+"/"+ref+"/"+MANIFEST_PATH+"?puppetFresh="+stamp+"-manifest";
+    log("Downloading build manifest",MANIFEST_PATH);
+    const parsed=await fetchWithRetry(url,async response=>{
+      const text=await response.text();
+      const trimmed=text.trimStart().toLowerCase();
+      if(trimmed.startsWith("<!doctype html")||trimmed.startsWith("<html"))throw new Error("Build manifest returned HTML instead of JSON.");
+      try{return JSON.parse(text);}
+      catch(error){throw new Error("Build manifest is not valid JSON: "+String(error&&error.message||error));}
+    },"Build manifest");
+    return validateManifest(parsed);
+  }
+
+  async function sha256Hex(text){
+    const encoder=ROOT.TextEncoder||(typeof TextEncoder==="function"?TextEncoder:null);
+    const subtle=ROOT.crypto&&ROOT.crypto.subtle;
+    if(!encoder||!subtle||typeof subtle.digest!=="function")throw new Error("SHA-256 integrity verification is unavailable in this browser context.");
+    const bytes=encoder.encode(text);
+    const digest=await subtle.digest("SHA-256",bytes);
+    return Array.from(new Uint8Array(digest)).map(byte=>byte.toString(16).padStart(2,"0")).join("");
+  }
+
+  async function downloadBundle(entry,ref,stamp){
+    const url=RAW_BASE+"/"+ref+"/"+entry.path+"?puppetFresh="+stamp+"-"+entry.order;
+    log("Downloading",entry.path);
+    return fetchWithRetry(url,async response=>{
+      const source=await response.text();
+      const trimmed=source.trimStart().toLowerCase();
+      const encoder=ROOT.TextEncoder||(typeof TextEncoder==="function"?TextEncoder:null);
+      const byteLength=encoder?encoder.encode(source).length:source.length;
+      if(byteLength!==entry.bytes)throw new Error(entry.path+" size "+byteLength+" does not match manifest size "+entry.bytes+".");
+      if(source.length<MIN_SOURCE_LENGTH)throw new Error(entry.path+" is unexpectedly small ("+source.length+" characters).");
+      if(trimmed.startsWith("<!doctype html")||trimmed.startsWith("<html"))throw new Error(entry.path+" returned HTML instead of JavaScript.");
+      if(!source.includes("(() =>"))throw new Error(entry.path+" did not contain the expected IIFE module wrapper.");
+      const actualHash=await sha256Hex(source);
+      if(actualHash.toLowerCase()!==entry.sha256.toLowerCase())throw new Error(entry.path+" failed SHA-256 integrity verification.");
+      return {path:entry.path,url,source};
+    },entry.path);
+  }
+
+  async function downloadBundles(manifest,ref,stamp){
+    // Validate every required bundle before executing any application code.
+    const files=await Promise.all(manifest.bundles.map(entry=>downloadBundle(entry,ref,stamp)));
+    if(files.length!==ALLOWED_BUNDLES.length)throw new Error("Not all Puppet Client bundles were downloaded.");
+    return files;
   }
 
   function findNonce(){
@@ -485,23 +576,33 @@
   }
 
   async function start(){
-    log("Loader started on",location.href);
+    log("Loader v"+LOADER_VERSION+" started on",location.href);
     log("Waiting for document.body before creating the panel or loading modules.");
     await waitForDocumentBody();
     log("document.body is ready.");
 
+    state.status="resolving";
     const ref=await resolveChannelCommit();
     state.commit=ref;
-    const stamp=Date.now().toString(36);
+    const stamp=Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,8);
     const nonce=findNonce();
     if(nonce)log("A page CSP nonce was found; using nonce-authorised inline execution where permitted.");
     else log("No page CSP nonce found; using Blob or cache-busted external-script execution.");
 
+    const manifest=await fetchManifest(ref,stamp);
+    state.buildId=manifest.buildId;
+    state.version=manifest.version;
+    log("Validated build manifest for version",manifest.version,"build",manifest.buildId,"on",ref+".");
+
+    state.status="downloading";
+    const files=await downloadBundles(manifest,ref,stamp);
+    log("Downloaded and validated",files.length,"application bundles from",ref+".");
+    const bootstrap=files[0];
+
     state.status="registering";
-    const bootstrap=await downloadSource(SOURCES[0],0,ref,stamp);
     await executeSource(bootstrap,nonce);
     state.executed+=1;
-    log("Loaded SDK bootstrap bundle",bootstrap.path,"("+state.executed+"/"+SOURCES.length+").");
+    log("Loaded SDK bootstrap bundle",bootstrap.path,"("+state.executed+"/"+files.length+").");
     if(!ROOT.bcModSdk||typeof ROOT.bcModSdk.registerMod!=="function"){
       throw new Error("Mod SDK v1.2.0 did not expose window.bcModSdk.registerMod.");
     }
@@ -513,14 +614,11 @@
     if(!registered)throw new Error("Puppet Client registration is missing from bcModSdk.getModsInfo().");
     log("Mod SDK registered before login:",registration.identity.fullName,"v"+registration.identity.version);
 
-    state.status="downloading";
-    const remaining=await downloadSources(ref,stamp,1);
-    log("Downloaded and validated",remaining.length,"application modules from",ref+".");
     state.status="executing";
-    for(const file of remaining){
+    for(const file of files.slice(1)){
       await executeSource(file,nonce);
       state.executed+=1;
-      log("Loaded runtime bundle",file.path,"("+state.executed+"/"+SOURCES.length+").");
+      log("Loaded runtime bundle",file.path,"("+state.executed+"/"+files.length+").");
     }
     if(!ROOT.PuppetClientTethering){
       throw new Error("Tethering tab did not register inside the Puppet Client panel.");
@@ -528,15 +626,37 @@
     if(!ROOT.PuppetClientPuppeteer){
       throw new Error("Puppeteer panel module did not create its runtime.");
     }
+    if(!ROOT.PuppetClientLayers){
+      throw new Error("Centralized layer priorities did not load.");
+    }
     startRuntime();
     state.status="ready";
-    log("Module loading complete; account runtime monitor started.");
+    log("Module loading complete for build"+(manifest.buildId?" "+manifest.buildId:"")+"; account runtime monitor started.");
   }
 
-  start().catch(error=>{
+  async function runLoader(){
+    let lastError=null;
+    for(let attempt=1;attempt<=START_ATTEMPTS;attempt+=1){
+      try{
+        await start();
+        return;
+      }catch(error){
+        lastError=error;
+        fail("Startup attempt "+attempt+"/"+START_ATTEMPTS+" failed.",error);
+        if(state.executed>0)break;
+        if(attempt<START_ATTEMPTS){
+          state.status="retrying";
+          state.error=String(error&&error.message||error);
+          const delayMs=Math.min(RETRY_MAX_MS,RETRY_BASE_MS*Math.pow(2,attempt-1));
+          await sleep(delayMs);
+        }
+      }
+    }
     state.status="failed";
-    state.error=String(error&&error.message||error);
-    fail("Startup stopped; no further source files or runtime bootstrap will execute.",error);
+    state.error=String(lastError&&lastError.message||lastError||"Unknown startup error");
+    fail("Startup stopped; no further source files or runtime bootstrap will execute.",lastError);
     showErrorBadge(state.error);
-  });
+  }
+
+  runLoader();
 })();

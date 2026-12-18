@@ -50,6 +50,11 @@
     delete stable.pendingTransactionId;
     delete stable.pendingTransaction;
     delete stable.pendingBond;
+    // The Safemode rollback high-water mark advances with wall time and must
+    // not look like a conflicting relationship revision to another account.
+    if (stable.safemode && typeof stable.safemode === "object") {
+      delete stable.safemode.highWater;
+    }
     return canonical(stable);
   }
 
@@ -73,6 +78,9 @@
       (value.domBlocked === undefined || value.domBlocked === null ||
         (!!value.domBlocked && typeof value.domBlocked === "object" &&
           !!memberNumber(value.domBlocked.by))) &&
+      (value.safemode === undefined ||
+        (value.safemode && typeof value.safemode === "object" &&
+          !Array.isArray(value.safemode))) &&
       (value.allowRequests === undefined || typeof value.allowRequests === "boolean") &&
       Array.isArray(value.blockedMembers) &&
       value.cooldowns && typeof value.cooldowns === "object" &&
@@ -91,7 +99,21 @@
       throw new TypeError("The relationship session requires the current account store and transport.");
     }
 
-    const now = typeof options.now === "function" ? options.now : Date.now;
+    let trustedWall = Date.now();
+    const pageStartWall = trustedWall;
+    const hasMonotonic = typeof performance !== "undefined" &&
+      performance && typeof performance.now === "function";
+    const pageStartMono = hasMonotonic ? performance.now() : null;
+    function trustedNow() {
+      const wall = Date.now();
+      const mono = pageStartMono !== null
+        ? pageStartWall + (performance.now() - pageStartMono)
+        : wall;
+      // A wall clock moved backwards cannot move the session clock backwards.
+      trustedWall = Math.max(trustedWall, wall, mono);
+      return trustedWall;
+    }
+    const now = typeof options.now === "function" ? options.now : trustedNow;
     const setTimeoutFn = options.setTimeout || setTimeout;
     const clearTimeoutFn = options.clearTimeout || clearTimeout;
     const verifiedPeers = new Set();
@@ -140,6 +162,19 @@
         notice: lastNotice ? { ...lastNotice } : null,
         domBlocked: !!(record && record.domBlocked),
         requestsAllowed: !(record && record.allowRequests === false),
+        safemode: world && Engine.getSafemode
+          ? (() => {
+              const result = Engine.getSafemode(world, ownId, now());
+              return result.ok ? {
+                enabled: result.enabled,
+                protected: result.protected,
+                overridden: result.overridden,
+                mode: result.mode,
+                expiresAt: result.expiresAt,
+                remainingMs: result.remainingMs
+              } : { enabled: false, protected: false, overridden: false, mode: null, expiresAt: null, remainingMs: null };
+            })()
+          : { enabled: false, protected: false, overridden: false, mode: null, expiresAt: null, remainingMs: null },
         sealed: !!(record && record.seal),
         locallyBlocked: !!(record && record.blocked),
         pendingOutgoing: [...pendingOutgoing.keys()],
@@ -527,7 +562,7 @@
           if (rollback.ok) saveWorld(rollback.state);
           return { ok: false, message: "The request could not be sent in this room." };
         }
-        return { ok: true, message: "Request sent. It creates no bond unless the target Accepts, waits five seconds and clicks Confirm." };
+        return { ok: true, message: "Request sent. It creates no bond unless the target clicks Yes and then Confirm after the three-second confirmation delay." };
       }
 
       if (type === "block") {
@@ -577,7 +612,7 @@
         }
       } else if (type === "release") {
         const target = id;
-        result = Engine.releaseBond(world, ownId, target);
+        result = Engine.releaseBond(world, ownId, target, nowValue, action.initiatedAt);
         peerId = target;
         message = { kind: "release", puppet: target };
       } else if (type === "safeword") {
@@ -596,6 +631,14 @@
         if (typeof Engine.setAllowRequests !== "function") return false;
         result = Engine.setAllowRequests(world, ownId, action.enabled === true, nowValue);
         peerId = null;
+      } else if (type === "safemode") {
+        if (typeof Engine.setSafemode !== "function") return false;
+        result = Engine.setSafemode(world, ownId, action.enabled === true, nowValue);
+        peerId = null;
+      } else if (type === "safemode-override") {
+        if (typeof Engine.setSafemodeOverride !== "function") return false;
+        result = Engine.setSafemodeOverride(world, ownId, action.mode, action.durationMs, nowValue);
+        peerId = null;
       } else if (type === "localBlock") {
         result = Engine.setLocalBlock(world, ownId, action.enabled === true, nowValue);
         peerId = null;
@@ -604,17 +647,18 @@
         result = Engine.sealPuppet(world, ownId, target, nowValue);
         peerId = target;
         message = { kind: "seal", puppet: target };
-      } else if (type === "swap") {
+      } else if (type === "swap" || type === "transfer") {
         const target = id;
         if (!target) return false;
         const txId = generateTransactionId(target);
-        result = Engine.requestSwap(world, ownId, target, nowValue, txId);
+        result = Engine.requestSwap(world, ownId, target, nowValue, txId, action.initiatedAt);
         peerId = target;
         if (result.ok) {
           message = {
             kind: "swap",
             puppet: target,
             transactionId: txId,
+            initiatedAt: action.initiatedAt,
             accountRecords: requestGraphBundle()
           };
         }
@@ -644,7 +688,7 @@
           }
         }
       }
-      if ((type === "safeword" || type === "allowRequests") && Array.isArray(result.cancelledTransactions)) {
+      if ((type === "safeword" || type === "allowRequests" || type === "safemode") && Array.isArray(result.cancelledTransactions)) {
         for (const cancelled of result.cancelledTransactions) {
           const txId = typeof cancelled === "string" ? cancelled : cancelled && cancelled.transactionId;
           const tx = txId && world.transactions[txId];
@@ -652,12 +696,13 @@
             ? cancelled.peer
             : tx && (tx.requester === ownId ? tx.target : tx.requester);
           if (peer && peer !== peerId) {
-            sendToPeer({ kind: "cancel", transactionId: txId, reason: type === "safeword" ? "SAFEWORD" : "REQUESTS_DISABLED" }, peer);
+            sendToPeer({ kind: "cancel", transactionId: txId, reason: type === "safeword" ? "SAFEWORD" : type === "safemode" ? "SAFEMODE" : "REQUESTS_DISABLED" }, peer);
           }
         }
       }
-      if (message && peerId) sendToPeer(message, peerId, type === "swap");
-      if (type === "confirm" && result.transaction) {
+      if (message && peerId) sendToPeer(message, peerId, type === "swap" || type === "transfer");
+      if ((type === "confirm" || type === "accept") && result.transaction &&
+          (result.transaction.phase === "confirmed" || result.transaction.phase === "preparing")) {
         advanceTransaction(result.transaction.id);
       }
       if ((type === "release" || type === "seal") && peerId) {
@@ -856,7 +901,7 @@
             currentTx.kind === "bond" && currentTx.requester === ownId) {
           lastNotice = {
             title: "Request accepted",
-            message: "The target has accepted. They must wait five seconds and click Confirm; the tether is not active until the two-account commit completes.",
+            message: "The target clicked Yes. They must wait three seconds and click Confirm; the tether is not active until the two-account commit completes.",
             isError: false,
             at: now()
           };
@@ -1009,10 +1054,21 @@
       const room = new Set(roomCharacters().map(character =>
         memberNumber(character && character.MemberNumber)
       ).filter(Boolean));
-      // Direct tether peers and players present in the room are reconciled
-      // first; all other saved peers follow without any truncation.
+      // The most recently controlled peer, then other direct tether peers and
+      // players present in the room, are reconciled first; all other saved
+      // peers follow without any truncation.
+      let remembered = null;
+      try {
+        const stored = typeof store.getLastControlledPeer === "function"
+          ? store.getLastControlledPeer() : null;
+        remembered = stored ? memberNumber(stored) : null;
+      } catch (error) {
+        console.warn("[Puppet Client] Could not read the last controlled participant.", error);
+      }
       return [...ids].sort((a, b) => {
-        const score = id => (direct.has(id) ? 0 : 2) + (room.has(id) ? 0 : 1);
+        const score = id =>
+          (id === remembered ? 0 : direct.has(id) ? 2 : 4) +
+          (room.has(id) ? 0 : 1);
         return score(a) - score(b) || Number(a) - Number(b);
       });
     }
@@ -1077,6 +1133,16 @@
     function expireAndRetry() {
       if (!active || !world) return;
       const current = now();
+      if (typeof Engine.touchSafemode === "function") {
+        const safemodeResult = Engine.touchSafemode(world, current);
+        if (safemodeResult.ok) {
+          world = safemodeResult.state;
+          const ownSafemode = world.accounts[ownId] && world.accounts[ownId].safemode;
+          const hasTemporary = !!(ownSafemode && ownSafemode.enabled &&
+            ownSafemode.override && ownSafemode.override.mode === "temporary");
+          if (safemodeResult.changed || hasTemporary) saveWorld();
+        }
+      }
       const expiredResult = Engine.expireTransactions(world, current);
       if (expiredResult.ok && expiredResult.expired.length) {
         world = expiredResult.state;
@@ -1124,6 +1190,12 @@
       }
       for (const pending of pendingOutgoing.values()) {
         if (Number.isFinite(pending?.expiresAt)) nextAt = Math.min(nextAt, pending.expiresAt);
+      }
+      const ownSafemode = localRecord()?.safemode;
+      if (ownSafemode && ownSafemode.enabled && ownSafemode.override &&
+          ownSafemode.override.mode === "temporary" &&
+          Number.isFinite(ownSafemode.override.expiresAt)) {
+        nextAt = Math.min(nextAt, ownSafemode.override.expiresAt);
       }
       for (const peer of reconciliationPeerIds()) {
         if (verifiedPeers.has(peer)) {
@@ -1210,6 +1282,11 @@
       },
       getJournal: () => (typeof store.getJournal === "function" ? store.getJournal() : []),
       isRequestsAllowed: () => !(localRecord() && localRecord().allowRequests === false),
+      getSafemodeStatus: () => {
+        if (!world || typeof Engine.getSafemode !== "function") return null;
+        const result = Engine.getSafemode(world, ownId, now());
+        return result.ok ? result : null;
+      },
       getVerifiedPeers: () => [...verifiedPeers],
       reconcile() {
         try { return reconcileKnownPeers(); }

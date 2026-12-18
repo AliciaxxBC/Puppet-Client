@@ -2,14 +2,19 @@
 
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const crypto = require("node:crypto");
 
 const ROOT = path.resolve(__dirname, "..");
+const MANIFEST_VERSION = 1;
+const CHANNEL = "main";
+const MIN_LOADER_VERSION = "0.10.0";
 const BUNDLES = {
   "dist/Puppet-Client.bootstrap.js": [
     "Core/Vendor-Mod-SDK.js",
     "Core/Mod-SDK.js"
   ],
   "dist/Puppet-Client.runtime-1.js": [
+    "Core/Layers.js",
     "Core/Storage.js",
     "Core/Puppeteer-Core.js",
     "Core/Puppet-Core.js",
@@ -39,7 +44,17 @@ const BUNDLES = {
   ]
 };
 
+function sha256(buffer) {
+  return crypto.createHash("sha256").update(buffer).digest("hex");
+}
+
 async function build() {
+  const packageJson = JSON.parse(
+    await fs.readFile(path.join(ROOT, "package.json"), "utf8")
+  );
+  const manifestBundles = [];
+  let order = 0;
+
   for (const [output, modules] of Object.entries(BUNDLES)) {
     const parts = [];
     for (const modulePath of modules) {
@@ -49,10 +64,43 @@ async function build() {
       );
     }
     const destination = path.join(ROOT, output);
+    const content = parts.join("");
+    const bytes = Buffer.from(content, "utf8");
     await fs.mkdir(path.dirname(destination), { recursive: true });
-    await fs.writeFile(destination, parts.join(""), "utf8");
+    await fs.writeFile(destination, content, "utf8");
+    order += 1;
+    manifestBundles.push({
+      order,
+      path: output,
+      bytes: bytes.length,
+      sha256: sha256(bytes)
+    });
     process.stdout.write(`Built ${output} from ${modules.length} source modules.\n`);
   }
+
+  const buildId = sha256(
+    Buffer.from(
+      manifestBundles.map(item => `${item.path}:${item.sha256}`).join("\n"),
+      "utf8"
+    )
+  ).slice(0, 16);
+  const manifest = {
+    manifestVersion: MANIFEST_VERSION,
+    channel: CHANNEL,
+    version: packageJson.version,
+    buildId,
+    minLoaderVersion: MIN_LOADER_VERSION,
+    bundles: manifestBundles
+  };
+  const manifestPath = path.join(ROOT, "dist/manifest.json");
+  await fs.writeFile(
+    manifestPath,
+    JSON.stringify(manifest, null, 2) + "\n",
+    "utf8"
+  );
+  process.stdout.write(
+    `Built dist/manifest.json for version ${manifest.version} (build ${manifest.buildId}).\n`
+  );
 }
 
 build().catch(error => {

@@ -8,6 +8,8 @@
   const ROOT = window;
   const STYLE_ID = "pc-tethering-style";
   const POPUP_STYLE_ID = "pc-tethering-popup-style";
+  const LAYERS = ROOT.PuppetClientLayers || {};
+  const POPUP_Z = Number(LAYERS.POPUP) || 2147483400;
   const puppeteer = ROOT.PuppetClientPuppeteer;
 
   function memberNumber(value) {
@@ -45,6 +47,7 @@
       return {
         record: null, verifiedRecord: null, verifiedPeers: [], notice: null,
         domBlocked: false, requestsAllowed: true, pendingOutgoing: [],
+        safemode: { enabled: false, protected: false, overridden: false, mode: null, expiresAt: null, remainingMs: null },
         syncingPeers: [], names: {}, journal: [], journalHealth: null
       };
     }
@@ -56,6 +59,9 @@
       notice: null,
       domBlocked: typeof current.isDomBlocked === "function" ? current.isDomBlocked() : false,
       requestsAllowed: typeof current.isRequestsAllowed === "function" ? current.isRequestsAllowed() : true,
+      safemode: typeof current.getSafemodeStatus === "function"
+        ? (current.getSafemodeStatus() || { enabled: false, protected: false, overridden: false, mode: null, expiresAt: null, remainingMs: null })
+        : { enabled: false, protected: false, overridden: false, mode: null, expiresAt: null, remainingMs: null },
       pendingOutgoing: [], syncingPeers: [], names: {}, journal: [], journalHealth: null
     };
   }
@@ -172,7 +178,7 @@
         styleNode = make("style");
         styleNode.id = POPUP_STYLE_ID;
         styleNode.textContent = `
-          .pc-tether-popup{position:fixed;z-index:2147483200;left:50%;top:50%;transform:translate(-50%,-50%);width:min(340px,92vw);max-height:88vh;overflow:auto;box-sizing:border-box;background:#100b11;color:#f8eaf2;border:1px solid #e85a9e;border-radius:14px;padding:16px;box-shadow:0 12px 50px #000c,0 0 28px #e85a9e44;font:14px/1.45 system-ui,Segoe UI,sans-serif}
+          .pc-tether-popup{position:fixed;z-index:${POPUP_Z};left:50%;top:50%;transform:translate(-50%,-50%);width:min(340px,92vw);max-height:88vh;overflow:auto;box-sizing:border-box;background:#100b11;color:#f8eaf2;border:1px solid #e85a9e;border-radius:14px;padding:16px;box-shadow:0 12px 50px #000c,0 0 28px #e85a9e44;font:14px/1.45 system-ui,Segoe UI,sans-serif}
           .pc-tether-popup[hidden]{display:none}
           .pc-tether-popup *{box-sizing:border-box}
           .pc-tether-popup h2{font-size:16px;color:#ff9bcc;margin:0 0 8px}
@@ -208,14 +214,16 @@
       refs = { key: lastKey, yes: null, no: null, confirm: null, cancel: null, countdown: null, error: null };
       root.replaceChildren();
       if (view.type === "request") {
-        root.appendChild(make("h2", "", tx.kind === "swap" ? "Incoming Swap Control Request" : "Incoming Tether Request"));
+        root.appendChild(make("h2", "", tx.kind === "swap" ? "Incoming Transfer Control Request" : "Incoming Tether Request"));
         root.appendChild(make("div", "pc-tether-name", playerLabel(requesterName, requesterId)));
         root.appendChild(make("p", "",
           tx.kind === "swap"
-            ? requesterName + " (" + requesterId + ") wants to swap control with you. Your current tether stays active unless both players Accept and Confirm."
+            ? requesterName + " (" + requesterId + ") currently controls you and requests Transfer Control. Accepting makes you the controller and makes them your Puppet. Declining keeps the current tether."
             : requesterName + " (" + requesterId + ") wants to become your sole Puppeteer."));
         root.appendChild(make("p", "",
-          "No is available immediately. Yes stays disabled for five seconds and opens a separate confirmation step with its own five-second countdown."));
+          tx.kind === "swap"
+            ? "Accept and Decline are available immediately. No countdown or second confirmation is needed."
+            : "No is available immediately. Yes is available immediately and opens a separate confirmation step with a three-second countdown."));
         const countdown = make("div", "pc-tether-countdown", "");
         root.appendChild(countdown);
         const actions = make("div", "pc-tether-actions");
@@ -245,13 +253,11 @@
         root.appendChild(make("div", "pc-tether-error", ""));
         refs.error = root.children[root.children.length - 1];
       } else {
-        root.appendChild(make("h2", "", tx.kind === "swap" ? "Confirm Control Swap" : "Confirm Tether"));
+        root.appendChild(make("h2", "", "Confirm Tether"));
         root.appendChild(make("p", "",
-          tx.kind === "swap"
-            ? requesterName + " (" + requesterId + ") and you are swapping control. Unrelated relationships are kept."
-            : requesterName + " (" + requesterId + ") will become your sole Puppeteer."));
+          requesterName + " (" + requesterId + ") will become your sole Puppeteer."));
         root.appendChild(make("p", "",
-          "This is a separate confirmation screen. Confirm stays disabled for five seconds and needs a deliberate click. No automatic confirmation is possible."));
+          "This is a separate confirmation screen. Confirm stays disabled for three seconds and needs a deliberate click. No automatic confirmation is possible."));
         const countdown = make("div", "pc-tether-countdown", "");
         root.appendChild(countdown);
         const actions = make("div", "pc-tether-actions");
@@ -309,15 +315,19 @@
         refs.error.hidden = !lastError;
       }
       if (view.type === "request") {
-        const readyAt = Number.isFinite(tx.acceptReadyAt) ? tx.acceptReadyAt : Date.now();
-        applyGate(refs.yes, tx.kind === "swap" ? "Accept" : "Yes", readyAt,
-          refs.countdown,
-          tx.kind === "swap" ? "Accept available in" : "Yes available in",
-          tx.kind === "swap"
-            ? "You may now Accept or Decline."
-            : "You may now choose Yes or No. Yes opens the separate confirmation screen.");
+        // Yes / Accept and No / Decline are immediately available. Only the
+        // separate bond Confirm screen has a three-second engine-enforced gate.
+        if (refs.yes) {
+          refs.yes.disabled = false;
+          refs.yes.textContent = tx.kind === "swap" ? "Accept" : "Yes";
+        }
+        if (refs.countdown) {
+          refs.countdown.textContent = tx.kind === "swap"
+            ? "Accept or Decline now."
+            : "Yes is available now. It opens the separate confirmation screen.";
+        }
       } else {
-        const readyAt = Number.isFinite(tx.confirmReadyAt) ? tx.confirmReadyAt : Date.now() + 5000;
+        const readyAt = Number.isFinite(tx.confirmReadyAt) ? tx.confirmReadyAt : Date.now() + 3000;
         applyGate(refs.confirm, "Confirm", readyAt, refs.countdown,
           "Confirm available in",
           "You may now confirm. A separate click is required.");
@@ -382,6 +392,10 @@
     let roomSignature = "";
     let changeOff = null;
     let boundSession = null;
+    const actionGates = new Map();
+    let actionTickTimer = null;
+    let safemodeTimer = null;
+    let safemodeCountdownNode = null;
 
     function bindSession() {
       const current = currentSession();
@@ -536,6 +550,139 @@
       tickCountdown();
     }
 
+    function clearPanelActionGates() {
+      actionGates.clear();
+      if (actionTickTimer !== null) {
+        clearInterval(actionTickTimer);
+        actionTickTimer = null;
+      }
+      if (safemodeTimer !== null) {
+        clearInterval(safemodeTimer);
+        safemodeTimer = null;
+      }
+    }
+
+    function prunePanelActionGates(record, pending) {
+      const ids = new Set((record?.children || []).map(child => String(child.memberNumber)));
+      for (const key of [...actionGates.keys()]) {
+        const id = key.slice(key.indexOf(":") + 1);
+        if (pending || !ids.has(id)) actionGates.delete(key);
+      }
+      if (!actionGates.size && actionTickTimer !== null) {
+        clearInterval(actionTickTimer);
+        actionTickTimer = null;
+      }
+    }
+
+    function ensurePanelActionTicker() {
+      if (actionTickTimer !== null || stopped) return;
+      actionTickTimer = setInterval(() => {
+        if (stopped) return;
+        const nowMs = Date.now();
+        let waiting = false;
+        for (const [key, gate] of [...actionGates]) {
+          if (nowMs - gate.startedAt > 60000) {
+            actionGates.delete(key);
+            continue;
+          }
+          if (gate.readyAt > nowMs) waiting = true;
+        }
+        render();
+        if (!waiting && actionTickTimer !== null) {
+          clearInterval(actionTickTimer);
+          actionTickTimer = null;
+        }
+      }, 250);
+    }
+
+    function bindPanelConfirmButton(button, kind, puppetId, label, readyLabel, baseDisabled, run) {
+      const key = kind + ":" + String(puppetId);
+      button.type = "button";
+      const gate = actionGates.get(key);
+      if (gate) {
+        const remaining = gate.readyAt - Date.now();
+        if (remaining > 0) {
+          button.disabled = true;
+          button.textContent = label + " (" + Math.ceil(remaining / 1000) + ")";
+        } else {
+          button.disabled = !!baseDisabled;
+          button.textContent = readyLabel;
+        }
+      } else {
+        button.disabled = !!baseDisabled;
+        button.textContent = label;
+      }
+      button.addEventListener("click", () => {
+        if (stopped || button.disabled) return;
+        const nowMs = Date.now();
+        const current = actionGates.get(key);
+        if (!current) {
+          actionGates.set(key, {
+            startedAt: nowMs, readyAt: nowMs + 3000, label, readyLabel
+          });
+          render();
+          ensurePanelActionTicker();
+          return;
+        }
+        if (nowMs < current.readyAt) return;
+        if (nowMs - current.startedAt > 60000) {
+          actionGates.delete(key);
+          render();
+          return;
+        }
+        actionGates.delete(key);
+        run(current.startedAt);
+      });
+      return button;
+    }
+
+    function safemodeCountdownText(expiresAt) {
+      const remaining = Math.max(0, expiresAt - Date.now());
+      if (remaining <= 0) return "Temporary Override expired. Safemode is restoring.";
+      const totalSeconds = Math.ceil(remaining / 1000);
+      const minutes = Math.floor(totalSeconds / 60);
+      const seconds = totalSeconds % 60;
+      return "Temporary Override remaining: " +
+        (minutes > 0 ? minutes + "m " : "") + seconds + "s";
+    }
+
+    function stopSafemodeTimer() {
+      if (safemodeTimer !== null) {
+        clearInterval(safemodeTimer);
+        safemodeTimer = null;
+      }
+    }
+
+    function ensureSafemodeTimer(sm) {
+      if (!sm || !sm.overridden || sm.mode !== "temporary" ||
+          !Number.isFinite(sm.expiresAt) || !safemodeCountdownNode) {
+        stopSafemodeTimer();
+        return;
+      }
+      safemodeCountdownNode.textContent = safemodeCountdownText(sm.expiresAt);
+      if (safemodeTimer !== null) return;
+      safemodeTimer = setInterval(() => {
+        if (stopped || !safemodeCountdownNode) return;
+        const current = readSnapshot()?.safemode;
+        if (!current || !current.overridden || current.mode !== "temporary" ||
+            !Number.isFinite(current.expiresAt)) {
+          stopSafemodeTimer();
+          return;
+        }
+        safemodeCountdownNode.textContent = safemodeCountdownText(current.expiresAt);
+        if (current.expiresAt <= Date.now()) stopSafemodeTimer();
+      }, 500);
+    }
+
+    function formatExpiry(ts) {
+      try {
+        if (Number.isFinite(ts) && typeof ROOT.Date === "function") {
+          return new ROOT.Date(ts).toLocaleTimeString();
+        }
+      } catch {}
+      return "";
+    }
+
     function section(title) {
       const node = make("section", "pc-tether-section");
       if (title) node.appendChild(make("h3", "", title));
@@ -620,6 +767,18 @@
         statusInfo.appendChild(make("p", "pc-tether-meta",
           "Puppeteer access is currently restricted for this tether."));
       }
+      const statusJournal = Array.isArray(snapshot?.journal) ? snapshot.journal : [];
+      const statusHealth = snapshot?.journalHealth;
+      if (statusJournal.length || (statusHealth && statusHealth.healthy === false)) {
+        statusInfo.appendChild(make("p", "pc-tether-meta",
+          statusHealth && statusHealth.healthy === false
+            ? "Synchronisation error: " + statusJournal.length + " relationship event" +
+              (statusJournal.length === 1 ? " is" : "s are") +
+              " pending beyond the soft limit. No event was deleted; they are retried automatically."
+            : statusJournal.length + " relationship event" +
+              (statusJournal.length === 1 ? " is" : "s are") +
+              " waiting for confirmation. They are saved and retried automatically."));
+      }
       status.appendChild(statusInfo);
       mainView.appendChild(status);
 
@@ -679,7 +838,7 @@
         const otherId = String(pending.requester) === own ? String(pending.target) : String(pending.requester);
         const card = section("Pending Transaction");
         card.appendChild(make("div", "pc-tether-name",
-          (pending.kind === "swap" ? "Swap Control" : "Tether Request") + " with " +
+          (pending.kind === "swap" ? "Transfer Control" : "Tether Request") + " with " +
           playerLabel(nameForPlayer(otherId, null), otherId)));
         card.appendChild(make("p", "pc-tether-meta", "Phase: " + String(pending.phase || "pending")));
         card.appendChild(make("p", "pc-tether-meta",
@@ -743,25 +902,27 @@
         });
         actions.appendChild(view);
 
-        const swap = make("button", "pc-button", "Swap Control");
-        swap.type = "button";
-        swap.disabled = !connected || !!pending;
-        swap.addEventListener("click", () => {
-          const result = act({ type: "swap", puppetMemberNumber: Number(puppetId) });
-          if (result) {
-            setFeedback("Swap Control requested",
-              "Your current tether stays active until both players Accept, wait five seconds, Confirm and complete the two-sided commit.", false);
-          }
-        });
-        actions.appendChild(swap);
+        const transfer = make("button", "pc-button", "Transfer Control");
+        transfer.type = "button";
+        const transferDisabled = !connected || !!pending;
+        bindPanelConfirmButton(transfer, "transfer", puppetId,
+          "Transfer Control", "Confirm Transfer", transferDisabled, startedAt => {
+            const result = act({ type: "transfer", puppetMemberNumber: Number(puppetId), initiatedAt: startedAt });
+            if (result) {
+              setFeedback("Transfer Control requested",
+                "Your current tether stays active until the receiving Puppet chooses Accept or Decline. Accept transfers control immediately after the two-account commit.", false);
+            }
+          });
+        actions.appendChild(transfer);
 
         const release = make("button", "pc-button", "Release");
         release.type = "button";
-        release.disabled = !connected || !!pending;
-        release.addEventListener("click", () => {
-          act({ type: "release", puppetMemberNumber: Number(puppetId) },
-            { title: "Tether released", message: "Released " + playerLabel(name, puppetId) + ". The Puppet does not need to accept. Unrelated relationships and settings are kept.", isError: false });
-        });
+        const releaseDisabled = !connected || !!pending;
+        bindPanelConfirmButton(release, "release", puppetId,
+          "Release", "Confirm Release", releaseDisabled, startedAt => {
+            act({ type: "release", puppetMemberNumber: Number(puppetId), initiatedAt: startedAt },
+              { title: "Tether released", message: "Released " + playerLabel(name, puppetId) + ". The Puppet does not need to accept. Unrelated relationships and settings are kept.", isError: false });
+          });
         actions.appendChild(release);
 
         const block = make("button", "pc-button", blockedBy === own ? "Unblock Dom Client" : "Block Dom Client");
@@ -828,7 +989,7 @@
           if (result) {
             setFeedback("Tether request sent",
               "Request sent to " + playerLabel(player.name, player.memberNumber) +
-              ". No tether exists until they decline or wait five seconds, click Yes, then Confirm on the separate screen.", false);
+              ". No tether exists until they click Yes and then Confirm on the separate three-second-gated screen.", false);
           }
         });
         actions.appendChild(request);
@@ -880,6 +1041,101 @@
         mainView.appendChild(preferences);
       }
 
+      // Safemode: local self-protection that can be temporarily or permanently overridden.
+      const sm = snapshot?.safemode || {
+        enabled: false, protected: false, overridden: false,
+        mode: null, expiresAt: null, remainingMs: null
+      };
+      const safemodeSection = section("Safemode");
+      if (!sm.enabled) {
+        safemodeSection.appendChild(make("p", "pc-tether-meta",
+          "Safemode is off. When enabled, Safemode blocks new tether requests and accepts until you override it. Release and Safeword are never blocked."));
+        const actions = make("div", "pc-tether-actions");
+        const enable = make("button", "pc-button", "Enable Safemode");
+        enable.type = "button";
+        enable.addEventListener("click", () => {
+          act({ type: "safemode", enabled: true }, {
+            title: "Safemode enabled",
+            message: "New tether requests and accepts are blocked until you choose a Temporary Override or Permanent Override.",
+            isError: false
+          });
+        });
+        actions.appendChild(enable);
+        safemodeSection.appendChild(actions);
+        stopSafemodeTimer();
+      } else if (sm.protected) {
+        safemodeSection.appendChild(make("p", "pc-tether-meta",
+          "Safemode is active. New tether requests and accepts are blocked. Release and Safeword keep working."));
+        const actions = make("div", "pc-tether-actions");
+        const duration = make("select", "pc-tether-select");
+        duration.setAttribute("aria-label", "Temporary Override duration");
+        for (const option of [
+          [60_000, "1 minute"],
+          [15 * 60_000, "15 minutes"],
+          [60 * 60_000, "1 hour"],
+          [8 * 60 * 60_000, "8 hours"],
+          [24 * 60 * 60_000, "24 hours"],
+          [7 * 24 * 60 * 60_000, "7 days"]
+        ]) {
+          const item = make("option", "", option[1]);
+          item.value = String(option[0]);
+          duration.appendChild(item);
+        }
+        duration.value = String(15 * 60_000);
+        const temporary = make("button", "pc-button", "Temporary Override");
+        temporary.type = "button";
+        temporary.addEventListener("click", () => {
+          const durationMs = Number(duration.value);
+          act({ type: "safemode-override", mode: "temporary", durationMs }, {
+            title: "Temporary Override started",
+            message: "Safemode turns off for the selected duration, then returns automatically.",
+            isError: false
+          });
+        });
+        const permanent = make("button", "pc-button", "Permanent Override");
+        permanent.type = "button";
+        permanent.title = "Turn Safemode off until you restore it manually.";
+        permanent.addEventListener("click", () => {
+          act({ type: "safemode-override", mode: "permanent" }, {
+            title: "Permanent Override active",
+            message: "Safemode is off until you choose Restore Safemode.",
+            isError: false
+          });
+        });
+        actions.append(duration, temporary, permanent);
+        safemodeSection.appendChild(actions);
+        stopSafemodeTimer();
+      } else {
+        const modeText = sm.mode === "permanent" ? "permanently" : "temporarily";
+        safemodeSection.appendChild(make("p", "pc-tether-meta",
+          "Safemode is overridden " + modeText + ". " +
+          (sm.mode === "permanent"
+            ? "It stays off until you choose Restore Safemode."
+            : "Safemode returns automatically when the temporary override expires.")));
+        if (Number.isFinite(sm.expiresAt)) {
+          const expiryTime = formatExpiry(sm.expiresAt);
+          safemodeSection.appendChild(make("p", "pc-tether-meta",
+            expiryTime ? "Temporary Override expires at " + expiryTime + "." : "Temporary Override has a saved absolute expiry."));
+        }
+        safemodeCountdownNode = make("p", "pc-tether-countdown", "");
+        safemodeCountdownNode.textContent = safemodeCountdownText(sm.expiresAt);
+        safemodeSection.appendChild(safemodeCountdownNode);
+        ensureSafemodeTimer(sm);
+        const actions = make("div", "pc-tether-actions");
+        const restore = make("button", "pc-button", "Restore Safemode");
+        restore.type = "button";
+        restore.addEventListener("click", () => {
+          act({ type: "safemode-override", mode: "off" }, {
+            title: "Safemode restored",
+            message: "Safemode is active again and blocks new tether requests and accepts.",
+            isError: false
+          });
+        });
+        actions.appendChild(restore);
+        safemodeSection.appendChild(actions);
+      }
+      mainView.appendChild(safemodeSection);
+
       // Safety: always separate and always available while tethered.
       const safety = section("Safety");
       safety.appendChild(make("p", "pc-tether-meta",
@@ -900,33 +1156,17 @@
       safety.appendChild(safetyActions);
       mainView.appendChild(safety);
 
-      // Synchronisation status only. There is no manual Reconcile button.
-      const journal = Array.isArray(snapshot?.journal) ? snapshot.journal : [];
-      const syncing = Array.isArray(snapshot?.syncingPeers) ? snapshot.syncingPeers : [];
-      const health = snapshot?.journalHealth;
-      const sync = section("Synchronisation");
-      sync.appendChild(make("p", "pc-tether-meta",
-        "Saved relationships are checked automatically when a known player enters your room. No manual action is needed."));
-      if (syncing.length) {
-        sync.appendChild(make("p", "pc-tether-meta",
-          "Connecting to " + syncing.map(id => playerLabel(nameForPlayer(id, null), id)).join(", ") + "."));
-      }
-      if (journal.length) {
-        sync.appendChild(make("p", "pc-tether-meta",
-          journal.length + " relationship event" + (journal.length === 1 ? "" : "s") +
-          " waiting for confirmation. " + (health && health.healthy === false
-            ? "Synchronisation error: the pending event queue is larger than the soft limit. No event was deleted."
-            : "They are saved and retried automatically when the other account is available.")));
-      }
-      mainView.appendChild(sync);
     }
 
     function render() {
       if (stopped) return;
       stopCountdown();
+      stopSafemodeTimer();
+      safemodeCountdownNode = null;
       snapshot = readSnapshot();
       const own = ownIdNow();
       const record = snapshot?.record || null;
+      const pending = currentPending(snapshot, own);
 
       if (feedback) {
         notice.hidden = false;
@@ -941,6 +1181,7 @@
         notice.textContent = "";
       }
 
+      prunePanelActionGates(record, pending);
       mainView.hidden = false;
       renderMain();
       startCountdown();
@@ -973,6 +1214,7 @@
         if (stopped) return;
         stopped = true;
         stopCountdown();
+        clearPanelActionGates();
         if (roomTimer !== null) {
           clearInterval(roomTimer);
           roomTimer = null;

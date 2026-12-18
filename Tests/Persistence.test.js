@@ -111,6 +111,8 @@ test("schema 1 account data migrates to schema 2 without losing relationships or
   assert.deepEqual(plain(snapshot.relationship.children), old.relationship.children);
   assert.deepEqual(plain(snapshot.relationship.blockedMembers), ["9"]);
   assert.equal(snapshot.relationship.domBlocked, null);
+  assert.deepEqual(plain(snapshot.relationship.safemode), { enabled: false, override: null, highWater: 0 });
+  assert.equal(snapshot.lastControlledPeer, null);
   assert.deepEqual(plain(snapshot.peers), {
     "2": { ...old.peers["2"], domBlocked: null }
   });
@@ -258,6 +260,40 @@ test("all saved peer records are preserved without a 24-peer truncation", () => 
   const hydrated = Bond.hydrateWorld(reloaded.getAllRecords());
   assert.equal(hydrated.ok, true, hydrated.code + ": " + hydrated.message);
   assert.equal(Bond.activeBond(hydrated.state, "1", "31"), true);
+});
+
+test("temporary Safemode override persists across reload, resists rollback extension and restores on expiry", () => {
+  let world = Bond.createWorld(["1"]);
+  world = must(Bond.setSafemode(world, "1", true, 1000));
+  world = must(Bond.setSafemodeOverride(world, "1", "temporary", 60_000, 1000));
+  const env = loadStorage("1");
+  const store = env.create();
+  saveWorld(store, world, "1");
+
+  // Reload keeps the durable absolute expiry and active override.
+  const reloadedEnv = loadStorage("1", plain(env.player.ExtensionSettings.PuppetClient));
+  const reloadedStore = reloadedEnv.create();
+  const reloaded = loadWorld(reloadedStore);
+  let status = Bond.getSafemode(reloaded, "1", 30_000);
+  assert.equal(status.overridden, true);
+  assert.equal(status.expiresAt, 61_000);
+
+  // Persist a later high-water mark, then simulate the Windows clock moved
+  // backwards before a reload. The override must not gain extra time.
+  const touched = must(Bond.touchSafemode(reloaded, 40_000));
+  saveWorld(reloadedStore, touched, "1");
+  const rolledBack = loadWorld(loadStorage("1", plain(reloadedEnv.player.ExtensionSettings.PuppetClient)).create());
+  status = Bond.getSafemode(rolledBack, "1", 20_000);
+  assert.equal(status.overridden, true);
+  assert.equal(status.remainingMs, 21_000, "backwards clock does not extend the override");
+
+  // Expiry restores Safemode automatically without a peer message.
+  const expired = must(Bond.touchSafemode(rolledBack, 61_000));
+  assert.equal(Bond.getSafemode(expired, "1", 61_000).protected, true);
+  assert.equal(expired.accounts["1"].safemode.override, null);
+  saveWorld(store, expired, "1");
+  const afterReload = loadWorld(loadStorage("1", plain(env.player.ExtensionSettings.PuppetClient)).create());
+  assert.equal(Bond.getSafemode(afterReload, "1", 200_000).protected, true, "re-enable does not reset expiry or restore an override");
 });
 
 test("dom block state persists and reconciliation invalidates a block when the Puppet has own Puppets", () => {

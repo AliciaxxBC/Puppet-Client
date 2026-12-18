@@ -12,9 +12,14 @@
 
   const VERSION = 1;
   const REQUEST_TTL_MS = 60_000;
-  const ACCEPT_DELAY_MS = 5_000;
-  const CONFIRM_DELAY_MS = 5_000;
+  // Tether Yes is immediate; only the separate Confirm step has a delay.
+  const ACCEPT_DELAY_MS = 0;
+  const CONFIRM_DELAY_MS = 3_000;
+  const RELEASE_CONFIRM_DELAY_MS = 3_000;
+  const TRANSFER_CONFIRM_DELAY_MS = 3_000;
   const REQUEST_COOLDOWN_MS = 15_000;
+  const SAFEMODE_MIN_OVERRIDE_MS = 60_000;
+  const SAFEMODE_MAX_OVERRIDE_MS = 30 * 24 * 60 * 60 * 1000;
 
   function clone(value) {
     return JSON.parse(JSON.stringify(value));
@@ -49,6 +54,7 @@
       sealedPuppets: [],
       blocked: false,
       domBlocked: null,
+      safemode: { enabled: false, override: null, highWater: 0 },
       allowRequests: true,
       blockedMembers: [],
       cooldowns: {},
@@ -85,6 +91,79 @@
   function account(state, rawId) {
     const id = memberNumber(rawId);
     return id ? state.accounts[id] || null : null;
+  }
+
+  function safemodeDefaults() {
+    return { enabled: false, override: null, highWater: 0 };
+  }
+
+  function normalizeSafemode(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return safemodeDefaults();
+    const enabled = raw.enabled === true;
+    let override = null;
+    if (raw.override && typeof raw.override === "object" && !Array.isArray(raw.override)) {
+      if (raw.override.mode === "permanent") {
+        override = { mode: "permanent", setAt: Number.isFinite(raw.override.setAt) ? raw.override.setAt : 0 };
+      } else if (raw.override.mode === "temporary" && Number.isFinite(raw.override.expiresAt)) {
+        override = {
+          mode: "temporary",
+          setAt: Number.isFinite(raw.override.setAt) ? raw.override.setAt : 0,
+          expiresAt: raw.override.expiresAt
+        };
+      }
+    }
+    return {
+      enabled,
+      override: enabled ? override : null,
+      highWater: Number.isFinite(raw.highWater) && raw.highWater > 0 ? raw.highWater : 0
+    };
+  }
+
+  function safemodeStatusFor(record, now) {
+    const sm = normalizeSafemode(record && record.safemode);
+    const effectiveNow = Math.max(now, sm.highWater || 0);
+    let override = null;
+    if (sm.enabled && sm.override) {
+      if (sm.override.mode === "permanent") override = sm.override;
+      else if (effectiveNow < sm.override.expiresAt) override = sm.override;
+    }
+    return {
+      enabled: sm.enabled,
+      protected: sm.enabled && !override,
+      overridden: !!override,
+      mode: override ? override.mode : null,
+      expiresAt: override && override.mode === "temporary" ? override.expiresAt : null,
+      remainingMs: override && override.mode === "temporary"
+        ? Math.max(0, override.expiresAt - effectiveNow) : null,
+      highWater: sm.highWater || 0
+    };
+  }
+
+  function isSafemodeProtected(record, now) {
+    return safemodeStatusFor(record, now).protected;
+  }
+
+  function touchSafemodeMutable(state, now) {
+    let changed = false;
+    const restored = [];
+    for (const [id, record] of Object.entries(state.accounts)) {
+      if (!record || !record.safemode) continue;
+      const sm = normalizeSafemode(record.safemode);
+      const highWater = Math.max(sm.highWater || 0, Number.isFinite(now) ? now : 0);
+      if (highWater !== sm.highWater) {
+        sm.highWater = highWater;
+        changed = true;
+      }
+      if (sm.enabled && sm.override && sm.override.mode === "temporary" &&
+          highWater >= sm.override.expiresAt) {
+        sm.override = null;
+        record.revision += 1;
+        changed = true;
+        restored.push(id);
+      }
+      record.safemode = sm;
+    }
+    return { changed, restored };
   }
 
   function transaction(state, rawId) {
@@ -276,9 +355,9 @@
       createdAt: now,
       expiresAt: now + REQUEST_TTL_MS,
       acceptReadyAt: kind === "bond" ? now + ACCEPT_DELAY_MS : now,
-      confirmReadyAt: null,
-      acceptedBy: [],
-      confirmedBy: [],
+      confirmReadyAt: kind === "swap" ? now : null,
+      acceptedBy: kind === "swap" ? [requesterId] : [],
+      confirmedBy: kind === "swap" ? [requesterId] : [],
       preparedBy: [],
       finalizedBy: [],
       cancelReason: null,
@@ -311,6 +390,12 @@
     }
     if (requester.domBlocked) {
       return failure(state, "DOM_BLOCKED", "Your Puppeteer has blocked your Dom Client. You cannot start new tether requests until it is removed.");
+    }
+    if (isSafemodeProtected(requester, now)) {
+      return failure(state, "SAFEMODE_ACTIVE", "Safemode is active. Use a temporary or permanent override before sending tether requests.");
+    }
+    if (isSafemodeProtected(target, now)) {
+      return failure(state, "TARGET_SAFEMODE_ACTIVE", "This player's Safemode is active and blocks new tether requests.");
     }
     if (locked(requester) || locked(target)) return failure(state, "TRANSACTION_BUSY", "One player already has a pending relationship transaction.");
     if (requester.seal) return failure(state, "SEALED", "A sealed Puppet cannot use Puppeteer features.");
@@ -361,7 +446,22 @@
     return success(state, { transaction: clone(tx) });
   }
 
-  function requestSwap(world, puppeteerRaw, puppetRaw, now, requestId) {
+  function requestSwap(world, puppeteerRaw, puppetRaw, now, requestId, initiatedAt) {
+    const puppeteerId = memberNumber(puppeteerRaw);
+    const puppetId = memberNumber(puppetRaw);
+    if (!puppeteerId || !puppetId || !validNow(now) || !validTransactionId(requestId)) {
+      return failure(world, "INVALID_ARGUMENT", "Valid member numbers, transaction ID and timestamp are required.");
+    }
+    if (!validNow(initiatedAt) || now < initiatedAt + TRANSFER_CONFIRM_DELAY_MS) {
+      return failure(world, "TRANSFER_NOT_READY", "Transfer Control must be confirmed on the same button after three seconds.");
+    }
+    if (now - initiatedAt > REQUEST_TTL_MS) {
+      return failure(world, "TRANSFER_CONFIRM_EXPIRED", "The Transfer Control confirmation expired. Start again.");
+    }
+    return requestSwapCore(world, puppeteerId, puppetId, now, requestId, initiatedAt);
+  }
+
+  function requestSwapCore(world, puppeteerRaw, puppetRaw, now, requestId, initiatedAt) {
     const puppeteerId = memberNumber(puppeteerRaw);
     const puppetId = memberNumber(puppetRaw);
     if (!puppeteerId || !puppetId || !validNow(now) || !validTransactionId(requestId)) {
@@ -375,7 +475,13 @@
       return failure(world, "BLOCKED", "Block Puppeteer prevents swap requests.");
     }
     if (puppeteer.domBlocked) {
-      return failure(world, "DOM_BLOCKED", "Your Puppeteer has blocked your Dom Client. You cannot start Swap Control until it is removed.");
+      return failure(world, "DOM_BLOCKED", "Your Puppeteer has blocked your Dom Client. You cannot start Transfer Control until it is removed.");
+    }
+    if (isSafemodeProtected(puppeteer, now)) {
+      return failure(world, "SAFEMODE_ACTIVE", "Safemode is active. Use a temporary or permanent override before transferring control.");
+    }
+    if (isSafemodeProtected(puppet, now)) {
+      return failure(world, "TARGET_SAFEMODE_ACTIVE", "This player's Safemode is active and blocks control transfers.");
     }
     if (!activeBond(state, puppeteerId, puppetId)) return failure(world, "NOT_BONDED", "Only an existing Puppeteer can propose a swap with their Puppet.");
     if (puppeteer.seal) return failure(world, "SEALED", "A sealed Puppet cannot use Puppeteer features.");
@@ -396,6 +502,12 @@
     puppet.cooldowns[puppeteerId] = cooldownUntil;
     const tx = makeTransaction(state, "swap", puppeteerId, puppetId, now, requestId);
     if (!tx) return failure(world, "DUPLICATE_REQUEST", "That transaction is already pending.");
+    tx.acceptedBy = [puppeteerId];
+    tx.confirmedBy = [puppeteerId];
+    tx.acceptReadyAt = now;
+    tx.confirmReadyAt = now;
+    tx.requesterInitiatedAt = initiatedAt;
+    setPairLocks(state, tx, true);
     return success(state, { transaction: clone(tx) });
   }
 
@@ -417,17 +529,23 @@
     if (state.accounts[actor].blocked) {
       return failure(world, "BLOCKED", "Block Puppeteer prevents accepting requests.");
     }
+    if (isSafemodeProtected(state.accounts[actor], now)) {
+      return failure(world, "SAFEMODE_ACTIVE", "Safemode is active. Use a temporary or permanent override before accepting requests.");
+    }
 
     if (tx.kind === "bond") {
       if (actor !== tx.target || tx.phase !== "requested") {
         return failure(world, "FORBIDDEN", "Only the requested player can accept this request.");
       }
       if (now < tx.acceptReadyAt) {
-        return failure(world, "ACCEPT_NOT_READY", "The five-second review delay has not finished. You can still decline now.");
+        return failure(world, "ACCEPT_NOT_READY", "The review delay has not finished.");
       }
     } else {
+      if (actor !== tx.target) {
+        return failure(world, "FORBIDDEN", "Only the receiving Puppet can accept a Transfer Control request.");
+      }
       if (tx.phase !== "requested" && tx.phase !== "accepting") {
-        return failure(world, "FORBIDDEN", "Both swap participants must accept before confirming.");
+        return failure(world, "FORBIDDEN", "This transfer is no longer waiting for acceptance.");
       }
     }
 
@@ -457,8 +575,21 @@
 
     tx.phase = "accepted";
     tx.acceptedAt = now;
-    tx.confirmReadyAt = now + CONFIRM_DELAY_MS;
     tx.acceptedBy = [...new Set(tx.acceptedBy)];
+    if (tx.kind === "swap") {
+      // The initiating controller already confirmed the transfer on the same
+      // button after three seconds. The receiving Puppet's immediate Accept is
+      // its only consent step; both prepare/finalize steps still run atomically.
+      tx.confirmedBy = [...new Set([...tx.confirmedBy, tx.requester, actor])]
+        .sort((a, b) => Number(a) - Number(b));
+      tx.confirmReadyAt = now;
+      tx.phase = "confirmed";
+      tx.acceptedAt = now;
+      tx.expiresAt = now + REQUEST_TTL_MS;
+      setPairLocks(state, tx, true);
+      return success(state, { transaction: clone(tx), confirmReadyAt: now });
+    }
+    tx.confirmReadyAt = now + CONFIRM_DELAY_MS;
     tx.expiresAt = now + REQUEST_TTL_MS;
     setPairLocks(state, tx, true);
     return success(state, { transaction: clone(tx), confirmReadyAt: tx.confirmReadyAt });
@@ -492,7 +623,7 @@
       return success(state, { expired: true, transaction: clone(tx) });
     }
     if (now < tx.confirmReadyAt) {
-      return failure(world, "CONFIRM_NOT_READY", "The five-second confirmation delay has not finished.");
+      return failure(world, "CONFIRM_NOT_READY", "The three-second confirmation delay has not finished.");
     }
     if (tx.confirmedBy.includes(actor)) return failure(world, "ALREADY_CONFIRMED", "This player has already confirmed.");
     if (!revisionsMatch(state, tx)) {
@@ -652,7 +783,7 @@
     return success(state, { expired });
   }
 
-  function releaseBond(world, senderRaw, puppetRaw) {
+  function releaseBondCore(world, senderRaw, puppetRaw) {
     const sender = memberNumber(senderRaw);
     const puppetId = memberNumber(puppetRaw);
     if (!sender || !puppetId) return failure(world, "INVALID_ARGUMENT", "Valid member numbers are required.");
@@ -672,6 +803,19 @@
     parent.revision += 1;
     child.revision += 1;
     return success(state, { released: { puppeteer: sender, puppet: puppetId } });
+  }
+
+  function releaseBond(world, senderRaw, puppetRaw, now, initiatedAt) {
+    if (!validNow(now) || !validNow(initiatedAt)) {
+      return failure(world, "INVALID_ARGUMENT", "Valid timestamps are required for Release confirmation.");
+    }
+    if (now < initiatedAt + RELEASE_CONFIRM_DELAY_MS) {
+      return failure(world, "RELEASE_NOT_READY", "Release must be confirmed on the same button after three seconds.");
+    }
+    if (now - initiatedAt > REQUEST_TTL_MS) {
+      return failure(world, "RELEASE_CONFIRM_EXPIRED", "The Release confirmation expired. Start again.");
+    }
+    return releaseBondCore(world, senderRaw, puppetRaw);
   }
 
   function setLocalBlock(world, actorRaw, enabledRaw, now) {
@@ -722,6 +866,106 @@
     record.allowRequests = enabledRaw;
     record.revision += 1;
     return success(state, { allowRequests: enabledRaw, cancelledTransactions });
+  }
+
+  function getSafemode(world, actorRaw, now) {
+    const actor = memberNumber(actorRaw);
+    if (!actor || !validNow(now)) {
+      return failure(world, "INVALID_ARGUMENT", "A valid member number and timestamp are required.");
+    }
+    const record = world && world.accounts ? world.accounts[actor] : null;
+    if (!record) return failure(world, "ACCOUNT_MISSING", "The account record is required.");
+    return { ok: true, code: "OK", message: "", ...safemodeStatusFor(record, now) };
+  }
+
+  function setSafemode(world, actorRaw, enabledRaw, now) {
+    const actor = memberNumber(actorRaw);
+    if (!actor || typeof enabledRaw !== "boolean" || !validNow(now)) {
+      return failure(world, "INVALID_ARGUMENT", "A valid member number, boolean state and timestamp are required.");
+    }
+    const state = clone(world);
+    const record = ensureAccount(state, actor);
+    const sm = normalizeSafemode(record.safemode);
+    const cancelledTransactions = [];
+    if (sm.enabled === enabledRaw && (enabledRaw || !sm.override)) {
+      sm.highWater = Math.max(sm.highWater || 0, now);
+      record.safemode = sm;
+      return success(state, {
+        safemode: safemodeStatusFor(record, now),
+        cancelledTransactions
+      });
+    }
+    sm.enabled = enabledRaw;
+    sm.override = null;
+    sm.highWater = Math.max(sm.highWater || 0, now);
+    if (enabledRaw) {
+      // Enabling Safemode cancels any pending request involving this account.
+      for (const tx of Object.values(state.transactions)) {
+        if (!tx || tx.phase === "completed" || tx.phase === "cancelled") continue;
+        if (tx.requester !== actor && tx.target !== actor) continue;
+        cancelMutable(state, tx, "SAFEMODE", now);
+        cancelledTransactions.push(tx.id);
+      }
+    }
+    record.safemode = sm;
+    record.revision += 1;
+    return success(state, {
+      safemode: safemodeStatusFor(record, now),
+      cancelledTransactions
+    });
+  }
+
+  function setSafemodeOverride(world, actorRaw, modeRaw, durationRaw, now) {
+    const actor = memberNumber(actorRaw);
+    const mode = String(modeRaw || "");
+    if (!actor || !validNow(now) ||
+        !["temporary", "permanent", "off"].includes(mode)) {
+      return failure(world, "INVALID_ARGUMENT", "A valid member number, override mode and timestamp are required.");
+    }
+    const state = clone(world);
+    const record = ensureAccount(state, actor);
+    const sm = normalizeSafemode(record.safemode);
+    const effectiveNow = Math.max(now, sm.highWater || 0);
+    sm.highWater = effectiveNow;
+    if (mode === "off") {
+      if (!sm.override) {
+        record.safemode = sm;
+        return success(state, { safemode: safemodeStatusFor(record, now), changed: false });
+      }
+      sm.override = null;
+      record.safemode = sm;
+      record.revision += 1;
+      return success(state, { safemode: safemodeStatusFor(record, now), changed: true });
+    }
+    if (!sm.enabled) {
+      return failure(world, "SAFEMODE_DISABLED", "Enable Safemode before selecting an override.");
+    }
+    if (mode === "permanent") {
+      sm.override = { mode: "permanent", setAt: effectiveNow };
+    } else {
+      const duration = Number(durationRaw);
+      if (!Number.isFinite(duration) || duration < SAFEMODE_MIN_OVERRIDE_MS ||
+          duration > SAFEMODE_MAX_OVERRIDE_MS) {
+        return failure(world, "INVALID_DURATION", "Choose a temporary override from one minute to thirty days.");
+      }
+      sm.override = {
+        mode: "temporary",
+        setAt: effectiveNow,
+        expiresAt: effectiveNow + Math.round(duration)
+      };
+    }
+    record.safemode = sm;
+    record.revision += 1;
+    return success(state, { safemode: safemodeStatusFor(record, now), changed: true });
+  }
+
+  // Updates the rollback high-water mark and restores Safemode when a timed
+  // override has expired. High-water changes do not bump revision; expiry does.
+  function touchSafemode(world, now) {
+    if (!validNow(now)) return failure(world, "INVALID_ARGUMENT", "A valid timestamp is required.");
+    const state = clone(world);
+    const result = touchSafemodeMutable(state, now);
+    return success(state, { changed: result.changed, restored: result.restored });
   }
 
   function emergencyRelease(world, actorRaw, now) {
@@ -977,9 +1221,13 @@
       }
     }
     const clearedDomBlocks = revalidateDomBlocksMutable(state);
+    const safemodeTouch = touchSafemodeMutable(state, now);
     const consistencyIssue = graphError(state);
     if (consistencyIssue) return failure(state, "RECONCILE_INCOMPLETE", "Relationship reconciliation remains inconsistent: " + consistencyIssue);
-    return success(state, { cleared, cyclesCleared, cancelled, orphanedLocks, clearedDomBlocks });
+    return success(state, {
+      cleared, cyclesCleared, cancelled, orphanedLocks, clearedDomBlocks,
+      safemodeRestored: safemodeTouch.restored
+    });
   }
 
   // A Puppeteer may block a Puppet's Dom Client only while that Puppet has no
@@ -1108,7 +1356,7 @@
       case "request":
         return requestBond(world, sender, packet.target, now, packet.transactionId);
       case "swap":
-        return requestSwap(world, sender, packet.puppet, now, packet.transactionId);
+        return requestSwapCore(world, sender, packet.puppet, now, packet.transactionId, null);
       case "accept":
         return acceptRequest(world, sender, packet.transactionId, now);
       case "decline":
@@ -1122,7 +1370,7 @@
       case "cancel":
         return cancelTransaction(world, sender, packet.transactionId, now);
       case "release":
-        return releaseBond(world, sender, packet.puppet);
+        return releaseBondCore(world, sender, packet.puppet);
       case "safeword":
         return emergencyRelease(world, sender, now);
       case "seal":
@@ -1174,6 +1422,13 @@
       if (rawRecord.allowRequests === undefined) state.accounts[id].allowRequests = true;
       else if (typeof rawRecord.allowRequests !== "boolean") {
         return failure(state, "ACCOUNT_RECORD_INVALID", "An account record has an invalid Allow Tether Requests value.");
+      }
+      if (rawRecord.safemode === undefined || rawRecord.safemode === null) {
+        state.accounts[id].safemode = safemodeDefaults();
+      } else if (typeof rawRecord.safemode !== "object" || Array.isArray(rawRecord.safemode)) {
+        return failure(state, "ACCOUNT_RECORD_INVALID", "An account record has an invalid Safemode value.");
+      } else {
+        state.accounts[id].safemode = normalizeSafemode(rawRecord.safemode);
       }
     }
 
@@ -1227,7 +1482,11 @@
     REQUEST_TTL_MS,
     ACCEPT_DELAY_MS,
     CONFIRM_DELAY_MS,
+    RELEASE_CONFIRM_DELAY_MS,
+    TRANSFER_CONFIRM_DELAY_MS,
     REQUEST_COOLDOWN_MS,
+    SAFEMODE_MIN_OVERRIDE_MS,
+    SAFEMODE_MAX_OVERRIDE_MS,
     createWorld,
     memberNumber,
     snapshot,
@@ -1249,6 +1508,10 @@
     expireTransactions,
     releaseBond,
     setAllowRequests,
+    getSafemode,
+    setSafemode,
+    setSafemodeOverride,
+    touchSafemode,
     setLocalBlock,
     setDomBlock,
     canBlockDom,

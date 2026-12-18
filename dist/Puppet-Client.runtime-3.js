@@ -218,6 +218,8 @@
     return;
   }
 
+  const LAYERS = ROOT.PuppetClientLayers || {};
+  const TEXT_OVERLAY_Z = Number(LAYERS.TEXT_OVERLAY) || 2147483360;
   const MAX_TEXT_CHARS = 280;
   const FONTS = Object.freeze({
     system: "system-ui, -apple-system, Segoe UI, sans-serif",
@@ -406,7 +408,7 @@
           Object.assign(layer.style, {
             position: "fixed",
             inset: "0",
-            zIndex: "2147483640",
+            zIndex: String(TEXT_OVERLAY_Z),
             pointerEvents: "none",
             overflow: "hidden"
           });

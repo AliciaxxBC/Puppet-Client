@@ -185,9 +185,14 @@ test("known peers reconcile automatically when they enter the room, avoid duplic
   assert.equal(env.session.getVerifiedPeers().includes("2"), true);
   assert.equal(env.session.isVerifiedPuppet("2"), true);
 
-  // Normal Release is completed by the Puppeteer alone: no pending acceptance.
+  // Normal Release is completed by the Puppeteer alone after the same-button
+  // three-second confirmation: no pending acceptance.
   const before = env.sent.length;
-  const released = env.session.handleAction({ type: "release", puppetMemberNumber: 2 });
+  const tooEarly = env.session.handleAction({ type: "release", puppetMemberNumber: 2, initiatedAt: env.clock.now });
+  assert.equal(tooEarly.ok, false, "release cannot happen on the first click");
+  const released = env.session.handleAction({
+    type: "release", puppetMemberNumber: 2, initiatedAt: env.clock.now - 3000
+  });
   assert.equal(released.ok, true, released.message);
   const record = env.session.getLocalRecord();
   assert.equal(record.children.length, 0, "Puppet is released immediately");
