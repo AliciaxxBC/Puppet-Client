@@ -201,15 +201,22 @@
     }
 
     function setSealed(value) {
-      sealed = value === true;
+      const nextSealed = value === true;
+      const changed = sealed !== nextSealed;
+      sealed = nextSealed;
       if (sealed) {
+        // A seal is the only state that hides both the panel and its bubble.
+        minimized = true;
         selectedId = null;
         if (panel) panel.hidden = true;
         if (bubble) bubble.hidden = true;
         renderDashboard();
         return true;
       }
-      setMinimized(true);
+      // Unseal by restoring the normal minimised bubble only on the actual
+      // sealed -> unsealed transition. Repeated account saves must not keep
+      // collapsing a panel the player has deliberately opened.
+      if (changed) setMinimized(true);
       renderDashboard();
       return false;
     }
@@ -951,7 +958,7 @@
       const brand = document.createElement("div");
 
       brand.append(
-        text("div", options.title || "PUPPET CLIENT · CONTROLLER", "")
+        text("div", options.title || "PUPPET CLIENT · PUPPETEER", "")
       );
 
       brand.firstChild.id = "pc-brand";
