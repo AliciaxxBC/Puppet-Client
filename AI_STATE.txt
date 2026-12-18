@@ -66,8 +66,8 @@ DEPLOYMENT
 - PR: https://github.com/AliciaxxBC/Puppet-Client/pull/1 (merged).
 - main merge commit: 9187aff6c8efc2b96f55e7392b451b5fcce88010.
 - Release version: 0.7.0. Loader channel: main.
-- Main CI on the merge commit and final docs commit: verify with GitHub Actions after push; PR branch checks passed for 37824f4 + 3d95f76.
-- Raw main artifacts: verify Puppet-Client.user.js and four dist bundles after the final push.
+- Main CI: run 50383312823 on merge commit 9187aff SUCCESS; run 50383369856 on release docs commit 64c90da SUCCESS.
+- Raw main artifacts verified byte-for-byte against commit 64c90da: Puppet-Client.user.js and all four dist bundles MATCH.
 
 NEXT ACTIONS
 1. Confirm raw.githubusercontent.com main files match the final main commit and GitHub Actions passes.
