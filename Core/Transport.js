@@ -48,6 +48,28 @@
     }
   }
 
+  function installOwnedHook(owner, functionName, handler) {
+    const compat = ROOT.PuppetClientCompat;
+    if (compat && typeof compat.registerHook === "function") {
+      const handle = compat.registerHook(owner, functionName, 100, handler);
+      if (handle && handle.installed) {
+        removers.push(() => handle.dispose());
+        return true;
+      }
+      return false;
+    }
+    const api = ROOT.PuppetClientModSDK && ROOT.PuppetClientModSDK.api;
+    if (!api || typeof api.hookFunction !== "function") return false;
+    try {
+      const remove = api.hookFunction(functionName, 100, handler);
+      if (typeof remove === "function") removers.push(remove);
+      return true;
+    } catch (error) {
+      console.warn("[Puppet Client Transport] Could not install owned hook " + functionName + ".", error);
+      return false;
+    }
+  }
+
   function installHooks() {
     if (installed) return;
     const api = ROOT.PuppetClientModSDK && ROOT.PuppetClientModSDK.api;
@@ -56,38 +78,32 @@
       return;
     }
     installed = true;
-    try {
-      const remove = api.hookFunction("ChatRoomMessage", 100, (args, next) => {
-        const data = args && args[0];
-        const packet = data && data.Dictionary;
-        if (data && data.Type === "Hidden" && data.Content === ROOM_CONTENT &&
-            packet && packet.protocol === PROTOCOL && typeof data.Sender === "number") {
-          dispatch(data.Sender, packet, "room");
-          return;
-        }
-        return next(args);
-      });
-      if (typeof remove === "function") removers.push(remove);
-      roomHookReady = true;
-    } catch (error) {
-      console.error("[Puppet Client Transport] Could not hook ChatRoomMessage.", error);
+    roomHookReady = installOwnedHook("transport", "ChatRoomMessage", (args, next) => {
+      const data = args && args[0];
+      const packet = data && data.Dictionary;
+      if (data && data.Type === "Hidden" && data.Content === ROOM_CONTENT &&
+          packet && packet.protocol === PROTOCOL && typeof data.Sender === "number") {
+        dispatch(data.Sender, packet, "room");
+        return;
+      }
+      return next(args);
+    });
+    if (!roomHookReady) {
+      console.error("[Puppet Client Transport] Could not hook ChatRoomMessage.");
     }
 
-    try {
-      const remove = api.hookFunction("ServerAccountBeep", 100, (args, next) => {
-        const data = args && args[0];
-        const packet = data && data.Message && data.Message[BEEP_NAMESPACE];
-        if (data && data.BeepType === "BCX" && packet &&
-            packet.protocol === PROTOCOL && typeof data.MemberNumber === "number") {
-          dispatch(data.MemberNumber, packet, "beep");
-          return;
-        }
-        return next(args);
-      });
-      if (typeof remove === "function") removers.push(remove);
-      beepHookReady = true;
-    } catch (error) {
-      console.warn("[Puppet Client Transport] Account-beep hook is unavailable; cross-room reconciliation cannot run.", error);
+    beepHookReady = installOwnedHook("transport", "ServerAccountBeep", (args, next) => {
+      const data = args && args[0];
+      const packet = data && data.Message && data.Message[BEEP_NAMESPACE];
+      if (data && data.BeepType === "BCX" && packet &&
+          packet.protocol === PROTOCOL && typeof data.MemberNumber === "number") {
+        dispatch(data.MemberNumber, packet, "beep");
+        return;
+      }
+      return next(args);
+    });
+    if (!beepHookReady) {
+      console.warn("[Puppet Client Transport] Account-beep hook is unavailable; cross-room reconciliation cannot run.");
     }
   }
 
@@ -266,6 +282,11 @@
       installed = false;
       roomHookReady = false;
       beepHookReady = false;
+    }
+    ,
+    reinstall() {
+      installHooks();
+      return { roomHookReady, beepHookReady };
     }
   });
   ROOT.PuppetClientTransport = api;

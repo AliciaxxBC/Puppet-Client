@@ -61,6 +61,7 @@
         error
       );
     }
+    ROOT.PuppetClientCompat?.setFeatureStatus?.("ui:" + moduleId, "stopped");
 
     return true;
   }
@@ -112,10 +113,12 @@
         externallyRegistered: false
       });
 
+      ROOT.PuppetClientCompat?.setFeatureStatus?.("ui:" + moduleId, "active");
       console.info(`[Puppet Client Features] Installed '${moduleId}'.`);
 
       return true;
     } catch (error) {
+      ROOT.PuppetClientCompat?.setFeatureStatus?.("ui:" + moduleId, "failed", String(error && error.message || error));
       reportError(moduleId, error);
       return false;
     }

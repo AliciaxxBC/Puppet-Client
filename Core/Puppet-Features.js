@@ -33,6 +33,7 @@
     } catch (error) {
       console.error(`[Puppet Client PUPPET Features] Cleanup failed for '${id}':`, error);
     }
+    ROOT.PuppetClientCompat?.setFeatureStatus?.("puppet:" + id, "stopped");
     return true;
   }
 
@@ -55,9 +56,11 @@
       }
 
       installations.set(id, { puppet, cleanup });
+      ROOT.PuppetClientCompat?.setFeatureStatus?.("puppet:" + id, "active");
       console.info(`[Puppet Client PUPPET Features] Installed '${id}'.`);
       return true;
     } catch (error) {
+      ROOT.PuppetClientCompat?.setFeatureStatus?.("puppet:" + id, "failed", String(error && error.message || error));
       console.error(`[Puppet Client PUPPET Features] Failed to install '${id}':`, error);
       return false;
     }

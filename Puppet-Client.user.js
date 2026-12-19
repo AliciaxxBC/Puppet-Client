@@ -403,6 +403,7 @@
       if (!ROOT.PuppetClientSession) missing.push("PuppetClientSession");
       if (!ROOT.PuppetClientTethering) missing.push("PuppetClientTethering");
       if (!ROOT.PuppetClientLogs) missing.push("PuppetClientLogs");
+      if (!ROOT.PuppetClientCompat) missing.push("PuppetClientCompat");
       if (!ROOT.PuppetClientModSDK?.api) missing.push("PuppetClientModSDK (Mod SDK registration)");
       return {ready:missing.length===0,missing};
     }
@@ -525,8 +526,11 @@
         const installs = ROOT.PuppetClientPuppetFeatures.compose(nextPuppet);
         const failed = installs.filter(item => !item.installed);
         if (failed.length) {
-          throw new Error("Local feature modules failed to install: " +
-            failed.map(item => item.id).join(", "));
+          const failedIds = failed.map(item => item.id).join(", ");
+          ROOT.PuppetClientCompat?.setFeatureStatus?.("local-features", "degraded", "Failed modules: " + failedIds);
+          console.warn(PREFIX, "Some optional local feature modules failed to install; unrelated features remain active:", failedIds);
+        } else {
+          ROOT.PuppetClientCompat?.setFeatureStatus?.("local-features", "active");
         }
 
         try {
