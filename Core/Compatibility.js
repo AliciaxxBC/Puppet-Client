@@ -239,7 +239,6 @@
         return;
       }
       timer = setTimeout(() => finish(null), timeoutMs);
-      if (timer && typeof timer.unref === "function") timer.unref();
     });
   }
 
