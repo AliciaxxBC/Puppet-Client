@@ -10,15 +10,26 @@ Install this single userscript:
 
 Replace any existing Puppet Client userscript in Tampermonkey or Violentmonkey. Do not install a second copy. Disable older separate controller or listener userscripts.
 
-The installed userscript is a stable bootstrap. Every page load it resolves the latest `main` commit, downloads `dist/manifest.json` from that same commit, verifies the manifest, then downloads and checks size and SHA-256 for every required bundle before executing any code. New application releases therefore reach existing installations without reinstalling or editing the userscript. Only a rare loader/bootstrap change needs the userscript manager's normal update from `@updateURL`; the manifest's `minLoaderVersion` stops an incompatible loader with a clear error.
+The installed userscript is a stable bootstrap. Every page load it resolves the latest `main` commit, downloads `dist/manifest.json` from that same commit, verifies the manifest, then downloads and checks size and SHA-256 for every required bundle before executing any code. New application releases therefore reach existing installations without reinstalling or editing the userscript. Only a rare loader/bootstrap change needs the userscript manager's normal update from `@updateURL`; the manifest's `minLoaderVersion` stops an incompatible loader with a clear error. Invalid manifests, incompatible runtime/protocol versions, unexpected or duplicated bundles, HTML responses, hash/size failures, retry exhaustion and script execution failures stop startup with a structured failure category; no partial or mixed-commit application is executed.
 
 ## Build and publish
 
-Maintained source lives under `Core/`, `UI/` and `Features/`. Run `npm run build:bundles` to generate the four `dist/Puppet-Client.*.js` bundles and `dist/manifest.json` from the same source. CI builds them again, verifies the committed `dist/` files match the source, and runs the tests. GitHub serves the committed files from the pinned `main` commit, so the loader never mixes old and new bundles.
+Maintained source lives under `Core/`, `UI/` and `Features/`. Run `npm run build:bundles` to generate the four `dist/Puppet-Client.*.js` bundles and `dist/manifest.json` from the same source. `scripts/build-config.js` is the single build definition and validates missing, duplicate, unsafe or mismatched modules/bundles before writing; the build refuses stale extra files in `dist/`. CI builds them again, verifies the committed `dist/` files match the source, and runs the tests. GitHub serves the committed files from the pinned `main` commit, so the loader never mixes old and new bundles.
+
+## Update resilience and diagnostics
+
+- `Core/Compatibility.js`: central capability probes, checked calls, owned/de-duplicated Mod SDK hooks with cleanup, bounded DOM waits and feature states.
+- `Core/Contracts.js`: documented and validated internal module interfaces; reports the module and missing member without fake fallbacks.
+- `Core/Health.js`: privacy-safe startup/runtime health covering loader/app/build/manifest/contract/protocol versions, SDK registration, module contracts, capabilities, transport, storage schema and feature states. It logs one concise `Puppet Client health:` summary; call `PuppetClientHealth.report()` or `.format()` in the console for the readable report.
+- `Core/Storage.js`: schema 3 additive migration preserves existing sections and unknown future fields, rolls back failed/corrupted writes, and rejects newer unsupported schemas without modifying them.
+- `Core/Transport.js`: explicit `PUPPET/1` version policy and accepted/rejected/malformed counters; unsupported packets are consumed and counted, never reinterpreted.
+- Optional feature failures are isolated by the composers and reported as degraded. A missing optional capability does not take down unrelated features; an essential startup failure makes health not ready.
+- See `Documentation/UPDATE-ARCHITECTURE.md`, `Documentation/COMPATIBILITY.md`, `Documentation/FEATURE-DEPENDENCIES.md`, `Documentation/RELEASE-PROCEDURE.md` and `Documentation/LIVE-VERIFICATION.md`.
 
 ## Architecture
 
 - `Core/Layers.js`: centralized stacking priorities (Blindness below the menu, menu below active Text Overlay, popups above overlays).
+- `Core/Compatibility.js`, `Core/Contracts.js`, `Core/Health.js`: capability detection, module contract validation, owned hooks, feature states and health diagnostics.
 - `Core/Activity-Log.js`: shared, validated, observational DOM/SUB activity log schema and readable descriptions; entries are stored separately from the relationship journal and synced with `log-event` packets.
 - `Core/Branding.js`: embeds the supplied `puppetlogo.png` as a local data URI for the panel header and restore bubble.
 - `Core/Bond-Engine.js`: pure tether, consent, release, Safemode and transaction state machine.
@@ -58,7 +69,7 @@ Maintained source lives under `Core/`, `UI/` and `Features/`. Run `npm run build
 
 ## Persistence and safety limits
 
-Storage schema 2 migrates schema 1 additively. All saved peers, relationships, feature settings, per-account control libraries (saved Text Overlays), watermark state and journal events are kept. Writes are verified and retried; failures do not report success. Unacknowledged journal events are never silently truncated.
+Storage schema 3 migrates schema 1 and schema 2 additively. All saved peers, relationships, feature settings, per-account control libraries (saved Text Overlays), watermark state, pending journal events and unknown future fields are kept where the schema is supported. Writes are verified and retried; failures do not report success and failed migrations roll back. Unacknowledged journal events are never silently truncated. A newer unsupported schema is rejected without overwriting it.
 
 Safemode runs in each player's browser. A player who controls their browser or modifies their own userscript can bypass local checks. Absolute expiry, a persisted rollback high-water mark and a monotonic page clock stop simple clock rollback and reload resets; they are not cryptographic anti-tamper protection. Safeword stays independent.
 
@@ -68,4 +79,4 @@ All screens share one visual system owned by `pc-core-style` in `Core/Puppeteer-
 
 ## Verification boundary
 
-Automated tests cover the loader manifest/bundle integrity, engine consent and Safemode rules, Puppeteer Safemode permission and lock/reload/revocation flows, transfer and release gates, storage persistence, DOM-block core behaviour, remembered selection, layer ordering, the VM DOM Tethering panel, the Tethering-to-Control workflow, saved Text Overlays, control-library routing and legacy migration, overlay customisation, the watermark executor/control, Speech Controls matching/replacement/limits/shouting, hook scope, room feedback, forced speech delivery/idempotency/permission/validation and persistence restore. Redesigned screens were inspected in a local headless-Chrome harness with the production bundles (screenshots in `Documentation/GUI-REDESIGN/`), not in the live game. Real Bondage Club login, live room/beep delivery, ExtensionSettings server sync, real multi-account flows and browser visual layout inside Bondage Club are **NOT TESTED** until exercised in the live game.
+Automated tests (209) cover the loader manifest/bundle integrity and adversarial failures, build-config drift and invalid definitions, runtime capability detection/hook cleanup/feature isolation, internal module contracts, storage migrations/unknown fields/rollback/future-schema rejection, protocol compatibility/rejection/spoofing, health diagnostics, every feature module's fail-soft registration, plus the existing engine, UI, connectivity, persistence, control-state, Text Overlay and Speech Controls suites. All of these are Node VM tests with mocked game/SDK I/O, not live game tests. Redesigned screens were inspected in an earlier local headless-Chrome harness with production bundles (screenshots in `Documentation/GUI-REDESIGN/`). Real Bondage Club login, live room/beep delivery, ExtensionSettings server sync, real multi-account flows, browser layout inside Bondage Club and BCX coexistence are **NOT TESTED**; see `Documentation/LIVE-VERIFICATION.md`.

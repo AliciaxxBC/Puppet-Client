@@ -19,7 +19,7 @@ This document defines how Puppet Client detects, contains, diagnoses and recover
 
 | Concept | Current value | Owner | Purpose |
 |---|---|---|---|
-| Loader version | `0.15.0` | `Puppet-Client.user.js` | Capabilities of the installed userscript. |
+| Loader version | `0.16.0` | `Puppet-Client.user.js` | Capabilities of the installed userscript. |
 | Userscript package version | `package.json` version | `Puppet-Client.user.js` header | Userscript manager update detection. |
 | Application version | `package.json` version | manifest `version` | Published application release. |
 | Manifest format version | `1` | loader + builder | JSON shape understood by the loader. |
