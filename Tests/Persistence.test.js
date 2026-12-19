@@ -152,6 +152,10 @@ test("storage refuses to persist a permission disable while the record is locked
   assert.throws(() => store.saveWorldRecords(tampered, []), /Locked while your Safeword is blocked/);
   assert.equal(env.create().getRelationshipRecord().allowPuppeteerSafemode, true,
     "locked ON value is kept after reload");
+  const hydrated = Bond.hydrateWorld(env.create().getAllRecords());
+  assert.equal(hydrated.ok, true, hydrated.code);
+  assert.equal(Bond.isSafemodePermissionLocked(hydrated.state.accounts["1"]), true,
+    "lock condition is reconstructed from the persisted Dom block state");
   // Unblocking first (domBlocked cleared) allows the Puppet to disable it.
   const unlocked = store.getRelationshipRecord();
   unlocked.domBlocked = null;

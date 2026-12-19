@@ -4224,6 +4224,7 @@
     if (pointsToParent) {
       child.parent = null;
       child.seal = null;
+      child.allowPuppeteerSafemode = false;
       changed = true;
     } else if (child.seal && child.seal.puppeteer === parentId) {
       child.seal = null;

@@ -255,6 +255,73 @@ test("Puppeteer Safemode requests are confirmed by the receiving Puppet and reje
   deniedEnv.session.stop();
 });
 
+test("Safemode permission lock survives reload and reconnection and delayed requests are rejected after revocation", () => {
+  let world = Bond.createWorld(["1", "2"]);
+  world = makeBond(world, "2", "1", "lock-reload", 0);
+  world = must(Bond.setAllowPuppeteerSafemode(world, "1", true, 900_000));
+  world = must(Bond.setDomBlock(world, "2", "1", true, 900_001));
+  const first = createSessionHarness({
+    records: [Bond.snapshot(world, "1"), Bond.snapshot(world, "2")],
+    start: 1_000_000,
+    beepDelivered: true
+  });
+  assert.equal(first.session.getUiSnapshot().allowPuppeteerSafemode, true);
+  assert.equal(first.session.getUiSnapshot().safemodePermissionLocked, true);
+  const lockedDisable = first.session.handleAction({
+    type: "allowSafemodePermission", enabled: false
+  });
+  assert.equal(lockedDisable.ok, false);
+  assert.match(lockedDisable.message, /Locked while your Safeword/);
+  first.session.stop();
+
+  // A fresh session (reload/reconnect) rebuilds the lock from saved records.
+  const second = createSessionHarness({
+    records: [...first.records.values()],
+    start: 1_010_000,
+    beepDelivered: true
+  });
+  assert.equal(second.session.getUiSnapshot().allowPuppeteerSafemode, true);
+  assert.equal(second.session.getUiSnapshot().safemodePermissionLocked, true);
+  assert.equal(second.session.handleAction({
+    type: "allowSafemodePermission", enabled: false
+  }).ok, false, "reconnection does not unlock the permission");
+
+  // The DOM unblocks: unlock without clearing the saved ON permission.
+  second.handler()({
+    sender: "2",
+    packet: {
+      protocol: "PUPPET/1", version: Bond.VERSION,
+      kind: "dom-unblock", puppet: "1"
+    }
+  });
+  assert.equal(second.session.getUiSnapshot().domBlocked, false);
+  assert.equal(second.session.getUiSnapshot().allowPuppeteerSafemode, true);
+  assert.equal(second.session.getUiSnapshot().safemodePermissionLocked, false);
+
+  // Revoke, then deliver a delayed request based on the old permission state.
+  const revoked = second.session.handleAction({
+    type: "allowSafemodePermission", enabled: false
+  });
+  assert.equal(revoked.ok, true, revoked.message);
+  assert.equal(second.session.getLocalRecord().allowPuppeteerSafemode, false);
+  const before = second.sent.length;
+  second.handler()({
+    sender: "2",
+    packet: {
+      protocol: "PUPPET/1", version: Bond.VERSION, kind: "safemode-set",
+      puppet: "1", requestId: "delayed-1", enabled: true
+    }
+  });
+  assert.equal(second.session.getLocalRecord().safemode.enabled, false,
+    "delayed request cannot change Safemode after revocation");
+  const delayedResult = second.sent.slice(before)
+    .find(item => item.packet.kind === "safemode-result" && item.packet.requestId === "delayed-1");
+  assert.ok(delayedResult);
+  assert.equal(delayedResult.packet.ok, false);
+  assert.equal(delayedResult.packet.code, "PERMISSION_DENIED");
+  second.session.stop();
+});
+
 test("known peers reconcile automatically when they enter the room, avoid duplicate handshakes, and release needs no Puppet acceptance", () => {
   let world = Bond.createWorld(["1", "2"]);
   world = makeBond(world, "1", "2", "auto-room", 0);

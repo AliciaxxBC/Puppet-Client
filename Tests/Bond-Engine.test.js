@@ -980,6 +980,28 @@ test("remote Safemode ON and OFF require the Puppet permission and current verif
   mustFail(Bond.setPuppetSafemode(state, "1", "2", true, 110_001), "NOT_BONDED");
 });
 
+test("Safeword still clears a locked Dom block and unrelated relationships keep separate Safemode permissions", () => {
+  let state = makeBond(createAccounts("1", "2", "3", "4"), "1", "2", "lock-safeword", 0);
+  state = makeBond(state, "1", "3", "lock-safeword-other", 100_000);
+  state = makeBond(state, "3", "4", "lock-safeword-nested", 200_000);
+  state = must(Bond.setAllowPuppeteerSafemode(state, "2", true, 300_000));
+  state = must(Bond.setDomBlock(state, "1", "2", true, 300_001));
+  assert.equal(Bond.isSafemodePermissionLocked(state.accounts["2"]), true);
+  // One Puppet's permission never grants Safemode control over unrelated Puppets.
+  mustFail(Bond.setPuppetSafemode(state, "1", "3", true, 300_002), "PERMISSION_DENIED");
+  mustFail(Bond.setPuppetSafemode(state, "3", "4", true, 300_003), "PERMISSION_DENIED");
+  // Safeword stays available while the permission is locked and clears the
+  // block and tether without touching unrelated relationships or Safemode.
+  state = must(Bond.emergencyRelease(state, "2", 300_004));
+  assert.equal(Bond.isDomBlocked(state, "2"), false);
+  assert.equal(state.accounts["2"].allowPuppeteerSafemode, false);
+  assert.equal(state.accounts["2"].domBlocked, null);
+  assert.equal(Bond.isSafemodePermissionLocked(state.accounts["2"]), false);
+  assert.equal(Bond.getSafemode(state, "2", 300_004).enabled, false);
+  assert.equal(Bond.activeBond(state, "1", "3"), true);
+  assert.equal(Bond.activeBond(state, "3", "4"), true);
+});
+
 test("Safeword still works while Safemode is active and protects unrelated tethers", () => {
   let state = makeBond(createAccounts("1", "2", "3"), "1", "2", "safe-safeword", 0);
   state = makeBond(state, "1", "3", "safe-other", 100_000);
