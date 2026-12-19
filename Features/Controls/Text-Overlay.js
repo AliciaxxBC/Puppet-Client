@@ -60,69 +60,122 @@
       };
 
       const style = make("style");
-      style.textContent = [
-        ".pc-text-overlay-control{display:grid;gap:11px;color:#f8eaf2}",
-        ".lto-card{display:grid;gap:9px;padding:12px;background:#171019;border:1px solid #63334f;border-radius:10px}",
-        ".lto-heading{font-size:13px;font-weight:800;color:#ff9bcc}",
-        ".lto-heading-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}",
-        ".lto-caption{font-size:10px;line-height:1.45;color:#a9909e;margin:0}",
-        ".lto-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}",
-        ".lto-field{display:grid;gap:5px;min-width:0}",
-        ".lto-label{font-size:11px;font-weight:700;color:#eacddd}",
-        ".lto-input,.lto-select,.lto-text{width:100%;box-sizing:border-box;padding:8px 9px;background:#100c11;color:#ffe4f1;border:1px solid #68415a;border-radius:7px;font:inherit;font-size:12px;min-width:0}",
-        ".lto-text{min-height:64px;resize:vertical;line-height:1.4;white-space:pre-wrap}",
-        ".lto-range{width:100%;accent-color:#e879b1}",
-        ".lto-value-row{display:flex;align-items:center;justify-content:space-between;gap:8px}",
-        ".lto-value{font-size:10px;color:#ffb5d8;font-variant-numeric:tabular-nums}",
-        ".lto-preview{position:relative;width:100%;max-width:373px;aspect-ratio:16/9;margin-inline:auto;overflow:hidden;background:#000;border:1px solid #68415a;border-radius:8px}",
-        ".lto-preview-text{position:absolute;max-width:90%;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.2;font-weight:600;pointer-events:none;user-select:none}",
-        ".lto-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 11px;background:#211421;border:1px solid #63334f;border-radius:8px}",
-        ".lto-toggle-copy{display:grid;gap:3px}",
-        ".lto-toggle-title{font-size:12px;font-weight:800;color:#ffb5d8}",
-        ".lto-toggle{width:18px;height:18px;accent-color:#e879b1;flex:0 0 auto}",
-        ".lto-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}",
-        ".lto-button{border:1px solid #874568;border-radius:8px;padding:9px 10px;background:#512541;color:#fff0f8;font:inherit;font-size:11px;font-weight:800;cursor:pointer}",
-        ".lto-button-secondary{background:#211421;border-color:#63334f;color:#ffc6e1}",
-        ".lto-button-compact{padding:9px 8px;font-size:10px}",
-        ".lto-button:disabled,.lto-toggle:disabled,.lto-input:disabled,.lto-select:disabled,.lto-range:disabled,.lto-text:disabled{opacity:.42;cursor:not-allowed}",
-        ".lto-status{min-height:18px;margin:0;color:#ffb5d8;font-size:11px;line-height:1.45}",
-        ".lto-confirmed{padding:9px 10px;background:#211421;border:1px solid #63334f;border-radius:8px;color:#ffc6e1;font-size:10px;line-height:1.45}",
-        ".lto-saved-list{display:grid;gap:2px;max-height:176px;overflow:auto}",
-        ".lto-saved-row{display:flex;align-items:center;gap:6px;min-width:0;padding:4px 2px;border-top:1px solid #2c1a27}",
-        ".lto-saved-row:first-child{border-top:0}",
-        ".lto-saved-row.editing{background:#241521;border-radius:6px}",
-        ".lto-saved-name{flex:1 1 auto;min-width:0;text-align:left;background:transparent;border:0;padding:4px 5px;color:#ffd2e8;font:inherit;font-size:11px;font-weight:700;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:5px}",
-        ".lto-saved-name:hover{color:#fff;background:#2f1a29}",
-        ".lto-saved-actions{display:flex;gap:4px;flex:0 0 auto}",
-        ".lto-mini{border:1px solid #63334f;border-radius:6px;padding:4px 6px;background:#211421;color:#ffc6e1;font:inherit;font-size:10px;font-weight:700;cursor:pointer}",
-        ".lto-mini:hover:not(:disabled){border-color:#ff8fc6;color:#fff}",
-        ".lto-mini-danger{color:#ffb4c4;border-color:#7a3a4d}",
-        ".lto-mini:disabled{opacity:.42;cursor:not-allowed}",
-        ".lto-saved-empty{font-size:10px;color:#a9909e;padding:2px 0}",
-        ".lto-edit-hint{font-size:10px;color:#ffb5d8;margin:0}",
-        ".lto-advanced{border:1px solid #4b2a3e;border-radius:8px;padding:8px 10px;background:#130d15}",
-        ".lto-advanced-title{font-size:11px;font-weight:800;color:#eacddd;cursor:pointer;user-select:none}",
-        ".lto-advanced[open] .lto-advanced-title{margin-bottom:8px}",
-        ".lto-advanced-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}",
-        ".lto-wm-actions{grid-template-columns:repeat(3,minmax(0,1fr))}",
-        ".lto-watermark-preview{position:relative;width:100%;max-width:373px;aspect-ratio:16/9;margin-inline:auto;overflow:hidden;background:#000;border:1px solid #68415a;border-radius:8px}",
-        ".lto-watermark-preview[hidden]{display:none}",
-        ".lto-watermark-preview-layer{will-change:transform}",
-        "@media(max-width:420px){.lto-fields{grid-template-columns:1fr}.lto-actions,.lto-wm-actions{grid-template-columns:1fr 1fr}.lto-card{padding:10px}.lto-saved-row{flex-wrap:wrap}}"
-      ].join("");
+      style.textContent = `
+      .pc-text-overlay-control{display:grid;gap:10px;color:var(--pc-text);min-width:0}
+      .lto-modebar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+      .lto-segment{display:inline-flex;padding:3px;gap:2px;background:var(--pc-bg-sidebar);border:1px solid var(--pc-border);border-radius:8px}
+      .lto-segment-btn{appearance:none;border:1px solid transparent;background:transparent;color:var(--pc-text-2);font:600 11.5px/1 var(--pc-font);padding:7px 12px;min-height:28px;border-radius:6px;cursor:pointer;transition:background var(--pc-ease),color var(--pc-ease),border-color var(--pc-ease)}
+      .lto-segment-btn:hover{color:var(--pc-text);background:var(--pc-surface-2)}
+      .lto-segment-btn[aria-selected="true"]{background:var(--pc-surface-active);border-color:var(--pc-border-accent);color:var(--pc-accent-soft)}
+      .lto-segment-btn:focus-visible{outline:none;box-shadow:var(--pc-ring)}
+      .lto-mode-panel{display:grid;gap:10px;min-width:0}
+      .lto-mode-panel[hidden]{display:none}
+      .lto-card{display:grid;gap:10px;padding:13px;background:var(--pc-surface-1);border:1px solid var(--pc-border);border-radius:var(--pc-radius-md);min-width:0}
+      .lto-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+      .lto-heading{font-size:13px;font-weight:700;color:var(--pc-text);line-height:1.3}
+      .lto-heading-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+      .lto-kicker{font-size:9.5px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--pc-accent);margin-bottom:3px}
+      .lto-caption{font-size:10.5px;line-height:1.5;color:var(--pc-text-3);margin:0}
+      .lto-group{display:grid;gap:8px;min-width:0;padding-top:10px;border-top:1px solid var(--pc-border)}
+      .lto-group:first-child{padding-top:0;border-top:0}
+      .lto-group-title{font-size:9.5px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--pc-text-3)}
+      .lto-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;min-width:0}
+      .lto-field{display:grid;gap:5px;min-width:0}
+      .lto-field-full{grid-column:1/-1}
+      .lto-label{font-size:11px;font-weight:600;color:var(--pc-text-2)}
+      .lto-text{min-height:76px;resize:vertical;white-space:pre-wrap}
+      .lto-value-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+      .lto-value{font-size:10.5px;color:var(--pc-accent-text);font-variant-numeric:tabular-nums;font-weight:600}
+      .lto-preview{position:relative;width:100%;max-width:420px;aspect-ratio:16/9;margin-inline:auto;overflow:hidden;background:#000;border:1px solid var(--pc-border-strong);border-radius:8px}
+      .lto-preview-text{position:absolute;max-width:90%;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.2;font-weight:600;pointer-events:none;user-select:none}
+      .lto-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 11px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px}
+      .lto-toggle-copy{display:grid;gap:3px;min-width:0}
+      .lto-toggle-title{font-size:12px;font-weight:700;color:var(--pc-text)}
+      .lto-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+      .lto-actions .pc-button{min-height:34px}
+      .lto-status{min-height:17px;margin:0;color:var(--pc-text-2);font-size:11px;line-height:1.5}
+      .lto-statusbar{padding:2px 1px 0}
+      .lto-confirmed{padding:8px 10px;background:var(--pc-bg-sidebar);border:1px solid var(--pc-border);border-left:2px solid var(--pc-border-accent);border-radius:var(--pc-radius-sm);color:var(--pc-text-2);font-size:10.5px;line-height:1.5;overflow-wrap:anywhere}
+      .lto-edit-hint{font-size:10.5px;color:var(--pc-accent-text);margin:0}
+      .lto-saved-list{display:grid;gap:2px;max-height:190px;overflow:auto;padding:2px}
+      .lto-saved-row{display:flex;align-items:center;gap:6px;min-width:0;padding:5px 4px;border-top:1px solid var(--pc-border);border-radius:6px}
+      .lto-saved-row:first-child{border-top:0}
+      .lto-saved-row:hover{background:var(--pc-surface-2)}
+      .lto-saved-row.editing{background:var(--pc-surface-active)}
+      .lto-saved-name{flex:1 1 auto;min-width:0;text-align:left;background:transparent;border:0;padding:4px 6px;color:var(--pc-text);font:600 11.5px/1.3 var(--pc-font);cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:5px;transition:background var(--pc-ease),color var(--pc-ease)}
+      .lto-saved-name:hover{background:var(--pc-surface-3);color:var(--pc-accent-soft)}
+      .lto-saved-name:focus-visible{outline:none;box-shadow:var(--pc-ring)}
+      .lto-saved-actions{display:flex;gap:4px;flex:0 0 auto}
+      .lto-mini{min-height:24px!important;padding:0 7px!important;font-size:10px!important}
+      .lto-saved-empty{font-size:11px;color:var(--pc-text-3);padding:4px 2px;margin:0}
+      .lto-advanced{border:1px solid var(--pc-border);border-radius:8px;padding:9px 11px;background:var(--pc-bg-sidebar);display:grid;gap:8px}
+      .lto-advanced-title{font-size:11px;font-weight:600;color:var(--pc-text);cursor:pointer;user-select:none;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:8px}
+      .lto-advanced-title::-webkit-details-marker{display:none}
+      .lto-advanced-title::after{content:"+";color:var(--pc-accent-text);font-size:13px;font-weight:700;line-height:1}
+      .lto-advanced[open] .lto-advanced-title::after{content:"−"}
+      .lto-advanced .lto-group-title{display:none}
+      .lto-advanced-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+      .lto-wm-actions{grid-template-columns:repeat(3,minmax(0,1fr))}
+      .lto-watermark-groups{display:grid;gap:10px;min-width:0}
+      .lto-watermark-sub{display:grid;gap:7px;min-width:0;padding-top:10px;border-top:1px solid var(--pc-border)}
+      .lto-watermark-sub:first-child{padding-top:0;border-top:0}
+      .lto-watermark-preview{position:relative;width:100%;max-width:420px;aspect-ratio:16/9;margin-inline:auto;overflow:hidden;background:#000;border:1px solid var(--pc-border-strong);border-radius:8px}
+      .lto-watermark-preview[hidden]{display:none}
+      .lto-watermark-preview-layer{will-change:transform}
+      @media(max-width:420px){.lto-fields,.lto-advanced-grid{grid-template-columns:1fr}.lto-actions,.lto-wm-actions{grid-template-columns:1fr 1fr}.lto-card{padding:11px}.lto-saved-row{flex-wrap:wrap}.lto-saved-actions{margin-left:6px}}
+      `;
 
       const shell = make("div", "pc-text-overlay-control");
       const target = make("div", "pc-control-target", "No Puppet selected.");
 
-      const compose = make("section", "lto-card");
-      compose.append(
-        make("div", "lto-heading", "Message"),
-        make("p", "lto-caption", "Write and design the text here. The preview is local; nothing is sent to the Puppet until you turn the overlay on or press Apply.")
-      );
+      // Two-mode workspace: Messages and Watermark keep independent state.
+      const modeBar = make("div", "lto-modebar");
+      const segment = make("div", "lto-segment");
+      segment.setAttribute("role", "tablist");
+      segment.setAttribute("aria-label", "Text Overlay mode");
+      const messagesTab = make("button", "lto-segment-btn", "Messages");
+      messagesTab.type = "button";
+      messagesTab.setAttribute("role", "tab");
+      messagesTab.setAttribute("aria-selected", "true");
+      const watermarkTab = make("button", "lto-segment-btn", "Watermark");
+      watermarkTab.type = "button";
+      watermarkTab.setAttribute("role", "tab");
+      watermarkTab.setAttribute("aria-selected", "false");
+      segment.append(messagesTab, watermarkTab);
+      modeBar.append(segment, make("span", "lto-caption", "Messages and watermark are independent."));
+      const messagesPanel = make("div", "lto-mode-panel");
+      const watermarkPanel = make("div", "lto-mode-panel");
+      watermarkPanel.hidden = true;
+      function setMode(mode) {
+        const showWatermark = mode === "watermark";
+        messagesPanel.hidden = showWatermark;
+        watermarkPanel.hidden = !showWatermark;
+        messagesTab.setAttribute("aria-selected", String(!showWatermark));
+        watermarkTab.setAttribute("aria-selected", String(showWatermark));
+        messagesTab.tabIndex = showWatermark ? -1 : 0;
+        watermarkTab.tabIndex = showWatermark ? 0 : -1;
+        if (showWatermark) renderWatermarkPreview();
+      }
+      messagesTab.addEventListener("click", () => setMode("messages"));
+      watermarkTab.addEventListener("click", () => setMode("watermark"));
+      segment.addEventListener("keydown", event => {
+        if (!event || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+        const next = event.key === "ArrowRight" ? (watermarkTab.getAttribute("aria-selected") === "true" ? "messages" : "watermark") : (messagesTab.getAttribute("aria-selected") === "true" ? "watermark" : "messages");
+        setMode(next);
+        (next === "watermark" ? watermarkTab : messagesTab).focus?.();
+      });
+
+      const compose = make("section", "lto-card lto-editor");
+      const composeHead = make("div", "lto-card-head");
+      const composeTitle = make("div");
+      composeTitle.append(make("div", "Message editor", "lto-kicker"), make("div", "lto-heading", "Message"));
+      composeHead.appendChild(composeTitle);
+      compose.appendChild(composeHead);
+      compose.appendChild(make("p", "lto-caption", "Write and design the text here. The preview is local; nothing is sent to the Puppet until you turn the overlay on or press Apply."));
 
       const nameField = make("label", "lto-field");
       nameField.appendChild(make("span", "lto-label", "Overlay name (optional)"));
-      const nameInput = make("input", "lto-input");
+      const nameInput = make("input", "pc-input lto-input");
       nameInput.type = "text";
       nameInput.maxLength = MAX_NAME_CHARS;
       nameInput.placeholder = "Example: Short reminder";
@@ -131,7 +184,7 @@
 
       const textField = make("label", "lto-field");
       textField.appendChild(make("span", "lto-label", "Text (maximum " + MAX_TEXT_CHARS + " characters)"));
-      const textInput = make("textarea", "lto-text");
+      const textInput = make("textarea", "pc-textarea lto-text");
       textInput.rows = 3;
       textInput.maxLength = MAX_TEXT_CHARS;
       textInput.placeholder = "Write the text to display on the Puppet's screen…";
@@ -143,7 +196,7 @@
       const fields = make("div", "lto-fields");
       const colorField = make("label", "lto-field");
       colorField.appendChild(make("span", "lto-label", "Text colour"));
-      const colorInput = make("input", "lto-input");
+      const colorInput = make("input", "pc-input lto-input");
       colorInput.type = "color";
       colorInput.value = draft.color;
       colorInput.setAttribute("aria-label", "Text colour");
@@ -151,7 +204,7 @@
 
       const fontField = make("label", "lto-field");
       fontField.appendChild(make("span", "lto-label", "Font"));
-      const fontInput = make("select", "lto-select");
+      const fontInput = make("select", "pc-select lto-select");
       for (const [value, label] of [
         ["system", "System Sans"],
         ["arial", "Arial"],
@@ -171,7 +224,7 @@
       sizeHead.append(make("span", "lto-label", "Font size (screen height)"));
       const sizeValue = make("span", "lto-value", "4.0%");
       sizeHead.appendChild(sizeValue);
-      const sizeInput = make("input", "lto-range");
+      const sizeInput = make("input", "pc-range lto-range");
       sizeInput.type = "range";
       sizeInput.min = "1";
       sizeInput.max = "10";
@@ -180,7 +233,7 @@
 
       const positionField = make("label", "lto-field");
       positionField.appendChild(make("span", "lto-label", "Placement"));
-      const positionInput = make("select", "lto-select");
+      const positionInput = make("select", "pc-select lto-select");
       for (const [value, label] of [
         ["top-left", "Top left"], ["top-center", "Top centre"], ["top-right", "Top right"],
         ["middle-left", "Middle left"], ["center", "Centre"], ["middle-right", "Middle right"],
@@ -196,7 +249,7 @@
       const horizontalHead = make("div", "lto-value-row");
       horizontalHead.append(make("span", "lto-label", "Fine horizontal adjustment"), make("span", "lto-value", "0%"));
       const horizontalValue = horizontalHead.lastChild;
-      const horizontalInput = make("input", "lto-range");
+      const horizontalInput = make("input", "pc-range lto-range");
       horizontalInput.type = "range";
       horizontalInput.min = "-20";
       horizontalInput.max = "20";
@@ -207,7 +260,7 @@
       const verticalHead = make("div", "lto-value-row");
       verticalHead.append(make("span", "lto-label", "Fine vertical adjustment"), make("span", "lto-value", "0%"));
       const verticalValue = verticalHead.lastChild;
-      const verticalInput = make("input", "lto-range");
+      const verticalInput = make("input", "pc-range lto-range");
       verticalInput.type = "range";
       verticalInput.min = "-20";
       verticalInput.max = "20";
@@ -226,7 +279,7 @@
         head.appendChild(make("span", "lto-label", labelText));
         const value = make("span", "lto-value", initialText);
         head.appendChild(value);
-        const input = make("input", "lto-range");
+        const input = make("input", "pc-range lto-range");
         input.type = "range";
         input.min = String(min);
         input.max = String(max);
@@ -239,7 +292,7 @@
       function selectControl(labelText, ariaLabel, options) {
         const field = make("label", "lto-field");
         field.appendChild(make("span", "lto-label", labelText));
-        const input = make("select", "lto-select");
+        const input = make("select", "pc-select lto-select");
         input.setAttribute("aria-label", ariaLabel);
         for (const [value, label] of options) {
           const option = make("option", "", label);
@@ -269,19 +322,29 @@
         letterSpacing.field, maxWidth.field, effect.field, background.field);
       advanced.appendChild(advancedGrid);
 
-      compose.append(nameField, textField, fields, sizeField, positionField, horizontalField, verticalField, advanced);
+      const contentGroup = make("div", "lto-group");
+      contentGroup.append(make("div", "Content", "lto-group-title"), nameField, textField);
+      const appearanceGroup = make("div", "lto-group");
+      appearanceGroup.append(make("div", "Appearance", "lto-group-title"), fields, sizeField);
+      const layoutGroup = make("div", "lto-group");
+      layoutGroup.append(make("div", "Position & layout", "lto-group-title"), positionField, horizontalField, verticalField);
+      compose.append(contentGroup, appearanceGroup, layoutGroup, advanced);
 
       // Compact saved overlay list.
-      const savedCard = make("section", "lto-card");
+      const savedCard = make("section", "lto-card lto-saved");
       const savedHead = make("div", "lto-heading-row");
-      savedHead.appendChild(make("div", "lto-heading", "Saved overlays"));
-      const newOverlayButton = make("button", "lto-button lto-button-secondary lto-button-compact", "New");
+      const savedTitle = make("div");
+      savedTitle.append(make("div", "Library", "lto-kicker"), make("div", "lto-heading", "Saved overlays"));
+      savedHead.appendChild(savedTitle);
+      const savedHeadActions = make("span", "lto-saved-actions");
+      const newOverlayButton = make("button", "pc-button pc-button--compact", "New");
       newOverlayButton.type = "button";
       newOverlayButton.title = "Start a new saved overlay";
-      const saveOverlayButton = make("button", "lto-button lto-button-compact", "Save new");
+      const saveOverlayButton = make("button", "pc-button pc-button--primary pc-button--compact", "Save new");
       saveOverlayButton.type = "button";
       saveOverlayButton.title = "Save the current text and settings as a reusable overlay";
-      savedHead.append(newOverlayButton, saveOverlayButton);
+      savedHeadActions.append(newOverlayButton, saveOverlayButton);
+      savedHead.appendChild(savedHeadActions);
       const editHint = make("p", "lto-edit-hint", "");
       editHint.hidden = true;
       const savedList = make("div", "lto-saved-list");
@@ -289,7 +352,11 @@
         make("p", "lto-caption", "Click a name to load it, Edit to change it, or Apply to send it to the selected Puppet."));
 
       const previewCard = make("section", "lto-card");
-      previewCard.append(make("div", "lto-heading", "Live preview"));
+      const previewHead = make("div", "lto-card-head");
+      const previewTitle = make("div");
+      previewTitle.append(make("div", "Preview & activation", "lto-kicker"), make("div", "lto-heading", "Live preview"));
+      previewHead.appendChild(previewTitle);
+      previewCard.appendChild(previewHead);
       const preview = make("div", "lto-preview");
       const previewText = make("div", "lto-preview-text");
       preview.appendChild(previewText);
@@ -299,34 +366,39 @@
       const liveCopy = make("span", "lto-toggle-copy");
       liveCopy.append(make("span", "lto-toggle-title", "Overlay on Puppet"));
       liveCopy.append(make("span", "lto-caption", "The switch changes only after the Puppet confirms it."));
-      const liveToggle = make("input", "lto-toggle");
+      const liveToggle = make("input", "pc-toggle lto-toggle");
       liveToggle.type = "checkbox";
       liveToggle.title = "Turn the overlay on with the current text, or turn it off";
       liveToggle.setAttribute("aria-label", "Turn Text Overlay on or off");
       liveRow.append(liveCopy, liveToggle);
 
       const actions = make("div", "lto-actions");
-      const applyButton = make("button", "lto-button", "Apply");
+      const applyButton = make("button", "pc-button pc-button--primary", "Apply");
       applyButton.type = "button";
       applyButton.title = "Send the edited text and settings to the switched-on overlay";
-      const clearButton = make("button", "lto-button lto-button-secondary", "Clear");
+      const clearButton = make("button", "pc-button", "Clear");
       clearButton.type = "button";
       clearButton.title = "Turn the overlay off and clear the Puppet's overlay text";
       actions.append(applyButton, clearButton);
 
       const confirmedLabel = make("div", "lto-confirmed", "Puppet state has not been received yet.");
       confirmedLabel.setAttribute("aria-live", "polite");
+      previewCard.append(liveRow, actions, confirmedLabel);
 
       // Full-screen repeating watermark: independent from the normal Text Overlay.
       const watermarkCard = make("section", "lto-card lto-watermark");
+      const watermarkHead = make("div", "lto-card-head");
+      const watermarkTitle = make("div");
+      watermarkTitle.append(make("div", "Screen pattern", "lto-kicker"), make("div", "lto-heading", "Screen watermark"));
+      watermarkHead.appendChild(watermarkTitle);
       watermarkCard.append(
-        make("div", "lto-heading", "Screen watermark"),
+        watermarkHead,
         make("p", "lto-caption", "A repeating text pattern across the Puppet's whole game screen. It is separate from the normal Text Overlay, never blocks game clicks and stays below the Puppet Client menu.")
       );
-      const wmGrid = make("div", "lto-fields");
-      const wmTextField = make("label", "lto-field");
+      const wmGrid = make("div", "lto-watermark-groups");
+      const wmTextField = make("label", "lto-field lto-field-full");
       wmTextField.appendChild(make("span", "lto-label", "Watermark text (maximum " + SHARED.MAX_WATERMARK_TEXT_CHARS + " characters)"));
-      const wmTextInput = make("input", "lto-input");
+      const wmTextInput = make("input", "pc-input lto-input");
       wmTextInput.type = "text";
       wmTextInput.maxLength = SHARED.MAX_WATERMARK_TEXT_CHARS;
       wmTextInput.placeholder = "PUPPET CLIENT TEST";
@@ -335,7 +407,7 @@
       wmTextField.append(wmTextInput, wmCounter);
       const wmColorField = make("label", "lto-field");
       wmColorField.appendChild(make("span", "lto-label", "Watermark colour"));
-      const wmColorInput = make("input", "lto-input");
+      const wmColorInput = make("input", "pc-input lto-input");
       wmColorInput.type = "color";
       wmColorInput.setAttribute("aria-label", "Watermark colour");
       wmColorField.appendChild(wmColorInput);
@@ -353,8 +425,21 @@
       ]);
       const wmOffsetX = rangeControl("Horizontal position", -50, 50, 1, "Watermark horizontal position", "0%");
       const wmOffsetY = rangeControl("Vertical position", -50, 50, 1, "Watermark vertical position", "0%");
-      wmGrid.append(wmTextField, wmColorField, wmFontSize.field, wmOpacity.field, wmAngle.field,
-        wmSpacingX.field, wmSpacingY.field, wmWeight.field, wmEffect.field, wmOffsetX.field, wmOffsetY.field);
+      wmAngle.field.className = "lto-field lto-field-full";
+      function watermarkGroup(title, fields) {
+        const group = make("div", "lto-watermark-sub");
+        const grid = make("div", "lto-fields");
+        grid.append(...fields);
+        group.append(make("div", title, "lto-group-title"), grid);
+        return group;
+      }
+      wmGrid.append(
+        watermarkGroup("Text", [wmTextField, wmColorField]),
+        watermarkGroup("Appearance", [wmFontSize.field, wmOpacity.field, wmWeight.field, wmEffect.field]),
+        watermarkGroup("Angle", [wmAngle.field]),
+        watermarkGroup("Spacing & density", [wmSpacingX.field, wmSpacingY.field]),
+        watermarkGroup("Position", [wmOffsetX.field, wmOffsetY.field])
+      );
 
       const wmPreview = make("div", "lto-watermark-preview");
       wmPreview.hidden = true;
@@ -364,12 +449,12 @@
       const wmState = make("div", "lto-confirmed", "Puppet watermark state has not been received yet.");
       wmState.setAttribute("aria-live", "polite");
       const wmActions = make("div", "lto-actions lto-wm-actions");
-      const wmPreviewButton = make("button", "lto-button lto-button-secondary lto-button-compact", "Preview");
+      const wmPreviewButton = make("button", "pc-button pc-button--compact", "Preview");
       wmPreviewButton.type = "button";
       wmPreviewButton.title = "Show or hide a local preview of the watermark pattern";
-      const wmToggleButton = make("button", "lto-button lto-button-compact", "Activate on Puppet");
+      const wmToggleButton = make("button", "pc-button pc-button--primary pc-button--compact", "Activate on Puppet");
       wmToggleButton.type = "button";
-      const wmRestoreButton = make("button", "lto-button lto-button-secondary lto-button-compact", "Restore defaults");
+      const wmRestoreButton = make("button", "pc-button pc-button--compact", "Restore defaults");
       wmRestoreButton.type = "button";
       wmRestoreButton.title = "Reset the local watermark settings to their defaults";
       wmActions.append(wmPreviewButton, wmToggleButton, wmRestoreButton);
@@ -377,8 +462,13 @@
 
       const status = make("p", "lto-status", "Choose an online Puppet to synchronise Text Overlay.");
       status.setAttribute("aria-live", "polite");
-      shell.append(target, compose, savedCard, previewCard, liveRow, actions, confirmedLabel, watermarkCard, status);
+      messagesPanel.append(savedCard, compose, previewCard);
+      watermarkPanel.appendChild(watermarkCard);
+      const statusBar = make("div", "lto-statusbar");
+      statusBar.appendChild(status);
+      shell.append(target, modeBar, messagesPanel, watermarkPanel, statusBar);
       workspace.append(style, shell);
+      setMode("messages");
 
       function loadLibrary() {
         let raw = null;
@@ -632,14 +722,14 @@
           nameButton.addEventListener("click", () => editSaved(entry));
           const actionsHost = make("span", "lto-saved-actions");
 
-          const edit = make("button", "lto-mini", editingId === entry.id ? "Editing" : "Edit");
+          const edit = make("button", "pc-button pc-button--ghost pc-button--compact lto-mini", editingId === entry.id ? "Editing" : "Edit");
           edit.type = "button";
           edit.disabled = !!pending;
           edit.title = "Load this saved overlay into the editor";
           edit.addEventListener("click", () => editSaved(entry));
           actionsHost.appendChild(edit);
 
-          const apply = make("button", "lto-mini", "Apply");
+          const apply = make("button", "pc-button pc-button--compact lto-mini", "Apply");
           apply.type = "button";
           apply.disabled = !!pending || !selectedBonded;
           apply.title = selectedBonded
@@ -648,7 +738,7 @@
           apply.addEventListener("click", () => applySaved(entry));
           actionsHost.appendChild(apply);
 
-          const remove = make("button", "lto-mini lto-mini-danger", deleteArmedId === entry.id ? "Confirm delete" : "Delete");
+          const remove = make("button", "pc-button pc-button--danger pc-button--compact lto-mini", deleteArmedId === entry.id ? "Confirm delete" : "Delete");
           remove.type = "button";
           remove.title = "Delete this saved overlay (it does not clear the Puppet's screen by itself)";
           remove.addEventListener("click", () => requestDelete(entry, remove));
