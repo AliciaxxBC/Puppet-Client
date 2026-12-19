@@ -940,6 +940,46 @@ test("Safemode permission locks ON while the DOM blocks Safeword and unlocks wit
   state = must(Bond.setDomBlock(state, "1", "2", false, 41_000));
 });
 
+test("remote Safemode ON and OFF require the Puppet permission and current verified Puppeteer authority", () => {
+  let state = makeBond(createAccounts("1", "2", "3"), "1", "2", "safemode-remote", 0);
+  // Permission OFF rejects both ON and OFF from the Puppeteer and from packets.
+  mustFail(Bond.setPuppetSafemode(state, "1", "2", true, 100_000), "PERMISSION_DENIED");
+  mustFail(Bond.receive(state, { sender: "1" }, {
+    version: Bond.VERSION, kind: "safemode-set", puppet: "2", enabled: true
+  }, 100_000), "PERMISSION_DENIED");
+  state = must(Bond.setAllowPuppeteerSafemode(state, "2", true, 100_001));
+  state = must(Bond.setPuppetSafemode(state, "1", "2", true, 100_002));
+  assert.equal(Bond.getSafemode(state, "2", 100_002).enabled, true);
+  assert.equal(Bond.getSafemode(state, "2", 100_002).protected, true);
+  state = must(Bond.setPuppetSafemode(state, "1", "2", false, 100_003));
+  assert.equal(Bond.getSafemode(state, "2", 100_003).enabled, false);
+  // Invalid requested state is rejected.
+  mustFail(Bond.setPuppetSafemode(state, "1", "2", "yes", 100_004), "INVALID_ARGUMENT");
+  mustFail(Bond.receive(state, { sender: "1" }, {
+    version: Bond.VERSION, kind: "safemode-set", puppet: "2"
+  }, 100_004), "INVALID_ARGUMENT");
+  // Other identities, including spoofed packet-body sender fields, are rejected.
+  mustFail(Bond.receive(state, { sender: "3" }, {
+    version: Bond.VERSION, kind: "safemode-set", puppet: "2", enabled: true, sender: "1"
+  }, 100_005), "NOT_BONDED");
+  mustFail(Bond.receive(state, { sender: "2" }, {
+    version: Bond.VERSION, kind: "safemode-set", puppet: "2", enabled: true
+  }, 100_006), "INVALID_ARGUMENT");
+  // A Puppeteer cannot grant themselves the permission through any packet.
+  mustFail(Bond.receive(state, { sender: "1" }, {
+    version: Bond.VERSION, kind: "allow-safemode", puppet: "2", enabled: false
+  }, 100_007), "UNKNOWN_MESSAGE");
+  assert.equal(Bond.snapshot(state, "2").allowPuppeteerSafemode, true);
+  // Revocation is immediate for both operations and rejects delayed old-state requests.
+  state = must(Bond.setAllowPuppeteerSafemode(state, "2", false, 100_008));
+  mustFail(Bond.setPuppetSafemode(state, "1", "2", true, 100_009), "PERMISSION_DENIED");
+  mustFail(Bond.setPuppetSafemode(state, "1", "2", false, 100_010), "PERMISSION_DENIED");
+  // An old Puppeteer cannot use a stale permission after release.
+  state = must(Bond.setAllowPuppeteerSafemode(state, "2", true, 100_011));
+  state = must(Bond.releaseBond(state, "1", "2", 110_000, 103_000));
+  mustFail(Bond.setPuppetSafemode(state, "1", "2", true, 110_001), "NOT_BONDED");
+});
+
 test("Safeword still works while Safemode is active and protects unrelated tethers", () => {
   let state = makeBond(createAccounts("1", "2", "3"), "1", "2", "safe-safeword", 0);
   state = makeBond(state, "1", "3", "safe-other", 100_000);

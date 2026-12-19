@@ -20,6 +20,7 @@
   const RECORD_RESPONSE_TIMEOUT_MS = 15000;
   const IDLE_MAINTENANCE_MS = 15000;
   const MIN_MAINTENANCE_DELAY_MS = 50;
+  const SAFEMODE_REQUEST_TIMEOUT_MS = 15000;
 
   function memberNumber(value) {
     const n = Number(value);
@@ -120,6 +121,7 @@
     const verifiedPeers = new Set();
     const changeListeners = new Set();
     const pendingOutgoing = new Map();
+    const pendingSafemodeRequests = new Map();
     const peerNames = new Map();
     const waitingForRecords = new Map();
     const lastPeerSyncAt = new Map();
@@ -586,6 +588,48 @@
         };
       }
 
+      if (type === "puppet-safemode") {
+        const target = memberNumber(action.puppetMemberNumber || action.memberNumber);
+        if (!target) return { ok: false, message: "Select one of your Puppets first." };
+        if (typeof action.enabled !== "boolean") {
+          return { ok: false, message: "Choose whether to turn Safemode on or off." };
+        }
+        const authority = Engine.authorizeCommand(world, ownId, target);
+        if (!authority.ok) return { ok: false, message: authority.message || authority.code };
+        const peerRecord = world.accounts[target];
+        if (!peerRecord || peerRecord.allowPuppeteerSafemode !== true) {
+          return { ok: false, message: "This Puppet has not allowed their Puppeteer to change Safemode." };
+        }
+        const requestId = "sm-" + ownId + "-" + target + "-" +
+          nowValue.toString(36) + "-" + Math.random().toString(36).slice(2, 8);
+        if (!sendToPeer({
+          kind: "safemode-set",
+          puppet: target,
+          requestId,
+          enabled: action.enabled
+        }, target, true)) {
+          return { ok: false, message: "The Safemode request could not be sent." };
+        }
+        pendingSafemodeRequests.set(requestId, {
+          puppetId: target,
+          enabled: action.enabled,
+          expiresAt: nowValue + SAFEMODE_REQUEST_TIMEOUT_MS
+        });
+        lastNotice = {
+          title: "Safemode request sent",
+          message: "Waiting for " + nameFor(target) + " to confirm the Safemode change.",
+          isError: false,
+          at: nowValue
+        };
+        if (active) notifyChange();
+        return {
+          ok: true,
+          pending: true,
+          requestId,
+          message: "Safemode request sent. Waiting for the Puppet to confirm."
+        };
+      }
+
       if (type === "block") {
         const target = memberNumber(action.memberNumber || action.targetMemberNumber);
         if (!target) return false;
@@ -876,6 +920,62 @@
         mergeRequestPending(sender, packet);
         return;
       }
+      if (packet.kind === "safemode-set") {
+        const requestId = typeof packet.requestId === "string"
+          ? packet.requestId.slice(0, 128) : "";
+        if (memberNumber(packet.puppet) !== ownId) return;
+        const result = Engine.receive(world, { sender }, {
+          version: VERSION,
+          kind: "safemode-set",
+          puppet: ownId,
+          enabled: packet.enabled
+        }, now());
+        if (result.ok) saveWorld(result.state);
+        if (requestId) {
+          sendToPeer({
+            kind: "safemode-result",
+            requestId,
+            ok: result.ok === true,
+            code: result.code || (result.ok ? "OK" : "REJECTED"),
+            message: result.message || "",
+            safemode: result.ok ? {
+              enabled: result.safemode.enabled,
+              protected: result.safemode.protected,
+              overridden: result.safemode.overridden,
+              mode: result.safemode.mode,
+              expiresAt: result.safemode.expiresAt,
+              remainingMs: result.safemode.remainingMs
+            } : null
+          }, sender, true);
+        }
+        if (result.ok) {
+          sendToPeer({ kind: "bond-sync", record: localRecord() }, sender, true);
+          showStatus("Safemode changed",
+            result.safemode.enabled
+              ? "Your Puppeteer turned Safemode on."
+              : "Your Puppeteer turned Safemode off.",
+            false);
+        }
+        return;
+      }
+      if (packet.kind === "safemode-result") {
+        const requestId = String(packet.requestId || "");
+        const pending = pendingSafemodeRequests.get(requestId);
+        if (!pending || String(pending.puppetId) !== sender) return;
+        pendingSafemodeRequests.delete(requestId);
+        if (packet.ok === true) {
+          const enabled = !!(packet.safemode && packet.safemode.enabled === true);
+          showStatus("Safemode confirmed",
+            nameFor(sender) + " confirmed Safemode is " + (enabled ? "on" : "off") + ".",
+            false);
+        } else {
+          showStatus("Safemode not changed",
+            String(packet.message || "The Puppet's client rejected the Safemode change."),
+            true);
+        }
+        return;
+      }
+
       if (packet.kind === "request-denied") {
         const txId = String(packet.transactionId || "");
         const current = transactionFor(ownId);
@@ -1190,6 +1290,13 @@
           showStatus("Request expired", "No answer arrived within 60 seconds. No bond was created.");
         }
       }
+      for (const [requestId, pending] of pendingSafemodeRequests) {
+        if (current >= pending.expiresAt) {
+          pendingSafemodeRequests.delete(requestId);
+          showStatus("Safemode request timed out",
+            "No confirmation arrived from the Puppet. The Safemode state may not have changed.", true);
+        }
+      }
       reconcileKnownPeers();
       retryJournal();
     }
@@ -1210,6 +1317,9 @@
         if (Number.isFinite(expiry)) nextAt = Math.min(nextAt, expiry);
       }
       for (const pending of pendingOutgoing.values()) {
+        if (Number.isFinite(pending?.expiresAt)) nextAt = Math.min(nextAt, pending.expiresAt);
+      }
+      for (const pending of pendingSafemodeRequests.values()) {
         if (Number.isFinite(pending?.expiresAt)) nextAt = Math.min(nextAt, pending.expiresAt);
       }
       const ownSafemode = localRecord()?.safemode;
@@ -1272,6 +1382,7 @@
       verifiedPeers.clear();
       changeListeners.clear();
       pendingOutgoing.clear();
+      pendingSafemodeRequests.clear();
       waitingForRecords.clear();
       lastPeerSyncAt.clear();
       lastRequestAt.clear();

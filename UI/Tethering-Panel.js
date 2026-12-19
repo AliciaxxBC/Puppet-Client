@@ -908,6 +908,15 @@
           make("p", "pc-tether-meta", meta.text)
         );
         const peerRecord = world?.accounts?.[puppetId] || null;
+        const safemodeAllowed = peerRecord?.allowPuppeteerSafemode === true;
+        const safemodeOn = peerRecord?.safemode?.enabled === true;
+        const safemodeText = safemodeOn
+          ? (peerRecord?.safemode?.override ? "On (overridden)" : "On")
+          : "Off";
+        info.appendChild(make("p", "pc-tether-meta",
+          "Safemode: " + safemodeText + (safemodeAllowed
+            ? " · Allowed by this Puppet."
+            : " · This Puppet has not allowed you to change Safemode.")));
         const blockedBy = peerRecord?.domBlocked?.by ? String(peerRecord.domBlocked.by) : null;
         const ownPuppets = Array.isArray(peerRecord?.children) ? peerRecord.children.length : 0;
         const blockCheck = typeof current?.canBlockDom === "function"
@@ -949,6 +958,26 @@
         });
         controlButtons.set(puppetId, view);
         actions.appendChild(view);
+
+        const safemodeOnButton = make("button", "pc-button", "Safemode On");
+        safemodeOnButton.type = "button";
+        safemodeOnButton.title = !safemodeAllowed
+          ? "This Puppet has not allowed their Puppeteer to change Safemode."
+          : (!connected ? "Connect and verify this Puppet first." : "Turn this Puppet's Safemode on.");
+        safemodeOnButton.disabled = !connected || !safemodeAllowed || !!pending;
+        safemodeOnButton.addEventListener("click", () => {
+          act({ type: "puppet-safemode", puppetMemberNumber: Number(puppetId), enabled: true });
+        });
+        const safemodeOffButton = make("button", "pc-button", "Safemode Off");
+        safemodeOffButton.type = "button";
+        safemodeOffButton.title = !safemodeAllowed
+          ? "This Puppet has not allowed their Puppeteer to change Safemode."
+          : (!connected ? "Connect and verify this Puppet first." : "Turn this Puppet's Safemode off.");
+        safemodeOffButton.disabled = !connected || !safemodeAllowed || !!pending;
+        safemodeOffButton.addEventListener("click", () => {
+          act({ type: "puppet-safemode", puppetMemberNumber: Number(puppetId), enabled: false });
+        });
+        actions.append(safemodeOnButton, safemodeOffButton);
 
         const transfer = make("button", "pc-button", "Transfer Control");
         transfer.type = "button";

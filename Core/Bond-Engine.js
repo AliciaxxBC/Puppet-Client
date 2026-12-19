@@ -964,6 +964,27 @@
     });
   }
 
+  // Remote Puppeteer operation: the receiving Puppet client validates the
+  // authenticated sender, the active bond, and the currently enabled Puppet
+  // permission. Both ON and OFF require that permission.
+  function setPuppetSafemode(world, puppeteerRaw, puppetRaw, enabledRaw, now) {
+    const puppeteerId = memberNumber(puppeteerRaw);
+    const puppetId = memberNumber(puppetRaw);
+    if (!puppeteerId || !puppetId || puppeteerId === puppetId ||
+        typeof enabledRaw !== "boolean" || !validNow(now)) {
+      return failure(world, "INVALID_ARGUMENT",
+        "Valid accounts, a boolean Safemode state and timestamp are required.");
+    }
+    const authority = authorizeCommand(world, puppeteerId, puppetId);
+    if (!authority.ok) return failure(world, authority.code, authority.message);
+    const puppet = world.accounts[puppetId];
+    if (!puppet || puppet.allowPuppeteerSafemode !== true) {
+      return failure(world, "PERMISSION_DENIED",
+        "This Puppet has not allowed their Puppeteer to change Safemode.");
+    }
+    return setSafemode(world, puppetId, enabledRaw, now);
+  }
+
   function setSafemodeOverride(world, actorRaw, modeRaw, durationRaw, now) {
     const actor = memberNumber(actorRaw);
     const mode = String(modeRaw || "");
@@ -1428,6 +1449,8 @@
         return setDomBlock(world, sender, packet.puppet, true, now);
       case "dom-unblock":
         return setDomBlock(world, sender, packet.puppet, false, now);
+      case "safemode-set":
+        return setPuppetSafemode(world, sender, packet.puppet, packet.enabled, now);
       default:
         return failure(world, "UNKNOWN_MESSAGE", "Unsupported relationship message.");
     }
@@ -1567,6 +1590,7 @@
     setAllowPuppeteerSafemode,
     getSafemode,
     setSafemode,
+    setPuppetSafemode,
     setSafemodeOverride,
     touchSafemode,
     setLocalBlock,

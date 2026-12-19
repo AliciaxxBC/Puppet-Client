@@ -693,6 +693,54 @@ test("permission checkbox locks ON while the DOM blocks Safeword and unlocks wit
   mounted.unmount();
 });
 
+test("Puppeteer can turn Safemode on and off only for Puppets that allowed it", () => {
+  const env = createHarness();
+  const session = createFakeSession({
+    snapshot: baseSnapshot({
+      children: [
+        { memberNumber: "3", name: "Bob" },
+        { memberNumber: "4", name: "Cara" }
+      ]
+    }, { verifiedPeers: ["3", "4"] }),
+    world: {
+      accounts: {
+        "3": {
+          children: [], domBlocked: null,
+          allowPuppeteerSafemode: true,
+          safemode: { enabled: false, override: null, highWater: 0 }
+        },
+        "4": {
+          children: [], domBlocked: null,
+          allowPuppeteerSafemode: false,
+          safemode: { enabled: false, override: null, highWater: 0 }
+        }
+      }
+    }
+  });
+  env.window.PuppetBondSession = session.api;
+  const mounted = env.mount();
+  const texts = env.allTexts();
+  assert.ok(texts.some(text => text.includes("Safemode: Off · Allowed by this Puppet.")));
+  assert.ok(texts.some(text => text.includes("This Puppet has not allowed you to change Safemode.")));
+  const onButtons = env.buttons("Safemode On");
+  const offButtons = env.buttons("Safemode Off");
+  assert.equal(onButtons.length, 2);
+  assert.equal(offButtons.length, 2);
+  assert.equal(onButtons[0].disabled, false, "allowed connected Puppet can enable Safemode");
+  assert.equal(offButtons[0].disabled, false, "allowed connected Puppet can disable Safemode");
+  assert.equal(onButtons[1].disabled, true, "permission is required to change Safemode");
+  assert.equal(offButtons[1].disabled, true);
+  onButtons[0].click();
+  assert.deepEqual(session.actions.at(-1), {
+    type: "puppet-safemode", puppetMemberNumber: 3, enabled: true
+  });
+  offButtons[0].click();
+  assert.deepEqual(session.actions.at(-1), {
+    type: "puppet-safemode", puppetMemberNumber: 3, enabled: false
+  });
+  mounted.unmount();
+});
+
 test("journal health warning is shown without deleting events or exposing a manual button", () => {
   const env = createHarness();
   const session = createFakeSession({
