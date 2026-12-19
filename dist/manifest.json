@@ -2,7 +2,7 @@
   "manifestVersion": 1,
   "channel": "main",
   "version": "0.19.0",
-  "buildId": "5258b58fcefe9787",
+  "buildId": "1e5c84cbd5dfe00d",
   "minLoaderVersion": "0.10.1",
   "runtimeContract": 1,
   "protocolVersion": "PUPPET/1",
@@ -22,8 +22,8 @@
     {
       "order": 3,
       "path": "dist/Puppet-Client.runtime-2.js",
-      "bytes": 315903,
-      "sha256": "0b9fc61fee99171ad8361c8caceb04725eee9b0c110f0cdf1dbbc463b32a6017"
+      "bytes": 321685,
+      "sha256": "b8e851107842eae2e9e1bec2d4692d80aaf7736d86908bd1de1c93d799267355"
     },
     {
       "order": 4,

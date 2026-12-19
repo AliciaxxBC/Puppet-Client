@@ -71,3 +71,23 @@ Verification at Stage 3:
 - Full test suite: 225 tests pass, 0 fail. New `Tests/StorageCoalesce.test.js` covers rapid bursts, latest-wins, identical-write skip, critical writes during pending, bounded retries, rollback, corrupted read-back, interrupted critical write, hidden/pagehide flush, multiple accounts and immediate journal acks.
 - Existing persistence, migration, control-state, control-sync, connectivity and activity-log suites remain green.
 - Real Bondage Club `ExtensionSettings` server latency and page-unload timing remain unmeasured in this environment.
+
+## Stage 4 — Speech Controls matching optimisation
+
+Changes:
+- Compiled rule lists stay associated with the engine created for the current validated settings; the executor and Puppeteer workspace already recreate the engine on config changes.
+- `findMatches` now builds exact, repeat-collapsed and fuzzy candidate indexes over the message tokens/segments. Each rule only inspects candidates that can possibly pass `matchesNormalised`, while the original final predicate still decides every match. Exact, collapsed, phonetic/leetspeak, phrase, Unicode, punctuation, boundary and false-positive semantics are unchanged.
+- Multi-token rules use indexed candidates for their first token and then preserve the original left-to-right window checks and output order. Deduplication and replacement sorting remain unchanged.
+- Fuzzy Levenshtein now strips common prefix/suffix and uses a bounded-width banded DP for edit distance checks, avoiding expensive full-table work for long same-family entries (`blockedwordax0` vs `blockedwordbx1`).
+- Each engine keeps a bounded (16-entry) cache of tokenised/segmented message prep, reused between replacement and blocked-word phases. The cache belongs to that engine/config only, so settings changes, reloads and different Puppets/accounts cannot reuse stale state.
+
+| Metric | Baseline | Stage 4 | Change |
+|---|---:|---:|---:|
+| Speech evaluation, 100 blocked + 100 replacements, 120 messages (median) | 3,082.83 ms | 838.28 ms | -2,244.55 ms (-72.8%) |
+| Same workload (worst) | 3,170.21 ms | 1,039.44 ms | -2,130.77 ms (-67.2%) |
+| Result hash | `c57f65ac4462340058f0a81744bb3b50edb82dbfecade4f5b04a16f5a9de2330` | same | identical output |
+
+Verification at Stage 4:
+- Full test suite: 226 tests pass, 0 fail, including the existing SpeechRules/SpeechControls suites and a new large-similar-rule-set/index/cache-isolation test.
+- Benchmark output hash is byte-for-byte identical to the baseline hash, confirming unchanged matching and replacement results on the benchmark corpus.
+- Real Bondage Club chat volume remains unmeasured; the benchmark is deterministic Node VM evidence.
