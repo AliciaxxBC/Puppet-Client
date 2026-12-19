@@ -6,7 +6,7 @@
   const controls=new Map();
   const puppeteer=ROOT.PuppetClientPuppeteer;
   let unregisterFeature=null, activeControl=null, activeCleanup=null, api=null;
-  let featureApi=null, indexView=null, detailView=null, grid=null, search=null;
+  let featureApi=null, indexView=null, detailView=null, grid=null, gridScroll=null, search=null;
   let targetNameEl=null, targetMetaEl=null, targetPillEl=null, detailBody=null, detailTitle=null, detailDescription=null;
   const make=(tag,cls,value)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(value!==undefined)n.textContent=String(value);return n;};
   function selected(){return featureApi?.getSelectedParticipant?.()||null;}
@@ -100,7 +100,10 @@
   function buildStyle(){
     const style=make("style");style.id=STYLE_ID;
     style.textContent = `
-      .pc-control-index{display:grid;gap:0;min-width:0}
+      .pc-control-workspace{height:100%;min-height:0;display:flex;flex-direction:column}
+      .pc-control-index{flex:1;min-height:0;display:flex;flex-direction:column;gap:0;min-width:0}
+      .pc-control-head,.pc-control-target-panel,.pc-control-search{flex:0 0 auto}
+      .pc-control-scroll{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:0 2px 2px 0;scrollbar-width:thin;scrollbar-color:var(--pc-border-strong) transparent}
       .pc-control-heading{font-size:20px;font-weight:700;letter-spacing:-.01em;color:var(--pc-text);margin:0;line-height:1.25}
       .pc-control-intro{color:var(--pc-text-3);font-size:11.5px;line-height:1.5;margin:0}
       .pc-control-target-panel{margin:0 0 12px}
@@ -164,14 +167,17 @@
     targetPanel.append(targetTop,targetNameEl,targetMetaEl);
     search=make("input","pc-control-search");search.type="search";search.placeholder="Search controls…";search.setAttribute("aria-label","Search controls");search.addEventListener("input",render);search.addEventListener("keydown",event=>{if(event&&event.key==="Escape"&&search.value){search.value="";render();}});
     grid=make("div","pc-control-grid");
-    indexView.append(head,targetPanel,search,grid);
+    gridScroll=make("div","pc-control-scroll");
+    gridScroll.appendChild(grid);
+    indexView.append(head,targetPanel,search,gridScroll);
+    workspace.classList?.add?.("pc-control-workspace");
     detailView=make("section","pc-control-detail");detailView.hidden=true;
     detailTitle=make("h1","pc-control-detail-title");detailDescription=make("p","pc-control-detail-description");detailBody=make("div","pc-control-detail-inner");
     detailView.append(detailTitle,detailDescription,detailBody);workspace.append(indexView,detailView);
     updateTarget();render();
     const off=apiRef.onSelectionChange(updateTarget);
     const offStatus=apiRef.onParticipantStatus?.(updateTarget);
-    return()=>{close();off?.();offStatus?.();style.remove();featureApi=null;indexView=detailView=grid=search=detailBody=detailTitle=detailDescription=targetNameEl=targetMetaEl=targetPillEl=null;};
+    return()=>{close();off?.();offStatus?.();style.remove();workspace.classList?.remove?.("pc-control-workspace");featureApi=null;indexView=detailView=grid=gridScroll=search=detailBody=detailTitle=detailDescription=targetNameEl=targetMetaEl=targetPillEl=null;};
   }
   function registerControl(def){
     if(!def||typeof def.id!=="string"||!/^[a-z0-9][a-z0-9._-]*$/i.test(def.id))throw new TypeError("Control requires a valid id.");

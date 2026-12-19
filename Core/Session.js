@@ -109,6 +109,7 @@
         (!!value.domBlocked && typeof value.domBlocked === "object" &&
           !!memberNumber(value.domBlocked.by))) &&
       (value.allowPuppeteerSafemode === undefined || typeof value.allowPuppeteerSafemode === "boolean") &&
+      (value.allowForcedSpeech === undefined || typeof value.allowForcedSpeech === "boolean") &&
       (value.safemode === undefined ||
         (value.safemode && typeof value.safemode === "object" &&
           !Array.isArray(value.safemode))) &&
@@ -223,6 +224,7 @@
         notice: lastNotice ? { ...lastNotice } : null,
         domBlocked: !!(record && record.domBlocked),
         allowPuppeteerSafemode: !!(record && record.allowPuppeteerSafemode === true),
+        allowForcedSpeech: !(record && record.allowForcedSpeech === false),
         safemodePermissionLocked: !!(record && record.allowPuppeteerSafemode === true && record.domBlocked),
         requestsAllowed: !(record && record.allowRequests === false),
         safemode: world && Engine.getSafemode
@@ -934,6 +936,23 @@
           message: result.allowPuppeteerSafemode
             ? "Your Puppeteer can now turn your Safemode on and off."
             : "Your Puppeteer can no longer change your Safemode."
+        };
+      }
+
+      if (type === "allowForcedSpeech" && typeof Engine.setAllowForcedSpeech === "function") {
+        result = Engine.setAllowForcedSpeech(world, ownId, action.enabled !== false, nowValue);
+        if (!result || !result.ok) {
+          return { ok: false, message: result?.message || result?.code || "The permission change was rejected." };
+        }
+        saveWorld(result.state);
+        const parentId = localRecord()?.parent && memberNumber(localRecord().parent.memberNumber);
+        if (parentId) sendToPeer({ kind: "bond-sync", record: localRecord() }, parentId, true);
+        return {
+          ok: true,
+          allowForcedSpeech: result.allowForcedSpeech !== false,
+          message: result.allowForcedSpeech !== false
+            ? "Your Puppeteer can now use Forced Speech."
+            : "Your Puppeteer can no longer use Forced Speech."
         };
       }
 

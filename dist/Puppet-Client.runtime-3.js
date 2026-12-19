@@ -1,4 +1,2096 @@
 
+/* ===== Puppet Client source: Features/Speech-Rules.js ===== */
+/* Puppet Client shared speech rules: normalisation, matching, replacement,
+ * shouting, word and character limits, config validation and forced-speech
+ * message validation. Pure functions only: no DOM, network, timers or storage.
+ */
+(() => {
+  "use strict";
+
+  const ROOT = typeof window !== "undefined" ? window : globalThis;
+
+  const LIMITS = Object.freeze({
+    MAX_BLOCKED_WORDS: 100,
+    MAX_REPLACEMENTS: 100,
+    MAX_ENTRY_CHARS: 40,
+    MIN_WORDS_MIN: 0,
+    MAX_WORDS_MAX: 10000,
+    MAX_CHARS_PER_WORD_MIN: 1,
+    MAX_CHARS_PER_WORD_MAX: 200,
+    SHOUTING_THRESHOLD_MIN: 50,
+    SHOUTING_THRESHOLD_MAX: 100,
+    DEFAULT_CHAT_LENGTH: 2500
+  });
+
+  const DEFAULT_SHOUTING_THRESHOLD = 60;
+
+  function isObject(value) {
+    return !!value && typeof value === "object" && !Array.isArray(value);
+  }
+
+  function clone(value) {
+    return value == null ? value : JSON.parse(JSON.stringify(value));
+  }
+
+  function codePointLength(value) {
+    return Array.from(String(value || "")).length;
+  }
+
+  function defaultConfig() {
+    return {
+      blockedWords: [],
+      replacements: [],
+      shouting: { enabled: false, threshold: DEFAULT_SHOUTING_THRESHOLD },
+      maxWords: { enabled: false, value: 10 },
+      minWords: { enabled: false, value: 1 },
+      maxCharsPerWord: { enabled: false, value: 12 }
+    };
+  }
+
+  function cleanEntry(value) {
+    return String(value == null ? "" : value)
+      .replace(/[\u0000-\u001f\u007f]/g, " ")
+      .replace(/\s+/gu, " ")
+      .trim();
+  }
+
+  function hasControlChars(value) {
+    return /[\u0000-\u001f\u007f]/u.test(String(value));
+  }
+
+  // Strict validation for payloads sent by the Puppeteer and for local Apply.
+  function validateConfig(input) {
+    const errors = [];
+    if (!isObject(input)) {
+      return { ok: false, errors: ["Speech Controls settings must be an object."], config: null };
+    }
+    const config = defaultConfig();
+
+    if (input.blockedWords !== undefined) {
+      if (!Array.isArray(input.blockedWords)) {
+        errors.push("Blocked words must be a list.");
+      } else {
+        if (input.blockedWords.length > LIMITS.MAX_BLOCKED_WORDS) {
+          errors.push("Blocked words cannot exceed " + LIMITS.MAX_BLOCKED_WORDS + " entries.");
+        }
+        const seen = new Set();
+        for (const raw of input.blockedWords) {
+          if (typeof raw !== "string") {
+            errors.push("Each blocked word must be text.");
+            continue;
+          }
+          if (hasControlChars(raw)) {
+            errors.push("A blocked word contains control characters.");
+            continue;
+          }
+          const entry = cleanEntry(raw);
+          if (!entry) {
+            errors.push("A blocked word cannot be empty.");
+            continue;
+          }
+          if (codePointLength(entry) > LIMITS.MAX_ENTRY_CHARS) {
+            errors.push("A blocked word cannot exceed " + LIMITS.MAX_ENTRY_CHARS + " characters.");
+            continue;
+          }
+          const key = entry.toLocaleLowerCase();
+          if (seen.has(key)) {
+            errors.push("Duplicate blocked word: " + entry);
+            continue;
+          }
+          seen.add(key);
+          config.blockedWords.push(entry);
+        }
+      }
+    }
+
+    if (input.replacements !== undefined) {
+      if (!Array.isArray(input.replacements)) {
+        errors.push("Word replacements must be a list.");
+      } else {
+        if (input.replacements.length > LIMITS.MAX_REPLACEMENTS) {
+          errors.push("Word replacements cannot exceed " + LIMITS.MAX_REPLACEMENTS + " entries.");
+        }
+        const seen = new Set();
+        for (const raw of input.replacements) {
+          let fromRaw = null;
+          let toRaw = null;
+          if (typeof raw === "string") {
+            const index = raw.indexOf(":");
+            if (index < 0) {
+              errors.push("A replacement must use the format word:replacementword.");
+              continue;
+            }
+            fromRaw = raw.slice(0, index);
+            toRaw = raw.slice(index + 1);
+          } else if (isObject(raw)) {
+            fromRaw = raw.from;
+            toRaw = raw.to;
+          } else {
+            errors.push("Each replacement must have a source and replacement word.");
+            continue;
+          }
+          if (typeof fromRaw !== "string" || typeof toRaw !== "string") {
+            errors.push("Each replacement must have a source and replacement word.");
+            continue;
+          }
+          if (hasControlChars(fromRaw) || hasControlChars(toRaw)) {
+            errors.push("A replacement contains control characters.");
+            continue;
+          }
+          const from = cleanEntry(fromRaw);
+          const to = cleanEntry(toRaw);
+          if (!from || !to) {
+            errors.push("A replacement cannot have an empty source or replacement word.");
+            continue;
+          }
+          if (from.includes(":")) {
+            errors.push("A replacement source cannot contain a colon.");
+            continue;
+          }
+          if (codePointLength(from) > LIMITS.MAX_ENTRY_CHARS ||
+              codePointLength(to) > LIMITS.MAX_ENTRY_CHARS) {
+            errors.push("A replacement entry cannot exceed " + LIMITS.MAX_ENTRY_CHARS + " characters per side.");
+            continue;
+          }
+          const key = from.toLocaleLowerCase();
+          if (seen.has(key)) {
+            errors.push("Duplicate replacement for: " + from);
+            continue;
+          }
+          seen.add(key);
+          config.replacements.push({ from, to });
+        }
+      }
+    }
+
+    const numericFields = [
+      ["shouting", "threshold", LIMITS.SHOUTING_THRESHOLD_MIN, LIMITS.SHOUTING_THRESHOLD_MAX, "Shouting threshold"],
+      ["maxWords", "value", 1, LIMITS.MAX_WORDS_MAX, "Maximum words"],
+      ["minWords", "value", LIMITS.MIN_WORDS_MIN, LIMITS.MAX_WORDS_MAX, "Minimum words"],
+      ["maxCharsPerWord", "value", LIMITS.MAX_CHARS_PER_WORD_MIN, LIMITS.MAX_CHARS_PER_WORD_MAX, "Maximum characters per word"]
+    ];
+    for (const [group, field, min, max, label] of numericFields) {
+      const raw = input[group];
+      if (raw === undefined) continue;
+      if (!isObject(raw)) {
+        errors.push(label + " settings must be an object.");
+        continue;
+      }
+      if (raw.enabled !== undefined) {
+        if (typeof raw.enabled !== "boolean") {
+          errors.push(label + " enabled must be true or false.");
+        } else {
+          config[group].enabled = raw.enabled;
+        }
+      }
+      if (raw[field] !== undefined) {
+        const value = raw[field];
+        if (typeof value !== "number" || !Number.isSafeInteger(value)) {
+          errors.push(label + " must be a whole number.");
+        } else if (value < min || value > max) {
+          errors.push(label + " must be between " + min + " and " + max + ".");
+        } else {
+          config[group][field] = value;
+        }
+      }
+    }
+    if (config.minWords.enabled && config.maxWords.enabled &&
+        config.minWords.value > config.maxWords.value) {
+      errors.push("Minimum words cannot be greater than maximum words.");
+    }
+    return errors.length
+      ? { ok: false, errors, config: null }
+      : { ok: true, errors: [], config };
+  }
+
+  // Lenient read for saved/older records. Invalid fields fall back to defaults.
+  function sanitiseConfig(input) {
+    const base = defaultConfig();
+    if (!isObject(input)) return base;
+    if (Array.isArray(input.blockedWords)) {
+      const seen = new Set();
+      for (const raw of input.blockedWords) {
+        if (typeof raw !== "string") continue;
+        const entry = cleanEntry(raw);
+        if (!entry || entry.includes(":") || codePointLength(entry) > LIMITS.MAX_ENTRY_CHARS) continue;
+        const key = entry.toLocaleLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        base.blockedWords.push(entry);
+        if (base.blockedWords.length >= LIMITS.MAX_BLOCKED_WORDS) break;
+      }
+    }
+    if (Array.isArray(input.replacements)) {
+      const seen = new Set();
+      for (const raw of input.replacements) {
+        let fromRaw = null;
+        let toRaw = null;
+        if (typeof raw === "string") {
+          const index = raw.indexOf(":");
+          if (index < 0) continue;
+          fromRaw = raw.slice(0, index);
+          toRaw = raw.slice(index + 1);
+        } else if (isObject(raw)) {
+          fromRaw = raw.from;
+          toRaw = raw.to;
+        }
+        if (typeof fromRaw !== "string" || typeof toRaw !== "string") continue;
+        const from = cleanEntry(fromRaw);
+        const to = cleanEntry(toRaw);
+        if (!from || !to || from.includes(":")) continue;
+        if (codePointLength(from) > LIMITS.MAX_ENTRY_CHARS ||
+            codePointLength(to) > LIMITS.MAX_ENTRY_CHARS) continue;
+        const key = from.toLocaleLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        base.replacements.push({ from, to });
+        if (base.replacements.length >= LIMITS.MAX_REPLACEMENTS) break;
+      }
+    }
+    const groups = [
+      ["shouting", "threshold", LIMITS.SHOUTING_THRESHOLD_MIN, LIMITS.SHOUTING_THRESHOLD_MAX],
+      ["maxWords", "value", 1, LIMITS.MAX_WORDS_MAX],
+      ["minWords", "value", LIMITS.MIN_WORDS_MIN, LIMITS.MAX_WORDS_MAX],
+      ["maxCharsPerWord", "value", LIMITS.MAX_CHARS_PER_WORD_MIN, LIMITS.MAX_CHARS_PER_WORD_MAX]
+    ];
+    for (const [group, field, min, max] of groups) {
+      const raw = input[group];
+      if (!isObject(raw)) continue;
+      if (typeof raw.enabled === "boolean") base[group].enabled = raw.enabled;
+      if (typeof raw[field] === "number" && Number.isSafeInteger(raw[field])) {
+        base[group][field] = Math.max(min, Math.min(max, raw[field]));
+      }
+    }
+    if (base.minWords.enabled && base.maxWords.enabled &&
+        base.minWords.value > base.maxWords.value) {
+      base.minWords.enabled = false;
+    }
+    return base;
+  }
+
+  // ---- Normalisation -------------------------------------------------------
+
+  const FORMAT_CHARS = /[\u200B-\u200F\u202A-\u202E\u2060\uFEFF\u00AD]/gu;
+  const LEET = {
+    "0": "o", "1": "i", "2": "z", "3": "e", "4": "a", "5": "s",
+    "6": "g", "7": "t", "8": "b", "9": "g", "@": "a", "$": "s"
+  };
+
+  function collapseRepeats(value) {
+    const chars = Array.from(String(value || ""));
+    let out = "";
+    let previous = null;
+    for (const ch of chars) {
+      if (ch !== previous) out += ch;
+      previous = ch;
+    }
+    return out;
+  }
+
+  function normaliseWord(raw) {
+    let value = String(raw == null ? "" : raw).replace(FORMAT_CHARS, "");
+    try { value = value.normalize("NFKD"); } catch {}
+    value = value.toLowerCase();
+    value = value.replace(/\p{M}+/gu, "");
+    value = value.replace(/[^\p{L}\p{N}]/gu, "");
+    let mapped = "";
+    for (const ch of Array.from(value)) mapped += LEET[ch] || ch;
+    return mapped;
+  }
+
+  function normaliseText(raw) {
+    return normaliseWord(raw);
+  }
+
+  // ---- Tokenising ----------------------------------------------------------
+
+  const TOKEN_PATTERN = /[\p{L}\p{N}]+(?:['\u2019][\p{L}\p{N}]+)*/gu;
+
+  function tokenize(text) {
+    const source = String(text == null ? "" : text);
+    const tokens = [];
+    TOKEN_PATTERN.lastIndex = 0;
+    let match;
+    while ((match = TOKEN_PATTERN.exec(source))) {
+      const raw = match[0];
+      const norm = normaliseWord(raw);
+      if (!norm) continue;
+      tokens.push({
+        raw,
+        start: match.index,
+        end: match.index + raw.length,
+        norm,
+        collapsed: collapseRepeats(norm)
+      });
+    }
+    return { source, tokens };
+  }
+
+  function buildSegments(source, tokens) {
+    const segments = tokens.map((token, index) => ({
+      tokenStart: index,
+      tokenEnd: index + 1,
+      start: token.start,
+      end: token.end,
+      norm: token.norm,
+      collapsed: token.collapsed
+    }));
+
+    function pushCluster(startIndex, endIndex) {
+      if (endIndex <= startIndex) return;
+      const first = tokens[startIndex];
+      const last = tokens[endIndex - 1];
+      const combinedRaw = tokens.slice(startIndex, endIndex).map(token => token.raw).join("");
+      const norm = normaliseWord(combinedRaw);
+      segments.push({
+        tokenStart: startIndex,
+        tokenEnd: endIndex,
+        start: first.start,
+        end: last.end,
+        norm,
+        collapsed: collapseRepeats(norm)
+      });
+    }
+
+    // Runs of single-character tokens: "f o r b i d d e n".
+    let index = 0;
+    while (index < tokens.length) {
+      if (codePointLength(tokens[index].raw) !== 1) { index += 1; continue; }
+      let end = index + 1;
+      while (end < tokens.length && codePointLength(tokens[end].raw) === 1) end += 1;
+      if (end - index >= 2) pushCluster(index, end);
+      index = end;
+    }
+
+    // Adjacent tokens separated only by punctuation or hyphens with no space:
+    // "f-o-r-b-i-d-d-e-n", "for-bidden", "f.o.r.b.i.d.d.e.n".
+    index = 0;
+    while (index < tokens.length) {
+      let end = index + 1;
+      while (end < tokens.length) {
+        const between = source.slice(tokens[end - 1].end, tokens[end].start);
+        if (!between || /\s/u.test(between)) break;
+        end += 1;
+      }
+      if (end - index >= 2) pushCluster(index, end);
+      index = end;
+    }
+
+    // Small sliding windows across adjacent tokens catch split obfuscation
+    // such as "for bidden" or "for  bidden" without matching substrings
+    // inside unrelated single words ("class" never matches "ass").
+    for (let start = 0; start < tokens.length; start += 1) {
+      for (let count = 2; count <= 4 && start + count <= tokens.length; count += 1) {
+        const first = tokens[start];
+        const last = tokens[start + count - 1];
+        if (last.end - first.start > 80) break;
+        pushCluster(start, start + count);
+      }
+    }
+    return segments;
+  }
+
+  function levenshteinWithin(a, b, maxDistance) {
+    const left = Array.from(a);
+    const right = Array.from(b);
+    if (Math.abs(left.length - right.length) > maxDistance) return maxDistance + 1;
+    if (!left.length) return right.length;
+    if (!right.length) return left.length;
+    let previous = new Array(right.length + 1);
+    let current = new Array(right.length + 1);
+    for (let j = 0; j <= right.length; j += 1) previous[j] = j;
+    for (let i = 1; i <= left.length; i += 1) {
+      current[0] = i;
+      let rowMin = current[0];
+      for (let j = 1; j <= right.length; j += 1) {
+        const cost = left[i - 1] === right[j - 1] ? 0 : 1;
+        current[j] = Math.min(
+          previous[j] + 1,
+          current[j - 1] + 1,
+          previous[j - 1] + cost
+        );
+        if (current[j] < rowMin) rowMin = current[j];
+      }
+      if (rowMin > maxDistance) return maxDistance + 1;
+      const swap = previous;
+      previous = current;
+      current = swap;
+    }
+    return previous[right.length];
+  }
+
+  // Conservative tolerance: exact, repeated-character collapse for words of
+  // 4+ normalised letters, and one/two edits only for long entries that also
+  // share the first letter. Short entries never use fuzzy matching.
+  function matchesNormalised(candidate, rule) {
+    if (candidate.norm === rule.norm) return true;
+    if (rule.collapsed.length >= 4 && candidate.collapsed === rule.collapsed) return true;
+    if (rule.collapsed.length >= 6 &&
+        candidate.norm.charAt(0) === rule.norm.charAt(0) &&
+        candidate.norm.charAt(0) === rule.collapsed.charAt(0)) {
+      const maxDistance = rule.collapsed.length >= 12 ? 2 : 1;
+      return levenshteinWithin(candidate.collapsed, rule.collapsed, maxDistance) <= maxDistance;
+    }
+    return false;
+  }
+
+  function compileRule(raw) {
+    const tokenised = tokenize(raw);
+    const parts = tokenised.tokens.map(token => ({
+      norm: token.norm,
+      collapsed: token.collapsed
+    }));
+    if (!parts.length) return null;
+    const norm = parts.map(part => part.norm).join("");
+    return {
+      raw: String(raw),
+      parts,
+      tokenCount: parts.length,
+      norm,
+      collapsed: parts.map(part => part.collapsed).join("")
+    };
+  }
+
+  function compileRules(list) {
+    const compiled = [];
+    for (const raw of list || []) {
+      const rule = compileRule(raw);
+      if (rule) compiled.push(rule);
+    }
+    return compiled;
+  }
+
+  function compileReplacements(list) {
+    const compiled = [];
+    (list || []).forEach((entry, order) => {
+      const rule = compileRule(entry.from);
+      if (!rule) return;
+      compiled.push({ ...rule, from: entry.from, to: entry.to, order });
+    });
+    // Longer source entries take precedence regardless of rule order.
+    compiled.sort((a, b) => (b.norm.length - a.norm.length) || (a.order - b.order));
+    return compiled;
+  }
+
+  function findMatches(text, rules) {
+    if (!rules || !rules.length) return [];
+    const { source, tokens } = tokenize(text);
+    if (!tokens.length) return [];
+    const segments = buildSegments(source, tokens);
+    const matches = [];
+    for (const rule of rules) {
+      if (rule.tokenCount === 1) {
+        for (const segment of segments) {
+          if (matchesNormalised(segment, rule.parts[0])) {
+            matches.push({
+              rule,
+              start: segment.start,
+              end: segment.end,
+              tokenStart: segment.tokenStart,
+              tokenEnd: segment.tokenEnd
+            });
+          }
+        }
+      } else {
+        for (let i = 0; i + rule.tokenCount <= tokens.length; i += 1) {
+          let all = true;
+          for (let k = 0; k < rule.tokenCount; k += 1) {
+            if (!matchesNormalised(tokens[i + k], rule.parts[k])) { all = false; break; }
+          }
+          if (all) {
+            matches.push({
+              rule,
+              start: tokens[i].start,
+              end: tokens[i + rule.tokenCount - 1].end,
+              tokenStart: i,
+              tokenEnd: i + rule.tokenCount
+            });
+          }
+        }
+      }
+    }
+    // Deduplicate matches that cover the same range for the same rule.
+    const seen = new Set();
+    return matches.filter(match => {
+      const key = match.rule.raw + ":" + match.start + ":" + match.end;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
+
+  function findBlockedRule(text, compiledBlocked) {
+    const matches = findMatches(text, compiledBlocked);
+    if (!matches.length) return null;
+    matches.sort((a, b) => a.start - b.start || (b.rule.norm.length - a.rule.norm.length));
+    return matches[0];
+  }
+
+  // ---- Case-preserving replacement ----------------------------------------
+
+  function applyCase(matched, replacement) {
+    const letters = String(matched || "").replace(/[^\p{L}]/gu, "");
+    if (!letters) return replacement;
+    const upper = letters.toUpperCase();
+    const lower = letters.toLowerCase();
+    if (letters.length > 1 && letters === upper && letters !== lower) {
+      return replacement.toUpperCase();
+    }
+    if (letters[0] === upper[0] && letters.slice(1) === lower.slice(1)) {
+      return replacement.charAt(0).toUpperCase() + replacement.slice(1);
+    }
+    return replacement;
+  }
+
+  function replaceWithRules(text, compiledReplacements) {
+    const source = String(text == null ? "" : text);
+    const matches = findMatches(source, compiledReplacements);
+    if (!matches.length) {
+      return { text: source, changes: [], conflicts: [] };
+    }
+    // Longest source first, then earliest, then rule order.
+    matches.sort((a, b) =>
+      a.start - b.start ||
+      (b.end - b.start) - (a.end - a.start) ||
+      (b.rule.norm.length - a.rule.norm.length) ||
+      (a.rule.order - b.rule.order)
+    );
+    const changes = [];
+    const conflicts = [];
+    let lastEnd = -1;
+    for (const match of matches) {
+      if (match.start < lastEnd) {
+        const previous = changes[changes.length - 1];
+        if (previous && previous.start === match.start && previous.end === match.end &&
+            previous.rule.to !== match.rule.to) {
+          conflicts.push({
+            text: source.slice(match.start, match.end),
+            kept: previous.rule.from,
+            skipped: match.rule.from
+          });
+        }
+        continue;
+      }
+      changes.push(match);
+      lastEnd = match.end;
+    }
+    let output = source;
+    const applied = [];
+    for (let i = changes.length - 1; i >= 0; i -= 1) {
+      const match = changes[i];
+      const originalText = output.slice(match.start, match.end);
+      const replacement = applyCase(originalText, match.rule.to);
+      output = output.slice(0, match.start) + replacement + output.slice(match.end);
+      applied.unshift({
+        start: match.start,
+        end: match.end,
+        original: source.slice(match.start, match.end),
+        replacement,
+        from: match.rule.from,
+        to: match.rule.to
+      });
+    }
+    return { text: output, changes: applied, conflicts };
+  }
+
+  // ---- Word and character counting ----------------------------------------
+
+  function wordPieces(text) {
+    const source = String(text == null ? "" : text);
+    const found = source.match(/\S+/gu);
+    return found ? found : [];
+  }
+
+  function hasWordContent(value) {
+    return /[\p{L}\p{N}]/u.test(String(value || ""));
+  }
+
+  // A word is a whitespace-separated token that contains at least one letter
+  // or number. Hyphenated expressions count as one word; emoji-only tokens
+  // and punctuation-only tokens are not words.
+  function countWords(text) {
+    let count = 0;
+    for (const piece of wordPieces(text)) {
+      if (hasWordContent(piece)) count += 1;
+    }
+    return count;
+  }
+
+  let segmenter = null;
+  try {
+    if (typeof Intl !== "undefined" && typeof Intl.Segmenter === "function") {
+      segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+    }
+  } catch { segmenter = null; }
+
+  function graphemeLength(value) {
+    const text = String(value || "");
+    if (!text) return 0;
+    if (segmenter) {
+      let count = 0;
+      for (const _item of segmenter.segment(text)) count += 1;
+      return count;
+    }
+    return Array.from(text).length;
+  }
+
+  // Surrounding punctuation and symbols are stripped. Hyphens split a
+  // hyphenated expression into checked components.
+  function wordSegments(text) {
+    const segments = [];
+    for (const piece of wordPieces(text)) {
+      const parts = piece.split(/[-\u2010-\u2015\u2212]/u);
+      for (const part of parts) {
+        const cleaned = part
+          .replace(/^[^\p{L}\p{N}\p{M}]+/u, "")
+          .replace(/[^\p{L}\p{N}\p{M}]+$/u, "");
+        if (cleaned && hasWordContent(cleaned)) segments.push(cleaned);
+      }
+    }
+    return segments;
+  }
+
+  function maxWordLength(text) {
+    let max = 0;
+    for (const segment of wordSegments(text)) {
+      const length = graphemeLength(segment);
+      if (length > max) max = length;
+    }
+    return max;
+  }
+
+  // ---- Shouting ------------------------------------------------------------
+
+  function shoutingStats(text, thresholdPercent) {
+    const threshold = Number.isFinite(thresholdPercent)
+      ? thresholdPercent : DEFAULT_SHOUTING_THRESHOLD;
+    const { tokens } = tokenize(text);
+    let totalLetters = 0;
+    let upperLetters = 0;
+    let countedWords = 0;
+    for (const token of tokens) {
+      const letters = Array.from(token.raw).filter(ch => /\p{L}/u.test(ch));
+      if (!letters.length) continue;
+      const upper = letters.filter(ch => ch === ch.toUpperCase() && ch !== ch.toLowerCase());
+      const allUpper = upper.length === letters.length;
+      // Ignore short acronyms like UK, ID or OK.
+      if (allUpper && letters.length <= 3) continue;
+      totalLetters += letters.length;
+      upperLetters += upper.length;
+      countedWords += 1;
+    }
+    const ratio = totalLetters > 0 ? (upperLetters / totalLetters) * 100 : 0;
+    return {
+      threshold,
+      totalLetters,
+      upperLetters,
+      ratio,
+      countedWords,
+      shouting: totalLetters >= 4 && upperLetters >= 3 && ratio >= threshold
+    };
+  }
+
+  function isShouting(text, thresholdPercent) {
+    return shoutingStats(text, thresholdPercent).shouting;
+  }
+
+  // ---- Feedback wording ----------------------------------------------------
+
+  function feedbackFor(reason, playerName, value) {
+    const name = String(playerName || "Puppet");
+    if (reason === "blocked-word") {
+      return name + " tried to use a word forbidden by their Puppeteer.";
+    }
+    if (reason === "shouting") {
+      return name + "'s Puppeteer forbids shouting.";
+    }
+    if (reason === "maxWords") {
+      return name + "'s Puppeteer forbids messages longer than " + value + " words.";
+    }
+    if (reason === "minWords") {
+      return name + "'s Puppeteer requires messages to contain at least " + value + " words.";
+    }
+    if (reason === "maxCharsPerWord") {
+      return name + "'s Puppeteer forbids words longer than " + value + " characters.";
+    }
+    return name + "'s Puppeteer forbids that message.";
+  }
+
+  // ---- Forced speech validation -------------------------------------------
+
+  function validateForcedMessage(input, maxLength) {
+    if (typeof input !== "string") {
+      return { ok: false, code: "INVALID_MESSAGE", error: "The message must be text." };
+    }
+    if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(input)) {
+      return { ok: false, code: "INVALID_MESSAGE", error: "The message contains unsupported control characters." };
+    }
+    const text = input.replace(/[\r\n\t]+/g, " ").replace(/\s+/gu, " ").trim();
+    if (!text) {
+      return { ok: false, code: "INVALID_MESSAGE", error: "The message cannot be empty." };
+    }
+    if (/^[\/.!\*\(\[]/u.test(text) || /^[(（]/u.test(text)) {
+      return {
+        ok: false,
+        code: "UNSUPPORTED_SYNTAX",
+        error: "Forced Speech sends ordinary room chat only. Commands, emotes and OOC syntax are not allowed."
+      };
+    }
+    const limit = Number.isSafeInteger(maxLength) && maxLength > 0
+      ? maxLength : LIMITS.DEFAULT_CHAT_LENGTH;
+    if (text.length > limit) {
+      return {
+        ok: false,
+        code: "MESSAGE_TOO_LONG",
+        error: "The message cannot exceed " + limit + " characters."
+      };
+    }
+    return { ok: true, text };
+  }
+
+  // ---- Compiled engine -----------------------------------------------------
+
+  function createEngine(rawConfig) {
+    const config = sanitiseConfig(rawConfig);
+    const blocked = compileRules(config.blockedWords);
+    const replacements = compileReplacements(config.replacements);
+
+    function applyReplacements(text) {
+      return replaceWithRules(text, replacements);
+    }
+
+    function findBlocked(text) {
+      return findBlockedRule(text, blocked);
+    }
+
+    function evaluate(text) {
+      const replaced = applyReplacements(text);
+      const transformed = replaced.text;
+      const counts = {
+        words: countWords(transformed),
+        maxWordLength: maxWordLength(transformed)
+      };
+      const base = {
+        output: transformed,
+        changes: replaced.changes,
+        conflicts: replaced.conflicts,
+        counts
+      };
+      const blockedMatch = findBlocked(transformed);
+      if (blockedMatch) {
+        return {
+          ...base, ok: false, reason: "blocked-word",
+          value: blockedMatch.rule.raw, rule: blockedMatch.rule.raw
+        };
+      }
+      if (config.shouting.enabled &&
+          isShouting(transformed, config.shouting.threshold)) {
+        return { ...base, ok: false, reason: "shouting", value: config.shouting.threshold };
+      }
+      if (config.maxWords.enabled && counts.words > config.maxWords.value) {
+        return { ...base, ok: false, reason: "maxWords", value: config.maxWords.value };
+      }
+      if (config.minWords.enabled && counts.words < config.minWords.value) {
+        return { ...base, ok: false, reason: "minWords", value: config.minWords.value };
+      }
+      if (config.maxCharsPerWord.enabled &&
+          counts.maxWordLength > config.maxCharsPerWord.value) {
+        return { ...base, ok: false, reason: "maxCharsPerWord", value: config.maxCharsPerWord.value };
+      }
+      return { ...base, ok: true, reason: null, value: null };
+    }
+
+    return Object.freeze({
+      config: clone(config),
+      evaluate,
+      applyReplacements,
+      findBlocked
+    });
+  }
+
+  // Expose pure helpers used by both the executor and the control workspace.
+  ROOT.PuppetClientSpeechRules = Object.freeze({
+    LIMITS,
+    DEFAULT_SHOUTING_THRESHOLD,
+    defaultConfig,
+    validateConfig,
+    sanitiseConfig,
+    normaliseWord,
+    normaliseText,
+    collapseRepeats,
+    tokenize,
+    matchesNormalised,
+    compileRules,
+    compileReplacements,
+    findMatches,
+    findBlockedRule,
+    replaceWithRules,
+    applyCase,
+    countWords,
+    wordPieces,
+    wordSegments,
+    graphemeLength,
+    maxWordLength,
+    shoutingStats,
+    isShouting,
+    feedbackFor,
+    validateForcedMessage,
+    createEngine
+  });
+
+  console.info("[Puppet Client Speech Rules] Shared speech rule engine ready.");
+})();
+
+/* ===== Puppet Client source: Features/Executors/Speech-Controls.js ===== */
+/* Puppet Client Speech Controls executor: enforces blocked words, replacements,
+ * shouting and message limits on ordinary room chat, and executes validated
+ * forced-speech commands. Independent of BCX.
+ */
+(() => {
+  "use strict";
+
+  const ROOT = window;
+  if (!ROOT.PuppetClientPuppetFeatures) {
+    console.error("[Puppet Client Speech Controls] Puppet feature composer is not loaded.");
+    return;
+  }
+  const RULES = ROOT.PuppetClientSpeechRules;
+  if (!RULES) {
+    console.error("[Puppet Client Speech Controls] Shared speech rules are not loaded.");
+    return;
+  }
+
+  const ROOM_CONTENT = "PuppetClient";
+  const HOOK_PRIORITY = 100;
+  const MAX_OPERATIONS = 100;
+  const FEEDBACK_WINDOW_MS = 250;
+
+  ROOT.PuppetClientPuppetFeatures.registerModule({
+    id: "speech-controls",
+
+    register(Puppet) {
+      const modApi = ROOT.PuppetClientModSDK?.api;
+      if (!modApi || typeof modApi.hookFunction !== "function") {
+        throw new Error("Puppet Client Mod SDK is unavailable; Speech Controls hooks cannot be installed.");
+      }
+
+      let config = RULES.defaultConfig();
+      let engine = RULES.createEngine(config);
+      let closed = false;
+      let suppressed = 0;
+      const hookRemovers = [];
+      const operations = new Map();
+      const recentFeedback = new Map();
+      const toastTimers = new Set();
+      let toastEl = null;
+
+      function playerName() {
+        try {
+          if (typeof ROOT.CharacterNickname === "function") {
+            const name = ROOT.CharacterNickname(ROOT.Player);
+            if (name) return String(name);
+          }
+        } catch {}
+        return String(ROOT.Player?.Nickname || ROOT.Player?.Name || "Puppet");
+      }
+
+      function chatLimit() {
+        try {
+          const input = ROOT.document?.getElementById?.("InputChat");
+          const maxLength = Number(input?.maxLength);
+          if (Number.isSafeInteger(maxLength) && maxLength > 0) return maxLength;
+        } catch {}
+        return RULES.LIMITS.DEFAULT_CHAT_LENGTH;
+      }
+
+      function hook(path, callback) {
+        const remove = modApi.hookFunction(path, HOOK_PRIORITY, callback);
+        if (typeof remove !== "function") {
+          throw new Error("The hook for " + path + " did not return a cleanup function.");
+        }
+        hookRemovers.push(remove);
+      }
+
+      function isOrdinaryChat(text) {
+        const value = String(text || "").trim();
+        if (!value) return false;
+        if (value === ROOM_CONTENT) return false;
+        // Slash commands, whispers, emotes, dot commands, exclamation
+        // commands, OOC and bracket syntax are not ordinary room chat.
+        if (/^[\/.!\*$\(\[]/u.test(value)) return false;
+        return true;
+      }
+
+      function notify(message, dedupDetail) {
+        const text = String(message || "");
+        if (!text) return false;
+        const key = text + "|" + String(dedupDetail || "");
+        const now = Date.now();
+        for (const [oldKey, at] of recentFeedback) {
+          if (now - at > FEEDBACK_WINDOW_MS * 4) recentFeedback.delete(oldKey);
+        }
+        if (recentFeedback.has(key) && now - recentFeedback.get(key) < FEEDBACK_WINDOW_MS) {
+          return false;
+        }
+        recentFeedback.set(key, now);
+        if (
+          typeof ROOT.ServerSend !== "function" ||
+          !ROOT.Player ||
+          typeof ROOT.Player.MemberNumber !== "number"
+        ) {
+          console.info("[Puppet Client Speech Controls] Room feedback:", key);
+          return false;
+        }
+        try {
+          ROOT.ServerSend("ChatRoomChat", {
+            Content: "BCX_PLAYER_CUSTOM_DIALOG",
+            Type: "Action",
+            Target: undefined,
+            Dictionary: [
+              {
+                Tag: 'MISSING TEXT IN "Interface.csv": BCX_PLAYER_CUSTOM_DIALOG',
+                Text: text
+              },
+              {
+                Tag: "SourceCharacter",
+                MemberNumber: ROOT.Player.MemberNumber,
+                Text: playerName()
+              }
+            ]
+          });
+          return true;
+        } catch (error) {
+          console.warn("[Puppet Client Speech Controls] Could not display room feedback:", error);
+          return false;
+        }
+      }
+
+      function showPuppetNotice(message) {
+        try {
+          const document = ROOT.document;
+          if (!document || !document.body || typeof document.createElement !== "function") return;
+          if (toastEl && typeof toastEl.remove === "function") toastEl.remove();
+          const node = document.createElement("div");
+          node.className = "pc-forced-speech-toast";
+          node.setAttribute("role", "status");
+          node.textContent = message;
+          node.style.cssText =
+            "position:fixed;right:18px;bottom:18px;z-index:2147483645;" +
+            "max-width:300px;padding:10px 12px;border-radius:8px;" +
+            "background:#161216;color:#f5edf2;border:1px solid #e85a9e;" +
+            "font:12px/1.45 sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.45)";
+          document.body.appendChild(node);
+          toastEl = node;
+          const timer = setTimeout(() => {
+            toastTimers.delete(timer);
+            if (toastEl === node && typeof node.remove === "function") node.remove();
+            if (toastEl === node) toastEl = null;
+          }, 4000);
+          toastTimers.add(timer);
+        } catch {}
+      }
+
+      function setConfig(raw) {
+        const validated = RULES.validateConfig(raw);
+        if (!validated.ok) {
+          const error = new TypeError(validated.errors.join(" "));
+          error.code = "INVALID_SPEECH_CONFIG";
+          throw error;
+        }
+        config = validated.config;
+        engine = RULES.createEngine(config);
+        return JSON.parse(JSON.stringify(config));
+      }
+
+      function getConfig() {
+        return JSON.parse(JSON.stringify(config));
+      }
+
+      const integration = Object.freeze({
+        getConfig,
+        evaluate(text) {
+          return engine.evaluate(String(text == null ? "" : text));
+        }
+      });
+      ROOT.PuppetClientSpeechControlsIntegration = integration;
+
+      try {
+        hook("ChatRoomSendChat", (args, next) => {
+          if (closed || suppressed > 0) return next(args);
+          const input = ROOT.document?.getElementById?.("InputChat");
+          let draft = input && typeof input.value === "string" ? input.value : "";
+          if (!draft && typeof args?.[0] === "string") draft = args[0];
+          if (!draft || !isOrdinaryChat(draft)) return next(args);
+
+          const outcome = engine.evaluate(draft);
+          if (!outcome.ok) {
+            // Keep the unsent message in the chat input. Returning true
+            // consumes the send attempt so the game does not clear or send it.
+            notify(RULES.feedbackFor(outcome.reason, playerName(), outcome.value), draft);
+            return true;
+          }
+          if (outcome.output !== draft) {
+            if (input) {
+              input.value = outcome.output;
+            } else if (Array.isArray(args) && typeof args[0] === "string") {
+              args[0] = outcome.output;
+            } else {
+              notify(RULES.feedbackFor("blocked-word", playerName()), draft);
+              return true;
+            }
+          }
+          return next(args);
+        });
+
+        Puppet.registerCommand("speech-controls.set", payload => setConfig(payload), {
+          controlId: "speech-controls",
+          action: "set",
+          defaultPayload: RULES.defaultConfig()
+        });
+
+        Puppet.registerCommand("speech-controls.clear", () => {
+          config = RULES.defaultConfig();
+          engine = RULES.createEngine(config);
+          return { cleared: true };
+        }, {
+          controlId: "speech-controls",
+          action: "clear"
+        });
+
+        Puppet.registerCommand("speech-controls.say", (payload, context) => {
+          const respond = (status, result, error) => {
+            if (context && typeof context.respond === "function") {
+              context.respond(status, result, error);
+            }
+          };
+          if (closed) {
+            respond("error", null, { code: "UNAVAILABLE", message: "Speech Controls is not running." });
+            return;
+          }
+          const store = ROOT.PuppetClientAccountStore;
+          const Controls = ROOT.PuppetClientControls;
+          if (!store || !Controls ||
+              typeof store.getRelationshipRecord !== "function" ||
+              typeof Controls.imposedRelationshipFor !== "function") {
+            respond("error", null, {
+              code: "STORAGE_UNAVAILABLE",
+              message: "The Puppet account store is unavailable; nothing was sent."
+            });
+            return;
+          }
+          const relation = Controls.imposedRelationshipFor(store, context?.puppeteerId, store.memberNumber);
+          if (!relation.ok) {
+            const messages = {
+              NOT_TETHERED: "Only the verified Puppeteer of an active tether can use Forced Speech.",
+              WRONG_PUPPET: "This Forced Speech command targets another Puppet account.",
+              SEALED: "Puppeteer controls are sealed on this account.",
+              DOM_BLOCKED: "The Dom Client is blocked on this account.",
+              INVALID_RELATIONSHIP: "The saved tether has no valid relationship identifier."
+            };
+            respond("error", null, {
+              code: relation.code || "NOT_TETHERED",
+              message: messages[relation.code] || "The tether is not valid for Forced Speech."
+            });
+            return;
+          }
+          const record = store.getRelationshipRecord();
+          if (record && record.allowForcedSpeech === false) {
+            respond("error", null, {
+              code: "PERMISSION_DENIED",
+              message: "Forced Speech is turned off on the Puppet's client."
+            });
+            return;
+          }
+          if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+            respond("error", null, {
+              code: "INVALID_PAYLOAD",
+              message: "Forced Speech requires a message and an operation ID."
+            });
+            return;
+          }
+          const operationId = typeof payload.operationId === "string" &&
+            /^[A-Za-z0-9._:-]{1,160}$/.test(payload.operationId)
+            ? payload.operationId : null;
+          if (!operationId) {
+            respond("error", null, {
+              code: "INVALID_OPERATION_ID",
+              message: "A valid Forced Speech operation ID is required."
+            });
+            return;
+          }
+          // Idempotency: a retried operation never sends twice, even when a
+          // previous acknowledgement was lost after the message was sent.
+          if (operations.has(operationId)) {
+            const prior = operations.get(operationId);
+            respond("ok", { ...prior.result, duplicate: true }, null);
+            return;
+          }
+          const validated = RULES.validateForcedMessage(payload.message, chatLimit());
+          if (!validated.ok) {
+            respond("error", null, { code: validated.code, message: validated.error });
+            return;
+          }
+          const outcome = engine.evaluate(validated.text);
+          if (!outcome.ok) {
+            // Forced Speech is rejected back to the Puppeteer without a
+            // room-visible rejection message.
+            respond("error", null, {
+              code: "SPEECH_REJECTED",
+              reason: outcome.reason,
+              message: RULES.feedbackFor(outcome.reason, playerName(), outcome.value)
+            });
+            return;
+          }
+          if (typeof ROOT.ServerSend !== "function" ||
+              !ROOT.Player || typeof ROOT.Player.MemberNumber !== "number") {
+            respond("error", null, {
+              code: "CHAT_UNAVAILABLE",
+              message: "The game chat service is unavailable."
+            });
+            return;
+          }
+          const sedate = ROOT.PuppetClientSedateIntegration;
+          if (sedate && typeof sedate.isCommunicationBlocked === "function" &&
+              sedate.isCommunicationBlocked()) {
+            respond("error", null, {
+              code: "COMMUNICATION_BLOCKED",
+              message: "The Puppet's communication is currently blocked by Sedate."
+            });
+            return;
+          }
+          const room = ROOT.ChatRoomCharacter;
+          if (Array.isArray(room) &&
+              !room.some(character =>
+                character && Number(character.MemberNumber) === Number(ROOT.Player.MemberNumber))) {
+            respond("error", null, {
+              code: "NOT_IN_ROOM",
+              message: "The Puppet is not in a chat room."
+            });
+            return;
+          }
+          try {
+            suppressed += 1;
+            ROOT.ServerSend("ChatRoomChat", { Content: outcome.output, Type: "Chat" });
+          } catch (error) {
+            console.warn("[Puppet Client Speech Controls] Forced Speech send failed:", error);
+            respond("error", null, {
+              code: "SEND_FAILED",
+              message: "The chat message could not be sent."
+            });
+            return;
+          } finally {
+            suppressed -= 1;
+          }
+          const result = {
+            operationId,
+            sent: true,
+            text: outcome.output,
+            changed: outcome.output !== validated.text,
+            timestamp: Date.now()
+          };
+          operations.set(operationId, { result, at: Date.now() });
+          while (operations.size > MAX_OPERATIONS) {
+            operations.delete(operations.keys().next().value);
+          }
+          showPuppetNotice("Your Puppeteer used Forced Speech (" + operationId + ").");
+          respond("ok", result, null);
+        }, {});
+      } catch (error) {
+        cleanup();
+        throw error;
+      }
+
+      function cleanup() {
+        if (closed) return;
+        closed = true;
+        config = RULES.defaultConfig();
+        engine = RULES.createEngine(config);
+        if (ROOT.PuppetClientSpeechControlsIntegration === integration) {
+          delete ROOT.PuppetClientSpeechControlsIntegration;
+        }
+        for (const timer of toastTimers) clearTimeout(timer);
+        toastTimers.clear();
+        if (toastEl && typeof toastEl.remove === "function") toastEl.remove();
+        toastEl = null;
+        operations.clear();
+        recentFeedback.clear();
+        for (let index = hookRemovers.length - 1; index >= 0; index -= 1) {
+          try { hookRemovers[index](); }
+          catch (error) { console.warn("[Puppet Client Speech Controls] Hook cleanup failed:", error); }
+        }
+        hookRemovers.length = 0;
+      }
+
+      return cleanup;
+    }
+  });
+
+  console.info("[Puppet Client Speech Controls] Puppet executor registered.");
+})();
+
+/* ===== Puppet Client source: Features/Controls/Speech-Controls.js ===== */
+/* Puppet Client Speech Controls workspace: blocked words, replacements,
+ * message limits, shouting and forced speech. Uses the shared design tokens
+ * and the existing shared control-state persistence path.
+ */
+(() => {
+  "use strict";
+
+  const ROOT = window;
+  if (!ROOT.PuppetClientControlPanel) {
+    console.error("[Puppet Client Speech Controls] Control panel is not loaded.");
+    return;
+  }
+  const RULES = ROOT.PuppetClientSpeechRules;
+  if (!RULES) {
+    console.error("[Puppet Client Speech Controls] Shared speech rules are not loaded.");
+    return;
+  }
+
+  ROOT.PuppetClientControlPanel.registerControl({
+    id: "speech-controls",
+    title: "Speech Controls",
+    description: "Manage blocked words, word replacements, message limits, shouting and forced speech.",
+    keywords: [
+      "speech", "chat", "blocked", "words", "replacement", "shouting",
+      "limit", "characters", "forced speech", "puppet says", "filter"
+    ],
+
+    mount(context, workspace) {
+      let selectedId = null;
+      let selectedBonded = false;
+      let config = RULES.defaultConfig();
+      let savedSnapshot = JSON.stringify(config);
+      let activeSection = "blocked";
+      let editingBlocked = -1;
+      let editingReplacement = -1;
+      let saveState = null;
+      const lastSent = new Map();
+      const forcedByPeer = new Map();
+      const timers = new Set();
+      const sectionRefs = new Map();
+
+      function later(fn, ms) {
+        const id = setTimeout(() => {
+          timers.delete(id);
+          fn();
+        }, ms);
+        timers.add(id);
+        return id;
+      }
+
+      const make = (tag, className, value) => {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (value !== undefined) node.textContent = String(value);
+        return node;
+      };
+
+      function chatLimit() {
+        try {
+          const input = ROOT.document?.getElementById?.("InputChat");
+          const maxLength = Number(input?.maxLength);
+          if (Number.isSafeInteger(maxLength) && maxLength > 0) return maxLength;
+        } catch {}
+        return RULES.LIMITS.DEFAULT_CHAT_LENGTH;
+      }
+
+      const style = make("style");
+      style.textContent = `
+        .pc-speech{display:grid;gap:10px;min-width:0}
+        .pc-speech-nav{display:flex;gap:6px;flex-wrap:wrap}
+        .pc-speech-tab{min-height:30px;padding:0 10px;border:1px solid var(--pc-border);border-radius:999px;background:var(--pc-surface-1);color:var(--pc-text-2);font:600 11px/1 var(--pc-font);cursor:pointer;transition:background var(--pc-ease),border-color var(--pc-ease),color var(--pc-ease)}
+        .pc-speech-tab:hover{border-color:var(--pc-border-accent);color:var(--pc-text)}
+        .pc-speech-tab.active{background:var(--pc-accent-soft);border-color:var(--pc-accent);color:var(--pc-accent-ink)}
+        .pc-speech-tab:focus-visible{outline:none;box-shadow:var(--pc-ring)}
+        .pc-speech-card{display:grid;gap:10px;min-width:0}
+        .pc-speech-section{display:grid;gap:8px;min-width:0}
+        .pc-speech-section[hidden]{display:none}
+        .pc-speech-row{display:flex;gap:8px;align-items:center;min-width:0;flex-wrap:wrap}
+        .pc-speech-row > .pc-input{flex:1 1 150px;min-width:0}
+        .pc-speech-label{font-size:11px;font-weight:600;color:var(--pc-text-2)}
+        .pc-speech-meta{font-size:10.5px;line-height:1.5;color:var(--pc-text-3);margin:0}
+        .pc-speech-error{font-size:11px;line-height:1.45;color:var(--pc-danger);margin:0;min-height:0}
+        .pc-speech-error:empty{display:none}
+        .pc-speech-list{list-style:none;margin:0;padding:0;display:grid;gap:6px;max-height:220px;overflow-y:auto;scrollbar-width:thin}
+        .pc-speech-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:7px;min-width:0}
+        .pc-speech-item-text{font-size:11.5px;color:var(--pc-text);overflow-wrap:anywhere;min-width:0;flex:1 1 auto}
+        .pc-speech-item-actions{display:flex;gap:5px;flex:0 0 auto}
+        .pc-speech-item > .pc-input{flex:1 1 90px;min-width:0;width:auto}
+        .pc-speech-count{font-size:10px;color:var(--pc-text-3);font-weight:600}
+        .pc-speech-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+        .pc-speech-savebar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:9px 11px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px}
+        .pc-speech-savebar .pc-button{flex:0 0 auto}
+        .pc-speech-save-status{font-size:11px;line-height:1.45;color:var(--pc-text-2);margin:0;min-width:0;flex:1 1 auto;overflow-wrap:anywhere}
+        .pc-speech-save-status.dirty{color:var(--pc-warning)}
+        .pc-speech-save-status.ok{color:var(--pc-success)}
+        .pc-speech-limit{display:grid;gap:7px;padding:10px 11px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px;min-width:0}
+        .pc-speech-limit-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+        .pc-speech-limit-title{font-size:12px;font-weight:700;color:var(--pc-text)}
+        .pc-speech-limit-body{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+        .pc-speech-limit-body .pc-input{width:96px;flex:0 0 auto}
+        .pc-speech-preview{min-height:38px;padding:8px 10px;background:var(--pc-bg-sidebar);border:1px solid var(--pc-border);border-radius:7px;color:var(--pc-text);font-size:11.5px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+        .pc-speech-result{padding:8px 10px;border-radius:7px;border:1px solid var(--pc-border);background:var(--pc-surface-2);font-size:11px;line-height:1.5;color:var(--pc-text-2);overflow-wrap:anywhere}
+        .pc-speech-result.bad{border-color:var(--pc-danger);color:var(--pc-danger)}
+        .pc-speech-result.good{border-color:var(--pc-success);color:var(--pc-success)}
+        .pc-speech-counter{font-size:10px;color:var(--pc-text-3);font-variant-numeric:tabular-nums;margin-left:auto}
+        .pc-speech-pill-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+        @media(max-width:420px){
+          .pc-speech-item{flex-direction:column;align-items:stretch}
+          .pc-speech-item-actions{justify-content:flex-end}
+          .pc-speech-savebar{align-items:stretch}
+          .pc-speech-savebar .pc-button{width:100%}
+        }
+      `;
+
+      const shell = make("div", "pc-feature pc-speech");
+      const target = make("div", "pc-control-target", "No Puppet selected.");
+
+      const nav = make("div", "pc-speech-nav");
+      nav.setAttribute("role", "tablist");
+      const tabs = [
+        ["blocked", "Blocked Words"],
+        ["replacements", "Word Replacement"],
+        ["limits", "Message Limits"],
+        ["shouting", "Shouting"],
+        ["forced", "Forced Speech"]
+      ];
+      const tabButtons = new Map();
+      for (const [id, label] of tabs) {
+        const button = make("button", "pc-speech-tab", label);
+        button.type = "button";
+        button.setAttribute("role", "tab");
+        button.dataset.section = id;
+        button.addEventListener("click", () => {
+          activeSection = id;
+          refreshSections();
+        });
+        tabButtons.set(id, button);
+        nav.appendChild(button);
+      }
+
+      const saveStatus = make("p", "pc-speech-save-status", "Choose a Puppet to configure Speech Controls.");
+      saveStatus.setAttribute("aria-live", "polite");
+      const applyButton = make("button", "pc-button pc-button--primary", "Apply to Puppet");
+      applyButton.type = "button";
+      const saveBar = make("div", "pc-speech-savebar");
+      saveBar.append(saveStatus, applyButton);
+
+      const sectionsHost = make("div", "pc-speech-section-wrap");
+
+      // ---- Blocked Words ---------------------------------------------------
+      const blockedSection = make("section", "pc-feature-card pc-speech-card pc-speech-section");
+      blockedSection.append(
+        make("div", "pc-feature-kicker", "Speech filter"),
+        make("h2", "pc-feature-title", "Blocked Words"),
+        make("p", "pc-feature-desc", "Messages containing these words or phrases are blocked before sending. Matching ignores case, spacing, punctuation and hyphen separators, repeated letters and small evasions. Whole words are matched, so blocking \"ass\" does not block \"class\".")
+      );
+      const blockedInputRow = make("div", "pc-speech-row");
+      const blockedInput = make("input", "pc-input");
+      blockedInput.type = "text";
+      blockedInput.placeholder = "Add a blocked word or phrase";
+      blockedInput.setAttribute("aria-label", "New blocked word or phrase");
+      blockedInput.maxLength = RULES.LIMITS.MAX_ENTRY_CHARS;
+      const blockedAdd = make("button", "pc-button pc-button--primary pc-button--compact", "Add");
+      blockedAdd.type = "button";
+      blockedInputRow.append(blockedInput, blockedAdd);
+      const blockedError = make("p", "pc-speech-error", "");
+      const blockedCount = make("span", "pc-speech-count", "0 / " + RULES.LIMITS.MAX_BLOCKED_WORDS);
+      const blockedHead = make("div", "pc-speech-row");
+      blockedHead.append(make("span", "pc-speech-label", "Blocked entries"), blockedCount);
+      const blockedList = make("ul", "pc-speech-list");
+      const blockedEmpty = make("div", "pc-empty", "No blocked words yet. Add a word or phrase above.");
+      blockedSection.append(blockedInputRow, blockedError, blockedHead, blockedList, blockedEmpty);
+
+      const blockedTest = make("div", "pc-speech-limit");
+      blockedTest.append(make("span", "pc-speech-label", "Test a message against this list"));
+      const blockedTestInput = make("textarea", "pc-textarea");
+      blockedTestInput.rows = 2;
+      blockedTestInput.placeholder = "Type a message to check whether it would be blocked";
+      const blockedTestButton = make("button", "pc-button pc-button--compact", "Check message");
+      blockedTestButton.type = "button";
+      const blockedTestResult = make("div", "pc-speech-result", "Results appear here.");
+      blockedTest.append(blockedTestInput, blockedTestButton, blockedTestResult);
+      blockedSection.append(blockedTest);
+
+      // ---- Word Replacement ------------------------------------------------
+      const replacementSection = make("section", "pc-feature-card pc-speech-card pc-speech-section");
+      replacementSection.append(
+        make("div", "pc-feature-kicker", "Speech transform"),
+        make("h2", "pc-feature-title", "Word Replacement"),
+        make("p", "pc-feature-desc", "Automatically replace words before the message is sent. Use the format word:replacementword, for example hate:like. Longer matches win, replacements never run recursively, and the transformed message is checked against Blocked Words and every limit.")
+      );
+      const replaceInputRow = make("div", "pc-speech-row");
+      const replaceInput = make("input", "pc-input");
+      replaceInput.type = "text";
+      replaceInput.placeholder = "hate:like";
+      replaceInput.setAttribute("aria-label", "New word replacement in word:replacementword format");
+      replaceInput.maxLength = RULES.LIMITS.MAX_ENTRY_CHARS * 2 + 8;
+      const replaceAdd = make("button", "pc-button pc-button--primary pc-button--compact", "Add");
+      replaceAdd.type = "button";
+      replaceInputRow.append(replaceInput, replaceAdd);
+      const replaceError = make("p", "pc-speech-error", "");
+      const replaceCount = make("span", "pc-speech-count", "0 / " + RULES.LIMITS.MAX_REPLACEMENTS);
+      const replaceHead = make("div", "pc-speech-row");
+      replaceHead.append(make("span", "pc-speech-label", "Saved replacements"), replaceCount);
+      const replaceList = make("ul", "pc-speech-list");
+      const replaceEmpty = make("div", "pc-empty", "No replacements yet. Add an entry such as hate:like.");
+      replacementSection.append(replaceInputRow, replaceError, replaceHead, replaceList, replaceEmpty);
+
+      const replaceTest = make("div", "pc-speech-limit");
+      replaceTest.append(make("span", "pc-speech-label", "Preview a message"));
+      const replaceTestInput = make("textarea", "pc-textarea");
+      replaceTestInput.rows = 2;
+      replaceTestInput.placeholder = "Type a message to preview replacements and rule checks";
+      const replaceTestButton = make("button", "pc-button pc-button--compact", "Preview message");
+      replaceTestButton.type = "button";
+      const replaceTestResult = make("div", "pc-speech-result", "The transformed message and rule checks appear here.");
+      replaceTest.append(replaceTestInput, replaceTestButton, replaceTestResult);
+      replacementSection.append(replaceTest);
+
+      // ---- Message Limits --------------------------------------------------
+      const limitsSection = make("section", "pc-feature-card pc-speech-card pc-speech-section");
+      limitsSection.append(
+        make("div", "pc-feature-kicker", "Message size"),
+        make("h2", "pc-feature-title", "Message Limits"),
+        make("p", "pc-feature-desc", "Block messages that are too long, too short, or that contain a word over the character limit. Word count splits on whitespace; a token counts as a word when it contains a letter or number. Hyphenated expressions count as one word; hyphen-separated parts are checked separately for the character limit. Surrounding punctuation and symbols are ignored, and emoji/graphemes count as one visible character.")
+      );
+      const limits = {};
+      function limitCard(key, title, description, min, max) {
+        const card = make("div", "pc-speech-limit");
+        const head = make("div", "pc-speech-limit-head");
+        const titleEl = make("span", "pc-speech-limit-title", title);
+        const toggle = make("input", "pc-toggle");
+        toggle.type = "checkbox";
+        toggle.setAttribute("aria-label", title);
+        head.append(titleEl, toggle);
+        const body = make("div", "pc-speech-limit-body");
+        const input = make("input", "pc-input");
+        input.type = "number";
+        input.min = String(min);
+        input.max = String(max);
+        input.step = "1";
+        input.setAttribute("aria-label", title + " value");
+        const suffix = make("span", "pc-speech-meta", key === "maxCharsPerWord" ? "characters per word" : "words per message");
+        body.append(make("span", "pc-speech-label", "Limit"), input, suffix);
+        card.append(head, body, make("p", "pc-speech-meta", description));
+        toggle.addEventListener("change", () => {
+          config[key].enabled = toggle.checked === true;
+          limits[key].input.disabled = !config[key].enabled;
+          markChanged();
+        });
+        input.addEventListener("input", () => {
+          const raw = input.value.trim();
+          config[key].value = raw === "" ? NaN : Number(raw);
+          markChanged();
+        });
+        limits[key] = { toggle, input };
+        limitsSection.append(card);
+      }
+      limitCard("maxWords", "Maximum words per message", "Blocks messages with more words than this limit.", 1, RULES.LIMITS.MAX_WORDS_MAX);
+      limitCard("minWords", "Minimum words per message", "Blocks messages with fewer words than this limit.", 0, RULES.LIMITS.MAX_WORDS_MAX);
+      limitCard("maxCharsPerWord", "Maximum characters per word", "Blocks messages containing any single word longer than this limit.", 1, RULES.LIMITS.MAX_CHARS_PER_WORD_MAX);
+      const limitsError = make("p", "pc-speech-error", "");
+      limitsSection.append(limitsError);
+
+      // ---- Shouting --------------------------------------------------------
+      const shoutingSection = make("section", "pc-feature-card pc-speech-card pc-speech-section");
+      shoutingSection.append(
+        make("div", "pc-feature-kicker", "Tone"),
+        make("h2", "pc-feature-title", "Forbid Shouting"),
+        make("p", "pc-feature-desc", "Blocks messages where too much of the text is uppercase. Punctuation and numbers are ignored, and short all-capital acronyms such as UK, ID or OK are not counted as shouting.")
+      );
+      const shoutingCard = make("div", "pc-speech-limit");
+      const shoutingHead = make("div", "pc-speech-limit-head");
+      shoutingHead.append(make("span", "pc-speech-limit-title", "Forbid Shouting"));
+      const shoutingToggle = make("input", "pc-toggle");
+      shoutingToggle.type = "checkbox";
+      shoutingToggle.setAttribute("aria-label", "Forbid Shouting");
+      shoutingHead.appendChild(shoutingToggle);
+      const shoutingBody = make("div", "pc-speech-limit-body");
+      const shoutingRange = make("input", "pc-range");
+      shoutingRange.type = "range";
+      shoutingRange.min = String(RULES.LIMITS.SHOUTING_THRESHOLD_MIN);
+      shoutingRange.max = String(RULES.LIMITS.SHOUTING_THRESHOLD_MAX);
+      shoutingRange.step = "5";
+      shoutingRange.setAttribute("aria-label", "Shouting sensitivity threshold");
+      const shoutingValue = make("span", "pc-control-value", "60%");
+      shoutingBody.append(make("span", "pc-speech-label", "Uppercase threshold"), shoutingRange, shoutingValue);
+      shoutingCard.append(shoutingHead, shoutingBody, make("p", "pc-speech-meta", "A message is treated as shouting when the share of uppercase letters reaches this threshold (and it has at least three uppercase letters). Lower values are stricter."));
+      shoutingToggle.addEventListener("change", () => {
+        config.shouting.enabled = shoutingToggle.checked === true;
+        shoutingRange.disabled = !config.shouting.enabled;
+        markChanged();
+      });
+      shoutingRange.addEventListener("input", () => {
+        config.shouting.threshold = Number(shoutingRange.value);
+        shoutingValue.textContent = config.shouting.threshold + "%";
+        markChanged();
+      });
+      shoutingSection.append(shoutingCard);
+
+      // ---- Forced Speech ---------------------------------------------------
+      const forcedSection = make("section", "pc-feature-card pc-speech-card pc-speech-section");
+      forcedSection.append(
+        make("div", "pc-feature-kicker", "Puppeteer message"),
+        make("h2", "pc-feature-title", "Forced Speech"),
+        make("p", "pc-feature-desc", "Write a message and send it as ordinary room chat from your Puppet's character. Only plain room chat is supported; commands, emotes, whispers and OOC syntax are rejected. Blocked Words, replacements, shouting and message limits apply to the final text.")
+      );
+      const forcedPillRow = make("div", "pc-speech-pill-row");
+      const forcedConnectionPill = make("span", "pc-pill pc-pill--muted", "No Puppet selected");
+      const forcedPermissionPill = make("span", "pc-pill pc-pill--muted", "Tether check on send");
+      forcedPillRow.append(forcedConnectionPill, forcedPermissionPill);
+      const forcedInput = make("textarea", "pc-textarea");
+      forcedInput.rows = 3;
+      forcedInput.placeholder = "Message for your Puppet to say in room chat";
+      forcedInput.setAttribute("aria-label", "Forced Speech message");
+      const forcedCounter = make("span", "pc-speech-counter", "0 / " + chatLimit());
+      const forcedPreview = make("div", "pc-speech-preview", "Preview appears here.");
+      const forcedActions = make("div", "pc-speech-actions");
+      const forcedSend = make("button", "pc-button pc-button--primary", "Send as Puppet");
+      forcedSend.type = "button";
+      const forcedClear = make("button", "pc-button", "Clear");
+      forcedClear.type = "button";
+      forcedActions.append(forcedSend, forcedClear, forcedCounter);
+      const forcedStatus = make("p", "pc-feature-status", "Choose a verified Puppet tether to use Forced Speech.");
+      forcedStatus.setAttribute("aria-live", "polite");
+      forcedSection.append(forcedPillRow, forcedInput, forcedPreview, forcedActions, forcedStatus);
+
+      sectionsHost.append(blockedSection, replacementSection, limitsSection, shoutingSection, forcedSection);
+      sectionRefs.set("blocked", blockedSection);
+      sectionRefs.set("replacements", replacementSection);
+      sectionRefs.set("limits", limitsSection);
+      sectionRefs.set("shouting", shoutingSection);
+      sectionRefs.set("forced", forcedSection);
+
+      shell.append(target, nav, saveBar, sectionsHost);
+      workspace.append(style, shell);
+
+      // ---- State helpers ---------------------------------------------------
+      function validate() {
+        return RULES.validateConfig(config);
+      }
+
+      function isDirty() {
+        return JSON.stringify(config) !== savedSnapshot;
+      }
+
+      function updateSaveBar() {
+        const validation = validate();
+        const dirty = isDirty();
+        const peer = selectedId;
+        const canApply = !!peer && selectedBonded && dirty && validation.ok && saveState !== "sending";
+        applyButton.disabled = !canApply;
+        saveStatus.classList.toggle("dirty", dirty && validation.ok && saveState !== "ok");
+        saveStatus.classList.toggle("ok", saveState === "ok");
+        if (saveState === "sending") {
+          saveStatus.textContent = "Sending Speech Controls to Puppet…";
+        } else if (!selectedId) {
+          saveStatus.textContent = "Choose a Puppet to configure Speech Controls.";
+        } else if (!selectedBonded) {
+          saveStatus.textContent = "The Puppet tether is not verified. Saved settings are shown but not applied.";
+        } else if (!validation.ok) {
+          saveStatus.textContent = "Cannot apply: " + validation.errors[0];
+        } else if (saveState === "pending") {
+          saveStatus.textContent = "Saved locally — pending delivery to the Puppet.";
+        } else if (saveState === "ok" && !dirty) {
+          saveStatus.textContent = "Saved and confirmed on Puppet.";
+        } else if (saveState === "error") {
+          // Error text is set by the response handler until the next edit.
+        } else if (dirty) {
+          saveStatus.textContent = "Unsaved changes. Press Apply to Puppet.";
+        } else if (saveState) {
+          saveStatus.textContent = saveState;
+        } else {
+          const info = context.getControlStatus?.("speech-controls", selectedId);
+          if (!info || info.status === "none") saveStatus.textContent = "No saved Speech Controls on this Puppet yet.";
+          else if (info.status === "pending") saveStatus.textContent = "Saved locally — pending delivery to the Puppet.";
+          else if (info.status === "failed") saveStatus.textContent = "Last change failed: " + (info.error || "not applied") + ".";
+          else saveStatus.textContent = (info.label || "Saved") + " · revision " + info.revision + ".";
+        }
+      }
+
+      function markChanged() {
+        saveState = null;
+        updateSaveBar();
+        updateLimitsError();
+        updateBlockedTestHint();
+        refreshShouting();
+      }
+
+      function updateLimitsError() {
+        const validation = validate();
+        limitsError.textContent = validation.ok ? "" : validation.errors.join(" ");
+      }
+
+      function updateBlockedTestHint() {
+        blockedCount.textContent = config.blockedWords.length + " / " + RULES.LIMITS.MAX_BLOCKED_WORDS;
+        replaceCount.textContent = config.replacements.length + " / " + RULES.LIMITS.MAX_REPLACEMENTS;
+      }
+
+      function refreshShouting() {
+        shoutingToggle.checked = config.shouting.enabled === true;
+        shoutingRange.disabled = !config.shouting.enabled;
+        shoutingRange.value = String(config.shouting.threshold);
+        shoutingValue.textContent = config.shouting.threshold + "%";
+      }
+
+      function refreshLimits() {
+        for (const key of Object.keys(limits)) {
+          const value = config[key]?.value;
+          limits[key].toggle.checked = config[key]?.enabled === true;
+          limits[key].input.disabled = config[key]?.enabled !== true;
+          limits[key].input.value = Number.isFinite(value) ? String(value) : "";
+        }
+        updateLimitsError();
+      }
+
+      function refreshSections() {
+        for (const [id, node] of sectionRefs) node.hidden = id !== activeSection;
+        for (const [id, button] of tabButtons) {
+          const on = id === activeSection;
+          button.classList.toggle("active", on);
+          button.setAttribute("aria-selected", on ? "true" : "false");
+        }
+      }
+
+      function rebuildBlockedList() {
+        blockedList.replaceChildren();
+        blockedEmpty.hidden = config.blockedWords.length > 0;
+        blockedCount.textContent = config.blockedWords.length + " / " + RULES.LIMITS.MAX_BLOCKED_WORDS;
+        if (editingBlocked >= config.blockedWords.length) editingBlocked = -1;
+        config.blockedWords.forEach((word, index) => {
+          const item = make("li", "pc-speech-item");
+          if (editingBlocked === index) {
+            const input = make("input", "pc-input");
+            input.type = "text";
+            input.value = word;
+            input.maxLength = RULES.LIMITS.MAX_ENTRY_CHARS;
+            input.setAttribute("aria-label", "Edit blocked word");
+            const actions = make("div", "pc-speech-item-actions");
+            const save = make("button", "pc-button pc-button--primary pc-button--compact", "Save");
+            save.type = "button";
+            const cancel = make("button", "pc-button pc-button--compact", "Cancel");
+            cancel.type = "button";
+            save.addEventListener("click", () => {
+              const next = input.value.trim();
+              const updated = config.blockedWords.slice();
+              updated[index] = next;
+              const test = RULES.validateConfig({ ...config, blockedWords: updated });
+              if (!test.ok) {
+                blockedError.textContent = test.errors.join(" ");
+                return;
+              }
+              blockedError.textContent = "";
+              config.blockedWords = test.config.blockedWords;
+              editingBlocked = -1;
+              rebuildBlockedList();
+              markChanged();
+            });
+            cancel.addEventListener("click", () => {
+              editingBlocked = -1;
+              blockedError.textContent = "";
+              rebuildBlockedList();
+            });
+            actions.append(save, cancel);
+            item.append(input, actions);
+          } else {
+            const edit = make("button", "pc-button pc-button--compact", "Edit");
+            edit.type = "button";
+            const del = make("button", "pc-button pc-button--danger pc-button--compact", "Delete");
+            del.type = "button";
+            edit.addEventListener("click", () => {
+              editingBlocked = index;
+              blockedError.textContent = "";
+              rebuildBlockedList();
+            });
+            del.addEventListener("click", () => {
+              config.blockedWords = config.blockedWords.filter((_, i) => i !== index);
+              editingBlocked = -1;
+              blockedError.textContent = "";
+              rebuildBlockedList();
+              markChanged();
+            });
+            const actions = make("div", "pc-speech-item-actions");
+            actions.append(edit, del);
+            item.append(make("span", "pc-speech-item-text", word), actions);
+          }
+          blockedList.appendChild(item);
+        });
+      }
+
+      function rebuildReplacementList() {
+        replaceList.replaceChildren();
+        replaceEmpty.hidden = config.replacements.length > 0;
+        replaceCount.textContent = config.replacements.length + " / " + RULES.LIMITS.MAX_REPLACEMENTS;
+        if (editingReplacement >= config.replacements.length) editingReplacement = -1;
+        config.replacements.forEach((entry, index) => {
+          const item = make("li", "pc-speech-item");
+          if (editingReplacement === index) {
+            const fromInput = make("input", "pc-input");
+            fromInput.type = "text";
+            fromInput.value = entry.from;
+            fromInput.placeholder = "word";
+            fromInput.maxLength = RULES.LIMITS.MAX_ENTRY_CHARS;
+            fromInput.setAttribute("aria-label", "Replacement source word");
+            const toInput = make("input", "pc-input");
+            toInput.type = "text";
+            toInput.value = entry.to;
+            toInput.placeholder = "replacementword";
+            toInput.maxLength = RULES.LIMITS.MAX_ENTRY_CHARS;
+            toInput.setAttribute("aria-label", "Replacement destination word");
+            const actions = make("div", "pc-speech-item-actions");
+            const save = make("button", "pc-button pc-button--primary pc-button--compact", "Save");
+            save.type = "button";
+            const cancel = make("button", "pc-button pc-button--compact", "Cancel");
+            cancel.type = "button";
+            save.addEventListener("click", () => {
+              const updated = config.replacements.slice();
+              updated[index] = { from: fromInput.value, to: toInput.value };
+              const test = RULES.validateConfig({ ...config, replacements: updated });
+              if (!test.ok) {
+                replaceError.textContent = test.errors.join(" ");
+                return;
+              }
+              replaceError.textContent = "";
+              config.replacements = test.config.replacements;
+              editingReplacement = -1;
+              rebuildReplacementList();
+              markChanged();
+            });
+            cancel.addEventListener("click", () => {
+              editingReplacement = -1;
+              replaceError.textContent = "";
+              rebuildReplacementList();
+            });
+            actions.append(save, cancel);
+            item.append(fromInput, toInput, actions);
+          } else {
+            const edit = make("button", "pc-button pc-button--compact", "Edit");
+            edit.type = "button";
+            const del = make("button", "pc-button pc-button--danger pc-button--compact", "Delete");
+            del.type = "button";
+            edit.addEventListener("click", () => {
+              editingReplacement = index;
+              replaceError.textContent = "";
+              rebuildReplacementList();
+            });
+            del.addEventListener("click", () => {
+              config.replacements = config.replacements.filter((_, i) => i !== index);
+              editingReplacement = -1;
+              replaceError.textContent = "";
+              rebuildReplacementList();
+              markChanged();
+            });
+            const actions = make("div", "pc-speech-item-actions");
+            actions.append(edit, del);
+            item.append(make("span", "pc-speech-item-text", entry.from + ":" + entry.to), actions);
+          }
+          replaceList.appendChild(item);
+        });
+      }
+
+      function addBlocked() {
+        const value = blockedInput.value;
+        const candidate = config.blockedWords.concat([value]);
+        const test = RULES.validateConfig({ ...config, blockedWords: candidate });
+        if (!test.ok) {
+          blockedError.textContent = test.errors[0];
+          return;
+        }
+        blockedError.textContent = "";
+        config.blockedWords = test.config.blockedWords;
+        blockedInput.value = "";
+        editingBlocked = -1;
+        rebuildBlockedList();
+        markChanged();
+      }
+
+      function addReplacement() {
+        const value = replaceInput.value;
+        const candidate = config.replacements.concat([value]);
+        const test = RULES.validateConfig({ ...config, replacements: candidate });
+        if (!test.ok) {
+          replaceError.textContent = test.errors[0];
+          return;
+        }
+        replaceError.textContent = "";
+        config.replacements = test.config.replacements;
+        replaceInput.value = "";
+        editingReplacement = -1;
+        rebuildReplacementList();
+        markChanged();
+      }
+
+      function describeOutcome(outcome, name) {
+        if (!outcome.ok) return RULES.feedbackFor(outcome.reason, name, outcome.value);
+        const parts = ["Allowed."];
+        if (outcome.changes.length) {
+          parts.push("Would send: \"" + outcome.output + "\"");
+        }
+        parts.push("Words: " + outcome.counts.words + " · longest word: " + outcome.counts.maxWordLength);
+        if (outcome.conflicts.length) {
+          parts.push("Overlapping replacement rules: " + outcome.conflicts.map(c =>
+            c.text + " (" + c.kept + " kept, " + c.skipped + " skipped)").join("; "));
+        }
+        return parts.join(" ");
+      }
+
+      function testBlockedMessage() {
+        const text = blockedTestInput.value;
+        const engine = RULES.createEngine(config);
+        const blocked = engine.findBlocked(text);
+        if (blocked) {
+          blockedTestResult.className = "pc-speech-result bad";
+          blockedTestResult.textContent = "Blocked by rule \"" + blocked.rule.raw + "\".";
+        } else {
+          blockedTestResult.className = "pc-speech-result good";
+          blockedTestResult.textContent = "Allowed: no blocked word or phrase was found.";
+        }
+      }
+
+      function previewMessage() {
+        const text = replaceTestInput.value;
+        const engine = RULES.createEngine(config);
+        const outcome = engine.evaluate(text);
+        replaceTestResult.className = "pc-speech-result " + (outcome.ok ? "good" : "bad");
+        replaceTestResult.textContent = describeOutcome(outcome, selectedId ? "Puppet" : "Puppet");
+      }
+
+      function updateForcedUi() {
+        const peer = context.getSelectedParticipant();
+        const bonded = !!(peer && peer.bonded);
+        const limit = chatLimit();
+        const value = forcedInput.value;
+        const trimmed = value.trim();
+        const len = value.length;
+        forcedCounter.textContent = len + " / " + limit;
+        forcedPreview.textContent = trimmed || "Preview appears here.";
+        if (!peer) {
+          forcedConnectionPill.textContent = "No Puppet selected";
+          forcedConnectionPill.className = "pc-pill pc-pill--muted";
+        } else if (bonded) {
+          forcedConnectionPill.textContent = "Connected";
+          forcedConnectionPill.className = "pc-pill pc-pill--ok";
+        } else {
+          forcedConnectionPill.textContent = "Not verified / offline";
+          forcedConnectionPill.className = "pc-pill pc-pill--warn";
+        }
+        const state = peer ? forcedByPeer.get(peer.id) : null;
+        const pending = !!(state && state.pending);
+        const validation = RULES.validateForcedMessage(value, limit);
+        forcedSend.disabled = !peer || !bonded || pending || !validation.ok;
+        if (state && state.text) {
+          forcedStatus.textContent = state.text;
+        } else if (!peer) {
+          forcedStatus.textContent = "Choose a verified Puppet tether to use Forced Speech.";
+        } else if (!bonded) {
+          forcedStatus.textContent = "The Puppet tether is not verified. Forced Speech is disabled.";
+        } else {
+          forcedStatus.textContent = "Ready. The Puppet validates the tether, permission and Speech Controls before sending.";
+        }
+      }
+
+      function loadFor(peer) {
+        selectedId = peer ? String(peer.id) : null;
+        selectedBonded = !!peer?.bonded;
+        target.textContent = peer
+          ? "Target Puppet: " + (peer.label || peer.id) + " · ID " + peer.id
+          : "No Puppet selected. Choose one on Dashboard or press Open Control in Tethering.";
+        const saved = peer ? context.getSetting("state", null, peer.id) : null;
+        config = saved ? RULES.sanitiseConfig(saved) : RULES.defaultConfig();
+        savedSnapshot = JSON.stringify(config);
+        saveState = null;
+        editingBlocked = -1;
+        editingReplacement = -1;
+        blockedError.textContent = "";
+        replaceError.textContent = "";
+        blockedTestResult.className = "pc-speech-result";
+        blockedTestResult.textContent = "Results appear here.";
+        replaceTestResult.className = "pc-speech-result";
+        replaceTestResult.textContent = "The transformed message and rule checks appear here.";
+        refreshLimits();
+        refreshShouting();
+        rebuildBlockedList();
+        rebuildReplacementList();
+        refreshSections();
+        updateSaveBar();
+        updateForcedUi();
+      }
+
+      function applyConfig() {
+        const peer = context.getSelectedParticipant();
+        if (!peer || !peer.bonded) {
+          saveStatus.textContent = "Select a verified Puppet tether on Dashboard first.";
+          return;
+        }
+        const validation = validate();
+        if (!validation.ok) {
+          saveStatus.textContent = "Cannot apply: " + validation.errors[0];
+          return;
+        }
+        const plain = validation.config;
+        saveState = "sending";
+        updateSaveBar();
+        try {
+          lastSent.set(peer.id, JSON.stringify(plain));
+          context.sendCommand("speech-controls.set", plain, peer.id);
+        } catch (error) {
+          saveState = "error";
+          saveStatus.textContent = "Could not send Speech Controls: " + (error.message || error);
+        }
+        updateSaveBar();
+      }
+
+      function sendForced() {
+        const peer = context.getSelectedParticipant();
+        if (!peer || !peer.bonded) {
+          forcedStatus.textContent = "Select a verified Puppet tether first.";
+          return;
+        }
+        const state = forcedByPeer.get(peer.id);
+        if (state && state.pending) return;
+        const validation = RULES.validateForcedMessage(forcedInput.value, chatLimit());
+        if (!validation.ok) {
+          forcedByPeer.set(peer.id, { pending: false, text: "Rejected: " + validation.error });
+          updateForcedUi();
+          return;
+        }
+        const operationId = "fs-" + (String(ROOT.Player?.MemberNumber || "0")) + "-" +
+          Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
+        const entry = {
+          operationId,
+          peerId: peer.id,
+          pending: true,
+          text: "Pending: waiting for Puppet acknowledgement.",
+          timer: null
+        };
+        forcedByPeer.set(peer.id, entry);
+        updateForcedUi();
+        try {
+          entry.requestId = context.sendCommand("speech-controls.say", {
+            message: validation.text,
+            operationId
+          }, peer.id);
+        } catch (error) {
+          entry.pending = false;
+          entry.text = "Failed: " + (error.message || error);
+          updateForcedUi();
+          return;
+        }
+        entry.timer = later(() => {
+          const current = forcedByPeer.get(peer.id);
+          if (!current || current.operationId !== operationId || !current.pending) return;
+          current.pending = false;
+          current.text = "Not confirmed. The message may or may not have been sent. It will not be resent automatically.";
+          if (selectedId === peer.id) updateForcedUi();
+        }, 15000);
+      }
+
+      // ---- Events ----------------------------------------------------------
+      blockedAdd.addEventListener("click", addBlocked);
+      blockedInput.addEventListener("keydown", event => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          addBlocked();
+        }
+      });
+      replaceAdd.addEventListener("click", addReplacement);
+      replaceInput.addEventListener("keydown", event => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          addReplacement();
+        }
+      });
+      blockedTestButton.addEventListener("click", testBlockedMessage);
+      replaceTestButton.addEventListener("click", previewMessage);
+      applyButton.addEventListener("click", applyConfig);
+      forcedInput.addEventListener("input", updateForcedUi);
+      forcedSend.addEventListener("click", sendForced);
+      forcedClear.addEventListener("click", () => {
+        forcedInput.value = "";
+        const peer = context.getSelectedParticipant();
+        if (peer) forcedByPeer.set(peer.id, { pending: false, text: "Message cleared." });
+        updateForcedUi();
+        forcedInput.focus();
+      });
+
+      const offSelection = context.onSelectionChange(peer => loadFor(peer));
+      const offStatus = context.onParticipantStatus(peer => {
+        if (!peer) return;
+        if (String(peer.id) !== selectedId) return;
+        if (!!peer.bonded !== selectedBonded) {
+          selectedBonded = !!peer.bonded;
+          updateSaveBar();
+        }
+        updateForcedUi();
+      });
+      const offResponse = context.onResponse(message => {
+        if (String(message.from) !== String(selectedId)) return;
+        if (message.command === "speech-controls.set" || message.command === "speech-controls.clear") {
+          if (message.status === "ok") {
+            const sent = lastSent.get(selectedId);
+            if (sent) savedSnapshot = sent;
+            saveState = "ok";
+          } else if (["queued", "pending", "timeout"].includes(message.status)) {
+            saveState = "pending";
+          } else {
+            saveState = "error";
+            saveStatus.textContent = "Puppet could not apply Speech Controls: " +
+              (message.error?.message || message.status || "unknown error");
+            updateSaveBar();
+            saveStatus.textContent = "Puppet could not apply Speech Controls: " +
+              (message.error?.message || message.status || "unknown error");
+            return;
+          }
+          updateSaveBar();
+          return;
+        }
+        if (message.command === "speech-controls.say") {
+          const entry = forcedByPeer.get(selectedId);
+          if (!entry) return;
+          const result = message.result || {};
+          if (message.status === "ok" && result.operationId && entry.operationId &&
+              result.operationId !== entry.operationId) return;
+          if (entry.timer) {
+            clearTimeout(entry.timer);
+            timers.delete(entry.timer);
+            entry.timer = null;
+          }
+          if (message.status === "ok") {
+            entry.pending = false;
+            entry.text = result.duplicate
+              ? "Sent to room (already delivered; no duplicate message was sent)."
+              : "Sent to room as your Puppet.";
+          } else if (message.status === "error") {
+            entry.pending = false;
+            entry.text = "Rejected: " + (message.error?.message || "the Puppet refused the message.");
+          } else if (message.status === "timeout") {
+            entry.pending = false;
+            entry.text = "Not confirmed. The message may or may not have been sent. It will not be resent automatically.";
+          } else if (["queued", "pending"].includes(message.status)) {
+            entry.text = "Pending: waiting for Puppet acknowledgement.";
+          }
+          updateForcedUi();
+        }
+      });
+
+      loadFor(context.getSelectedParticipant());
+
+      return () => {
+        offStatus?.();
+        offSelection?.();
+        offResponse?.();
+        for (const timer of timers) clearTimeout(timer);
+        timers.clear();
+        style.remove();
+      };
+    }
+  });
+
+  console.info("[Puppet Client Speech Controls] browser interface control registered.");
+})();
+
 /* ===== Puppet Client source: Features/Executors/Words.js ===== */
 /* Puppet Client Words executor: count outgoing chat words and coordinate Sedate's communication lock. */
 (() => {

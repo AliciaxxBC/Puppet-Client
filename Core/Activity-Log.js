@@ -260,6 +260,8 @@
     const key = String(command || "").trim().toLowerCase();
     if (!key) return "a control";
     if (key.includes("watermark")) return "Screen Watermark";
+    if (key === "speech-controls.say" || key.startsWith("speech-controls.say.")) return "Forced Speech";
+    if (key.startsWith("speech-controls")) return "Speech Controls";
     if (key.startsWith("textoverlay") || key.startsWith("text-overlay")) return "Text Overlay";
     for (const [prefix, label] of [
       ["luck", "Luck"],

@@ -699,6 +699,7 @@
     // A permission belongs to one relationship only; a released/new Puppet
     // must never inherit an old Puppeteer's Safemode permission.
     if (hadParent) puppet.allowPuppeteerSafemode = false;
+    if (hadParent) delete puppet.allowForcedSpeech;
     const hadSeal = puppet.seal && puppet.seal.puppeteer === puppeteerId;
     if (hadSeal) puppet.seal = null;
     const hadDomBlock = puppet.domBlocked && puppet.domBlocked.by === puppeteerId;
@@ -714,6 +715,7 @@
       puppeteer.children.push({ memberNumber: tx.target, bondId: tx.bondId });
       puppet.parent = { memberNumber: tx.requester, bondId: tx.bondId };
       puppet.allowPuppeteerSafemode = false;
+      delete puppet.allowForcedSpeech;
       puppeteer.children.sort((a, b) => Number(a.memberNumber) - Number(b.memberNumber));
       puppeteer.revision += 1;
       puppet.revision += 1;
@@ -726,6 +728,7 @@
       newPuppeteer.children.push({ memberNumber: puppeteerId, bondId: tx.bondId });
       newPuppet.parent = { memberNumber: puppetId, bondId: tx.bondId };
       newPuppet.allowPuppeteerSafemode = false;
+      delete newPuppet.allowForcedSpeech;
       newPuppeteer.children.sort((a, b) => Number(a.memberNumber) - Number(b.memberNumber));
       newPuppeteer.revision += 1;
       newPuppet.revision += 1;
@@ -915,6 +918,24 @@
       changed: true,
       locked: isSafemodePermissionLocked(record)
     });
+  }
+
+  // Puppet-owned Forced Speech permission. Missing means allowed for an
+  // active tether; only the Puppet itself can set it to false.
+  function setAllowForcedSpeech(world, actorRaw, enabledRaw, now) {
+    const actor = memberNumber(actorRaw);
+    if (!actor || typeof enabledRaw !== "boolean" || !validNow(now)) {
+      return failure(world, "INVALID_ARGUMENT", "A valid member number, boolean permission state and timestamp are required.");
+    }
+    const state = clone(world);
+    const record = ensureAccount(state, actor);
+    const parentId = record.parent && memberNumber(record.parent.memberNumber);
+    if (!parentId || !activeBond(state, parentId, actor)) {
+      return failure(world, "NOT_BONDED", "Change Forced Speech permission only while you have an active Puppeteer.");
+    }
+    record.allowForcedSpeech = enabledRaw;
+    record.revision += 1;
+    return success(state, { allowForcedSpeech: enabledRaw, changed: true });
   }
 
   function getSafemode(world, actorRaw, now) {
@@ -1497,6 +1518,10 @@
       } else if (typeof rawRecord.allowPuppeteerSafemode !== "boolean") {
         return failure(state, "ACCOUNT_RECORD_INVALID", "An account record has an invalid Allow Puppeteer to turn off Safemode value.");
       }
+      if (rawRecord.allowForcedSpeech !== undefined &&
+          typeof rawRecord.allowForcedSpeech !== "boolean") {
+        return failure(state, "ACCOUNT_RECORD_INVALID", "An account record has an invalid Allow Forced Speech value.");
+      }
       if (rawRecord.allowRequests === undefined) state.accounts[id].allowRequests = true;
       else if (typeof rawRecord.allowRequests !== "boolean") {
         return failure(state, "ACCOUNT_RECORD_INVALID", "An account record has an invalid Allow Tether Requests value.");
@@ -1589,6 +1614,7 @@
     isSafewordBlocked,
     isSafemodePermissionLocked,
     setAllowPuppeteerSafemode,
+    setAllowForcedSpeech,
     getSafemode,
     setSafemode,
     setPuppetSafemode,
