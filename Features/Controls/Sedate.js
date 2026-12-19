@@ -173,7 +173,7 @@
         const peer = context.getSelectedParticipant();
         target.textContent = peer
           ? "Controlling: " + (peer.label || peer.id) + " · ID " + peer.id
-          : "No Puppet selected. Select one on Dashboard.";
+          : "No Puppet selected. Choose one on Dashboard or press Open Control in Tethering.";
 
         const disabled = !peer || !peer.bonded;
         for (const toggle of Object.values(controls)) toggle.disabled = disabled;

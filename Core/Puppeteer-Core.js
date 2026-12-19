@@ -1123,7 +1123,7 @@
 
       label.textContent = peer
         ? `${peer.label || peer.id} · mutually verified tether`
-        : "No Puppet selected";
+        : "No Puppet selected — press Open Control in Tethering";
     }
 
     function updateConnectionStatus() {
@@ -1326,7 +1326,7 @@
       selection.appendChild(text("strong", "Selected participant"));
 
       selection.appendChild(
-        text("p", "No Puppet selected", "pc-muted")
+        text("p", "No Puppet selected — press Open Control in Tethering", "pc-muted")
       );
 
       selection.lastChild.dataset.selection = "";

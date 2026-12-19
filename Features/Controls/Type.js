@@ -133,7 +133,7 @@
         const peer = context.getSelectedParticipant();
         target.textContent = peer
           ? "Target Puppet: " + (peer.label || peer.id) + " · ID " + peer.id
-          : "No Puppet selected. Choose one on Dashboard.";
+          : "No Puppet selected. Choose one on Dashboard or press Open Control in Tethering.";
 
         sendButton.disabled = !peer?.bonded || !sentence.value.trim();
         clearButton.disabled = !peer?.bonded;

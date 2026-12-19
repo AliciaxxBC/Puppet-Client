@@ -940,7 +940,7 @@
         multiplier.textContent=luck===0?"Effective luck: 1.00× · Fair dice rolls":
           "Effective luck: "+m.toFixed(2)+"× · "+(m>=1?"best of "+m.toFixed(2)+" dice":"worst of "+(1/m).toFixed(1)+" dice");
         const peer=context.getSelectedParticipant();
-        target.textContent=peer?"Controlling: "+(peer.label||peer.id)+" · ID "+peer.id:"No Puppet selected. Select one on Dashboard.";
+        target.textContent=peer?"Controlling: "+(peer.label||peer.id)+" · ID "+peer.id:"No Puppet selected. Choose one on Dashboard or press Open Control in Tethering.";
         toggle.disabled=number.disabled=!peer||!peer.bonded;
       }
       function normaliseState(value){
@@ -1164,7 +1164,7 @@
         const peer = context.getSelectedParticipant();
         target.textContent = peer
           ? "Controlling: " + (peer.label || peer.id) + " · ID " + peer.id
-          : "No Puppet selected. Select one on Dashboard.";
+          : "No Puppet selected. Choose one on Dashboard or press Open Control in Tethering.";
 
         const disabled = !peer || !peer.bonded;
         for (const toggle of Object.values(controls)) toggle.disabled = disabled;
@@ -1343,7 +1343,7 @@
       refreshPreviews();
       function payload(){return {...state};}
       function update(){
-        const p=context.getSelectedParticipant();target.textContent=p?"Controlling: "+(p.label||p.id)+" · ID "+p.id:"No Puppet selected.";
+        const p=context.getSelectedParticipant();target.textContent=p?"Controlling: "+(p.label||p.id)+" · ID "+p.id:"No Puppet selected. Choose one on Dashboard or press Open Control in Tethering.";
         const disabled=!p||!p.bonded;for(const c of Object.values(controls))c.disabled=disabled;
       }
       function send(save){
@@ -1511,7 +1511,7 @@
         const peer = context.getSelectedParticipant();
         target.textContent = peer
           ? "Target Puppet: " + (peer.label || peer.id) + " · ID " + peer.id
-          : "No Puppet selected. Choose one on Dashboard.";
+          : "No Puppet selected. Choose one on Dashboard or press Open Control in Tethering.";
 
         sendButton.disabled = !peer?.bonded || !sentence.value.trim();
         clearButton.disabled = !peer?.bonded;
@@ -1808,7 +1808,7 @@
         selectedBonded = !!peer?.bonded;
         target.textContent = peer
           ? "Target Puppet: " + (peer.label || peer.id) + " · ID " + peer.id
-          : "No Puppet selected. Choose one on Dashboard.";
+          : "No Puppet selected. Choose one on Dashboard or press Open Control in Tethering.";
         renderPeer(peer);
         updateButtons();
 
@@ -2213,17 +2213,21 @@
       liveCopy.append(make("span", "lto-caption", "The switch changes only after the Puppet confirms it."));
       const liveToggle = make("input", "lto-toggle");
       liveToggle.type = "checkbox";
+      liveToggle.title = "Turn the overlay on with the current text, or turn it off";
       liveToggle.setAttribute("aria-label", "Turn Text Overlay on or off");
       liveRow.append(liveCopy, liveToggle);
 
       const actions = make("div", "lto-actions");
       const applyButton = make("button", "lto-button", "Apply");
       applyButton.type = "button";
+      applyButton.title = "Send the edited text and settings to the switched-on overlay";
       const clearButton = make("button", "lto-button lto-button-secondary", "Clear");
       clearButton.type = "button";
+      clearButton.title = "Turn the overlay off and clear the Puppet's overlay text";
       actions.append(applyButton, clearButton);
 
       const confirmedLabel = make("div", "lto-confirmed", "Puppet state has not been received yet.");
+      confirmedLabel.setAttribute("aria-live", "polite");
 
       // Full-screen repeating watermark: independent from the normal Text Overlay.
       const watermarkCard = make("section", "lto-card lto-watermark");
@@ -2270,6 +2274,7 @@
       wmPreview.appendChild(wmPreviewLayer);
 
       const wmState = make("div", "lto-confirmed", "Puppet watermark state has not been received yet.");
+      wmState.setAttribute("aria-live", "polite");
       const wmActions = make("div", "lto-actions lto-wm-actions");
       const wmPreviewButton = make("button", "lto-button lto-button-secondary lto-button-compact", "Preview");
       wmPreviewButton.type = "button";
@@ -2283,6 +2288,7 @@
       watermarkCard.append(wmGrid, wmPreview, wmState, wmActions);
 
       const status = make("p", "lto-status", "Choose an online Puppet to synchronise Text Overlay.");
+      status.setAttribute("aria-live", "polite");
       shell.append(target, compose, savedCard, previewCard, liveRow, actions, confirmedLabel, watermarkCard, status);
       workspace.append(style, shell);
 

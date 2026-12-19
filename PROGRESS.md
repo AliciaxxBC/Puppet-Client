@@ -185,3 +185,11 @@ Branch `main`.
 - `Features/Executors/Text-Overlay.js`: `textOverlay.watermark.set/get/clear` commands with strict validation and safe defaults; one non-interactive fixed layer with a repeating SVG background (no per-word DOM elements); debounced 120 ms resize listener updates only the existing layer's style; independent storage key `text-overlay-watermark`; presence includes `watermark`; cleanup removes layer, listener, timer and commands. Ordinary Text Overlay untouched by watermark clear and vice versa.
 - `Features/Controls/Text-Overlay.js`: **Screen watermark** card with text, colour, size, opacity, angle, horizontal/vertical spacing, weight, outline/shadow, position offsets; local **Preview/Hide preview** (rAF-throttled), **Activate/Deactivate on Puppet**, **Restore defaults**; remote state sync (`textOverlay.watermark.get`) after the overlay state; clear message when an older Puppet client replies `unsupported`.
 - `Tests/TextOverlay.test.js`: executor watermark validation/escaping/rendering/persistence/resize debounce/no duplicate listeners/cleanup/restore; control configuration, preview, activate/deactivate independence and unsupported/unverified handling. `npm run build:bundles`, `npm test` (110 pass). Live Bondage Club: NOT TESTED.
+
+### Stage 5 details — UX refinement
+
+- `UI/Control-Panel.js`: target banner now shows verified/tether status, updates on participant status changes as well as selection, explains how to select a Puppet via Dashboard or Tethering **Open Control**, and has `aria-live="polite"`; Escape clears the search box. Cleanup removes the new status subscription.
+- `Core/Puppeteer-Core.js`: dashboard empty-selection wording points to **Open Control in Tethering**.
+- `Features/Controls/Luck.js`, `Sedate.js`, `Type.js`, `Words.js`, `Blindness.js`: "no Puppet selected" messages now consistently point to Dashboard or **Open Control in Tethering**.
+- `Features/Controls/Text-Overlay.js`: tooltips on Apply, Clear and the overlay switch; `aria-live="polite"` on overlay status, confirmed overlay state, watermark state and status line.
+- Tests: `npm run build:bundles`, `npm test` (110 pass). Live Bondage Club: NOT TESTED.

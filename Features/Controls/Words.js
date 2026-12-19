@@ -165,7 +165,7 @@
         selectedBonded = !!peer?.bonded;
         target.textContent = peer
           ? "Target Puppet: " + (peer.label || peer.id) + " · ID " + peer.id
-          : "No Puppet selected. Choose one on Dashboard.";
+          : "No Puppet selected. Choose one on Dashboard or press Open Control in Tethering.";
         renderPeer(peer);
         updateButtons();
 

@@ -300,17 +300,21 @@
       liveCopy.append(make("span", "lto-caption", "The switch changes only after the Puppet confirms it."));
       const liveToggle = make("input", "lto-toggle");
       liveToggle.type = "checkbox";
+      liveToggle.title = "Turn the overlay on with the current text, or turn it off";
       liveToggle.setAttribute("aria-label", "Turn Text Overlay on or off");
       liveRow.append(liveCopy, liveToggle);
 
       const actions = make("div", "lto-actions");
       const applyButton = make("button", "lto-button", "Apply");
       applyButton.type = "button";
+      applyButton.title = "Send the edited text and settings to the switched-on overlay";
       const clearButton = make("button", "lto-button lto-button-secondary", "Clear");
       clearButton.type = "button";
+      clearButton.title = "Turn the overlay off and clear the Puppet's overlay text";
       actions.append(applyButton, clearButton);
 
       const confirmedLabel = make("div", "lto-confirmed", "Puppet state has not been received yet.");
+      confirmedLabel.setAttribute("aria-live", "polite");
 
       // Full-screen repeating watermark: independent from the normal Text Overlay.
       const watermarkCard = make("section", "lto-card lto-watermark");
@@ -357,6 +361,7 @@
       wmPreview.appendChild(wmPreviewLayer);
 
       const wmState = make("div", "lto-confirmed", "Puppet watermark state has not been received yet.");
+      wmState.setAttribute("aria-live", "polite");
       const wmActions = make("div", "lto-actions lto-wm-actions");
       const wmPreviewButton = make("button", "lto-button lto-button-secondary lto-button-compact", "Preview");
       wmPreviewButton.type = "button";
@@ -370,6 +375,7 @@
       watermarkCard.append(wmGrid, wmPreview, wmState, wmActions);
 
       const status = make("p", "lto-status", "Choose an online Puppet to synchronise Text Overlay.");
+      status.setAttribute("aria-live", "polite");
       shell.append(target, compose, savedCard, previewCard, liveRow, actions, confirmedLabel, watermarkCard, status);
       workspace.append(style, shell);
 

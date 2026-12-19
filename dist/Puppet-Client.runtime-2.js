@@ -2882,7 +2882,13 @@
   let selectedLabel=null, detailBody=null, detailTitle=null, detailDescription=null;
   const make=(tag,cls,value)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(value!==undefined)n.textContent=String(value);return n;};
   function selected(){return featureApi?.getSelectedParticipant?.()||null;}
-  function updateTarget(){if(!selectedLabel)return;const p=selected();selectedLabel.textContent=p?"Target Puppet: "+(p.label||p.id)+" · ID "+p.id:"Target Puppet: none selected — choose one on Dashboard";}
+  function updateTarget(){
+    if(!selectedLabel)return;
+    const p=selected();
+    selectedLabel.textContent=p
+      ? "Target Puppet: "+(p.label||p.id)+" · ID "+p.id+(p.bonded?" · verified tether":" · tether not verified")
+      : "Target Puppet: none selected — choose one on Dashboard, or press Open Control in Tethering.";
+  }
   function render(){
     if(!grid)return;
     const q=String(search?.value||"").trim().toLocaleLowerCase();
@@ -2952,15 +2958,16 @@
     document.head.appendChild(style);
     indexView=make("section");
     indexView.append(make("h1","pc-control-heading","Control"),make("p","pc-control-intro","Search and open controls for your selected Puppet."));
-    selectedLabel=make("div","pc-control-target");indexView.appendChild(selectedLabel);
-    search=make("input","pc-control-search");search.type="search";search.placeholder="Search your controls…";search.setAttribute("aria-label","Search controls");search.addEventListener("input",render);indexView.appendChild(search);
+    selectedLabel=make("div","pc-control-target");selectedLabel.setAttribute("aria-live","polite");indexView.appendChild(selectedLabel);
+    search=make("input","pc-control-search");search.type="search";search.placeholder="Search your controls…";search.setAttribute("aria-label","Search controls");search.addEventListener("input",render);search.addEventListener("keydown",event=>{if(event&&event.key==="Escape"&&search.value){search.value="";render();}});indexView.appendChild(search);
     grid=make("div","pc-control-grid");indexView.appendChild(grid);
     detailView=make("section");detailView.hidden=true;
     detailTitle=make("h1","pc-control-detail-title");detailDescription=make("p","pc-control-detail-description");detailBody=make("div");
     detailView.append(detailTitle,detailDescription,detailBody);workspace.append(indexView,detailView);
     updateTarget();render();
     const off=apiRef.onSelectionChange(updateTarget);
-    return()=>{close();off?.();style.remove();featureApi=null;indexView=detailView=grid=search=selectedLabel=detailBody=detailTitle=detailDescription=null;};
+    const offStatus=apiRef.onParticipantStatus?.(updateTarget);
+    return()=>{close();off?.();offStatus?.();style.remove();featureApi=null;indexView=detailView=grid=search=selectedLabel=detailBody=detailTitle=detailDescription=null;};
   }
   function registerControl(def){
     if(!def||typeof def.id!=="string"||!/^[a-z0-9][a-z0-9._-]*$/i.test(def.id))throw new TypeError("Control requires a valid id.");

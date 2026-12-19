@@ -30,7 +30,7 @@
         multiplier.textContent=luck===0?"Effective luck: 1.00× · Fair dice rolls":
           "Effective luck: "+m.toFixed(2)+"× · "+(m>=1?"best of "+m.toFixed(2)+" dice":"worst of "+(1/m).toFixed(1)+" dice");
         const peer=context.getSelectedParticipant();
-        target.textContent=peer?"Controlling: "+(peer.label||peer.id)+" · ID "+peer.id:"No Puppet selected. Select one on Dashboard.";
+        target.textContent=peer?"Controlling: "+(peer.label||peer.id)+" · ID "+peer.id:"No Puppet selected. Choose one on Dashboard or press Open Control in Tethering.";
         toggle.disabled=number.disabled=!peer||!peer.bonded;
       }
       function normaliseState(value){
