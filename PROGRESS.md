@@ -380,3 +380,5 @@ Branch: `main` (latest `main` at `fb5593e`, v0.12.0).
 - Checks: `npm run build:bundles` pass; `npm test` = 123 pass, 0 fail (8 files); `node --check` pass on loader and changed sources; `git diff --exit-code -- dist` checked after commit.
 - Live Bondage Club verification: **NOT TESTED** (real in-game layout, live beep/room delivery, ExtensionSettings server sync, real multi-account flows remain unverified in the live game).
 - Limitations: client-side userscript has no trusted backend. A player who edits raw ExtensionSettings or their own code can bypass local checks; the lock is enforced in Engine, Storage and Session, not only by the disabled checkbox. The repository has no separate "Safeword blocked" state; the lock uses the existing authoritative `domBlocked` (Block Dom Client) state. Safeword remains available and clears it.
+- Commit: `db40675` (Stage 6 release, v0.13.0); pushed to `main` (exit 0).
+- Task 7 stage commits pushed to `main`: `5573d01` (0), `0dd8d88` (1), `fb3a07d` (2), `25e406d` (3), `5c2054c` (4), `046651e` (5), `db40675` (6).
