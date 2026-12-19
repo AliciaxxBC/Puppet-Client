@@ -27,6 +27,27 @@ Bundle sizes after Stage 1:
 - `dist/Puppet-Client.runtime-3.js`: 1,428,559 bytes (optional; Branding + control UIs)
 
 Verification:
-- Full test suite: 215 tests pass, 0 fail (including loader deferred-load, concurrent request, missing optional bundle, hash failure, execution failure and UI activation/branding tests).
+- Full test suite at Stage 1: 215 tests pass, 0 fail (including loader deferred-load, concurrent request, missing optional bundle, hash failure, execution failure and UI activation/branding tests).
 - Production build succeeds and manifest hashes match generated bundles.
 - Live Bondage Club/browser network timing remains unmeasured in this environment.
+
+## Stage 2 — Adaptive room reconciliation
+
+Changes:
+- Each room scan reads `ChatRoomCharacter` once and caches the room identities/names for reconciliation priority, UI names and routing helpers. Repeated room reads per scan and per name lookup are removed.
+- Polling remains the reliable fallback at 2 s when no game update hook is available.
+- When the game exposes `ChatRoomCharacterUpdate`, it is wrapped once per active session (original arguments/return value preserved; duplicate event bursts debounce to one scan). While that hook is active, the stable polling fallback slows to 5 s because room updates arrive on the event.
+- Hidden tabs reduce the fallback room scan to 15 s while keeping maintenance, journal retries and connection recovery timers unchanged. Returning to a visible tab runs an immediate safe scan/reconciliation and resets peer backoff.
+- Session stop removes the timer and listeners and restores the original game hook only if it is still the active wrapper. A hook that another script later replaced cannot receive scans after stop.
+- Online recovery, peer verification, request cooldown, retry/backoff, journal retry and all authenticated message handling are unchanged.
+
+| Metric | Baseline | Stage 2 fallback (no hook) | Stage 2 with hook | Stage 2 hidden tab |
+|---|---:|---:|---:|---:|
+| Idle room-array reads per 120 s | 434 | 128 (-70.5%) | 56 (-87.1%) | 24 (-94.5%) |
+| Saved-peer detection latency median | 800 ms | 800 ms (unchanged) | 40 ms | not measured |
+| Saved-peer detection latency worst | 1,760 ms | 1,760 ms (unchanged) | 40 ms | not measured |
+
+Verification at Stage 2:
+- Full test suite: 218 tests pass, 0 fail, including new tests for hook forwarding/debouncing/restore, hidden-tab throttling and immediate visible-return reconciliation.
+- Existing reconnect, out-of-order/duplicate message, multi-Puppet isolation, Safemode and journal tests remain green.
+- Live Bondage Club testing remains unavailable; the hook is optional and fallback polling preserves baseline detection latency.

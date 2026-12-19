@@ -16,6 +16,9 @@
   const JOURNAL_RETRY_BATCH_SIZE = 16;
   const JOURNAL_RETRY_MS = 5000;
   const ROOM_SCAN_MS = 2000;
+  const ROOM_SCAN_HOOK_MS = 5000;
+  const HIDDEN_ROOM_SCAN_MS = 15000;
+  const ROOM_EVENT_DEBOUNCE_MS = 30;
   const PEER_REQUEST_COOLDOWN_MS = 4000;
   // Explicit safety limit for one ancestry bundle, not for saved peers.
   const MAX_GRAPH_BUNDLE_RECORDS = 64;
@@ -163,6 +166,11 @@
     let active = true;
     let timer = null;
     let roomTimer = null;
+    let roomTimerAt = null;
+    let roomHookInstalled = false;
+    let roomHookActive = false;
+    let roomHookOriginal = null;
+    let roomHookWrapper = null;
     let unsubscribe = null;
     let reconcileCursor = 0;
     let journalCursor = 0;
@@ -174,6 +182,8 @@
     const journalRetryAt = new Map();
     const eventRemovers = [];
     let previousRoomIds = new Set();
+    let lastRoomSnapshot = new Set();
+    let lastRoomNames = new Map();
     let transportOnline = true;
     let messageCounter = 0;
 
@@ -306,13 +316,10 @@
 
     function nameFor(id) {
       const key = String(id);
-      const character = findRoomCharacter(key);
-      if (character) {
-        const name = String(character.Nickname || character.Name || "").trim();
-        if (name) {
-          peerNames.set(key, name);
-          return name;
-        }
+      const cached = lastRoomNames.get(key);
+      if (cached) {
+        if (peerNames.get(key) !== cached) peerNames.set(key, cached);
+        return cached;
       }
       return peerNames.get(key) || "Player";
     }
@@ -1698,11 +1705,26 @@
       return true;
     }
 
-    function nameRoomPlayers() {
-      for (const character of roomCharacters()) {
+    function refreshRoomNames(characters) {
+      const ids = new Set();
+      const names = new Map();
+      let namesChanged = false;
+      for (const character of characters) {
         const id = memberNumber(character && character.MemberNumber);
-        if (id) setName(id, String(character.Nickname || character.Name || ""));
+        if (!id) continue;
+        ids.add(id);
+        const name = String(character.Nickname || character.Name || "").trim().slice(0, 80);
+        if (name) {
+          names.set(id, name);
+          if (peerNames.get(id) !== name) {
+            peerNames.set(id, name);
+            namesChanged = true;
+          }
+        }
       }
+      lastRoomSnapshot = ids;
+      lastRoomNames = names;
+      return namesChanged;
     }
 
     function getLocalRecord() {
@@ -1757,9 +1779,7 @@
         const peer = memberNumber(record.memberNumber);
         if (peer && peer !== ownId) ids.add(peer);
       }
-      const room = new Set(roomCharacters().map(character =>
-        memberNumber(character && character.MemberNumber)
-      ).filter(Boolean));
+      const room = lastRoomSnapshot;
       // The most recently controlled peer, then other direct tether peers and
       // players present in the room, are reconciled first; all other saved
       // peers follow without any truncation.
@@ -1812,7 +1832,6 @@
 
     function reconcileKnownPeers() {
       if (!active) return;
-      nameRoomPlayers();
       const current = now();
       const candidates = reconciliationPeerIds();
       if (!candidates.length) return;
@@ -1835,43 +1854,100 @@
 
     function scanRoomPresence() {
       if (!active || !world) return;
-      const currentIds = new Set(roomCharacters().map(character =>
-        memberNumber(character && character.MemberNumber)
-      ).filter(Boolean));
-      let roomChanged = currentIds.size !== previousRoomIds.size;
+      // Read the game room array once per scan; all naming and priority work
+      // below uses this snapshot instead of repeatedly touching the game API.
+      const characters = roomCharacters();
+      const namesChanged = refreshRoomNames(characters);
+      const currentIds = lastRoomSnapshot;
+      const previous = previousRoomIds;
+      let roomChanged = currentIds.size !== previous.size;
       if (!roomChanged) {
         for (const id of currentIds) {
-          if (!previousRoomIds.has(id)) { roomChanged = true; break; }
+          if (!previous.has(id)) { roomChanged = true; break; }
         }
       }
       if (roomChanged) {
         // A participant who just appeared can be reconciled immediately even
         // if an earlier beep attempt was backed off or unanswered.
         for (const id of currentIds) {
-          if (previousRoomIds.has(id)) continue;
+          if (previous.has(id)) continue;
           peerRetryAt.delete(id);
           lastRequestAt.delete(id);
           waitingForRecords.delete(id);
         }
         previousRoomIds = currentIds;
-        nameRoomPlayers();
         reconcileKnownPeers();
         notifyChange();
         return;
       }
-      // Unchanged room: only peers whose backoff is due are retried.
+      if (namesChanged) notifyChange();
+      // Unchanged room: only peers whose backoff or revalidation is due are
+      // retried; this never sends duplicate handshakes to pending peers.
       reconcileKnownPeers();
     }
 
-    function scheduleRoomScan() {
+    function currentRoomScanDelay() {
+      if (ROOT.document && ROOT.document.hidden === true) return HIDDEN_ROOM_SCAN_MS;
+      const hookWorking = roomHookInstalled && ROOT.ChatRoomCharacterUpdate === roomHookWrapper;
+      return hookWorking ? ROOM_SCAN_HOOK_MS : ROOM_SCAN_MS;
+    }
+
+    function scheduleRoomScan(delay, force = false) {
       if (!active || !world) return;
+      const current = now();
+      const wait = delay === undefined ? currentRoomScanDelay() : Math.max(0, Number(delay) || 0);
+      const target = current + wait;
+      // Keep the earliest pending timer: bursts of duplicate game events cannot
+      // postpone a scan, and an event can pull a polling scan forward.
+      if (roomTimer !== null && !force && roomTimerAt !== null && roomTimerAt <= target) return;
       if (roomTimer !== null) clearTimeoutFn(roomTimer);
+      roomTimerAt = target;
       roomTimer = setTimeoutFn(() => {
         roomTimer = null;
+        roomTimerAt = null;
+        if (!active || !world) return;
         try { scanRoomPresence(); }
         catch (error) { console.error("[Puppet Client] Room reconciliation scan failed.", error); }
         scheduleRoomScan();
-      }, ROOM_SCAN_MS);
+      }, Math.max(0, target - current));
+    }
+
+    function installRoomHook() {
+      if (roomHookInstalled) return;
+      const original = ROOT.ChatRoomCharacterUpdate;
+      if (typeof original !== "function") return;
+      const wrapper = function(...args) {
+        let result;
+        try {
+          result = original.apply(this, args);
+        } finally {
+          if (roomHookActive && active && world) {
+            try { scheduleRoomScan(ROOM_EVENT_DEBOUNCE_MS); } catch {}
+          }
+        }
+        return result;
+      };
+      try {
+        ROOT.ChatRoomCharacterUpdate = wrapper;
+        if (ROOT.ChatRoomCharacterUpdate !== wrapper) return;
+      } catch { return; }
+      roomHookInstalled = true;
+      roomHookActive = true;
+      roomHookOriginal = original;
+      roomHookWrapper = wrapper;
+    }
+
+    function removeRoomHook() {
+      roomHookActive = false;
+      if (!roomHookInstalled) return;
+      try {
+        if (ROOT.ChatRoomCharacterUpdate === roomHookWrapper) {
+          ROOT.ChatRoomCharacterUpdate = roomHookOriginal;
+        }
+      } catch {}
+      roomHookInstalled = false;
+      roomHookOriginal = null;
+      roomHookWrapper = null;
     }
 
     function expireAndRetry() {
@@ -2023,11 +2099,11 @@
         for (const peer of verifiedPeers) setPeerConnection(peer, "reconnecting");
         journalRetryAt.clear();
       }
-      nameRoomPlayers();
-      reconcileKnownPeers();
+      scanRoomPresence();
       retryJournal(reason === "online");
       notifyChange();
       scheduleMaintenance();
+      scheduleRoomScan(currentRoomScanDelay(), true);
     }
 
     function installRecoveryListeners() {
@@ -2042,8 +2118,12 @@
         notifyChange();
       };
       const onVisibility = () => {
-        if (!ROOT.document || ROOT.document.hidden !== false) return;
-        resumeRecovery("visible");
+        if (!ROOT.document) return;
+        if (ROOT.document.hidden === true) {
+          scheduleRoomScan(currentRoomScanDelay(), true);
+        } else {
+          resumeRecovery("visible");
+        }
       };
       ROOT.addEventListener("online", onOnline);
       ROOT.addEventListener("offline", onOffline);
@@ -2064,9 +2144,10 @@
       saveWorld();
       verifiedPeers.clear();
       installRecoveryListeners();
+      installRoomHook();
+      eventRemovers.push(removeRoomHook);
       notifyChange();
-      nameRoomPlayers();
-      reconcileKnownPeers();
+      scanRoomPresence();
       retryJournal(true);
       scheduleMaintenance();
       scheduleRoomScan();
@@ -2079,6 +2160,7 @@
       timer = null;
       if (roomTimer !== null) clearTimeoutFn(roomTimer);
       roomTimer = null;
+      roomTimerAt = null;
       if (unsubscribe) {
         try { unsubscribe(); } catch {}
         unsubscribe = null;
@@ -2100,6 +2182,12 @@
       seenMessages.clear();
       journalRetryAt.clear();
       previousRoomIds = new Set();
+      lastRoomSnapshot = new Set();
+      lastRoomNames = new Map();
+      roomHookInstalled = false;
+      roomHookActive = false;
+      roomHookOriginal = null;
+      roomHookWrapper = null;
       if (ROOT[KEY] === api) delete ROOT[KEY];
       if (ROOT.PuppetBondSession === api) delete ROOT.PuppetBondSession;
     }

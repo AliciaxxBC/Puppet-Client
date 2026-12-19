@@ -94,7 +94,7 @@ function createTimerHarness(start) {
   return { clock, setTimeoutFn, clearTimeoutFn, advance };
 }
 
-function sessionBenchmark() {
+function runSessionScenario(options = {}) {
   const sessionSource = fs.readFileSync(path.join(root, "Core/Session.js"), "utf8");
   const Bond = require("../Core/Bond-Engine.js");
   const timer = createTimerHarness(1_000_000);
@@ -137,12 +137,16 @@ function sessionBenchmark() {
     navigator: { onLine: true },
     addEventListener() {},
     removeEventListener() {},
-    document: { hidden: false, addEventListener() {}, removeEventListener() {} }
+    document: { hidden: options.hidden === true, addEventListener() {}, removeEventListener() {} }
   };
+  if (options.withHook) {
+    window.ChatRoomCharacterUpdate = function () {};
+  }
   Object.defineProperty(window, "ChatRoomCharacter", {
     enumerable: true,
     configurable: true,
-    get() { roomReads += 1; return room; }
+    get() { roomReads += 1; return room; },
+    set(value) { room = value; }
   });
   const context = vm.createContext({
     window,
@@ -153,8 +157,6 @@ function sessionBenchmark() {
     Math
   });
   vm.runInContext(sessionSource, context, { filename: "Core/Session.js" });
-  // Minimal world is created lazily only when a record exists; for idle scan
-  // measurement we use the public reconcile/scan timers with no candidates.
   const session = window.PuppetClientSession.create({
     memberNumber: "1",
     store,
@@ -166,28 +168,54 @@ function sessionBenchmark() {
   const startReads = roomReads;
   timer.advance(120_000);
   const idleScans = roomReads - startReads;
-  // Detection latency: put a peer in the room at a random-ish phase and
-  // advance until a record-request is sent for that peer.
   const latencyRuns = [];
-  for (const phase of [250, 900, 1500, 1850]) {
-    const before = sent.length;
-    timer.advance(2000); // let the next scan phase settle
-    timer.advance(phase);
-    room = [{ MemberNumber: 2, Name: "Peer" }];
-    let waited = 0;
-    while (waited < 12000 && !sent.slice(before).some(item => item.packet.kind === "record-request" && item.target === "2")) {
-      timer.advance(20);
-      waited += 20;
+  if (options.measureLatency !== false) {
+    for (const phase of [250, 900, 1500, 1850]) {
+      const before = sent.length;
+      const settle = options.withHook ? 5000 : 2000;
+      timer.advance(settle);
+      timer.advance(phase);
+      room = [{ MemberNumber: 2, Name: "Peer" }];
+      if (options.withHook && typeof window.ChatRoomCharacterUpdate === "function") {
+        window.ChatRoomCharacterUpdate({ MemberNumber: 2 });
+      }
+      let waited = 0;
+      while (waited < 12000 && !sent.slice(before).some(item => item.packet.kind === "record-request" && item.target === "2")) {
+        timer.advance(20);
+        waited += 20;
+      }
+      latencyRuns.push(waited);
+      room = [];
+      if (options.withHook && typeof window.ChatRoomCharacterUpdate === "function") {
+        window.ChatRoomCharacterUpdate({ MemberNumber: 2 });
+      }
+      timer.advance(settle);
     }
-    latencyRuns.push(waited);
-    room = [];
-    timer.advance(2000);
   }
   session.stop();
   return {
     idleScanReadsPer120s: idleScans,
-    detectionLatencyMedianMs: median(latencyRuns),
-    detectionLatencyWorstMs: Math.max(...latencyRuns)
+    detectionLatencyMedianMs: latencyRuns.length ? median(latencyRuns) : null,
+    detectionLatencyWorstMs: latencyRuns.length ? Math.max(...latencyRuns) : null
+  };
+}
+
+function sessionBenchmark() {
+  const fallback = runSessionScenario();
+  const hook = runSessionScenario({ withHook: true });
+  const hidden = runSessionScenario({ hidden: true, measureLatency: false });
+  return {
+    idleScanReadsPer120s: fallback.idleScanReadsPer120s,
+    detectionLatencyMedianMs: fallback.detectionLatencyMedianMs,
+    detectionLatencyWorstMs: fallback.detectionLatencyWorstMs,
+    hookInstalled: {
+      idleScanReadsPer120s: hook.idleScanReadsPer120s,
+      detectionLatencyMedianMs: hook.detectionLatencyMedianMs,
+      detectionLatencyWorstMs: hook.detectionLatencyWorstMs
+    },
+    hiddenTab: {
+      idleScanReadsPer120s: hidden.idleScanReadsPer120s
+    }
   };
 }
 
