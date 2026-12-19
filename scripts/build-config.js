@@ -23,6 +23,7 @@ const BUNDLES = Object.freeze({
   "dist/Puppet-Client.runtime-1.js": Object.freeze([
     "Core/Layers.js",
     "Core/Compatibility.js",
+    "Core/Contracts.js",
     "Core/Activity-Log.js",
     "Core/Branding.js",
     "Core/Control-State.js",
