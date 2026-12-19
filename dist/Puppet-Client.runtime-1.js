@@ -1782,7 +1782,7 @@
       /* Shared design tokens and component styles for the whole Puppet Client UI.
        * Tokens live on the panel, bubble and standalone popup so every screen
        * and dialog shares one visual language without touching game CSS. */
-      :is(#pc-puppeteer,#pc-bubble,.pc-tether-popup,#pc-error-badge){
+      :is(#pc-puppeteer,#pc-bubble,.pc-tether-popup,.pc-error-badge){
         --pc-bg:#0b090e;--pc-bg-sidebar:#0e0b12;--pc-bg-header:#0f0c13;
         --pc-surface-1:#131018;--pc-surface-2:#19141f;--pc-surface-3:#201927;
         --pc-surface-hover:#241b2c;--pc-surface-active:#2d1c2d;

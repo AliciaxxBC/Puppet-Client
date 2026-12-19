@@ -288,3 +288,10 @@ Branch: `main` (latest baseline `682a597`). Workstreams are done as staged passe
 - **Type**: card + feature heading; textarea number and switches use shared controls; primary Send / secondary Clear buttons; status/note use shared feature typography; validation, send/clear and response logic unchanged.
 - **Words**: card + feature heading; shared input/buttons; stat boxes use tokens, progress bar is a solid accent fill (gradient removed); lock strip uses neutral/warning tokens; word-count, lock and response logic unchanged.
 - Tests: `npm run build:bundles`; `npm test` = 111 pass, 0 fail. Live Bondage Club: NOT TESTED.
+
+### Stage 6 — Dialogs, notifications and micro-interactions
+
+- Loader startup error badge (`Puppet-Client.user.js`) restyled to the design palette: dark danger surface, muted red left accent, softer radius/shadow, 600-weight body text, dismiss-on-click preserved. Core tokens also target `.pc-error-badge`.
+- Dialog/notification consistency: request/confirm popup uses the shared button hierarchy, kicker and warning countdown with a short reduced-motion-safe appearance; Tethering feedback uses semantic success/error notice styles; feature status lines use shared feedback/status typography; countdown gates show the waiting state inside the disabled button and warning strip.
+- Micro-interactions: shared 120 ms transitions for buttons, nav items, cards and tabs; consistent focus-visible ring on buttons, inputs, cards, tabs, summaries and saved-name buttons; hover/active/pressed/disabled states; solid or subtle surfaces only (no large gradients/glow/blur); `prefers-reduced-motion` disables all transitions and the popup animation. No new timers, observers or polling.
+- Tests: `npm run build:bundles`; `npm test` = 111 pass, 0 fail. Live Bondage Club: NOT TESTED.

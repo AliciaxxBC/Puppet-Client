@@ -68,8 +68,9 @@
       if(!badge){
         badge=document.createElement("div");
         badge.id="puppet-client-startup-error";
+        badge.className="pc-error-badge";
         badge.setAttribute("role","alert");
-        badge.style.cssText="position:fixed;z-index:2147483647;top:10px;left:50%;transform:translateX(-50%);max-width:min(720px,94vw);padding:10px 14px;border:1px solid #d65b78;border-radius:8px;background:#260e18;color:#ffe8ee;box-shadow:0 6px 24px #0009;font:13px/1.45 system-ui,sans-serif;white-space:pre-wrap;overflow-wrap:anywhere;cursor:pointer";
+        badge.style.cssText="position:fixed;z-index:2147483647;top:14px;left:50%;transform:translateX(-50%);max-width:min(720px,94vw);padding:11px 16px;border:1px solid #6f3040;border-left:3px solid #f08a9b;border-radius:10px;background:#1c1116;color:#ffd6dc;box-shadow:0 20px 60px rgba(0,0,0,.65);font:600 12.5px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;white-space:pre-wrap;overflow-wrap:anywhere;cursor:pointer";
         badge.title="Click to dismiss";
         badge.addEventListener("click",()=>badge.remove());
         parent.appendChild(badge);
