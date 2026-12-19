@@ -266,13 +266,13 @@
     test: root => ({ available: typeof root.ChatRoomMessage === "function", type: typeOf(root.ChatRoomMessage) })
   });
   defineCapability("game.ServerPlayerExtensionSettingsSync", {
-    required: true,
-    description: "Extension settings sync function",
+    required: false,
+    description: "Extension settings sync function (required after login)",
     test: root => ({ available: typeof root.ServerPlayerExtensionSettingsSync === "function", type: typeOf(root.ServerPlayerExtensionSettingsSync) })
   });
   defineCapability("game.Player", {
-    required: true,
-    description: "Logged-in Player object",
+    required: false,
+    description: "Logged-in Player object (required after login)",
     test: root => {
       const member = Number(root.Player && root.Player.MemberNumber);
       const available = Number.isSafeInteger(member) && member > 0 && !!root.Player.ExtensionSettings && typeof root.Player.ExtensionSettings === "object";

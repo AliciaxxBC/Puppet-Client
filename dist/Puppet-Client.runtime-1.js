@@ -295,13 +295,13 @@
     test: root => ({ available: typeof root.ChatRoomMessage === "function", type: typeOf(root.ChatRoomMessage) })
   });
   defineCapability("game.ServerPlayerExtensionSettingsSync", {
-    required: true,
-    description: "Extension settings sync function",
+    required: false,
+    description: "Extension settings sync function (required after login)",
     test: root => ({ available: typeof root.ServerPlayerExtensionSettingsSync === "function", type: typeOf(root.ServerPlayerExtensionSettingsSync) })
   });
   defineCapability("game.Player", {
-    required: true,
-    description: "Logged-in Player object",
+    required: false,
+    description: "Logged-in Player object (required after login)",
     test: root => {
       const member = Number(root.Player && root.Player.MemberNumber);
       const available = Number.isSafeInteger(member) && member > 0 && !!root.Player.ExtensionSettings && typeof root.Player.ExtensionSettings === "object";
@@ -654,13 +654,18 @@
     }
   }
 
-  function capabilityStatus() {
+  function capabilityStatus(requireAccount = false) {
     const compat = ROOT.PuppetClientCompat;
     if (!compat || typeof compat.probe !== "function") {
       return { available: false, ok: false, missingRequired: ["PuppetClientCompat"], capabilities: {}, detail: "capability layer unavailable" };
     }
     try {
-      const probe = compat.probe();
+      const requiredNames = [
+        "modSdk.registerMod", "modSdk.hookFunction", "game.ServerSend",
+        "game.ChatRoomMessage", "dom.body"
+      ];
+      if (requireAccount) requiredNames.push("game.Player", "game.ServerPlayerExtensionSettingsSync");
+      const probe = compat.probe(requiredNames);
       return {
         available: true,
         ok: probe.available === true,
@@ -715,7 +720,7 @@
     const transport = transportStatus();
     const storage = storageStatus(requireAccount);
     const modules = moduleStatus();
-    const capabilities = capabilityStatus();
+    const capabilities = capabilityStatus(requireAccount);
     const features = featureStatus();
     const ui = uiStatus();
 

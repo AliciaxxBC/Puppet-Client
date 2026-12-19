@@ -111,13 +111,18 @@
     }
   }
 
-  function capabilityStatus() {
+  function capabilityStatus(requireAccount = false) {
     const compat = ROOT.PuppetClientCompat;
     if (!compat || typeof compat.probe !== "function") {
       return { available: false, ok: false, missingRequired: ["PuppetClientCompat"], capabilities: {}, detail: "capability layer unavailable" };
     }
     try {
-      const probe = compat.probe();
+      const requiredNames = [
+        "modSdk.registerMod", "modSdk.hookFunction", "game.ServerSend",
+        "game.ChatRoomMessage", "dom.body"
+      ];
+      if (requireAccount) requiredNames.push("game.Player", "game.ServerPlayerExtensionSettingsSync");
+      const probe = compat.probe(requiredNames);
       return {
         available: true,
         ok: probe.available === true,
@@ -172,7 +177,7 @@
     const transport = transportStatus();
     const storage = storageStatus(requireAccount);
     const modules = moduleStatus();
-    const capabilities = capabilityStatus();
+    const capabilities = capabilityStatus(requireAccount);
     const features = featureStatus();
     const ui = uiStatus();
 

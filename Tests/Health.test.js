@@ -106,6 +106,17 @@ test("health report exposes versions and component state without account data", 
   assert.match(text, /Protocol: PUPPET\/1/);
 });
 
+test("pre-login health does not require a logged-in Player; account health does", () => {
+  const { window, health } = makeEnv();
+  delete window.Player;
+  let report = health.report();
+  assert.equal(report.ready, true, "pre-login startup must not fail because Player is not logged in yet");
+  assert.equal(report.capabilities.missingRequired.includes("game.Player"), false);
+  report = health.report({ requireAccount: true });
+  assert.equal(report.ready, false);
+  assert.equal(report.capabilities.missingRequired.includes("game.Player"), true);
+});
+
 test("account health requires an initialised store and reports schema data", () => {
   const accountStore = {
     getSnapshot: () => ({ schemaVersion: 3 }),
