@@ -14,6 +14,10 @@
     textOverlay: "text-overlay",
     "textOverlay.watermark": "text-overlay-watermark"
   };
+  const COMMAND_ALIASES = {
+    "text-overlay": "textOverlay",
+    "text-overlay-watermark": "textOverlay.watermark"
+  };
   let runtime = null;
 
   function validMember(value) {
@@ -24,6 +28,13 @@
   function canonicalControlId(value) {
     const raw = String(value || "");
     return ALIASES[raw] || raw;
+  }
+
+  function commandForControl(controlId, action = "set") {
+    const id = canonicalControlId(controlId);
+    const verb = ["set", "clear", "get"].includes(action) ? action : "set";
+    if (!VALID_ID.test(id)) return null;
+    return (COMMAND_ALIASES[id] || id) + "." + verb;
   }
 
   function classifyCommand(command, metadata = {}) {
@@ -175,6 +186,7 @@
   const api = Object.freeze({
     SCHEMA_VERSION,
     classifyCommand,
+    commandForControl,
     createRecord,
     imposedRelationshipFor,
     requestedRelationshipFor,

@@ -65,7 +65,12 @@ function createSessionHarness(options = {}) {
   const journal = [];
   const acknowledged = new Set();
   const controlClears = [];
+  const imposed = {};
   const store = {
+    imposed,
+    getImposedControls(peer) {
+      return peer === undefined ? plain(imposed) : plain(imposed[String(peer)] || {});
+    },
     memberNumber: ownId,
     getAllRecords: () => [...records.values()].map(plain),
     getRelationshipRecord: () => plain(records.get(ownId)),
@@ -94,8 +99,11 @@ function createSessionHarness(options = {}) {
       return removed;
     },
     clearControlsForPeer(peer) {
-      controlClears.push(String(peer));
-      return { imposed: [], requested: [] };
+      const key = String(peer);
+      controlClears.push(key);
+      const removed = Object.values(imposed[key] || {});
+      delete imposed[key];
+      return { imposed: plain(removed), requested: [] };
     },
     getJournal: () => plain(journal),
     getJournalHealth: () => ({ count: journal.length, softLimit: 80, healthy: journal.length <= 80 })
@@ -200,9 +208,17 @@ test("ending one tether clears only its controls, queued control commands and ru
     payload: { kind: "command", command: "luck.set", to: "3" }
   });
   const resets = [];
+  const resetsSawImposed = [];
   const cancels = [];
+  env.store.imposed["2"] = { sedate: { controlId: "sedate", enabled: true } };
+  env.store.imposed["3"] = { luck: { controlId: "luck", enabled: true } };
   env.window.PuppetClientPuppet = {
-    resetPuppetControls(peer) { resets.push(String(peer)); return Promise.resolve(true); }
+    resetPuppetControls(peer) {
+      const key = String(peer);
+      resets.push(key);
+      resetsSawImposed.push(Object.keys(env.store.getImposedControls(key)));
+      return Promise.resolve(true);
+    }
   };
   env.window.PuppetClientPuppeteer = {
     cancelPendingForPeer(peer) { cancels.push(String(peer)); }
@@ -214,6 +230,10 @@ test("ending one tether clears only its controls, queued control commands and ru
   assert.equal(released.ok, true, released.message);
   assert.deepEqual(plain(env.controlClears), ["2"], "only the ended relation is cleared");
   assert.deepEqual(resets, ["2"], "the Sub runtime resets only the ended controller's controls");
+  assert.deepEqual(resetsSawImposed, [["sedate"]],
+    "runtime reset still sees the imposed records before they are cleared from storage");
+  assert.deepEqual(plain(env.store.getImposedControls("3")), { luck: { controlId: "luck", enabled: true } },
+    "another Puppet's imposed records remain stored");
   assert.deepEqual(cancels, ["2"], "the Puppeteer cancels only the ended Puppet's pending requests");
   const journal = env.journal();
   assert.equal(journal.some(entry => entry.id === "ctrl-ev-2"), false,

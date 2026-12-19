@@ -38,6 +38,7 @@
       let draft = defaults();
       let dirty = false;
       let pending = null;
+      const pendingBlocked = () => !!pending && !pending.timedOut && !pending.queued;
       let syncRequestedFor = null;
       let remoteKnown = false;
       let editingId = null;
@@ -599,7 +600,7 @@
       function renderWatermarkButtons() {
         const available = selectedBonded && !pending;
         wmToggleButton.disabled = !available;
-        wmRestoreButton.disabled = !!pending;
+        wmRestoreButton.disabled = pendingBlocked();
         wmPreviewButton.disabled = false;
         wmPreviewButton.textContent = watermarkPreviewVisible ? "Hide preview" : "Preview";
         wmToggleButton.textContent = confirmedWatermark.enabled ? "Deactivate on Puppet" : "Activate on Puppet";
@@ -636,7 +637,7 @@
           status.textContent = "The Puppet tether is not verified. No watermark change was sent.";
           return;
         }
-        if (pending) {
+        if (pendingBlocked()) {
           status.textContent = "A Text Overlay change is already awaiting confirmation.";
           return;
         }
@@ -660,7 +661,7 @@
       }
 
       function requestWatermarkState(peer) {
-        if (!peer?.bonded || pending || watermarkSyncRequestedFor === String(peer.id)) return;
+        if (!peer?.bonded || pendingBlocked() || watermarkSyncRequestedFor === String(peer.id)) return;
         watermarkSyncRequestedFor = String(peer.id);
         try {
           const requestId = context.sendCommand("textOverlay.watermark.get", {}, peer.id);
@@ -724,14 +725,14 @@
 
           const edit = make("button", "pc-button pc-button--ghost pc-button--compact lto-mini", editingId === entry.id ? "Editing" : "Edit");
           edit.type = "button";
-          edit.disabled = !!pending;
+          edit.disabled = pendingBlocked();
           edit.title = "Load this saved overlay into the editor";
           edit.addEventListener("click", () => editSaved(entry));
           actionsHost.appendChild(edit);
 
           const apply = make("button", "pc-button pc-button--compact lto-mini", "Apply");
           apply.type = "button";
-          apply.disabled = !!pending || !selectedBonded;
+          apply.disabled = pendingBlocked() || !selectedBonded;
           apply.title = selectedBonded
             ? "Send this saved overlay to the selected Puppet"
             : "Select a verified Puppet before applying a saved overlay.";
@@ -787,7 +788,7 @@
       function editSaved(entry) {
         clearDeleteTimer();
         deleteArmedId = null;
-        if (pending) {
+        if (pendingBlocked()) {
           status.textContent = "Wait for the current Text Overlay change to finish before editing a saved overlay.";
           return;
         }
@@ -813,7 +814,7 @@
       }
 
       function saveCurrentOverlay() {
-        if (pending) {
+        if (pendingBlocked()) {
           status.textContent = "Wait for the current Text Overlay change to finish before saving.";
           return;
         }
@@ -889,10 +890,10 @@
         liveToggle.disabled = !available || (!confirmed.enabled && !draft.text.trim());
         applyButton.disabled = !available || !confirmed.enabled || !draft.text.trim();
         clearButton.disabled = !available;
-        saveOverlayButton.disabled = !!pending || !draft.text.trim();
-        newOverlayButton.disabled = !!pending;
+        saveOverlayButton.disabled = pendingBlocked() || !draft.text.trim();
+        newOverlayButton.disabled = pendingBlocked();
         for (const input of formInputs()) {
-          input.disabled = !!pending;
+          input.disabled = pendingBlocked();
         }
         refreshSavedButtons();
         renderWatermarkButtons();
@@ -902,20 +903,20 @@
       // for participant status or pending-request changes.
       function refreshSavedButtons() {
         for (const item of savedActionButtons) {
-          item.edit.disabled = !!pending;
-          item.apply.disabled = !!pending || !selectedBonded;
-          item.remove.disabled = !!pending;
+          item.edit.disabled = pendingBlocked();
+          item.apply.disabled = pendingBlocked() || !selectedBonded;
+          item.remove.disabled = pendingBlocked();
         }
       }
 
       function updateAvailability(peer) {
         selectedBonded = !!peer?.bonded;
-        const disabled = !selectedBonded || !!pending;
+        const disabled = !selectedBonded || pendingBlocked();
         liveToggle.disabled = disabled || (!confirmed.enabled && !draft.text.trim());
         applyButton.disabled = disabled || !confirmed.enabled || !draft.text.trim();
         clearButton.disabled = disabled;
         for (const input of formInputs()) {
-          input.disabled = !!pending;
+          input.disabled = pendingBlocked();
         }
         renderButtons();
         renderWatermarkRemote();
@@ -1008,7 +1009,7 @@
           status.textContent = "The Puppet tether is not verified. No change was sent.";
           return;
         }
-        if (pending) {
+        if (pendingBlocked()) {
           status.textContent = "A Text Overlay change is already awaiting confirmation.";
           return;
         }
@@ -1032,7 +1033,7 @@
       }
 
       function requestState(peer) {
-        if (!peer?.bonded || syncRequestedFor === String(peer.id) || pending) return;
+        if (!peer?.bonded || syncRequestedFor === String(peer.id) || pendingBlocked()) return;
         syncRequestedFor = String(peer.id);
         try {
           const requestId = context.sendCommand("textOverlay.get", {}, peer.id);
@@ -1076,26 +1077,43 @@
 
         const action = pending.action;
         const kind = pending.kind || "overlay";
+        if (["queued", "pending"].includes(message.status)) {
+          pending.queued = true;
+          status.textContent = "Saved and pending delivery — waiting for the Puppet to confirm. Delivery retries automatically.";
+          if (kind === "watermark") renderWatermarkRemote();
+          else renderConfirmed();
+          updateAvailability(context.getSelectedParticipant());
+          return;
+        }
+        if (message.status === "timeout") {
+          // Keep the request identity so a late journal retry can still
+          // confirm and update the UI. New edits are allowed because the
+          // request is marked timed out.
+          pending.timedOut = true;
+          status.textContent = action === "sync"
+            ? "No confirmation from the Puppet (request timed out). The last confirmed state is unchanged."
+            : "Saved and queued — no confirmation yet. Delivery retries automatically; the last confirmed state is unchanged.";
+          if (kind === "watermark") renderWatermarkRemote();
+          else renderConfirmed();
+          updateAvailability(context.getSelectedParticipant());
+          return;
+        }
         pending = null;
 
         if (message.status !== "ok") {
           if (kind === "watermark") {
             watermarkUnsupported = message.status === "unsupported";
             const errorText = message.error?.message || message.status || "unknown error";
-            status.textContent = message.status === "timeout"
-              ? "No confirmation from the Puppet (request timed out). The last confirmed watermark state is unchanged."
-              : message.status === "unsupported"
-                ? "This Puppet's client does not support the screen watermark. Update Puppet Client on the Puppet's account."
-                : "The Puppet could not update the watermark: " + errorText;
+            status.textContent = message.status === "unsupported"
+              ? "This Puppet's client does not support the screen watermark. Update Puppet Client on the Puppet's account."
+              : "The Puppet could not update the watermark: " + errorText;
             renderWatermarkRemote();
             renderConfirmed();
             updateAvailability(context.getSelectedParticipant());
             return;
           }
-          status.textContent = message.status === "timeout"
-            ? "No confirmation from the Puppet (request timed out). The last confirmed state is unchanged."
-            : "The Puppet could not update Text Overlay: " +
-              (message.error?.message || message.status || "unknown error");
+          status.textContent = "The Puppet could not update Text Overlay: " +
+            (message.error?.message || message.status || "unknown error");
           renderConfirmed();
           updateAvailability(context.getSelectedParticipant());
           return;

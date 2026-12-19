@@ -59,13 +59,21 @@
         try{context.sendCommand("luck.set",payload,peer.id);}
         catch(error){status.textContent="Could not send: "+(error.message||error);}
       }
+      function persistedStatus(peer){
+        const info=context.getControlStatus?.("luck",peer.id);
+        if(!info||info.status==="none")return "No saved Luck state on this Puppet yet.";
+        if(info.status==="pending")return "Saved locally — pending delivery to the Puppet.";
+        if(info.status==="failed")return "Last Luck change failed: "+(info.error||"not applied")+".";
+        return info.label+" · revision "+info.revision+".";
+      }
       function loadFor(peer,applySaved){
         selectedId=peer?.id||null;
         const saved=peer?context.getSetting("state",null,peer.id):null;
         const state=normaliseState(saved);
         enabled=state.enabled;luck=state.luck;update();
-        if(peer&&saved&&applySaved&&peer.bonded)sendState(peer,false);
-        else status.textContent=peer?"Settings are local until changed.":"Choose a Puppet to control.";
+        if(!peer)status.textContent="Choose a Puppet to control.";
+        else if(!peer.bonded)status.textContent="The Puppet tether is not verified. Settings will apply when it reconnects.";
+        else status.textContent=persistedStatus(peer);
       }
       toggle.addEventListener("change",()=>{
         enabled=toggle.checked;update();sendState(context.getSelectedParticipant());
@@ -79,7 +87,9 @@
       const offResponse=context.onResponse(message=>{
         if(message.command!=="luck.set"||String(message.from)!==String(selectedId))return;
         if(message.status==="ok"){
-          status.textContent="Luck settings applied on Puppet.";
+          status.textContent="Luck settings saved and confirmed on Puppet.";
+        }else if(["queued","pending","timeout"].includes(message.status)){
+          status.textContent="Saved locally — pending delivery. Waiting for Puppet confirmation; delivery retries automatically.";
         }else{
           status.textContent="Puppet could not apply settings: "+(message.error?.message||message.status||"unknown error");
         }

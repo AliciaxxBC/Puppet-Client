@@ -678,10 +678,6 @@
       for (const [puppeteerId, records] of Object.entries(all || {})) {
         if (!records || typeof records !== "object") continue;
         for (const record of Object.values(records)) {
-          const spec = Controls.classifyCommand(
-            (commandForControl(record.controlId, "set") || {}).name || (record.controlId + ".set"),
-            { controlId: record.controlId, action: "set" }
-          );
           const setEntry = commandForControl(record.controlId, "set");
           const relation = Controls.imposedRelationshipFor(store, puppeteerId, own);
           const validOwnership = relation.ok && relation.relationshipId === record.relationshipId &&

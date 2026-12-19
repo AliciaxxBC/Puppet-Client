@@ -167,11 +167,22 @@
         if (!peer) {
           status.textContent = "Choose a Puppet to configure Words.";
         } else if (peer.bonded) {
+          if (!currentWords) {
+            const info = context.getControlStatus?.("words", peer.id);
+            if (info && info.status === "pending") {
+              status.textContent = "Saved locally — pending delivery to the Puppet.";
+              return;
+            }
+            if (info && info.status === "failed") {
+              status.textContent = "Last Words change failed: " + (info.error || "not applied") + ".";
+              return;
+            }
+          }
           status.textContent = currentWords?.enabled
             ? (currentWords.locked || currentWords.remaining === 0
               ? "Word allowance exhausted. Sedate's automatic communication lock is active."
               : currentWords.remaining + " words remaining.")
-            : "Ready to set a word allowance.";
+            : (context.getControlStatus?.("words", peer.id)?.label || "Saved on Puppet — disabled") + ".";
         } else {
           status.textContent = "The Puppet tether is not verified.";
         }
@@ -228,6 +239,8 @@
                 ? "Allowance set to zero. Sedate's communication lock is active."
                 : message.result.remaining + " words remaining.")
               : "Word counter cleared. Any manual Sedate lock is unchanged.";
+          } else if (["queued", "pending", "timeout"].includes(message.status)) {
+            status.textContent = "Saved locally — pending delivery. Waiting for Puppet confirmation; delivery retries automatically.";
           } else {
             status.textContent = "Puppet could not update Words: " +
               (message.error?.message || message.status || "unknown error");

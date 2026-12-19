@@ -415,6 +415,102 @@
       return true;
     }
 
+    // Remove all persisted control records and runtime enforcement for one
+    // ended relationship only. Other Puppets/relationships are untouched.
+    function clearPeerControls(peerRaw) {
+      const peer = memberNumber(peerRaw);
+      if (!peer) return false;
+      let changed = false;
+      // Runtime reset reads the currently imposed records from the store, so
+      // start it before the persisted records for this peer are removed.
+      try {
+        const reset = ROOT.PuppetClientPuppet?.resetPuppetControls?.(peer);
+        if (reset && typeof reset.then === "function") {
+          reset.catch(error => console.warn("[Puppet Client] Runtime control reset failed.", error));
+        }
+      } catch (error) {
+        console.warn("[Puppet Client] Runtime control reset failed.", error);
+      }
+      try {
+        if (typeof store.clearControlsForPeer === "function") {
+          const removed = store.clearControlsForPeer(peer);
+          changed = !!(removed && ((removed.imposed && removed.imposed.length) ||
+            (removed.requested && removed.requested.length)));
+        }
+      } catch (error) {
+        console.warn("[Puppet Client] Could not clear control records for an ended relationship.", error);
+      }
+      // Queued control commands for an ended relationship must not retry.
+      try {
+        const pending = typeof store.getJournal === "function" ? store.getJournal() : [];
+        const ids = pending.filter(entry => entry && entry.kind === "control-set" &&
+          String(entry.peer) === peer).map(entry => entry.id);
+        if (ids.length && typeof store.ackJournal === "function") {
+          store.ackJournal(ids);
+          for (const id of ids) journalRetryAt.delete(id);
+          changed = true;
+        }
+      } catch (error) {
+        console.warn("[Puppet Client] Could not cancel queued controls for an ended relationship.", error);
+      }
+      try { ROOT.PuppetClientPuppeteer?.cancelPendingForPeer?.(peer, "RELATIONSHIP_ENDED"); }
+      catch (error) { console.warn("[Puppet Client] Could not cancel pending controls.", error); }
+      if (changed) notifyChange();
+      return changed;
+    }
+
+    // Durable outbox used by Puppeteer-Core for control commands. The journal
+    // entry carries a complete command packet so reconnects and restarts retry
+    // the same operation id/revision through room or beep routing.
+    function queueControlCommand(input) {
+      if (!active || !world || !input) return null;
+      const requestId = typeof input.requestId === "string" ? input.requestId : "";
+      const peer = memberNumber(input.puppetId);
+      const packet = input.packet;
+      if (!requestId || !/^[A-Za-z0-9._:-]{1,180}$/.test(requestId) || !peer ||
+          !packet || typeof packet !== "object" || Array.isArray(packet)) return null;
+      if (packet.to != null && memberNumber(packet.to) !== peer) return null;
+      if (typeof store.appendJournal !== "function") return null;
+      const id = "ctrl-" + requestId;
+      if (id.length > 160) return null;
+      store.appendJournal({
+        id,
+        kind: "control-set",
+        peer,
+        createdAt: now(),
+        payload: { ...clone(packet), kind: "command", to: peer }
+      });
+      if (active) notifyChange();
+      return id;
+    }
+
+    function acknowledgeControlCommand(requestId, peerRaw) {
+      const peer = memberNumber(peerRaw);
+      const id = "ctrl-" + String(requestId || "");
+      if (!peer || !active || typeof store.getJournal !== "function" ||
+          typeof store.ackJournal !== "function") return false;
+      const entry = (store.getJournal() || []).find(item => item && item.id === id);
+      if (!entry || entry.kind !== "control-set" || String(entry.peer) !== peer) return false;
+      journalRetryAt.delete(id);
+      const removed = store.ackJournal(id);
+      if (removed) notifyChange();
+      return removed;
+    }
+
+    function cancelControlCommand(requestId, peerRaw = null) {
+      const id = "ctrl-" + String(requestId || "");
+      const peer = peerRaw == null ? null : memberNumber(peerRaw);
+      if (!active || typeof store.getJournal !== "function" ||
+          typeof store.ackJournal !== "function") return false;
+      const entry = (store.getJournal() || []).find(item => item && item.id === id);
+      if (!entry || entry.kind !== "control-set") return false;
+      if (peer && String(entry.peer) !== peer) return false;
+      journalRetryAt.delete(id);
+      const removed = store.ackJournal(id);
+      if (removed) notifyChange();
+      return removed;
+    }
+
     function requestGraphBundle() {
       const records = new Map();
       const visited = new Set();
@@ -755,6 +851,11 @@
         if (result.active) {
           publishCompleted(result.transaction);
           logTransactionCompleted(result.transaction);
+          if (result.transaction.kind === "swap") {
+            const tx = result.transaction;
+            const other = tx.requester === ownId ? tx.target : tx.requester;
+            if (other) clearPeerControls(other);
+          }
         }
       }
     }
@@ -999,6 +1100,9 @@
         return { ok: false, message: result?.message || result?.code || "The relationship action was rejected." };
       }
       saveWorld(result.state);
+      if ((type === "release" || type === "safeword" || type === "dom-block") && peerId) {
+        clearPeerControls(peerId);
+      }
       if (message && (type === "release" || type === "safeword" ||
           type === "dom-block" || type === "dom-unblock")) {
         const eventId = journalEvent(type, peerId,
@@ -1466,6 +1570,8 @@
           return;
         }
         saveWorld(result.state);
+        if (packet.kind === "release" || packet.kind === "safeword" ||
+            packet.kind === "dom-block") clearPeerControls(sender);
         if (packet.kind === "release" || packet.kind === "safeword") verifiedPeers.delete(sender);
         else if (packet.kind === "seal") verifiedPeers.add(sender);
         const eventId = typeof packet.eventId === "string" &&
@@ -1516,6 +1622,7 @@
         lastPeerSyncAt.set(sender, now());
         peerRetryAt.delete(sender);
         setPeerConnection(sender, "connected");
+        clearPeerControls(sender);
         if (changed) notifyChange();
         return true;
       }
@@ -1550,6 +1657,7 @@
       setPeerConnection(sender, "connected");
       peerRetryAt.delete(sender);
       saveWorld();
+      if (!Engine.activeBond(world, pair[0], pair[1])) clearPeerControls(sender);
       if (verifiedNow && !wasVerified) {
         const kind = seenVerifiedPeers.has(sender)
           ? "participant-reconnected" : "participant-connected";
@@ -1598,7 +1706,7 @@
       return !!(peer && verifiedPeers.has(peer) &&
         record?.parent && String(record.parent.memberNumber) === peer &&
         Engine.activeBond(world, peer, ownId) &&
-        !record.seal);
+        !record.seal && !record.domBlocked);
     }
 
     function isVerifiedPuppet(id) {
@@ -2002,6 +2110,10 @@
       getJournal: () => (typeof store.getJournal === "function" ? store.getJournal() : []),
       getActivityLog: () => (typeof store.getActivityLog === "function" ? store.getActivityLog() : []),
       recordControlActivity,
+      queueControlCommand,
+      acknowledgeControlCommand,
+      cancelControlCommand,
+      clearPeerControls,
       isRequestsAllowed: () => !(localRecord() && localRecord().allowRequests === false),
       getSafemodeStatus: () => {
         if (!world || typeof Engine.getSafemode !== "function") return null;
@@ -3602,8 +3714,10 @@
       sendCommand:(command,payload,participantId)=>featureApi.sendCommand(command,payload,participantId),
       onResponse:fn=>featureApi.onResponse(fn),onSelectionChange:fn=>featureApi.onSelectionChange(fn),
       onParticipantStatus:fn=>featureApi.onParticipantStatus(fn),
-      getSetting:(key,fallback,id)=>featureApi.getSetting(key,fallback,id),
-      setSetting:(key,value,id)=>featureApi.setSetting(key,value,id),
+      getSetting:(key,fallback,id)=>featureApi.getControlSetting?featureApi.getControlSetting(item.id,key,fallback,id):featureApi.getSetting(key,fallback,id),
+      setSetting:(key,value,id)=>featureApi.setControlSetting?featureApi.setControlSetting(item.id,key,value,id):featureApi.setSetting(key,value,id),
+      getControlStatus:(controlId,id)=>featureApi.getControlStatus?featureApi.getControlStatus(controlId||item.id,id):null,
+      getControlState:(controlId,id)=>featureApi.getControlState?featureApi.getControlState(controlId||item.id,id):null,
       getLibrary:()=>{
         const own=featureApi.getLibrary(item.id);
         if(own&&Array.isArray(own.items)&&own.items.length)return own;
@@ -4377,6 +4491,10 @@
         enabled = payload.enabled;
         luck = nextLuck;
         return { enabled, luck, multiplier: 1 + luck / 100 };
+      }, {
+        controlId: "luck",
+        action: "set",
+        defaultPayload: { enabled: false, luck: 0 }
       });
 
       return () => {
@@ -4870,6 +4988,14 @@
             blockTyingOthers,
             blockCommunication
           };
+        }, {
+          controlId: "sedate",
+          action: "set",
+          defaultPayload: {
+            blockSelfEscape: false,
+            blockTyingOthers: false,
+            blockCommunication: false
+          }
         });
       } catch (error) {
         cleanup();
@@ -4934,6 +5060,14 @@
         state={blurEnabled:payload.blurEnabled,blackoutEnabled:payload.blackoutEnabled,blurCoverage:validCoverage(payload.blurCoverage),blackoutCoverage:validCoverage(payload.blackoutCoverage),blurStrength:num(payload.blurStrength,"Blur strength"),blackoutOpacity:num(payload.blackoutOpacity,"Blackout opacity")};
         if(state.blurEnabled||state.blackoutEnabled){mount();render();}else unmount();
         return {...state};
+      }, {
+        controlId: "blindness",
+        action: "set",
+        defaultPayload: {
+          blurEnabled: false, blackoutEnabled: false,
+          blurCoverage: "room", blackoutCoverage: "room",
+          blurStrength: 50, blackoutOpacity: 100
+        }
       });
       return()=>{closed=true;unregister?.();unmount();};
     }
@@ -5207,8 +5341,8 @@
         return { cleared: true };
       }
 
-      unregisterSet = Puppet.registerCommand("type.set", setTask);
-      unregisterClear = Puppet.registerCommand("type.clear", clearTask);
+      unregisterSet = Puppet.registerCommand("type.set", setTask, { controlId: "type", action: "set" });
+      unregisterClear = Puppet.registerCommand("type.clear", clearTask, { controlId: "type", action: "clear" });
 
       return () => {
         closed = true;

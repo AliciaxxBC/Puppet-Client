@@ -481,3 +481,26 @@ Branch: `main` (baseline `44c4ff5`). Parallel agents are not available in this e
 - Version `0.15.0`: `package.json`, loader `@version`/`LOADER_VERSION`; `MIN_LOADER_VERSION` stays `0.10.1`; `dist/` rebuilt (manifest 0.15.0, build `7867f8fd790ab6b5`).
 - Checks: `npm run build:bundles` pass; `npm test` = **137 pass, 0 fail** (11 files); `node --check` pass on changed sources and loader. Live Bondage Club/multi-account delivery: **NOT TESTED** (simulated transport tests only).
 - Remaining limitations: delivery depends on Bondage Club server behaviour for `ChatRoomChat`/`AccountBeep` (including beep delivery eligibility and the 900-char packet limit); large record-bearing packets rely on the room route when in-room; no live-game verification was possible in this environment.
+
+## Task — Extreme persistence, control state and data integrity overhaul (v0.16.0)
+
+| Stage | Status | Commit | Tests | Notes |
+|---|---|---|---|---|
+| 0 — Forensic audit | Complete | `1d62d3f` | — | `Documentation/CONTROL-STATE-OVERHAUL.md`: inventory of all 7 controls, storage/sync/journal map, root causes and authority model. |
+| 1 — Persistent control-state foundation | Complete | `bf4f2e1` | 5 new + updated Persistence pass | Schema 3 (`controls`, `controlRequests`, bounded `controlHistory`), `Core/Control-State.js`, validation, tombstones, lazy legacy migration, account isolation. |
+| 2 — Control integration | Complete | `7c63787` | ControlPersistence 5 pass; TextOverlay 14 pass | Every executor registers control metadata; Puppet-Core persists before ack, rolls back on failure, restores and marks `unapplied`; clear tombstones; legacy schema 2 migration. |
+| 3 — Reliable synchronization | Complete | `05d1498` | ControlSync 3 pass; Connectivity 7 pass | Durable `ctrl-<requestId>` journal queue with route fallback, supersede/cancel, revision confirmation, snapshot merge, release/Safeword/Dom-block cleanup. |
+| 4–5 — Recovery, UI, QA and release | Complete | see final commit | full suite | Startup restore reporting and runtime handle; future-control adapter; saved/pending/failed status labels; no auto-send of stale state; TextOverlay late-confirmation handling; real Sedate speech-hook test; Session reset-before-clear fix; version 0.16.0; rebuilt bundles; docs. |
+
+### Root cause of the speaking persistence failure
+
+Speaking is the `sedate.set` executor payload (`blockCommunication`). Previously the Puppeteer UI sent `sedate.set` only as a best-effort transient command; Sub `Puppet-Core` executed it in memory and acknowledged without persisting an authoritative control record. On refresh/close/addon restart nothing reapplied it, generic `features` held only one un-versioned slot per feature, and several control UIs auto-sent stale saved settings on selection, overwriting the real state. Temporary disconnects also removed verification and control authorization.
+
+### Architecture and data rules
+
+- Storage: `Player.ExtensionSettings.PuppetClient` via `ServerPlayerExtensionSettingsSync`, schema 3, read-back verified with retries and rollback. No external database/server/WebSocket or parallel storage authority.
+- Authority: Puppeteer owns the requested record and monotonic revision; Sub independently validates its verified tether, applies the executor, persists the imposed record, then confirms. `enabled` and `applied` are separate from confirmation status. `unapplied` is recorded when a runtime executor is missing or fails at restore.
+- Offline updates: Puppeteer saves the requested record as pending and queues the exact command packet in the Session durable journal; retries use existing room/beep routing until the matching revision is acknowledged. A timeout is never treated as failure or confirmation.
+- Lifecycle: temporary disconnect/room change/refresh/close/addon toggle keeps controls. Only Release, Safeword, Dom Client block and one-sided reconciliation clear that pair's records and queued controls and reset its runtime; other Puppets' records remain untouched.
+- Future controls: register through `Puppet.registerCommand(name, handler, { controlId, action, defaultPayload })`; shared `PuppetClientControls` classifies/persists automatically and exposes `commandForControl` and runtime adapter.
+- Live Bondage Club, real browser rendering and real server settings/beep delivery: **NOT TESTED**; verification is Node VM/simulated.

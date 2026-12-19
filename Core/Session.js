@@ -419,6 +419,16 @@
       const peer = memberNumber(peerRaw);
       if (!peer) return false;
       let changed = false;
+      // Runtime reset reads the currently imposed records from the store, so
+      // start it before the persisted records for this peer are removed.
+      try {
+        const reset = ROOT.PuppetClientPuppet?.resetPuppetControls?.(peer);
+        if (reset && typeof reset.then === "function") {
+          reset.catch(error => console.warn("[Puppet Client] Runtime control reset failed.", error));
+        }
+      } catch (error) {
+        console.warn("[Puppet Client] Runtime control reset failed.", error);
+      }
       try {
         if (typeof store.clearControlsForPeer === "function") {
           const removed = store.clearControlsForPeer(peer);
@@ -440,14 +450,6 @@
         }
       } catch (error) {
         console.warn("[Puppet Client] Could not cancel queued controls for an ended relationship.", error);
-      }
-      try {
-        const reset = ROOT.PuppetClientPuppet?.resetPuppetControls?.(peer);
-        if (reset && typeof reset.then === "function") {
-          reset.catch(error => console.warn("[Puppet Client] Runtime control reset failed.", error));
-        }
-      } catch (error) {
-        console.warn("[Puppet Client] Runtime control reset failed.", error);
       }
       try { ROOT.PuppetClientPuppeteer?.cancelPendingForPeer?.(peer, "RELATIONSHIP_ENDED"); }
       catch (error) { console.warn("[Puppet Client] Could not cancel pending controls.", error); }

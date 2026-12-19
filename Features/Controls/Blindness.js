@@ -128,10 +128,22 @@
         for(const group of root.querySelectorAll(".lb-coverage")){const key=group===blur.querySelector(".lb-coverage")?"blurCoverage":"blackoutCoverage";for(const b of group.children)b.setAttribute("aria-pressed",String(b.textContent.toLowerCase()===state[key]));}
         update();
         refreshPreviews();
-        if(p?.bonded){send(false);status.textContent=saved?"Restoring saved Blindness settings…":"Applying current Blindness settings…";}
-        else status.textContent=p?"Puppet tether not verified. Settings will apply when connected.":"Choose a Puppet.";
+        if(!p)status.textContent="Choose a Puppet.";
+        else if(!p.bonded)status.textContent="Puppet tether not verified. Settings will apply when connected.";
+        else {
+          const info=context.getControlStatus?.("blindness",p.id);
+          status.textContent=!info||info.status==="none"?"No saved Blindness state on this Puppet yet.":
+            info.status==="pending"?"Saved locally — pending delivery to the Puppet.":
+            info.status==="failed"?"Last Blindness change failed: "+(info.error||"not applied")+".":
+            info.label+" · revision "+info.revision+".";
+        }
       }
-      const off=context.onSelectionChange(load),offResponse=context.onResponse(m=>{if(m.command==="blindness.set"&&String(m.from)===String(selectedId))status.textContent=m.status==="ok"?"Blindness settings applied on Puppet.":"Could not apply Blindness: "+(m.error?.message||m.status);});
+      const off=context.onSelectionChange(load),offResponse=context.onResponse(m=>{
+        if(m.command!=="blindness.set"||String(m.from)!==String(selectedId))return;
+        status.textContent=m.status==="ok"?"Blindness settings saved and confirmed on Puppet.":
+          ["queued","pending","timeout"].includes(m.status)?"Saved locally — pending delivery. Waiting for Puppet confirmation; delivery retries automatically.":
+          "Could not apply Blindness: "+(m.error?.message||m.status);
+      });
       const offStatus=context.onParticipantStatus(p=>{if(p?.id===selectedId&&!!p.bonded!==lastBonded)load(p);});
       load(context.getSelectedParticipant());
       return()=>{offStatus?.();off?.();offResponse?.();style.remove();};

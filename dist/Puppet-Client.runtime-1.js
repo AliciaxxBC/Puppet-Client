@@ -357,6 +357,240 @@
   });
 })();
 
+/* ===== Puppet Client source: Core/Control-State.js ===== */
+/* Puppet Client shared control-state API.
+ * One versioned schema for every imposed control. Executors register commands
+ * through Puppet-Core; this module classifies them, builds validated records
+ * and exposes a single facade for future controls.
+ */
+(() => {
+  "use strict";
+  const ROOT = window;
+  const SCHEMA_VERSION = 1;
+  const VALID_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
+  const VALID_RELATIONSHIP = /^[A-Za-z0-9._:-]{1,200}$/;
+  const MAX_PAYLOAD_CHARS = 16000;
+  const ALIASES = {
+    textOverlay: "text-overlay",
+    "textOverlay.watermark": "text-overlay-watermark"
+  };
+  const COMMAND_ALIASES = {
+    "text-overlay": "textOverlay",
+    "text-overlay-watermark": "textOverlay.watermark"
+  };
+  let runtime = null;
+
+  function validMember(value) {
+    const n = Number(value);
+    return Number.isSafeInteger(n) && n > 0 ? String(n) : null;
+  }
+
+  function canonicalControlId(value) {
+    const raw = String(value || "");
+    return ALIASES[raw] || raw;
+  }
+
+  function commandForControl(controlId, action = "set") {
+    const id = canonicalControlId(controlId);
+    const verb = ["set", "clear", "get"].includes(action) ? action : "set";
+    if (!VALID_ID.test(id)) return null;
+    return (COMMAND_ALIASES[id] || id) + "." + verb;
+  }
+
+  function classifyCommand(command, metadata = {}) {
+    const name = typeof command === "string" ? command : "";
+    if (!name) return null;
+    let action = metadata && typeof metadata.action === "string" ? metadata.action : null;
+    if (!action) {
+      if (name.endsWith(".set")) action = "set";
+      else if (name.endsWith(".clear")) action = "clear";
+      else if (name.endsWith(".get")) action = "get";
+      else return null;
+    }
+    if (!["set", "clear", "get"].includes(action)) return null;
+    let controlId = metadata && metadata.controlId
+      ? canonicalControlId(metadata.controlId)
+      : canonicalControlId(name.replace(/\.(set|clear|get)$/i, ""));
+    if (!VALID_ID.test(controlId)) return null;
+    return Object.freeze({ controlId, action, command: name, persistent: action !== "get" });
+  }
+
+  function clone(value) {
+    return value == null ? value : JSON.parse(JSON.stringify(value));
+  }
+
+  function createRecord(input = {}) {
+    const controlId = canonicalControlId(input.controlId);
+    const puppetAccountId = validMember(input.puppetAccountId);
+    const puppeteerAccountId = validMember(input.puppeteerAccountId);
+    const relationshipId = String(input.relationshipId || "");
+    const revision = Number(input.revision);
+    const updatedAt = Number(input.updatedAt);
+    const updatedBy = validMember(input.updatedBy || input.puppeteerAccountId);
+    const payload = input.payload === undefined ? {} : clone(input.payload);
+    if (!VALID_ID.test(controlId)) throw new TypeError("Invalid control identifier.");
+    if (!puppetAccountId || !puppeteerAccountId || puppetAccountId === puppeteerAccountId) {
+      throw new TypeError("Control records require distinct Puppet and Puppeteer accounts.");
+    }
+    if (!VALID_RELATIONSHIP.test(relationshipId)) {
+      throw new TypeError("Control records require a valid relationship identifier.");
+    }
+    if (!Number.isSafeInteger(revision) || revision < 0) {
+      throw new TypeError("Control revision must be a non-negative integer.");
+    }
+    if (!Number.isFinite(updatedAt) || !updatedBy) {
+      throw new TypeError("Control record requires an update time and actor.");
+    }
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      throw new TypeError("Control payload must be a plain object.");
+    }
+    if (JSON.stringify(payload).length > MAX_PAYLOAD_CHARS) {
+      throw new RangeError("Control payload exceeds the safe storage size.");
+    }
+    const status = ["pending", "confirmed", "failed", "active", "disabled", "unapplied"].includes(input.status)
+      ? input.status : "pending";
+    const source = ["puppeteer", "restore", "migration"].includes(input.source)
+      ? input.source : "puppeteer";
+    return Object.freeze({
+      schemaVersion: SCHEMA_VERSION,
+      controlId,
+      enabled: input.enabled === true,
+      puppetAccountId,
+      puppeteerAccountId,
+      relationshipId,
+      revision,
+      updatedAt,
+      updatedBy,
+      source,
+      status,
+      payload,
+      applied: input.applied === true,
+      appliedAt: Number.isFinite(input.appliedAt) ? input.appliedAt : null,
+      lastError: typeof input.lastError === "string" ? input.lastError.slice(0, 240) : null,
+      operationId: typeof input.operationId === "string" && input.operationId
+        ? input.operationId.slice(0, 200) : null
+    });
+  }
+
+  // Sub-side relationship ownership from the persisted, reconciled record.
+  function imposedRelationshipFor(store, puppeteerId, puppetId) {
+    const puppeteer = validMember(puppeteerId);
+    const own = store && typeof store.memberNumber === "string" ? validMember(store.memberNumber) : null;
+    if (!store || !puppeteer || !own) return { ok: false, code: "STORAGE_UNAVAILABLE" };
+    if (puppetId != null && validMember(puppetId) !== own) return { ok: false, code: "WRONG_PUPPET" };
+    const record = store.getRelationshipRecord();
+    if (!record || !record.parent || validMember(record.parent.memberNumber) !== puppeteer) {
+      return { ok: false, code: "NOT_TETHERED" };
+    }
+    const relationshipId = String(record.parent.bondId || "");
+    if (!VALID_RELATIONSHIP.test(relationshipId)) {
+      return { ok: false, code: "INVALID_RELATIONSHIP" };
+    }
+    if (record.seal) return { ok: false, code: "SEALED" };
+    if (record.domBlocked) return { ok: false, code: "DOM_BLOCKED" };
+    return { ok: true, relationshipId, puppetAccountId: own, puppeteerAccountId: puppeteer };
+  }
+
+  // Puppeteer-side relationship ownership for a requested control record.
+  function requestedRelationshipFor(store, puppetId) {
+    const puppet = validMember(puppetId);
+    const own = store && typeof store.memberNumber === "string" ? validMember(store.memberNumber) : null;
+    if (!store || !puppet || !own) return { ok: false, code: "STORAGE_UNAVAILABLE" };
+    const record = store.getRelationshipRecord();
+    const child = (record && Array.isArray(record.children) ? record.children : [])
+      .find(item => validMember(item && item.memberNumber) === puppet);
+    if (!child) return { ok: false, code: "NOT_TETHERED" };
+    const relationshipId = String(child.bondId || "");
+    if (!VALID_RELATIONSHIP.test(relationshipId)) {
+      return { ok: false, code: "INVALID_RELATIONSHIP" };
+    }
+    return { ok: true, relationshipId, puppetAccountId: puppet, puppeteerAccountId: own };
+  }
+
+  function effectiveEnabled(controlId, payload, action) {
+    if (action === "clear") return false;
+    const data = payload && typeof payload === "object" ? payload : {};
+    if (controlId === "luck") return data.enabled === true;
+    if (controlId === "blindness") return data.blurEnabled === true || data.blackoutEnabled === true;
+    if (controlId === "sedate") {
+      return data.blockSelfEscape === true || data.blockTyingOthers === true ||
+        data.blockCommunication === true;
+    }
+    if (controlId === "text-overlay" || controlId === "text-overlay-watermark") {
+      return data.enabled === true;
+    }
+    return action === "set";
+  }
+
+  function statusLabel(record) {
+    if (!record) return "Not set";
+    if (record.status === "pending") return "Pending delivery";
+    if (record.status === "confirmed") return record.enabled ? "Saved and confirmed" : "Saved — disabled";
+    if (record.status === "failed") return "Failed: " + (record.lastError || "not applied");
+    if (record.status === "unapplied") return "Saved — not applied";
+    if (record.status === "disabled") return "Disabled";
+    if (record.status === "active") return "Active";
+    return "Unknown";
+  }
+
+  function attachRuntime(nextRuntime) {
+    runtime = nextRuntime && typeof nextRuntime === "object" ? nextRuntime : null;
+    return () => { if (runtime === nextRuntime) runtime = null; };
+  }
+
+  function activeStore() {
+    const store = ROOT.PuppetClientAccountStore;
+    return store && typeof store.getSnapshot === "function" ? store : null;
+  }
+
+  const api = Object.freeze({
+    SCHEMA_VERSION,
+    classifyCommand,
+    commandForControl,
+    createRecord,
+    imposedRelationshipFor,
+    requestedRelationshipFor,
+    effectiveEnabled,
+    statusLabel,
+    attachRuntime,
+    getRuntime: () => runtime,
+    get(controlId, peerId, role = "requested") {
+      const store = activeStore();
+      const id = canonicalControlId(controlId);
+      if (!store || !VALID_ID.test(id)) return null;
+      return role === "imposed"
+        ? (store.getImposedControl(peerId, id) || null)
+        : (store.getRequestedControl(peerId, id) || null);
+    },
+    getImposed(controlId, puppeteerId) {
+      return api.get(controlId, puppeteerId, "imposed");
+    },
+    getRequested(controlId, puppetId) {
+      return api.get(controlId, puppetId, "requested");
+    },
+    getControlStatus(controlId, peerId, role = "requested") {
+      return statusLabel(api.get(controlId, peerId, role));
+    },
+    async set(input = {}) {
+      if (!runtime || typeof runtime.setControl !== "function") {
+        throw new Error("No active Puppet runtime can send control changes.");
+      }
+      return runtime.setControl(input);
+    },
+    async sync(puppetId) {
+      if (!runtime || typeof runtime.syncControls !== "function") return false;
+      return runtime.syncControls(puppetId);
+    },
+    resetForPeer(peerId) {
+      return runtime && typeof runtime.resetPuppetControls === "function"
+        ? runtime.resetPuppetControls(peerId) : false;
+    }
+  });
+
+  ROOT.PuppetClientControls = api;
+  console.info("[Puppet Client Controls] Shared control-state API ready.");
+})();
+
 /* ===== Puppet Client source: Core/Storage.js ===== */
 /* Puppet Client account storage.
  * ExtensionSettings is the canonical, server-synchronised account store.
@@ -366,9 +600,13 @@
   "use strict";
   const ROOT = window;
   const KEY = "PuppetClient";
-  const VERSION = 2;
+  const VERSION = 3;
   const RELATIONSHIP_SCHEMA = 1;
+  const CONTROL_SCHEMA = 1;
   const MAX_RECORD_CHARS = 200000;
+  const MAX_CONTROL_RECORDS = 512;
+  const MAX_CONTROL_HISTORY = 120;
+  const MAX_CONTROL_PAYLOAD_CHARS = 16000;
   const MAX_JOURNAL_ENTRIES = 80;
   // Hard safety bound: unacknowledged events are never truncated, but the
   // queue cannot grow without limit if the store is abused.
@@ -460,6 +698,110 @@
       Array.isArray(record.blockedMembers) &&
       isObject(record.cooldowns) &&
       isObject(record.settings);
+  }
+
+  function validControlId(value) {
+    return typeof value === "string" && /^[a-z0-9][a-z0-9._-]{0,63}$/i.test(value);
+  }
+
+  function validRelationshipId(value) {
+    return typeof value === "string" && /^[A-Za-z0-9._:-]{1,200}$/.test(value);
+  }
+
+  const CONTROL_STATUSES = [
+    "pending", "confirmed", "failed", "active", "disabled", "unapplied"
+  ];
+
+  function validControlRecord(record) {
+    if (!isObject(record) || record.schemaVersion !== CONTROL_SCHEMA) return false;
+    if (!validControlId(record.controlId) || typeof record.enabled !== "boolean") return false;
+    if (!validMember(record.puppetAccountId) || !validMember(record.puppeteerAccountId) ||
+        String(record.puppetAccountId) === String(record.puppeteerAccountId)) return false;
+    if (!validRelationshipId(record.relationshipId)) return false;
+    if (!Number.isSafeInteger(record.revision) || record.revision < 0) return false;
+    if (!Number.isFinite(record.updatedAt) || !validMember(record.updatedBy)) return false;
+    if (!["puppeteer", "restore", "migration"].includes(record.source)) return false;
+    if (!CONTROL_STATUSES.includes(record.status)) return false;
+    if (!isObject(record.payload)) return false;
+    try {
+      if (JSON.stringify(record.payload).length > MAX_CONTROL_PAYLOAD_CHARS) return false;
+    } catch { return false; }
+    if (record.applied !== undefined && typeof record.applied !== "boolean") return false;
+    if (record.appliedAt !== undefined && record.appliedAt !== null &&
+        !Number.isFinite(record.appliedAt)) return false;
+    if (record.lastError !== undefined && record.lastError !== null &&
+        typeof record.lastError !== "string") return false;
+    if (typeof record.lastError === "string" && record.lastError.length > 240) return false;
+    if (record.operationId !== undefined && record.operationId !== null &&
+        (typeof record.operationId !== "string" ||
+          !/^[A-Za-z0-9._:-]{1,200}$/.test(record.operationId))) return false;
+    try {
+      if (JSON.stringify(record).length > MAX_CONTROL_PAYLOAD_CHARS + 2048) return false;
+    } catch { return false; }
+    return true;
+  }
+
+  function validControlHistoryEntry(entry) {
+    if (!isObject(entry)) return false;
+    if (typeof entry.id !== "string" || !/^[A-Za-z0-9._:-]{1,200}$/.test(entry.id)) return false;
+    if (!Number.isFinite(entry.ts) || !validControlId(entry.controlId) ||
+        !validMember(entry.puppet) || !validMember(entry.puppeteer) ||
+        String(entry.puppet) === String(entry.puppeteer)) return false;
+    if (!validRelationshipId(entry.relationshipId) ||
+        !Number.isSafeInteger(entry.revision) || entry.revision < 0 ||
+        typeof entry.enabled !== "boolean" ||
+        !["set", "clear", "apply", "reset", "restore", "migration", "request"].includes(entry.action) ||
+        !CONTROL_STATUSES.includes(entry.status)) return false;
+    if (entry.operationId !== undefined && entry.operationId !== null &&
+        (typeof entry.operationId !== "string" ||
+          !/^[A-Za-z0-9._:-]{1,200}$/.test(entry.operationId))) return false;
+    return true;
+  }
+
+  // Keep every valid control record; malformed records are omitted with a
+  // warning rather than making relationships and journal data unreadable.
+  function cleanControlMap(raw, memberNumber, role) {
+    const result = {};
+    let dropped = 0;
+    let total = 0;
+    if (!isObject(raw)) return { result, dropped, total };
+    for (const [peerId, controls] of Object.entries(raw)) {
+      if (!validMember(peerId) || peerId === memberNumber || !isObject(controls)) {
+        dropped += 1;
+        continue;
+      }
+      const clean = {};
+      for (const [controlId, record] of Object.entries(controls)) {
+        const ownerPuppet = role === "imposed" ? memberNumber : peerId;
+        const ownerPuppeteer = role === "imposed" ? peerId : memberNumber;
+        if (!validControlRecord(record) || record.controlId !== controlId ||
+            String(record.puppetAccountId) !== ownerPuppet ||
+            String(record.puppeteerAccountId) !== ownerPuppeteer || total >= MAX_CONTROL_RECORDS) {
+          dropped += 1;
+          continue;
+        }
+        clean[controlId] = clone(record);
+        total += 1;
+      }
+      if (Object.keys(clean).length) result[peerId] = clean;
+    }
+    if (dropped) {
+      console.warn("[Puppet Client Storage] " + dropped + " invalid control record(s) were ignored; valid records were preserved.");
+    }
+    return { result, dropped, total };
+  }
+
+  function cleanControlHistory(raw) {
+    if (!Array.isArray(raw)) return [];
+    return raw.filter(validControlHistoryEntry).slice(-MAX_CONTROL_HISTORY).map(clone);
+  }
+
+  function controlCount(map) {
+    let count = 0;
+    for (const controls of Object.values(map || {})) {
+      if (isObject(controls)) count += Object.keys(controls).length;
+    }
+    return count;
   }
 
   function validJournalEntry(entry) {
@@ -586,6 +928,9 @@
         peers: {},
         features: {},
         controlSettings: {},
+        controls: {},
+        controlRequests: {},
+        controlHistory: [],
         libraries: {},
         lastControlledPeer: null,
         panelPositions: null,
@@ -596,7 +941,7 @@
       };
     } else {
       if (!isObject(existing) ||
-          (existing.schemaVersion !== 1 && existing.schemaVersion !== VERSION) ||
+          (existing.schemaVersion !== 1 && existing.schemaVersion !== 2 && existing.schemaVersion !== VERSION) ||
           existing.memberNumber !== memberNumber ||
           !validRelationship(existing.relationship, memberNumber) ||
           !isObject(existing.peers) || !isObject(existing.features) ||
@@ -607,6 +952,11 @@
       }
       data = clone(existing);
       data.controlSettings = isObject(data.controlSettings) ? data.controlSettings : {};
+      const cleanedImposed = cleanControlMap(data.controls, memberNumber, "imposed");
+      const cleanedRequests = cleanControlMap(data.controlRequests, memberNumber, "requested");
+      data.controls = cleanedImposed.result;
+      data.controlRequests = cleanedRequests.result;
+      data.controlHistory = cleanControlHistory(data.controlHistory);
       data.libraries = isObject(data.libraries) ? data.libraries : {};
       data.lastControlledPeer = data.lastControlledPeer ? validMember(data.lastControlledPeer) : null;
       data.panelPositions = cleanPositions(data.panelPositions);
@@ -623,13 +973,33 @@
     }
 
     let migrationChanged = false;
-    // Schema 1 -> 2 is additive: relationship records and all feature/control
-    // settings are kept; the durable journal starts empty.
+    // Schema 1 -> 2 was additive for relationship data. Schema 2 -> 3 adds
+    // control records/history without changing existing relationships, feature
+    // state, controlSettings, libraries, journal or activity log. Schema 1
+    // migrations keep their original empty-journal semantics.
     if (data.schemaVersion !== VERSION) {
+      if (data.schemaVersion === 1) {
+        data.journal = [];
+        data.journalAcked = [];
+      }
       data.schemaVersion = VERSION;
-      data.journal = [];
-      data.journalAcked = [];
       data.migrations.schema = VERSION;
+      migrationChanged = true;
+    }
+    if (!isObject(data.controls)) {
+      data.controls = {};
+      migrationChanged = true;
+    }
+    if (!isObject(data.controlRequests)) {
+      data.controlRequests = {};
+      migrationChanged = true;
+    }
+    if (!Array.isArray(data.controlHistory)) {
+      data.controlHistory = [];
+      migrationChanged = true;
+    }
+    if (data.migrations.controls === undefined) {
+      data.migrations.controls = false;
       migrationChanged = true;
     }
     if (!Array.isArray(data.journal)) data.journal = [];
@@ -863,6 +1233,161 @@
         });
         return true;
       },
+      // ---- Authoritative imposed controls (this account is the Puppet) ----
+      getImposedControls(puppeteerRaw) {
+        const peer = puppeteerRaw == null ? null : validMember(puppeteerRaw);
+        if (puppeteerRaw != null && !peer) return {};
+        if (peer) return clone(data.controls?.[peer] || {});
+        return clone(data.controls || {});
+      },
+      getImposedControl(puppeteerRaw, controlIdRaw) {
+        const peer = validMember(puppeteerRaw);
+        const controlId = String(controlIdRaw || "");
+        if (!peer || !validControlId(controlId)) return null;
+        const record = data.controls?.[peer]?.[controlId];
+        return record ? clone(record) : null;
+      },
+      saveImposedControl(recordRaw) {
+        if (!validControlRecord(recordRaw)) {
+          throw new TypeError("Imposed control record has an invalid shape.");
+        }
+        const record = clone(recordRaw);
+        if (String(record.puppetAccountId) !== memberNumber) {
+          throw new TypeError("An imposed control must belong to the current Puppet account.");
+        }
+        const peer = String(record.puppeteerAccountId);
+        const existing = data.controls?.[peer]?.[record.controlId] || null;
+        if (!existing && controlCount(data.controls) >= MAX_CONTROL_RECORDS) {
+          throw new RangeError("The account control store is full; no existing control record was deleted.");
+        }
+        if (existing && existing.relationshipId === record.relationshipId) {
+          if (existing.revision > record.revision) {
+            const error = new Error("A stale control revision cannot replace a newer imposed control.");
+            error.code = "STALE_CONTROL_REVISION";
+            throw error;
+          }
+          if (existing.revision === record.revision &&
+              (existing.enabled !== record.enabled ||
+                JSON.stringify(existing.payload) !== JSON.stringify(record.payload))) {
+            const error = new Error("The same control revision cannot change payload or enabled state.");
+            error.code = "CONTROL_REVISION_CONFLICT";
+            throw error;
+          }
+        }
+        mutate(next => {
+          if (!isObject(next.controls)) next.controls = {};
+          if (!isObject(next.controls[peer])) next.controls[peer] = {};
+          next.controls[peer][record.controlId] = record;
+        });
+        return clone(data.controls[peer][record.controlId]);
+      },
+      removeImposedControl(puppeteerRaw, controlIdRaw) {
+        const peer = validMember(puppeteerRaw);
+        const controlId = String(controlIdRaw || "");
+        if (!peer || !data.controls?.[peer]?.[controlId]) return false;
+        mutate(next => {
+          delete next.controls[peer][controlId];
+          if (!Object.keys(next.controls[peer]).length) delete next.controls[peer];
+        });
+        return true;
+      },
+      clearImposedControls(puppeteerRaw) {
+        const peer = validMember(puppeteerRaw);
+        if (!peer || !data.controls?.[peer]) return [];
+        const removed = Object.values(data.controls[peer]).map(clone);
+        mutate(next => { delete next.controls[peer]; });
+        return removed;
+      },
+      // ---- Requested controls (this account is the Puppeteer) ----
+      getRequestedControls(puppetRaw) {
+        const peer = puppetRaw == null ? null : validMember(puppetRaw);
+        if (puppetRaw != null && !peer) return {};
+        if (peer) return clone(data.controlRequests?.[peer] || {});
+        return clone(data.controlRequests || {});
+      },
+      getRequestedControl(puppetRaw, controlIdRaw) {
+        const peer = validMember(puppetRaw);
+        const controlId = String(controlIdRaw || "");
+        if (!peer || !validControlId(controlId)) return null;
+        const record = data.controlRequests?.[peer]?.[controlId];
+        return record ? clone(record) : null;
+      },
+      saveRequestedControl(recordRaw) {
+        if (!validControlRecord(recordRaw)) {
+          throw new TypeError("Requested control record has an invalid shape.");
+        }
+        const record = clone(recordRaw);
+        if (String(record.puppeteerAccountId) !== memberNumber) {
+          throw new TypeError("A requested control must belong to the current Puppeteer account.");
+        }
+        const peer = String(record.puppetAccountId);
+        const existing = data.controlRequests?.[peer]?.[record.controlId] || null;
+        if (!existing && controlCount(data.controlRequests) >= MAX_CONTROL_RECORDS) {
+          throw new RangeError("The account control request store is full; no existing request was deleted.");
+        }
+        if (existing && existing.relationshipId === record.relationshipId) {
+          if (existing.revision > record.revision) {
+            const error = new Error("A stale control revision cannot replace a newer requested control.");
+            error.code = "STALE_CONTROL_REVISION";
+            throw error;
+          }
+          if (existing.revision === record.revision &&
+              (existing.enabled !== record.enabled ||
+                JSON.stringify(existing.payload) !== JSON.stringify(record.payload))) {
+            const error = new Error("The same control revision cannot change payload or enabled state.");
+            error.code = "CONTROL_REVISION_CONFLICT";
+            throw error;
+          }
+        }
+        mutate(next => {
+          if (!isObject(next.controlRequests)) next.controlRequests = {};
+          if (!isObject(next.controlRequests[peer])) next.controlRequests[peer] = {};
+          next.controlRequests[peer][record.controlId] = record;
+        });
+        return clone(data.controlRequests[peer][record.controlId]);
+      },
+      removeRequestedControl(puppetRaw, controlIdRaw) {
+        const peer = validMember(puppetRaw);
+        const controlId = String(controlIdRaw || "");
+        if (!peer || !data.controlRequests?.[peer]?.[controlId]) return false;
+        mutate(next => {
+          delete next.controlRequests[peer][controlId];
+          if (!Object.keys(next.controlRequests[peer]).length) delete next.controlRequests[peer];
+        });
+        return true;
+      },
+      clearRequestedControls(puppetRaw) {
+        const peer = validMember(puppetRaw);
+        if (!peer || !data.controlRequests?.[peer]) return [];
+        const removed = Object.values(data.controlRequests[peer]).map(clone);
+        mutate(next => { delete next.controlRequests[peer]; });
+        return removed;
+      },
+      // Remove every control record associated with one ended relationship.
+      clearControlsForPeer(peerRaw) {
+        const peer = validMember(peerRaw);
+        if (!peer) return { imposed: [], requested: [] };
+        const imposed = data.controls?.[peer] ? Object.values(data.controls[peer]).map(clone) : [];
+        const requested = data.controlRequests?.[peer]
+          ? Object.values(data.controlRequests[peer]).map(clone) : [];
+        if (!imposed.length && !requested.length) return { imposed: [], requested: [] };
+        mutate(next => {
+          delete next.controls?.[peer];
+          delete next.controlRequests?.[peer];
+        });
+        return { imposed, requested };
+      },
+      getControlHistory: () => clone(data.controlHistory || []),
+      appendControlHistory(entry) {
+        if (!validControlHistoryEntry(entry)) {
+          throw new TypeError("Control history entry has an invalid shape.");
+        }
+        if ((data.controlHistory || []).some(item => item.id === entry.id)) return true;
+        mutate(next => {
+          next.controlHistory = [...(next.controlHistory || []), clone(entry)].slice(-MAX_CONTROL_HISTORY);
+        });
+        return true;
+      },
       getActivityLog: () => clone(data.activityLog || []),
       appendActivityLog(entry) {
         if (!validActivityEntry(entry)) {
@@ -944,7 +1469,13 @@
     return api;
   }
 
-  ROOT.PuppetClientStorage = Object.freeze({ create, key: KEY, version: VERSION });
+  ROOT.PuppetClientStorage = Object.freeze({
+    create,
+    key: KEY,
+    version: VERSION,
+    controlSchema: CONTROL_SCHEMA,
+    maxControlHistory: MAX_CONTROL_HISTORY
+  });
   console.info("[Puppet Client Storage] ExtensionSettings account store ready.");
 })();
 
@@ -1035,6 +1566,9 @@
     const statusListeners = new Set();
     const selectionListeners = new Set();
     const pending = new Map();
+    const Controls = ROOT.PuppetClientControls || null;
+    const lastControlRequests = new Map();
+    const lastControlSyncAt = new Map();
 
     const requestTimeoutMs = Math.max(
       1000,
@@ -1300,18 +1834,7 @@
       }
       for (const [id, previous] of participants) {
         if (next.has(id)) continue;
-        for (const [requestId, request] of pending) {
-          if (String(request.packet.to) !== id) continue;
-          clearTimeout(request.timer);
-          pending.delete(requestId);
-          emitResponse({
-            protocol: PROTOCOL, version: MESSAGE_VERSION, kind: "response",
-            from: id, to: puppeteerId, requestId,
-            feature: request.packet.feature, command: request.packet.command,
-            status: "error", result: null,
-            error: { code: "BOND_REVOKED", message: "The mutually verified Puppet tether no longer exists." }
-          });
-        }
+        cancelPendingForPeer(id, "BOND_REVOKED");
         clearActionGate("release:" + id);
         clearActionGate("transfer:" + id);
         notifyStatus({ ...previous, bonded: false, lastResponse: "Relationship no longer verified" });
@@ -1320,6 +1843,12 @@
       for (const item of next.values()) {
         participants.set(item.id, item);
         notifyStatus({ ...item, metadata: { ...item.metadata } });
+      }
+      // Fetch the Puppet's authoritative control records when it becomes
+      // reachable. Repeated notifications are throttled; state exchange is
+      // revision-aware and never overwrites a newer requested revision.
+      for (const item of next.values()) {
+        syncControlsForParticipant(item.id);
       }
       if (selectedId && !participants.has(selectedId)) setSelected(null);
       restoreRememberedSelection();
@@ -1432,8 +1961,16 @@
           String(packet.feature || "") !== request.packet.feature ||
           String(packet.command || "") !== request.packet.command ||
           !participants.has(sender)) return;
-      clearTimeout(request.timer);
+      if (request.controlRevision != null &&
+          (packet.controlRevision == null ||
+            Number(packet.controlRevision) !== Number(request.controlRevision))) return;
+      if (request.timer) clearTimeout(request.timer);
       pending.delete(requestId);
+      if (request.controlSync) {
+        applyControlSnapshot(sender, packet.result);
+      } else if (request.persistent) {
+        requestedControlCompleted(request, sender, packet);
+      }
       emitResponse(packet);
     }
 
@@ -1521,6 +2058,15 @@
       return true;
     }
 
+    function cloneData(value) {
+      try { return value == null ? value : JSON.parse(JSON.stringify(value)); }
+      catch { return null; }
+    }
+
+    function nextRequestId() {
+      return `${puppeteerId}:${Date.now().toString(36)}:${++requestSequence}`;
+    }
+
     function sendCommand(
       command,
       payload = {},
@@ -1554,56 +2100,328 @@
 
       const normalizedCommand = command.trim();
       const normalizedFeature = String(featureId || "");
-      rememberControlledPeer(participantId);
+      const targetId = String(participantId);
+      rememberControlledPeer(targetId);
 
-      const requestId =
-        `${puppeteerId}:${Date.now().toString(36)}:${++requestSequence}`;
-
+      const spec = Controls ? Controls.classifyCommand(normalizedCommand) : null;
+      const requestId = nextRequestId();
       const packet = {
         kind: "command",
-        to: String(participantId),
+        to: targetId,
         requestId,
         feature: normalizedFeature,
         command: normalizedCommand,
         payload
       };
+      const session = ROOT.PuppetBondSession;
+      let requestedRecord = null;
+      let store = null;
+      let queued = false;
+
+      if (spec && spec.persistent) {
+        store = activeAccountStore();
+        if (!Controls || !store || typeof store.saveRequestedControl !== "function") {
+          throw new Error("The account control store is unavailable; the change was not sent.");
+        }
+        const relation = Controls.requestedRelationshipFor(store, targetId);
+        if (!relation.ok) {
+          throw new Error("A saved mutually verified tether is required before changing a control.");
+        }
+        const existing = store.getRequestedControl(targetId, spec.controlId);
+        const sameLineage = !!(existing && existing.relationshipId === relation.relationshipId);
+        const revision = sameLineage ? existing.revision + 1 : 1;
+        const effectivePayload = spec.action === "clear" ? {} : cloneData(payload);
+        const enabled = Controls.effectiveEnabled(spec.controlId, effectivePayload, spec.action);
+        requestedRecord = Controls.createRecord({
+          controlId: spec.controlId,
+          enabled,
+          puppetAccountId: targetId,
+          puppeteerAccountId: puppeteerId,
+          relationshipId: relation.relationshipId,
+          revision,
+          updatedAt: Date.now(),
+          updatedBy: puppeteerId,
+          source: "puppeteer",
+          status: "pending",
+          payload: effectivePayload,
+          applied: false,
+          appliedAt: null,
+          lastError: null,
+          operationId: requestId
+        });
+        // Persist the requested revision before any network attempt. A UI
+        // change is never treated as saved merely because it was clicked.
+        store.saveRequestedControl(requestedRecord);
+        packet.controlId = spec.controlId;
+        packet.controlRevision = revision;
+        packet.operationId = requestId;
+
+        // A newer change for the same control supersedes the older queued
+        // request; the old journal entry is removed because revisions are
+        // monotonic and the stale request can never win on the Puppet.
+        const key = targetId + ":" + spec.controlId;
+        const previousId = lastControlRequests.get(key);
+        if (previousId && previousId !== requestId) {
+          const old = pending.get(previousId);
+          if (old) {
+            if (old.timer) clearTimeout(old.timer);
+            pending.delete(previousId);
+          }
+          try { session?.cancelControlCommand?.(previousId, targetId); } catch {}
+        }
+        lastControlRequests.set(key, requestId);
+
+        if (session && typeof session.queueControlCommand === "function") {
+          const queuedId = session.queueControlCommand({ requestId, puppetId: targetId, packet });
+          if (!queuedId) {
+            try {
+              store.saveRequestedControl({
+                ...requestedRecord, status: "failed", applied: false,
+                lastError: "The control change could not be queued durably."
+              });
+            } catch {}
+            throw new Error("The control change could not be queued durably.");
+          }
+          queued = true;
+        }
+      }
 
       const timer = setTimeout(() => {
         const request = pending.get(requestId);
-
         if (!request) return;
-
-        pending.delete(requestId);
-
-        emitResponse({
-          protocol: PROTOCOL,
-          kind: "response",
-          from: String(participantId),
-          to: puppeteerId,
-          requestId,
-          feature: normalizedFeature,
-          command: normalizedCommand,
-          status: "timeout",
-          result: null,
+        request.timer = null;
+        const synthetic = {
+          protocol: PROTOCOL, version: MESSAGE_VERSION, kind: "response",
+          from: request.packet.to, to: puppeteerId, requestId,
+          feature: request.packet.feature, command: request.packet.command,
+          status: "timeout", result: null,
           error: {
             code: "TIMEOUT",
-            message: "No response before the request timed out."
+            message: request.persistent
+              ? "Saved and queued. The Puppet has not confirmed yet; delivery will retry automatically."
+              : "No response before the request timed out."
           }
-        });
+        };
+        if (request.controlId) {
+          synthetic.controlId = request.controlId;
+          synthetic.controlRevision = request.controlRevision;
+        }
+        if (request.persistent) {
+          // Keep the pending entry: a journal retry may still deliver and
+          // confirm this exact revision later.
+          request.timedOut = true;
+          emitResponse(synthetic);
+        } else {
+          pending.delete(requestId);
+          emitResponse(synthetic);
+        }
       }, requestTimeoutMs);
 
       pending.set(requestId, {
         timer,
-        packet
+        packet,
+        requestId,
+        persistent: !!(spec && spec.persistent),
+        controlId: requestedRecord ? requestedRecord.controlId : null,
+        controlRevision: requestedRecord ? requestedRecord.revision : null,
+        relationshipId: requestedRecord ? requestedRecord.relationshipId : null,
+        queued
       });
 
       if (!sendPacket(packet)) {
-        clearTimeout(timer);
-        pending.delete(requestId);
-        throw new Error("Transport could not send the command.");
+        if (queued) {
+          // Leave the pending entry and durable journal in place. The timeout
+          // path will report the honest pending status if no confirmation arrives.
+          emitResponse({
+            protocol: PROTOCOL, version: MESSAGE_VERSION, kind: "response",
+            from: targetId, to: puppeteerId, requestId,
+            feature: normalizedFeature, command: normalizedCommand,
+            status: "queued", result: null,
+            controlId: requestedRecord?.controlId,
+            controlRevision: requestedRecord?.revision,
+            error: {
+              code: "QUEUED",
+              message: "Saved and queued for automatic delivery when the Puppet is reachable."
+            }
+          });
+        } else {
+          clearTimeout(timer);
+          pending.delete(requestId);
+          if (store && requestedRecord) {
+            try {
+              store.saveRequestedControl({
+                ...requestedRecord, status: "failed", applied: false,
+                lastError: "Transport could not send the command."
+              });
+            } catch {}
+          }
+          throw new Error("Transport could not send the command.");
+        }
       }
 
       return requestId;
+    }
+
+    function requestedControlCompleted(request, sender, packet) {
+      const session = ROOT.PuppetBondSession;
+      try { session?.acknowledgeControlCommand?.(request.requestId, sender); } catch {}
+      const store = activeAccountStore();
+      if (!store || !Controls || !request.controlId) return;
+      const current = store.getRequestedControl(sender, request.controlId);
+      // A stale response must not overwrite a newer requested revision.
+      if (!current || current.revision !== request.controlRevision ||
+          current.operationId !== request.requestId) return;
+      const ok = packet.status === "ok";
+      const nowMs = Date.now();
+      const next = {
+        ...current,
+        status: ok ? "confirmed" : "failed",
+        applied: ok && current.enabled === true,
+        appliedAt: ok && current.enabled === true ? nowMs : null,
+        lastError: ok ? null : String(packet.error?.message || packet.status || "The Puppet rejected the change.").slice(0, 240)
+      };
+      try { store.saveRequestedControl(next); }
+      catch (error) { console.warn("[Puppet Client] Could not record control result.", error); }
+      try {
+        store.appendControlHistory({
+          id: "ch-resp-" + String(request.requestId).slice(0, 180),
+          ts: nowMs,
+          controlId: current.controlId,
+          puppet: sender,
+          puppeteer: puppeteerId,
+          relationshipId: current.relationshipId,
+          revision: current.revision,
+          enabled: current.enabled,
+          action: current.enabled ? "set" : "clear",
+          status: next.status,
+          operationId: current.operationId
+        });
+      } catch (error) {
+        console.warn("[Puppet Client] Could not record control response history.", error);
+      }
+    }
+
+    function applyControlSnapshot(sender, result) {
+      const store = activeAccountStore();
+      if (!store || !Controls || !result || !Array.isArray(result.controls)) return false;
+      const relation = Controls.requestedRelationshipFor(store, sender);
+      if (!relation.ok) return false;
+      if (result.relationshipId && result.relationshipId !== relation.relationshipId) return false;
+      let changed = false;
+      for (const remote of result.controls) {
+        if (!remote || !Controls.classifyCommand(remote.controlId + ".set", {
+          controlId: remote.controlId, action: "set"
+        })) continue;
+        if (!Number.isSafeInteger(remote.revision) || remote.revision < 0) continue;
+        if (remote.relationshipId && remote.relationshipId !== relation.relationshipId) continue;
+        const existing = store.getRequestedControl(sender, remote.controlId);
+        if (existing && existing.relationshipId === relation.relationshipId &&
+            existing.revision > remote.revision) {
+          // The Puppet is behind this Puppet's saved revision. The requested
+          // record remains authoritative and the next user action or resync
+          // will carry the newer revision.
+          continue;
+        }
+        let next;
+        try {
+          next = Controls.createRecord({
+            controlId: remote.controlId,
+            enabled: remote.enabled === true,
+            puppetAccountId: sender,
+            puppeteerAccountId: puppeteerId,
+            relationshipId: relation.relationshipId,
+            revision: remote.revision,
+            updatedAt: Number.isFinite(remote.updatedAt) ? remote.updatedAt : Date.now(),
+            updatedBy: sender,
+            source: "puppeteer",
+            status: "confirmed",
+            payload: cloneData(remote.payload) || {},
+            applied: remote.applied === true,
+            appliedAt: Number.isFinite(remote.appliedAt) ? remote.appliedAt : null,
+            lastError: null,
+            operationId: typeof remote.operationId === "string" ? remote.operationId :
+              (existing && existing.operationId) || "sync-" + remote.controlId
+          });
+        } catch { continue; }
+        if (existing && JSON.stringify(existing) === JSON.stringify(next)) continue;
+        try {
+          store.saveRequestedControl(next);
+          changed = true;
+        } catch (error) {
+          // Same-revision divergence keeps the local record and reports it
+          // through diagnostics rather than silently overwriting newer data.
+          console.warn("[Puppet Client] Control snapshot could not be merged for " +
+            remote.controlId + ":", error);
+        }
+      }
+      if (changed) {
+        notifyStatus({ ...(participants.get(String(sender)) || { id: String(sender), bonded: true }), metadata: {} });
+      }
+      return changed;
+    }
+
+    function syncControlsForParticipant(participantId, force = false) {
+      if (stopped || !transport || !Controls) return false;
+      const targetId = String(participantId);
+      const peer = participants.get(targetId);
+      if (!peer || !peer.bonded || !participantIsAuthorized(targetId)) return false;
+      const current = Date.now();
+      if (!force && current - (lastControlSyncAt.get(targetId) || 0) < 10000) return false;
+      lastControlSyncAt.set(targetId, current);
+      const requestId = nextRequestId();
+      const packet = {
+        kind: "command", to: targetId, requestId,
+        feature: "control-sync", command: "controlState.get", payload: {}
+      };
+      const timer = setTimeout(() => {
+        const request = pending.get(requestId);
+        if (!request) return;
+        pending.delete(requestId);
+        emitResponse({
+          protocol: PROTOCOL, version: MESSAGE_VERSION, kind: "response",
+          from: targetId, to: puppeteerId, requestId,
+          feature: "control-sync", command: "controlState.get",
+          status: "timeout", result: null,
+          error: { code: "TIMEOUT", message: "No control-state snapshot arrived." }
+        });
+      }, requestTimeoutMs);
+      pending.set(requestId, { timer, packet, requestId, controlSync: true });
+      if (!sendPacket(packet)) {
+        clearTimeout(timer);
+        pending.delete(requestId);
+        return false;
+      }
+      return true;
+    }
+
+    function cancelPendingForPeer(peerRaw, reason = "RELATIONSHIP_ENDED") {
+      const peer = String(peerRaw || "");
+      if (!peer) return false;
+      for (const [key, id] of [...lastControlRequests]) {
+        if (key.startsWith(peer + ":")) {
+          try { ROOT.PuppetBondSession?.cancelControlCommand?.(id, peer); } catch {}
+          lastControlRequests.delete(key);
+        }
+      }
+      for (const [requestId, request] of [...pending]) {
+        if (String(request.packet.to) !== peer) continue;
+        if (request.timer) clearTimeout(request.timer);
+        pending.delete(requestId);
+        if (request.persistent) {
+          try { ROOT.PuppetBondSession?.cancelControlCommand?.(requestId, peer); } catch {}
+        }
+        emitResponse({
+          protocol: PROTOCOL, version: MESSAGE_VERSION, kind: "response",
+          from: peer, to: puppeteerId, requestId,
+          feature: request.packet.feature, command: request.packet.command,
+          status: "error", result: null,
+          error: { code: reason, message: "The tether ended; this control change was not confirmed." },
+          controlId: request.controlId || undefined,
+          controlRevision: request.controlRevision || undefined
+        });
+      }
+      lastControlSyncAt.delete(peer);
+      return true;
     }
 
     function createWorkspace(featureId) {
@@ -1748,7 +2566,22 @@
       const store = activeAccountStore();
       if (!store || !participantId) return {};
       try {
-        return store.getControlSettings(featureId, participantId);
+        let settings = store.getControlSettings(featureId, participantId);
+        // The shared requested record is authoritative over legacy desired
+        // form snapshots. All controls use their own id, never one shared key.
+        const requested = typeof store.getRequestedControl === "function"
+          ? store.getRequestedControl(participantId, featureId) : null;
+        if (requested) {
+          settings = {
+            ...settings,
+            state: cloneData(requested.payload),
+            controlStatus: requested.status,
+            controlRevision: requested.revision,
+            controlApplied: requested.applied === true,
+            controlError: requested.lastError || null
+          };
+        }
+        return settings;
       } catch (error) {
         console.warn("[Puppet Client] Could not read saved control settings.", error);
         return {};
@@ -1763,10 +2596,35 @@
       if (!store || typeof store.setControlSettings !== "function") {
         throw new Error("The current account store is unavailable; control settings were not saved.");
       }
-      const settings = readSettings(featureId, participantId);
+      const settings = store.getControlSettings(featureId, participantId);
       settings[key] = value;
       store.setControlSettings(featureId, participantId, settings);
       return value;
+    }
+
+    function controlStateFor(controlId, participantId = selectedId) {
+      const store = activeAccountStore();
+      if (!store || !participantId || typeof store.getRequestedControl !== "function") return null;
+      try { return store.getRequestedControl(participantId, String(controlId)); }
+      catch { return null; }
+    }
+
+    function controlStatusFor(controlId, participantId = selectedId) {
+      const record = controlStateFor(controlId, participantId);
+      if (!record) {
+        return { status: "none", label: "Not set", enabled: false, revision: 0, applied: false, pending: false, error: null };
+      }
+      return {
+        controlId: record.controlId,
+        status: record.status,
+        label: Controls ? Controls.statusLabel(record) : record.status,
+        enabled: record.enabled === true,
+        revision: record.revision,
+        applied: record.applied === true,
+        pending: record.status === "pending",
+        failed: record.status === "failed",
+        error: record.lastError || null
+      };
     }
 
     function featureApi(featureId) {
@@ -1785,6 +2643,20 @@
 
         sendCommand: (command, payload, participantId) =>
           sendCommand(command, payload, participantId, featureId),
+
+        getControlSetting: (controlId, key, fallback, participantId = selectedId) => {
+          const settings = readSettings(String(controlId), participantId);
+          return own(settings, key) ? settings[key] : fallback;
+        },
+
+        setControlSetting: (controlId, key, value, participantId = selectedId) =>
+          writeSetting(String(controlId), key, value, participantId),
+
+        getControlState: (controlId, participantId = selectedId) =>
+          controlStateFor(controlId, participantId),
+
+        getControlStatus: (controlId, participantId = selectedId) =>
+          controlStatusFor(controlId, participantId),
 
         onResponse: callback => {
           if (typeof callback !== "function") {
@@ -2696,6 +3568,9 @@
 
       sendCommand: (command, payload, participantId) =>
         sendCommand(command, payload, participantId),
+      syncControlsForParticipant,
+      cancelPendingForPeer,
+      getControlStatus: controlStatusFor,
 
       onResponse,
       onParticipantStatus,
@@ -2768,12 +3643,91 @@
     const presenceProviders = new Set();
     const responseCache = new Map();
     const inFlight = new Map();
+    const appliedControls = new Set();
 
     let transport = null;
     let unsubscribe = null;
     let active = true;
     const authorizePuppeteer = typeof options.authorizePuppeteer === "function"
       ? options.authorizePuppeteer : () => false;
+    const Controls = ROOT.PuppetClientControls || null;
+
+    function controlStore() {
+      const candidate = ROOT.PuppetClientAccountStore || options.store || null;
+      return candidate && typeof candidate.getSnapshot === "function" &&
+        String(candidate.memberNumber) === puppetId ? candidate : null;
+    }
+
+    function memberNumber(value) {
+      const n = Number(value);
+      return Number.isSafeInteger(n) && n > 0 ? String(n) : null;
+    }
+
+    function controlError(code, message) {
+      return { code, message };
+    }
+
+    function controlContext(command, feature, count = "restore") {
+      return Object.freeze({
+        puppeteerId: null,
+        puppetId,
+        feature: feature || "",
+        command: command || "",
+        requestId: String(count),
+        metadata: {},
+        isRestore: true,
+        respond: () => false
+      });
+    }
+
+    function commandForControl(controlId, action) {
+      for (const [name, entry] of commands.entries()) {
+        const spec = Controls && Controls.classifyCommand(name, entry.metadata);
+        if (spec && spec.controlId === controlId && spec.action === action) {
+          return { name, handler: entry.handler, metadata: entry.metadata };
+        }
+      }
+      return null;
+    }
+
+    function effectiveEnabled(controlId, payload, action) {
+      if (action === "clear") return false;
+      const data = payload && typeof payload === "object" ? payload : {};
+      if (controlId === "luck") return data.enabled === true;
+      if (controlId === "blindness") return data.blurEnabled === true || data.blackoutEnabled === true;
+      if (controlId === "sedate") {
+        return data.blockSelfEscape === true || data.blockTyingOthers === true ||
+          data.blockCommunication === true;
+      }
+      if (controlId === "text-overlay" || controlId === "text-overlay-watermark") {
+        return data.enabled === true;
+      }
+      // Type, Words and future controls are active whenever their set command
+      // applies valid settings.
+      return action === "set";
+    }
+
+    async function resetControlRuntime(controlId, previousRecord = null) {
+      const clear = commandForControl(controlId, "clear");
+      if (previousRecord && previousRecord.enabled === true) {
+        const set = commandForControl(controlId, "set");
+        if (set) {
+          await set.handler(clonePayload(previousRecord.payload), controlContext(set.name));
+          return true;
+        }
+      }
+      if (clear) {
+        await clear.handler({}, controlContext(clear.name));
+        return true;
+      }
+      const set = commandForControl(controlId, "set");
+      const defaults = set && set.metadata && set.metadata.defaultPayload;
+      if (set && defaults && typeof defaults === "object") {
+        await set.handler(clonePayload(defaults), controlContext(set.name));
+        return true;
+      }
+      return false;
+    }
 
     function puppeteerIsAuthorized(memberNumber) {
       try { return authorizePuppeteer(String(memberNumber)) === true; }
@@ -2849,7 +3803,7 @@
       }
     }
 
-    function createResponse(request, status, result, error) {
+    function createResponse(request, status, result, error, extra = null) {
       return {
         protocol: PROTOCOL,
         version: MESSAGE_VERSION,
@@ -2861,7 +3815,8 @@
         command: String(request.command || ""),
         status,
         result: result === undefined ? null : result,
-        error: error || null
+        error: error || null,
+        ...(extra && typeof extra === "object" ? extra : {})
       };
     }
 
@@ -2871,12 +3826,48 @@
       return send(reply);
     }
 
+    // Built-in read-only snapshot used by a returning Puppeteer to inspect the
+    // authoritative imposed records for its active tether.
+    commands.set("controlState.get", {
+      metadata: {},
+      handler: async (payload, context) => {
+        const store = controlStore();
+        if (!Controls || !store || typeof store.getImposedControls !== "function") {
+          throw new Error("The Puppet control store is unavailable.");
+        }
+        const sender = memberNumber(context && context.puppeteerId);
+        const relation = Controls.imposedRelationshipFor(store, sender, puppetId);
+        if (!relation.ok) {
+          throw new Error("Only the verified Puppeteer of an active tether can read control state.");
+        }
+        return {
+          relationshipId: relation.relationshipId,
+          puppetAccountId: puppetId,
+          controls: Object.values(store.getImposedControls(sender) || {})
+            .filter(record => record && record.relationshipId === relation.relationshipId)
+            .map(record => ({
+              controlId: record.controlId,
+              enabled: record.enabled === true,
+              revision: record.revision,
+              status: record.status,
+              payload: clonePayload(record.payload) || {},
+              applied: record.applied === true,
+              appliedAt: record.appliedAt || null,
+              updatedAt: record.updatedAt,
+              operationId: record.operationId || null
+            }))
+        };
+      }
+    });
+
     async function executeCommand(packet, cacheKey) {
       const sender = String(packet.from);
       const requestId = String(packet.requestId);
       const command = String(packet.command || "");
       const feature = packet.feature || "";
-      const handler = commands.get(command);
+      const entry = commands.get(command);
+      const handler = entry && entry.handler;
+      const metadata = entry && entry.metadata ? entry.metadata : {};
       const puppeteer = puppeteers.get(sender);
 
       if (!puppeteer) return;
@@ -2885,39 +3876,109 @@
         return;
       }
 
-      if (!handler) {
-        const reply = createResponse(
-          packet,
-          "unsupported",
-          null,
-          {
-            code: "UNKNOWN_COMMAND",
-            message: `No handler is registered for '${command}'.`
-          }
-        );
+      let responded = false;
+      let respondedStatus = null;
+      let extra = null;
+      let controlPlan = null;
 
+      function respond(status, result, error, responseExtra = extra) {
+        if (responded || !active) return false;
+        responded = true;
+        respondedStatus = status || "ok";
+        const reply = createResponse(packet, status || "ok", result, error, responseExtra);
         cacheAndSend(cacheKey, reply);
+        return true;
+      }
+
+      if (!handler) {
+        respond("unsupported", null, {
+          code: "UNKNOWN_COMMAND",
+          message: `No handler is registered for '${command}'.`
+        });
         return;
       }
 
-      let responded = false;
-      let respondedStatus = null;
-
-      function respond(status, result, error) {
-        if (responded || !active) return false;
-
-        responded = true;
-        respondedStatus = status || "ok";
-
-        const reply = createResponse(
-          packet,
-          status || "ok",
-          result,
-          error
-        );
-
-        cacheAndSend(cacheKey, reply);
-        return true;
+      const spec = Controls ? Controls.classifyCommand(command, metadata) : null;
+      if (spec && spec.persistent) {
+        const store = controlStore();
+        if (!Controls || !store || typeof store.saveImposedControl !== "function" ||
+            typeof store.getImposedControl !== "function") {
+          respond("error", null, controlError(
+            "PERSISTENCE_UNAVAILABLE",
+            "The Puppet account store is unavailable; the control change was not applied."
+          ));
+          return;
+        }
+        const relation = Controls.imposedRelationshipFor(store, sender, puppetId);
+        if (!relation.ok) {
+          const messages = {
+            NOT_TETHERED: "Only the verified Puppeteer of an active tether can change this control.",
+            WRONG_PUPPET: "This control command targets another Puppet account.",
+            SEALED: "Puppeteer controls are sealed on this account.",
+            DOM_BLOCKED: "The Dom Client is blocked on this account.",
+            INVALID_RELATIONSHIP: "The saved tether has no valid relationship identifier."
+          };
+          respond("error", null, controlError(
+            relation.code, messages[relation.code] || "The control relationship is not valid."
+          ));
+          return;
+        }
+        const existing = store.getImposedControl(sender, spec.controlId);
+        const sameLineage = !!(existing && existing.relationshipId === relation.relationshipId);
+        let incomingRevision = packet.controlRevision;
+        if (incomingRevision !== undefined && incomingRevision !== null) {
+          if (!Number.isSafeInteger(incomingRevision) || incomingRevision < 1) {
+            respond("error", null, controlError(
+              "INVALID_CONTROL_REVISION", "Control revision must be a positive integer."
+            ));
+            return;
+          }
+        } else {
+          incomingRevision = null;
+        }
+        const revision = incomingRevision === null
+          ? (sameLineage ? existing.revision + 1 : 1)
+          : incomingRevision;
+        const operationId = typeof packet.operationId === "string" &&
+            /^[A-Za-z0-9._:-]{1,200}$/.test(packet.operationId)
+          ? packet.operationId : String(requestId).slice(0, 200);
+        extra = {
+          controlId: spec.controlId,
+          controlRevision: revision,
+          relationshipId: relation.relationshipId
+        };
+        if (sameLineage) {
+          if (revision < existing.revision) {
+            respond("error", null, controlError(
+              "STALE_CONTROL_REVISION",
+              "This control update is older than the Puppet's saved revision and was rejected."
+            ), { ...extra, controlRevision: existing.revision });
+            return;
+          }
+          if (revision === existing.revision) {
+            if (existing.operationId === operationId) {
+              // Idempotent replay after a lost acknowledgement: no second apply.
+              respond("ok", clonePayload(existing.payload), null, { ...extra, duplicate: true });
+              return;
+            }
+            respond("error", null, controlError(
+              "CONTROL_REVISION_CONFLICT",
+              "A different control change already used this revision."
+            ), { ...extra, controlRevision: existing.revision });
+            return;
+          }
+        }
+        const payload = packet.payload ?? {};
+        controlPlan = {
+          spec,
+          relation,
+          existing,
+          revision,
+          operationId,
+          payload,
+          enabled: effectiveEnabled(spec.controlId, payload, spec.action),
+          store
+        };
       }
 
       const context = Object.freeze({
@@ -2927,29 +3988,92 @@
         command,
         requestId,
         metadata: { ...puppeteer.metadata },
+        controlId: controlPlan ? controlPlan.spec.controlId : (spec ? spec.controlId : null),
+        controlRevision: controlPlan ? controlPlan.revision : null,
+        relationshipId: controlPlan ? controlPlan.relation.relationshipId : null,
         respond
       });
 
+      let rollbackNeeded = false;
       try {
         const value = await handler(packet.payload ?? {}, context);
-        try {
-          persistCommandState(command, packet.payload ?? {});
-        } catch (error) {
-          respond("error", null, {
-            code: "PERSISTENCE_FAILED",
-            message: "The command ran, but its settings could not be saved to the Puppet account."
+
+        if (controlPlan) {
+          rollbackNeeded = true;
+          const nowMs = Date.now();
+          const payload = controlPlan.spec.action === "clear" ? {} : controlPlan.payload;
+          const enabled = controlPlan.enabled;
+          const record = Controls.createRecord({
+            controlId: controlPlan.spec.controlId,
+            enabled,
+            puppetAccountId: puppetId,
+            puppeteerAccountId: sender,
+            relationshipId: controlPlan.relation.relationshipId,
+            revision: controlPlan.revision,
+            updatedAt: nowMs,
+            updatedBy: sender,
+            source: "puppeteer",
+            status: enabled ? "active" : "disabled",
+            payload,
+            applied: enabled,
+            appliedAt: enabled ? nowMs : null,
+            lastError: null,
+            operationId: controlPlan.operationId
           });
-          console.error("[Puppet Client] Feature-state persistence failed.", error);
-          return;
+          try {
+            const saved = controlPlan.store.saveImposedControl(record);
+            extra = {
+              ...extra,
+              controlId: saved.controlId,
+              controlRevision: saved.revision,
+              relationshipId: saved.relationshipId
+            };
+            rollbackNeeded = false;
+            if (enabled) appliedControls.add(saved.controlId);
+            else appliedControls.delete(saved.controlId);
+            try {
+              controlPlan.store.appendControlHistory({
+                id: "ch-" + String(requestId).slice(0, 190),
+                ts: nowMs,
+                controlId: saved.controlId,
+                puppet: puppetId,
+                puppeteer: sender,
+                relationshipId: saved.relationshipId,
+                revision: saved.revision,
+                enabled: saved.enabled,
+                action: controlPlan.spec.action,
+                status: saved.status,
+                operationId: saved.operationId
+              });
+            } catch (historyError) {
+              console.warn("[Puppet Client] Control history could not be recorded.", historyError);
+            }
+          } catch (persistError) {
+            let rolledBack = false;
+            try {
+              rolledBack = await resetControlRuntime(controlPlan.spec.controlId, controlPlan.existing);
+            } catch (rollbackError) {
+              console.error("[Puppet Client] Control rollback failed.", rollbackError);
+            }
+            rollbackNeeded = false;
+            console.error("[Puppet Client] Control persistence failed.", persistError);
+            respond("error", null, controlError(
+              "PERSISTENCE_FAILED",
+              "The control change was not saved to the Puppet account" +
+                (rolledBack ? "; the runtime change was rolled back." : "; the runtime may still reflect it until refresh.")
+            ), extra);
+            return;
+          }
         }
 
-        if (presenceProviders.size) {
-          announcePresence({}, sender);
-        }
+        if (presenceProviders.size) announcePresence({}, sender);
 
         // A handler may respond manually. Do not send a second response.
         if (!responded) {
-          respond("ok", value);
+          const result = value === undefined && controlPlan
+            ? { ...controlPlan.payload, enabled: controlPlan.enabled }
+            : value;
+          respond("ok", result, null, extra);
         }
         // Observational activity logging only; it never changes the command.
         if (respondedStatus === "ok") {
@@ -2965,18 +4089,18 @@
           }
         }
       } catch (error) {
+        if (rollbackNeeded && controlPlan) {
+          try { await resetControlRuntime(controlPlan.spec.controlId, controlPlan.existing); }
+          catch (rollbackError) {
+            console.error("[Puppet Client] Control rollback after handler failure failed.", rollbackError);
+          }
+        }
         // If the handler already responded, do not send another response.
         if (!responded) {
-          respond(
-            "error",
-            null,
-            {
-              code: "EXECUTION_ERROR",
-              message: error instanceof Error
-                ? error.message
-                : "Command execution failed."
-            }
-          );
+          respond("error", null, {
+            code: "EXECUTION_ERROR",
+            message: error instanceof Error ? error.message : "Command execution failed."
+          }, extra);
         }
       }
     }
@@ -3080,7 +4204,13 @@
         throw new Error(`Command already registered: ${name}`);
       }
 
-      commands.set(name, handler);
+      const safeMetadata = metadata && typeof metadata === "object" && !Array.isArray(metadata)
+        ? { ...metadata } : {};
+      if (Controls && safeMetadata.controlId &&
+          !Controls.classifyCommand(name, safeMetadata)) {
+        throw new TypeError("A control command needs a valid controlId and set, clear or get action.");
+      }
+      commands.set(name, { handler, metadata: safeMetadata });
 
       return () => commands.delete(name);
     }
@@ -3089,50 +4219,177 @@
       return commands.delete(String(name));
     }
 
-    function persistCommandState(command, payload) {
-      const store = ROOT.PuppetClientAccountStore;
-      if (!store) return;
-      const featureId = String(command).split(".")[0];
-      if (!featureId || featureId === "textOverlay") return;
-      if (String(command).endsWith(".set")) {
-        store.setFeatureState(featureId, {
-          command: String(command),
-          payload
-        });
-      } else if (String(command).endsWith(".clear")) {
-        store.removeFeatureState(featureId);
+    // Convert legacy feature snapshots only when a valid saved parent
+    // relationship owns them. The original features entry is retained until
+    // the converted control record has been applied and verified.
+    function migrateLegacyFeatureRecords(store) {
+      if (!Controls || !store || typeof store.getSnapshot !== "function") return [];
+      const snapshot = store.getSnapshot();
+      const features = snapshot && snapshot.features && typeof snapshot.features === "object"
+        ? snapshot.features : {};
+      const created = [];
+      const own = memberNumber(store.memberNumber);
+      if (!own) return created;
+      const record = store.getRelationshipRecord();
+      const parent = record && record.parent && memberNumber(record.parent.memberNumber);
+      if (!parent) return created;
+      const relation = Controls.imposedRelationshipFor(store, parent, own);
+      if (!relation.ok) return created;
+      for (const [featureId, saved] of Object.entries(features)) {
+        if (!saved || typeof saved !== "object" || Array.isArray(saved)) continue;
+        let command = null;
+        let rawPayload = null;
+        if (typeof saved.command === "string") {
+          const spec = Controls.classifyCommand(saved.command);
+          if (!spec || spec.action !== "set" || !commands.has(saved.command)) continue;
+          command = saved.command;
+          rawPayload = saved.payload;
+        } else if (featureId === "text-overlay" && commands.has("textOverlay.set")) {
+          command = "textOverlay.set";
+          rawPayload = { ...saved };
+          delete rawPayload.revision;
+        } else if (featureId === "text-overlay-watermark" && commands.has("textOverlay.watermark.set")) {
+          command = "textOverlay.watermark.set";
+          rawPayload = { ...saved };
+          delete rawPayload.revision;
+        } else {
+          continue;
+        }
+        const entry = commands.get(command);
+        const spec = Controls.classifyCommand(command, entry.metadata);
+        if (!spec || !rawPayload || typeof rawPayload !== "object" || Array.isArray(rawPayload)) continue;
+        if (store.getImposedControl(parent, spec.controlId)) continue;
+        const revision = Number.isSafeInteger(saved.revision) && saved.revision >= 0
+          ? saved.revision + 1 : 1;
+        try {
+          const legacy = Controls.createRecord({
+            controlId: spec.controlId,
+            enabled: effectiveEnabled(spec.controlId, rawPayload, spec.action),
+            puppetAccountId: own,
+            puppeteerAccountId: parent,
+            relationshipId: relation.relationshipId,
+            revision: Math.max(1, revision),
+            updatedAt: Date.now(),
+            updatedBy: parent,
+            source: "migration",
+            status: "unapplied",
+            payload: clonePayload(rawPayload),
+            applied: false,
+            appliedAt: null,
+            lastError: null,
+            operationId: "legacy-" + String(featureId).slice(0, 180)
+          });
+          const stored = store.saveImposedControl(legacy);
+          if (stored && stored.controlId === spec.controlId &&
+              stored.relationshipId === relation.relationshipId) {
+            created.push(spec.controlId);
+          }
+        } catch (error) {
+          console.warn("[Puppet Client] Legacy feature '" + featureId + "' could not be migrated:", error);
+        }
       }
+      return created;
     }
 
     async function restorePersistedCommands() {
-      const store = ROOT.PuppetClientAccountStore;
-      if (!store || typeof store.getSnapshot !== "function") return [];
-      const features = store.getSnapshot().features || {};
+      const store = controlStore();
+      if (!Controls || !store || typeof store.getImposedControls !== "function") return [];
+      migrateLegacyFeatureRecords(store);
       const restored = [];
-      for (const [featureId, saved] of Object.entries(features)) {
-        if (featureId === "text-overlay" || !saved ||
-            typeof saved.command !== "string" ||
-            !commands.has(saved.command) ||
-            !saved.command.endsWith(".set")) continue;
-        const handler = commands.get(saved.command);
-        const context = Object.freeze({
-          puppeteerId: null,
-          puppetId,
-          feature: featureId,
-          command: saved.command,
-          requestId: "restore",
-          metadata: {},
-          isRestore: true,
-          respond: () => false
-        });
-        try {
-          await handler(clonePayload(saved.payload), context);
-          restored.push(featureId);
-        } catch (error) {
-          console.warn("[Puppet Client] Could not restore Puppet feature state '" + featureId + "'.", error);
+      const own = memberNumber(store.memberNumber);
+      const all = store.getImposedControls();
+      for (const [puppeteerId, records] of Object.entries(all || {})) {
+        if (!records || typeof records !== "object") continue;
+        for (const record of Object.values(records)) {
+          const setEntry = commandForControl(record.controlId, "set");
+          const relation = Controls.imposedRelationshipFor(store, puppeteerId, own);
+          const validOwnership = relation.ok && relation.relationshipId === record.relationshipId &&
+            String(record.puppetAccountId) === own &&
+            String(record.puppeteerAccountId) === String(puppeteerId);
+          if (!validOwnership) {
+            console.warn("[Puppet Client] A saved control for relationship " +
+              String(puppeteerId) + " was not restored because it does not match the current tether.");
+            continue;
+          }
+          if (!record.enabled) {
+            appliedControls.delete(record.controlId);
+            continue;
+          }
+          const nowMs = Date.now();
+          let next = null;
+          if (!setEntry) {
+            next = {
+              ...record,
+              status: "unapplied",
+              applied: false,
+              lastError: "No executor is registered for control '" + record.controlId + "'."
+            };
+          } else {
+            try {
+              await setEntry.handler(clonePayload(record.payload), controlContext(setEntry.name));
+              appliedControls.add(record.controlId);
+              restored.push(record.controlId);
+              if (record.status !== "active" || record.applied !== true || record.lastError) {
+                next = {
+                  ...record,
+                  status: "active",
+                  applied: true,
+                  appliedAt: nowMs,
+                  lastError: null
+                };
+              }
+            } catch (error) {
+              console.warn("[Puppet Client] Could not restore control '" + record.controlId + "'.", error);
+              next = {
+                ...record,
+                status: "unapplied",
+                applied: false,
+                lastError: String(error && error.message ? error.message : error).slice(0, 240)
+              };
+            }
+          }
+          if (next && JSON.stringify(next) !== JSON.stringify(record)) {
+            try {
+              store.saveImposedControl(next);
+              store.appendControlHistory({
+                id: "restore-" + record.controlId + "-" + record.revision + "-" + String(puppeteerId),
+                ts: nowMs,
+                controlId: record.controlId,
+                puppet: own,
+                puppeteer: String(puppeteerId),
+                relationshipId: record.relationshipId,
+                revision: record.revision,
+                enabled: record.enabled,
+                action: "restore",
+                status: next.status,
+                operationId: record.operationId
+              });
+            } catch (historyError) {
+              console.warn("[Puppet Client] Restore status could not be saved for '" + record.controlId + "'.", historyError);
+            }
+          }
         }
       }
       return restored;
+    }
+
+    async function resetPuppetControls(puppeteerRaw) {
+      const store = controlStore();
+      if (!Controls || !store || typeof store.getImposedControls !== "function") return false;
+      const puppeteerId = memberNumber(puppeteerRaw);
+      if (!puppeteerId) return false;
+      const records = store.getImposedControls(puppeteerId);
+      let changed = false;
+      for (const record of Object.values(records || {})) {
+        try {
+          const didReset = await resetControlRuntime(record.controlId, null);
+          if (didReset || record.applied) changed = true;
+          appliedControls.delete(record.controlId);
+        } catch (error) {
+          console.warn("[Puppet Client] Could not reset control '" + record.controlId + "'.", error);
+        }
+      }
+      return changed;
     }
 
     function clonePayload(value) {
@@ -3150,6 +4407,7 @@
       unsubscribe = null;
       transport = null;
       commands.clear();
+      appliedControls.clear();
       puppeteers.clear();
       presenceProviders.clear();
       responseCache.clear();
@@ -3166,6 +4424,8 @@
       announce: announcePresence,
       getPresence: presenceSnapshot,
       getCommands: () => [...commands.keys()],
+      getControlStatus: () => [...appliedControls],
+      resetPuppetControls,
       getPuppeteers: () =>
         [...puppeteers.values()].map(item => ({
           ...item,

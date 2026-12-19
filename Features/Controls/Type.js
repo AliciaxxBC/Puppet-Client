@@ -196,12 +196,26 @@
       function loadFor(peer) {
         selectedId = peer?.id || null;
         lastBonded = !!peer?.bonded;
+        const record = peer ? context.getControlState?.("type", peer.id) : null;
+        if (record && record.enabled && record.payload && typeof record.payload === "object") {
+          sentence.value = typeof record.payload.text === "string" ? record.payload.text : sentence.value;
+          repetitions.value = String(Number.isInteger(record.payload.repetitions) ? record.payload.repetitions : 1);
+          blackout.checked = record.payload.blackout === true;
+          strictMode.checked = record.payload.strict === true;
+        }
         update();
 
         if (!peer) {
           status.textContent = "Choose a Puppet to configure Type.";
         } else if (peer.bonded) {
-          status.textContent = "Ready to send a typing task to this Puppet.";
+          const info = context.getControlStatus?.("type", peer.id);
+          status.textContent = info && info.status !== "none"
+            ? (info.status === "pending"
+              ? "Saved locally — pending delivery to the Puppet."
+              : info.status === "failed"
+                ? "Last task change failed: " + (info.error || "not applied") + "."
+                : info.label + " · revision " + info.revision + ".")
+            : "Ready to send a typing task to this Puppet.";
         } else {
           status.textContent = "The Puppet tether is not verified. Type settings are ready when they reconnect.";
         }
@@ -222,15 +236,18 @@
       const offSelection = context.onSelectionChange(loadFor);
       const offResponse = context.onResponse(message => {
         if (String(message.from) !== String(selectedId)) return;
+        const pendingStatus = ["queued", "pending", "timeout"].includes(message.status)
+          ? "Saved locally — pending delivery. Waiting for Puppet confirmation; delivery retries automatically."
+          : null;
         if (message.command === "type.set") {
           status.textContent = message.status === "ok"
-            ? "Typing task is active on the Puppet's screen."
-            : "Puppet could not start the task: " +
+            ? "Typing task saved, confirmed and active on the Puppet's screen."
+            : pendingStatus || "Puppet could not start the task: " +
               (message.error?.message || message.status || "unknown error");
         } else if (message.command === "type.clear") {
           status.textContent = message.status === "ok"
-            ? "Typing task cleared on the Puppet's screen."
-            : "Puppet could not clear the task: " +
+            ? "Typing task cleared and saved as disabled."
+            : pendingStatus || "Puppet could not clear the task: " +
               (message.error?.message || message.status || "unknown error");
         }
       });

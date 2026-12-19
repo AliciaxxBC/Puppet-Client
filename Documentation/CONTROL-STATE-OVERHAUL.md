@@ -55,22 +55,24 @@ This document records the control-state architecture, audit findings, authority 
 | Legitimate transfer/swap | Old pair replaced with new bond ID | Old controller records do not authorise the new relationship; mismatch clears on reconciliation |
 | One-sided stale record removed by reconciliation | Pair ended | Cleared for that pair |
 
-## Stage 1 — Storage foundation
+## Stage 1 — Storage foundation (complete)
 
-Schema 3, validation, bounded tombstones, history and shared `Core/Control-State.js` module (in progress by stage).
+Schema 3 adds validated `controls` (Sub imposed records), `controlRequests` (Puppeteer requested/confirmed records) and a bounded `controlHistory`. Legacy `features` and `controlSettings` remain readable and are migrated lazily only with valid relationship ownership. Shared `Core/Control-State.js` exposes classification, validation, revision rules, record creation and `commandForControl`. Account storage remains `Player.ExtensionSettings.PuppetClient` with read-back verification, retries and rollback on failed sync.
 
-## Stage 2 — Executor and command integration
+## Stage 2 — Executor and command integration (complete)
 
-Automatic persistence for every registered control, persistence-before-ack, rollback on failed write, restore with status, clear tombstones.
+All existing controls use metadata registration: `luck`, `blindness`, `sedate` (speaking, self-escape, tying others), `type`, `words`, `text-overlay`, `text-overlay-watermark`. `Core/Puppet-Core.js` classifies every control command, validates sender/relationship/revision, applies the executor, persists the imposed record, then acknowledges. Persistence failure rolls the executor back and returns `PERSISTENCE_FAILED`. Restore reapplies enabled records and marks unavailable ones `unapplied`; clear commands persist disabled tombstones at a higher revision.
 
-## Stage 3 — Reliable delivery and lifecycle
+## Stage 3 — Reliable delivery and lifecycle (complete)
 
-Journal-backed pending control commands, route fallback retries, revision-aware side effects, release/Safeword/Dom-block cleanup, verified authority.
+The Puppeteer persists a requested record before sending. Control commands are queued as durable Session journal entries (`ctrl-<requestId>`) carrying the exact packet, and retry through existing room/beep routing until acknowledged. Exact replay is idempotent via `operationId`; stale revisions are rejected; superseded queued requests are cancelled. Release, Safeword, Dom Client block and one-sided reconciliation clear only that relationship's controls, cancel its queued controls and reset its runtime enforcement (after capturing its records and before deleting them from storage). Temporary disconnects and room changes preserve controls.
 
-## Stage 4 — UI diagnostics and adversarial tests
+## Stage 4 — UI diagnostics and adversarial tests (complete)
 
-Saved/pending/confirmed/failed/offline/unapplied labels; multi-puppet and account isolation; corruption, replay, stale retry, migration and failure-injection tests.
+Controls no longer auto-send stale saved state when selected. Selection shows the authoritative saved/pending/failed status; responses distinguish confirmed from pending/queued delivery. Text Overlay keeps a timed-out request identity so a late retry can still confirm, while allowing new edits. Startup creates the Puppet runtime handle, installs the shared future-control runtime adapter, awaits restore reporting, and shows a badge if restore fails.
 
-## Stage 5 — Release
+Automated tests cover: speaking through the real Sedate hooks (blocks, persists, restores after restart, releases on disable); actual executor rollback and persistence failure; stale/conflicting revisions and replay; legacy schema 2 migration; wrong-sender rejection; multi-puppet pending isolation; durable queue/snapshot convergence; release cleanup preserving another Puppet; storage validation/corruption; and all prior features (151+ tests).
 
-Version, bundles, updated `PROGRESS.md` / `AI_STATE.txt`, full checks and push to `main`.
+## Stage 5 — Release (complete)
+
+Version 0.16.0; rebuilt `dist` bundles and manifest; updated `PROGRESS.md` and `AI_STATE.txt`; full test suite and loader manifest/hash checks pass. Pushed to `main`. **Live Bondage Club, real browser UI, real server settings synchronization and real BCX beep delivery: NOT TESTED.**

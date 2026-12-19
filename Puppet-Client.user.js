@@ -2,7 +2,7 @@
 // @name         Puppet Client
 // @namespace    https://github.com/AliciaxxBC/Puppet-Client
 // @description  One shared Bondage Club client for Puppeteer/Puppet features.
-// @version      0.15.0
+// @version      0.16.0
 // @include      /^https:\/\/(?:[a-z0-9-]+\.)*(?:bondageprojects\.elementfx\.com|bondage-europe\.com|bondageeurope\.com|bondageprojects\.com|bondage-asia\.com)(?:\/.*)?$/
 // @exclude      *://*/changelog.html*
 // @run-at       document-end
@@ -367,6 +367,7 @@
       if (!ROOT.PuppetClientPuppeteer || typeof ROOT.PuppetClientPuppeteer.setIdentity !== "function") missing.push("PuppetClientPuppeteer");
       if (!ROOT.PuppetClientPuppetCore) missing.push("PuppetClientPuppetCore");
       if (!ROOT.PuppetClientPuppetFeatures) missing.push("PuppetClientPuppetFeatures");
+      if (!ROOT.PuppetClientControls) missing.push("PuppetClientControls");
       if (!ROOT.PuppetClientTransport) missing.push("PuppetClientTransport");
       if (!ROOT.PuppetClientSession) missing.push("PuppetClientSession");
       if (!ROOT.PuppetClientTethering) missing.push("PuppetClientTethering");
@@ -415,9 +416,11 @@
       try { ROOT.PuppetClientPuppetFeatures?.stop?.(); } catch (error) {
         console.warn("[Puppet Client] Executor cleanup failed:", error);
       }
+      try { ROOT.PuppetClientControls?.attachRuntime?.(null); } catch {}
       try { puppetRuntime?.stop?.(); } catch (error) {
         console.warn("[Puppet Client] Puppet runtime cleanup failed:", error);
       }
+      if (ROOT.PuppetClientPuppet === puppetRuntime) delete ROOT.PuppetClientPuppet;
       try { puppeteerTransport?.close?.(); } catch {}
       try { puppetTransport?.close?.(); } catch {}
       puppetRuntime = null;
@@ -467,6 +470,18 @@
           metadata: { name: playerName },
           authorizePuppeteer: id => relationshipSession?.isVerifiedPuppeteer(id) === true
         });
+        ROOT.PuppetClientPuppet = nextPuppet;
+        ROOT.PuppetClientControls?.attachRuntime?.({
+          setControl: input => {
+            const action = input && input.action === "clear" ? "clear" : "set";
+            const command = input && input.command ? String(input.command) :
+              (ROOT.PuppetClientControls.commandForControl?.(input.controlId, action) ||
+                (String(input.controlId || "") + "." + action));
+            return puppeteer.sendCommand(command, input && input.payload || {}, input && input.puppetId);
+          },
+          syncControls: puppetId => puppeteer.syncControlsForParticipant?.(puppetId, true) === true,
+          resetPuppetControls: peerId => nextPuppet.resetPuppetControls?.(peerId)
+        });
         const nextPuppeteerTransport = ROOT.PuppetClientTransport.create({
           role: "puppeteer",
           localId: nextMember
@@ -484,11 +499,17 @@
         }
 
         try {
-          void nextPuppet.restorePersistedCommands().catch(error =>
-            console.error("[Puppet Client] Saved Puppet feature settings could not be restored.", error)
-          );
+          const restoreTask = nextPuppet.restorePersistedCommands();
           puppeteer.attachTransport(nextPuppeteerTransport);
           nextPuppet.attachTransport(nextPuppetTransport);
+          Promise.resolve(restoreTask).then(restored => {
+            if (Array.isArray(restored) && restored.length) {
+              console.info("[Puppet Client] Restored saved controls for this account:", restored.join(", "));
+            }
+          }).catch(error => {
+            console.error("[Puppet Client] Saved control records could not be restored.", error);
+            showErrorBadge("Saved controls could not be restored: " + String(error && error.message || error));
+          });
         } catch (error) {
           ROOT.PuppetClientPuppetFeatures.stop();
           nextPuppet.stop();
@@ -522,7 +543,9 @@
         try { puppeteer?.setAuthorization?.(() => false); } catch {}
         try { puppeteer?.setSealed?.(false); } catch {}
         try { ROOT.PuppetClientPuppetFeatures?.stop?.(); } catch {}
+        try { ROOT.PuppetClientControls?.attachRuntime?.(null); } catch {}
         try { puppetRuntime?.stop?.(); } catch {}
+        if (ROOT.PuppetClientPuppet === puppetRuntime) delete ROOT.PuppetClientPuppet;
         if (ROOT.PuppetClientAccountStore === accountStore) delete ROOT.PuppetClientAccountStore;
         accountStore = null;
         try { puppeteerTransport?.close?.(); } catch {}

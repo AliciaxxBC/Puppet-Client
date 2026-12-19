@@ -201,10 +201,14 @@
         update();
 
         if (peer?.bonded) {
-          sendState(peer, false);
-          status.textContent = applySaved && saved
-            ? "Restoring saved Sedate settings on Puppet…"
-            : "Applying current Sedate settings…";
+          const info = context.getControlStatus?.("sedate", peer.id);
+          status.textContent = !info || info.status === "none"
+            ? "No saved Sedate state on this Puppet yet."
+            : info.status === "pending"
+              ? "Saved locally — pending delivery to the Puppet."
+              : info.status === "failed"
+                ? "Last Sedate change failed: " + (info.error || "not applied") + "."
+                : info.label + " · revision " + info.revision + ".";
         } else {
           status.textContent = peer
             ? "The Puppet tether is not verified. Settings will apply when connected."
@@ -218,7 +222,9 @@
             String(message.from) !== String(selectedId)) return;
 
         if (message.status === "ok") {
-          status.textContent = "Sedate restrictions applied on Puppet.";
+          status.textContent = "Sedate restrictions saved and confirmed on Puppet.";
+        } else if (["queued", "pending", "timeout"].includes(message.status)) {
+          status.textContent = "Saved locally — pending delivery. Waiting for Puppet confirmation; delivery retries automatically.";
         } else {
           status.textContent = "Puppet could not apply Sedate settings: " +
             (message.error?.message || message.status || "unknown error");
