@@ -370,6 +370,7 @@
       if (!ROOT.PuppetClientTransport) missing.push("PuppetClientTransport");
       if (!ROOT.PuppetClientSession) missing.push("PuppetClientSession");
       if (!ROOT.PuppetClientTethering) missing.push("PuppetClientTethering");
+      if (!ROOT.PuppetClientLogs) missing.push("PuppetClientLogs");
       if (!ROOT.PuppetClientModSDK?.api) missing.push("PuppetClientModSDK (Mod SDK registration)");
       return {ready:missing.length===0,missing};
     }

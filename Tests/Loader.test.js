@@ -308,6 +308,7 @@ function createLoaderEnvironment({ manifestValue, bundles, rawFailures = 0, apiF
     identity: { fullName: "Puppet Client", version: "1.31.0" }
   };
   sandbox.PuppetClientTethering = {};
+  sandbox.PuppetClientLogs = {};
   sandbox.PuppetClientPuppeteer = { setIdentity() {} };
   sandbox.PuppetClientPuppetCore = {};
   sandbox.PuppetClientPuppetFeatures = {};

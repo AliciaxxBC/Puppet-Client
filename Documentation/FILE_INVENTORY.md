@@ -26,6 +26,7 @@
 
 - `UI/Tethering-Panel.js` — Tethering tab inside the existing Puppet Client panel; sections, Safety (Safeword plus the `Allow Puppeteer to turn off Safemode` checkbox with locked state), Puppet-row Safemode On/Off controls, same-button countdowns, independent request popup and **Open Control** (selects the Puppet and opens Control, with selected-state feedback). Direct Safemode controls are removed.
 - `UI/Control-Panel.js` — searchable controls workspace inside the panel with Current Target panel and aligned feature grid; exposes `getLibrary`/`setLibrary` keyed by each control id (with one-time migration from the legacy 0.11 `control` library key).
+- `UI/Logs-Panel.js` — read-only **Logs** tab inside the panel: DOM participant selector with strict per-pair history isolation, SUB own-only history, timestamps, readable descriptions, initiator/affected/outcome metadata, network/empty/error states and live Session updates; exposes `PuppetClientLogs`.
 - `Features/Controls/` — six control surfaces. Text Overlay includes saved overlays (compact Edit/Apply/Delete list, persistence via control library), advanced appearance settings, live preview and the independent Screen Watermark card.
 - `Features/Executors/` — six local effects using centralized layers for Blindness, Text Overlay and Type. Text Overlay handles `textOverlay.set/get/clear` and `textOverlay.watermark.set/get/clear`, rendering validated advanced styles and one repeating SVG tile watermark layer.
 - `Features/Text-Overlay-Shared.js` — shared overlay and watermark schema, validation/defaults, coordinates and style/SVG helpers used by both control and executor.
@@ -42,6 +43,7 @@
 - `Tests/Core-DomBlock.test.js` — immediate Dom Client block/restore, remembered last-controlled participant restoration, atomic Tethering-to-Control selection/navigation and per-control saved-library routing with legacy key migration.
 - `Tests/Session-Reconcile.test.js` — automatic room-triggered reconciliation, gated Puppeteer-only release, remote Safemode confirmation and reload/reconnection/revocation safety.
 - `Tests/ActivityLog.test.js` — shared log schema/formatting, bounded storage/retention/isolation, DOM/SUB log sync, duplicate/forged-event rejection, observational guarantees and verified control-action logging.
+- `Tests/Logs-UI.test.js` — VM DOM tests for the Logs sidebar section, DOM participant switching and isolation, SUB own-only view, metadata/timestamps, offline/empty/error states, live updates and cleanup.
 - `Tests/Persistence.test.js` — storage migration, journal, write-failure, offline reconciliation, Safemode override persistence/rollback and permission lock write-protection/reload tests.
 - `AI_STATE.txt` — compact source of truth for future agents.
 - `README.md`, `Documentation/PROJECT_SPEC.md`, `Documentation/TETHERING_SPEC.md`, `Documentation/VIOLENTMONKEY_LOADERS.md` — install, loader, architecture and feature documentation.

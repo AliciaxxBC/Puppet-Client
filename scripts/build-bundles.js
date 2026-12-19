@@ -28,6 +28,7 @@ const BUNDLES = {
     "UI/Tethering-Panel.js",
     "Core/Puppeteer-Features.js",
     "UI/Control-Panel.js",
+    "UI/Logs-Panel.js",
     "Core/Puppet-Features.js",
     "Features/Executors/Luck.js",
     "Features/Executors/Sedate.js",
