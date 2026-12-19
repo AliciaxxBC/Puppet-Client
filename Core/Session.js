@@ -22,6 +22,18 @@
   const IDLE_MAINTENANCE_MS = 15000;
   const MIN_MAINTENANCE_DELAY_MS = 50;
   const SAFEMODE_REQUEST_TIMEOUT_MS = 15000;
+  // Bounded per-peer and per-entry delivery backoff. Temporary failures never
+  // delete an established relationship or a pending journal event.
+  const PEER_RETRY_BASE_MS = 4000;
+  const PEER_RETRY_MAX_MS = 120000;
+  const JOURNAL_RETRY_BASE_MS = JOURNAL_RETRY_MS;
+  const JOURNAL_RETRY_MAX_MS = 120000;
+  const SEEN_MESSAGE_LIMIT = 512;
+  const SEEN_MESSAGE_TTL_MS = 120000;
+  const JOURNALED_EVENT_KINDS = new Set(["release", "safeword", "dom-block", "dom-unblock", "seal"]);
+  // Requests have their own transaction-id idempotence; every other kind is
+  // deduplicated by route-independent message id for a bounded time.
+  const DEDUPE_SKIP_KINDS = new Set(["request", "swap"]);
 
   function memberNumber(value) {
     const n = Number(value);
@@ -63,8 +75,24 @@
   function isStaleOrConflictingRecord(incoming, known) {
     if (!known || !validAccountRecord(known, incoming.memberNumber)) return false;
     if (incoming.revision < known.revision) return true;
-    return incoming.revision === known.revision &&
-      relationshipFingerprint(incoming) !== relationshipFingerprint(known);
+    if (incoming.revision > known.revision) return false;
+    const incomingKey = relationshipFingerprint(incoming);
+    const knownKey = relationshipFingerprint(known);
+    if (incomingKey === knownKey) return false;
+    // Same revision, different relationship content. Use a deterministic
+    // tiebreak so both peers converge on one snapshot instead of rejecting
+    // each other's records forever after concurrent offline changes.
+    return incomingKey < knownKey;
+  }
+
+  function peerRetryDelay(attempts) {
+    return Math.min(PEER_RETRY_MAX_MS,
+      PEER_RETRY_BASE_MS * Math.pow(2, Math.max(0, attempts - 1)));
+  }
+
+  function journalRetryDelay(attempts) {
+    return Math.min(JOURNAL_RETRY_MAX_MS,
+      JOURNAL_RETRY_BASE_MS * Math.pow(2, Math.max(0, attempts - 1)));
   }
 
   function validAccountRecord(value, expectedId = null) {
@@ -137,6 +165,34 @@
     let journalCursor = 0;
     let lastJournalRetryAt = 0;
     const lastRequestAt = new Map();
+    const peerConnections = new Map();
+    const peerRetryAt = new Map();
+    const seenMessages = new Map();
+    const journalRetryAt = new Map();
+    const eventRemovers = [];
+    let previousRoomIds = new Set();
+    let transportOnline = true;
+    let messageCounter = 0;
+
+    function newMessageId() {
+      messageCounter += 1;
+      return "m-" + ownId + "-" + now().toString(36) + "-" +
+        messageCounter.toString(36) + "-" + Math.random().toString(36).slice(2, 7);
+    }
+
+    function setPeerConnection(peer, state, at = now()) {
+      const id = memberNumber(peer);
+      if (!id) return;
+      const previous = peerConnections.get(id);
+      if (previous && previous.state === state) {
+        previous.lastSeenAt = Math.max(previous.lastSeenAt || 0, at);
+        return;
+      }
+      peerConnections.set(id, {
+        state,
+        lastSeenAt: state === "connected" ? at : (previous?.lastSeenAt || 0)
+      });
+    }
 
     function baseRecords() {
       return store.getAllRecords().filter(record =>
@@ -186,6 +242,10 @@
         locallyBlocked: !!(record && record.blocked),
         pendingOutgoing: [...pendingOutgoing.keys()],
         syncingPeers: [...waitingForRecords.keys()],
+        peerConnections: Object.fromEntries(
+          [...peerConnections].map(([id, value]) => [id, { ...value }])
+        ),
+        transportOnline,
         names: Object.fromEntries(peerNames),
         journal: typeof store.getJournal === "function" ? store.getJournal() : [],
         activityLog: typeof store.getActivityLog === "function" ? store.getActivityLog() : [],
@@ -306,19 +366,38 @@
       catch (error) { console.warn("[Puppet Client] Could not update sealed controls.", error); }
     }
 
+    function envelope(packet, target) {
+      const body = { ...packet, version: VERSION };
+      const recipient = memberNumber(target);
+      if (recipient) body.to = recipient;
+      if (typeof body.messageId !== "string" || !body.messageId) {
+        body.messageId = newMessageId();
+      }
+      return body;
+    }
+
     function sendRoom(packet, target) {
-      return transport.sendRoom({ ...packet, version: VERSION }, target);
+      return transport.sendRoom(envelope(packet, target), target);
     }
 
     function sendBeep(packet, target) {
-      return transport.sendBeep({ ...packet, version: VERSION }, target);
+      return transport.sendBeep(envelope(packet, target), target);
     }
 
-    function sendToPeer(packet, target, preferRoom = false) {
+    // Route selection: hidden room message while the recipient is in the same
+    // room, account beep otherwise. If the primary room route is refused, use
+    // the account beep as a fallback. Message identity is created once per
+    // logical packet so a retry through another route is still deduplicated.
+    function sendToPeer(packet, target, preferRoom = true) {
       const id = memberNumber(target);
       if (!id) return false;
-      if (preferRoom && findRoomCharacter(id)) return sendRoom(packet, id);
-      return sendBeep(packet, id);
+      if (findRoomCharacter(id)) {
+        const body = envelope(packet, id);
+        const sent = transport.sendRoom(body, id);
+        if (sent) return true;
+        return !!transport.sendBeep(body, id);
+      }
+      return !!transport.sendBeep(envelope(packet, id), id);
     }
 
     function transactionFor(id) {
@@ -575,22 +654,49 @@
     function retryJournal(force = false) {
       if (!active) return;
       const current = now();
-      if (!force && current - lastJournalRetryAt < JOURNAL_RETRY_MS) return;
       const entries = typeof store.getJournal === "function" ? store.getJournal() : [];
       const pending = entries.filter(entry => entry && entry.peer);
       if (!pending.length) {
+        journalRetryAt.clear();
         journalCursor = 0;
         lastJournalRetryAt = current;
         return;
       }
-      lastJournalRetryAt = current;
-      const count = Math.min(JOURNAL_RETRY_BATCH_SIZE, pending.length);
-      for (let index = 0; index < count; index += 1) {
-        const entry = pending[(journalCursor + index) % pending.length];
-        const payload = { ...(entry.payload || {}), eventId: entry.id };
-        sendToPeer(payload, entry.peer, true);
+      if (force) journalRetryAt.clear();
+      for (const id of [...journalRetryAt.keys()]) {
+        if (!pending.some(entry => entry.id === id)) journalRetryAt.delete(id);
       }
-      journalCursor = (journalCursor + count) % pending.length;
+      const due = pending.filter(entry => {
+        if (!entry.id) return true;
+        const schedule = journalRetryAt.get(entry.id);
+        if (!schedule) {
+          return force || current - lastJournalRetryAt >= JOURNAL_RETRY_MS ||
+            current - (Number(entry.createdAt) || 0) >= JOURNAL_RETRY_MS;
+        }
+        return current >= schedule.nextAt;
+      });
+      if (!due.length) return;
+      const count = Math.min(JOURNAL_RETRY_BATCH_SIZE, due.length);
+      for (let index = 0; index < count; index += 1) {
+        const entry = due[(journalCursor + index) % due.length];
+        // Route-independent identity: each retry or route change carries the
+        // same logical message id derived from the durable event id.
+        const payload = {
+          ...(entry.payload || {}),
+          kind: (entry.payload && entry.payload.kind) || entry.kind,
+          eventId: entry.id,
+          messageId: "j-" + entry.id
+        };
+        sendToPeer(payload, entry.peer, true);
+        const previous = journalRetryAt.get(entry.id) || { attempts: 0, nextAt: 0 };
+        const attempts = previous.attempts + 1;
+        journalRetryAt.set(entry.id, {
+          attempts,
+          nextAt: current + journalRetryDelay(attempts)
+        });
+      }
+      journalCursor = (journalCursor + count) % due.length;
+      lastJournalRetryAt = current;
     }
 
     function sendTransactionEvent(kind, peerId, txId, extra = {}) {
@@ -896,7 +1002,11 @@
         const eventId = journalEvent(type, peerId,
           { kind: type, puppet: type === "safeword" ? undefined : (type === "release" ? id : peerId) },
           type === "release" ? `rel-${ownId}-${id}-${nowValue.toString(36)}-${Math.random().toString(36).slice(2, 7)}` : null);
-        if (eventId) message.eventId = eventId;
+        if (eventId) {
+          message.eventId = eventId;
+          // Same logical identity on first send and journal retries.
+          message.messageId = "j-" + eventId;
+        }
         if (eventId && peerId) {
           if (type === "release") {
             logActivityLocal({
@@ -976,12 +1086,18 @@
         // A release removes this account's child relationship. Sealing does
         // not: the Puppeteer must retain its verified child entry while the
         // Puppet independently loses its Puppeteer authorization on receipt.
-        if (type === "release") verifiedPeers.delete(peerId);
+        if (type === "release") {
+          verifiedPeers.delete(peerId);
+          peerRetryAt.delete(peerId);
+          peerConnections.delete(peerId);
+        }
         notifyChange();
         sendToPeer({ kind: "bond-sync", record: localRecord() }, peerId);
       }
       if (type === "safeword" && peerId) {
         verifiedPeers.delete(peerId);
+        peerRetryAt.delete(peerId);
+        peerConnections.delete(peerId);
         notifyChange();
       }
       if ((type === "accept" || type === "confirm") && result.expired) {
@@ -1088,12 +1204,44 @@
       else showIncomingRequest(sender, packet);
     }
 
+    function duplicateMessageId(sender, packet) {
+      const id = typeof packet.messageId === "string" &&
+        /^[A-Za-z0-9._:-]{1,200}$/.test(packet.messageId) ? packet.messageId : null;
+      if (!id) return false;
+      const current = now();
+      for (const [existing, at] of seenMessages) {
+        if (current - at >= SEEN_MESSAGE_TTL_MS) seenMessages.delete(existing);
+      }
+      const key = sender + ":" + id;
+      const seenAt = seenMessages.get(key);
+      if (seenAt !== undefined && current - seenAt < SEEN_MESSAGE_TTL_MS) return true;
+      seenMessages.set(key, current);
+      while (seenMessages.size > SEEN_MESSAGE_LIMIT) {
+        const oldest = seenMessages.keys().next().value;
+        seenMessages.delete(oldest);
+      }
+      return false;
+    }
+
     function handleRelationshipPacket(message) {
       const sender = memberNumber(message.sender);
       const packet = message.packet;
       if (!sender || sender === ownId || !packet ||
           packet.protocol !== "PUPPET/1" || packet.version !== VERSION ||
           !active) return;
+      // Recipient validation: a packet addressed to another account is never
+      // processed here, even if it reached the listener.
+      if (packet.to != null && String(memberNumber(packet.to) || packet.to) !== ownId) return;
+      if (!DEDUPE_SKIP_KINDS.has(packet.kind) && duplicateMessageId(sender, packet)) {
+        // A duplicate of a journaled relationship event still confirms receipt
+        // so the sender can stop retrying even if the first ack was lost.
+        if (JOURNALED_EVENT_KINDS.has(packet.kind) &&
+            typeof packet.eventId === "string" &&
+            /^[A-Za-z0-9._:-]{1,160}$/.test(packet.eventId)) {
+          sendToPeer({ kind: "event-ack", eventId: packet.eventId }, sender, true);
+        }
+        return;
+      }
 
       if (packet.kind === "record-request") {
         // Relationship snapshots contain private block/cooldown state. Only
@@ -1285,9 +1433,15 @@
       }
 
       if (packet.kind === "event-ack") {
-        if (packet.eventId && typeof store.ackJournal === "function") {
-          if (store.ackJournal(String(packet.eventId))) notifyChange();
-        }
+        const eventId = typeof packet.eventId === "string" &&
+          /^[A-Za-z0-9._:-]{1,160}$/.test(packet.eventId) ? packet.eventId : null;
+        if (!eventId || typeof store.ackJournal !== "function") return;
+        const journal = typeof store.getJournal === "function" ? store.getJournal() : [];
+        const entry = journal.find(item => item && item.id === eventId);
+        // Only the peer that the event was addressed to can acknowledge it.
+        if (!entry || String(entry.peer) !== sender) return;
+        journalRetryAt.delete(eventId);
+        if (store.ackJournal(eventId)) notifyChange();
         return;
       }
       if (packet.kind === "release" || packet.kind === "seal" ||
@@ -1298,7 +1452,17 @@
           kind: packet.kind,
           puppet: packet.puppet
         }, now());
-        if (!result.ok) return;
+        if (!result.ok) {
+          // The operation is already completed or no longer applicable (for
+          // example a duplicated Release after the first acknowledgement was
+          // lost). Re-acknowledge so the sender's journal can finish.
+          const eventId = typeof packet.eventId === "string" &&
+            /^[A-Za-z0-9._:-]{1,160}$/.test(packet.eventId) ? packet.eventId : null;
+          if (eventId && ["NOT_BONDED", "ACCOUNT_MISSING"].includes(result.code)) {
+            sendToPeer({ kind: "event-ack", eventId }, sender, true);
+          }
+          return;
+        }
         saveWorld(result.state);
         if (packet.kind === "release" || packet.kind === "safeword") verifiedPeers.delete(sender);
         else if (packet.kind === "seal") verifiedPeers.add(sender);
@@ -1335,7 +1499,7 @@
         }
         notifyChange();
         if (packet.eventId) sendToPeer({ kind: "event-ack", eventId: packet.eventId }, sender, true);
-        sendBeep({ kind: "bond-sync", record: localRecord() }, sender);
+        sendToPeer({ kind: "bond-sync", record: localRecord() }, sender, true);
         return;
       }
     }
@@ -1348,6 +1512,8 @@
         const changed = verifiedPeers.delete(sender);
         waitingForRecords.delete(sender);
         lastPeerSyncAt.set(sender, now());
+        peerRetryAt.delete(sender);
+        setPeerConnection(sender, "connected");
         if (changed) notifyChange();
         return true;
       }
@@ -1357,7 +1523,20 @@
       // remote one-sided claim, but can never recreate a verified bond.
       const allowOneSidedCorrection = !localPair && !!pair;
       const applied = applySnapshot(sender, record, allowOneSidedCorrection);
-      if (!applied.ok) return false;
+      if (!applied.ok) {
+        if (applied.code === "STALE_OR_CONFLICTING_PEER_RECORD") {
+          // The peer is reachable but holds an older/conflicting snapshot.
+          // Send our authoritative snapshot back so it can converge, and do
+          // not mark the peer unreachable.
+          waitingForRecords.delete(sender);
+          lastPeerSyncAt.set(sender, now());
+          peerRetryAt.delete(sender);
+          setPeerConnection(sender, "connected");
+          sendToPeer({ kind: "bond-sync", record: localRecord() }, sender, true);
+          notifyChange();
+        }
+        return false;
+      }
       const reconciled = Engine.reconcilePair(world, pair[0], pair[1]);
       if (!reconciled.ok) return false;
       world = reconciled.state;
@@ -1366,6 +1545,8 @@
         Engine.activeBond(world, pair[0], pair[1]);
       if (verifiedNow) verifiedPeers.add(sender);
       else verifiedPeers.delete(sender);
+      setPeerConnection(sender, "connected");
+      peerRetryAt.delete(sender);
       saveWorld();
       if (verifiedNow && !wasVerified) {
         const kind = seenVerifiedPeers.has(sender)
@@ -1472,6 +1653,8 @@
     function requestPeerRecord(peerId, current = now()) {
       const peer = memberNumber(peerId);
       if (!peer || waitingForRecords.has(peer)) return false;
+      const retry = peerRetryAt.get(peer);
+      if (retry && current < retry.nextAt) return false;
       if (current - (lastRequestAt.get(peer) || 0) < PEER_REQUEST_COOLDOWN_MS) return false;
       // Register before sending: transports/tests may deliver a response
       // synchronously from inside send(), and it must not look unsolicited.
@@ -1481,8 +1664,21 @@
       if (!sent) {
         waitingForRecords.delete(peer);
         lastRequestAt.delete(peer);
+        const previous = peerRetryAt.get(peer) || { attempts: 0, nextAt: 0 };
+        const attempts = previous.attempts + 1;
+        peerRetryAt.set(peer, {
+          attempts,
+          nextAt: current + peerRetryDelay(attempts)
+        });
+        if (!peerConnections.has(peer)) setPeerConnection(peer, "unknown", current);
+        return false;
       }
-      return sent;
+      const previousState = peerConnections.get(peer)?.state;
+      if (previousState !== "connected") {
+        setPeerConnection(peer, "reconnecting", current);
+        notifyChange();
+      }
+      return true;
     }
 
     function reconcileKnownPeers() {
@@ -1510,8 +1706,31 @@
 
     function scanRoomPresence() {
       if (!active || !world) return;
-      nameRoomPlayers();
-      // A known peer who appears in the room triggers reconciliation right away.
+      const currentIds = new Set(roomCharacters().map(character =>
+        memberNumber(character && character.MemberNumber)
+      ).filter(Boolean));
+      let roomChanged = currentIds.size !== previousRoomIds.size;
+      if (!roomChanged) {
+        for (const id of currentIds) {
+          if (!previousRoomIds.has(id)) { roomChanged = true; break; }
+        }
+      }
+      if (roomChanged) {
+        // A participant who just appeared can be reconciled immediately even
+        // if an earlier beep attempt was backed off or unanswered.
+        for (const id of currentIds) {
+          if (previousRoomIds.has(id)) continue;
+          peerRetryAt.delete(id);
+          lastRequestAt.delete(id);
+          waitingForRecords.delete(id);
+        }
+        previousRoomIds = currentIds;
+        nameRoomPlayers();
+        reconcileKnownPeers();
+        notifyChange();
+        return;
+      }
+      // Unchanged room: only peers whose backoff is due are retried.
       reconcileKnownPeers();
     }
 
@@ -1555,10 +1774,21 @@
         if (current >= expiry) {
           waitingForRecords.delete(peer);
           lastPeerSyncAt.delete(peer);
-          if (verifiedPeers.delete(peer)) {
+          // A missing response only degrades transport. The established
+          // relationship and its verification stay intact until an explicit
+          // release, Safeword, or an authoritative reconciliation removes it.
+          const previousState = peerConnections.get(peer)?.state;
+          if (previousState !== "unavailable") {
+            setPeerConnection(peer, "unavailable", current);
             verificationChanged = true;
-            logConnectionChange(peer, "participant-disconnected");
+            if (verifiedPeers.has(peer)) logConnectionChange(peer, "participant-disconnected");
           }
+          const previousRetry = peerRetryAt.get(peer) || { attempts: 0, nextAt: 0 };
+          const attempts = previousRetry.attempts + 1;
+          peerRetryAt.set(peer, {
+            attempts,
+            nextAt: current + peerRetryDelay(attempts)
+          });
         }
       }
       if (verificationChanged) notifyChange();
@@ -1607,12 +1837,24 @@
         nextAt = Math.min(nextAt, ownSafemode.override.expiresAt);
       }
       for (const peer of reconciliationPeerIds()) {
+        if (waitingForRecords.has(peer)) continue;
         if (verifiedPeers.has(peer)) {
           const lastSync = lastPeerSyncAt.get(peer) || current;
           nextAt = Math.min(nextAt, lastSync + RECORD_REVALIDATE_MS);
-        } else if (!waitingForRecords.has(peer)) {
+        }
+        const retry = peerRetryAt.get(peer);
+        if (retry && Number.isFinite(retry.nextAt)) {
+          nextAt = Math.min(nextAt, retry.nextAt);
+        } else if (!verifiedPeers.has(peer)) {
           nextAt = Math.min(nextAt, current + IDLE_MAINTENANCE_MS);
         }
+      }
+      const journalPending = typeof store.getJournal === "function" ? store.getJournal() : [];
+      for (const entry of journalPending) {
+        if (!entry || !entry.peer) continue;
+        const schedule = entry.id ? journalRetryAt.get(entry.id) : null;
+        if (schedule) nextAt = Math.min(nextAt, schedule.nextAt);
+        else nextAt = Math.min(nextAt, current + JOURNAL_RETRY_MS);
       }
 
       const delay = Math.max(
@@ -1630,13 +1872,69 @@
       }, delay);
     }
 
+    function markTransportDegraded() {
+      if (!active) return;
+      let changed = false;
+      for (const peer of verifiedPeers) {
+        if (peerConnections.get(peer)?.state !== "unavailable") {
+          setPeerConnection(peer, "unavailable");
+          changed = true;
+        }
+      }
+      if (changed) notifyChange();
+    }
+
+    function resumeRecovery(reason) {
+      if (!active || !world) return;
+      // Reset backoff so recovery begins immediately after reconnect or when
+      // the tab becomes visible again. Relationships are never deleted here.
+      for (const peer of [...peerRetryAt.keys()]) peerRetryAt.delete(peer);
+      if (reason === "online") {
+        for (const peer of [...waitingForRecords.keys()]) waitingForRecords.delete(peer);
+        for (const peer of verifiedPeers) setPeerConnection(peer, "reconnecting");
+        journalRetryAt.clear();
+      }
+      nameRoomPlayers();
+      reconcileKnownPeers();
+      retryJournal(reason === "online");
+      notifyChange();
+      scheduleMaintenance();
+    }
+
+    function installRecoveryListeners() {
+      if (typeof ROOT.addEventListener !== "function") return;
+      const onOnline = () => {
+        transportOnline = true;
+        resumeRecovery("online");
+      };
+      const onOffline = () => {
+        transportOnline = false;
+        markTransportDegraded();
+        notifyChange();
+      };
+      const onVisibility = () => {
+        if (!ROOT.document || ROOT.document.hidden !== false) return;
+        resumeRecovery("visible");
+      };
+      ROOT.addEventListener("online", onOnline);
+      ROOT.addEventListener("offline", onOffline);
+      if (ROOT.document && typeof ROOT.document.addEventListener === "function") {
+        ROOT.document.addEventListener("visibilitychange", onVisibility);
+        eventRemovers.push(() => ROOT.document.removeEventListener("visibilitychange", onVisibility));
+      }
+      eventRemovers.push(() => ROOT.removeEventListener("online", onOnline));
+      eventRemovers.push(() => ROOT.removeEventListener("offline", onOffline));
+    }
+
     function startup() {
+      transportOnline = typeof ROOT.navigator === "undefined" || ROOT.navigator.onLine !== false;
       world = hydrate();
       const reconciled = Engine.reconcileAll(world, now());
       if (!reconciled.ok) throw new Error(reconciled.message || reconciled.code);
       world = reconciled.state;
       saveWorld();
       verifiedPeers.clear();
+      installRecoveryListeners();
       notifyChange();
       nameRoomPlayers();
       reconcileKnownPeers();
@@ -1656,6 +1954,9 @@
         try { unsubscribe(); } catch {}
         unsubscribe = null;
       }
+      for (const remove of eventRemovers.splice(0)) {
+        try { remove(); } catch {}
+      }
       try { transport.close?.(); } catch {}
       verifiedPeers.clear();
       seenVerifiedPeers.clear();
@@ -1665,6 +1966,11 @@
       waitingForRecords.clear();
       lastPeerSyncAt.clear();
       lastRequestAt.clear();
+      peerConnections.clear();
+      peerRetryAt.clear();
+      seenMessages.clear();
+      journalRetryAt.clear();
+      previousRoomIds = new Set();
       if (ROOT[KEY] === api) delete ROOT[KEY];
       if (ROOT.PuppetBondSession === api) delete ROOT.PuppetBondSession;
     }
@@ -1701,6 +2007,10 @@
         return result.ok ? result : null;
       },
       getVerifiedPeers: () => [...verifiedPeers],
+      getPeerConnections: () => Object.fromEntries(
+        [...peerConnections].map(([id, value]) => [id, { ...value }])
+      ),
+      getTransportStatus: () => ({ online: transportOnline }),
       reconcile() {
         try { return reconcileKnownPeers(); }
         finally { scheduleMaintenance(); }

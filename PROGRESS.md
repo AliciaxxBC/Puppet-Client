@@ -459,3 +459,25 @@ Branch: `main` (latest `main` at `a1500d3`, v0.13.0). Work is done sequentially 
 - Version/docs: `package.json`, loader `@version` and `LOADER_VERSION` bumped to `0.14.0`; manifest `minLoaderVersion` remains `0.10.1`; `README.md`, `AI_STATE.txt` section N, `Documentation/PROJECT_SPEC.md`, `Documentation/TETHERING_SPEC.md`, `Documentation/FILE_INVENTORY.md` updated; `dist/` rebuilt with manifest version `0.14.0`.
 - Final checks: `npm run build:bundles` pass; `npm test` = **131 pass, 0 fail** (10 files); `node --check` pass on changed sources; `git diff --exit-code -- dist` clean after rebuild. Live Bondage Club/browser and multi-account verification: **NOT TESTED**.
 - Release commit: `a45c5aa`; pushed to `main` (exit 0). Final docs/progress update follows in a documentation-only commit.
+
+## Task 9 — Extreme connectivity overhaul (v0.15.0)
+
+Branch: `main` (baseline `44c4ff5`). Parallel agents are not available in this environment; roles were performed sequentially as lead/transport/journal/persistence/recovery/UI/QA passes.
+
+### Stage 0 — Forensic audit (root causes)
+
+- Transport (`Core/Transport.js`): hidden room messages via `ServerSend("ChatRoomChat", {Type:"Hidden", Content:"PuppetClient", Dictionary})`; account beeps via `ServerSend("AccountBeep", {BeepType:"BCX", Message:{PuppetClient: body}})`; incoming hooks via Mod SDK `hookFunction("ChatRoomMessage")` and `hookFunction("ServerAccountBeep")`; sender identity only from envelope.
+- Session (`Core/Session.js`): routing via `sendToPeer` defaulted to beep unless `preferRoom` and target in room; record sync every 60 s revalidation + 2 s room scan; 15 s response timeout deleted `verifiedPeers`; journal 5 s retry without per-entry backoff; `event-ack` accepted from any sender; duplicates of journaled events returned early without re-ack; same-revision record conflicts rejected both directions.
+- Storage (`Core/Storage.js`): `Player.ExtensionSettings.PuppetClient` via `ServerPlayerExtensionSettingsSync`, schema 2, verified writes; `mutate` always synced even when unchanged; journal soft limit 80 but no hard bound.
+- Confirmed causes of false untethering: 15 s timeout removing verification, beep routing/900-char refusal losing record-bearing packets, missing duplicate/route handling and stale-conflict deadlocks. Contributing factors: unconditional startup writes, frequent room-scan notifications, no online/offline recovery trigger.
+
+### Stage 1–6 — Implementation and verification
+
+- `Core/Transport.js`: `messageId`/`sentAt` on outbound packets, `sendTargeted` room→beep fallback.
+- `Core/Session.js`: recipient `to` validation, bounded 512/120 s dedupe, route-independent journal message id `j-<eventId>`, in-room room-first routing with beep fallback, sender-validated `event-ack`, duplicate journaled-event re-ack, sticky verification with explicit `peerConnections` states (`connected`/`reconnecting`/`unavailable`), deterministic same-revision conflict convergence with `bond-sync` correction, per-peer backoff 4 s→120 s, per-journal backoff 5 s→120 s, change-based room scan, online/offline/visibility recovery triggers, maintenance wakes for retry deadlines, cleanup of listeners/maps on stop.
+- `Core/Storage.js`: change-based `mutate` skips identical snapshots; hard journal bound 400 (refuses new entries without dropping unacked ones).
+- `UI/Tethering-Panel.js`, `UI/Logs-Panel.js`: transport status labels (`Connected`, `Reconnecting`, `Temporarily unreachable`) independent from saved tether existence.
+- `Tests/Connectivity.test.js`: 6 new tests covering duplicate/forged acks, room/beep routing and identity across retries, sticky verification through timeout and recovery, online recovery, conflict convergence, change-based persistence and journal bound.
+- Version `0.15.0`: `package.json`, loader `@version`/`LOADER_VERSION`; `MIN_LOADER_VERSION` stays `0.10.1`; `dist/` rebuilt (manifest 0.15.0, build `7867f8fd790ab6b5`).
+- Checks: `npm run build:bundles` pass; `npm test` = **137 pass, 0 fail** (11 files); `node --check` pass on changed sources and loader. Live Bondage Club/multi-account delivery: **NOT TESTED** (simulated transport tests only).
+- Remaining limitations: delivery depends on Bondage Club server behaviour for `ChatRoomChat`/`AccountBeep` (including beep delivery eligibility and the 900-char packet limit); large record-bearing packets rely on the room route when in-room; no live-game verification was possible in this environment.

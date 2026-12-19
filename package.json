@@ -1,11 +1,11 @@
 {
   "name": "puppet-client",
   "private": true,
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "Bondage Club Puppet Client",
   "scripts": {
     "build:bundles": "node scripts/build-bundles.js",
-    "test": "node --test Tests/Bond-Engine.test.js Tests/Loader.test.js Tests/Layers.test.js Tests/UI.test.js Tests/Persistence.test.js Tests/Core-DomBlock.test.js Tests/Session-Reconcile.test.js Tests/TextOverlay.test.js Tests/ActivityLog.test.js Tests/Logs-UI.test.js",
+    "test": "node --test Tests/Bond-Engine.test.js Tests/Loader.test.js Tests/Layers.test.js Tests/UI.test.js Tests/Persistence.test.js Tests/Core-DomBlock.test.js Tests/Session-Reconcile.test.js Tests/TextOverlay.test.js Tests/ActivityLog.test.js Tests/Logs-UI.test.js Tests/Connectivity.test.js",
     "test:bond-engine": "node --test Tests/Bond-Engine.test.js",
     "test:ui": "node --test Tests/UI.test.js"
   },

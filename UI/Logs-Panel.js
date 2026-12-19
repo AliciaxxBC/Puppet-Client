@@ -46,6 +46,7 @@
         return {
           record: session.getLocalRecord(),
           verifiedPeers: typeof session.getVerifiedPeers === "function" ? session.getVerifiedPeers() : [],
+          peerConnections: typeof session.getPeerConnections === "function" ? session.getPeerConnections() : {},
           syncingPeers: [],
           names: {},
           activityLog: typeof session.getActivityLog === "function" ? session.getActivityLog() : []
@@ -178,6 +179,10 @@
 
     function statusFor(peerId, current, snapshot) {
       if (!current) return { text: "Former tether", kind: "muted" };
+      const connection = snapshot?.peerConnections && snapshot.peerConnections[String(peerId)];
+      if (connection && connection.state === "connected") return { text: "Connected", kind: "ok" };
+      if (connection && connection.state === "reconnecting") return { text: "Reconnecting", kind: "warn" };
+      if (connection && connection.state === "unavailable") return { text: "Temporarily unreachable", kind: "muted" };
       const verified = new Set((snapshot?.verifiedPeers || []).map(String));
       const syncing = new Set((snapshot?.syncingPeers || []).map(String));
       if (verified.has(String(peerId))) return { text: "Connected", kind: "ok" };

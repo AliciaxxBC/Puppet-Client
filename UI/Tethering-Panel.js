@@ -62,7 +62,8 @@
       safemode: typeof current.getSafemodeStatus === "function"
         ? (current.getSafemodeStatus() || { enabled: false, protected: false, overridden: false, mode: null, expiresAt: null, remainingMs: null })
         : { enabled: false, protected: false, overridden: false, mode: null, expiresAt: null, remainingMs: null },
-      pendingOutgoing: [], syncingPeers: [], names: {}, journal: [], journalHealth: null
+      pendingOutgoing: [], syncingPeers: [], names: {}, journal: [], journalHealth: null,
+      peerConnections: typeof current.getPeerConnections === "function" ? current.getPeerConnections() : {}
     };
   }
 
@@ -679,10 +680,16 @@
 
     function connectionFor(id) {
       const peer = memberNumber(id);
+      // Transport health is separate from tether existence. A confirmed
+      // relationship stays shown as a saved tether while its channel recovers.
+      const connection = snapshot?.peerConnections && snapshot.peerConnections[peer];
+      if (connection && connection.state === "connected") return { text: "Connected", kind: "ok" };
+      if (connection && connection.state === "reconnecting") return { text: "Reconnecting", kind: "pending" };
+      if (connection && connection.state === "unavailable") return { text: "Temporarily unreachable", kind: "pending" };
       const verified = (snapshot?.verifiedPeers || []).map(String).includes(peer);
       if (verified) return { text: "Connected", kind: "ok" };
       const syncing = (snapshot?.syncingPeers || []).map(String).includes(peer);
-      if (syncing) return { text: "Connecting", kind: "pending" };
+      if (syncing) return { text: "Reconnecting", kind: "pending" };
       const inRoom = roomPlayers().some(player => String(player.memberNumber) === peer);
       if (inRoom) return { text: "Awaiting verification", kind: "pending" };
       return { text: "Offline", kind: "offline" };
@@ -805,7 +812,7 @@
       }
       if ((record?.children || []).length) {
         const connected = (record.children || []).filter(child =>
-          (snapshot?.verifiedPeers || []).map(String).includes(String(child.memberNumber))
+          connectionFor(child.memberNumber).kind === "ok"
         ).length;
         statusInfo.appendChild(make("p", "pc-tether-meta",
           "Your Puppets: " + record.children.length + " (" + connected + " connected)"));

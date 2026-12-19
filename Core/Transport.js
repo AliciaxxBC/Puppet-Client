@@ -13,6 +13,13 @@
   let installed = false;
   let roomHookReady = false;
   let beepHookReady = false;
+  let messageCounter = 0;
+
+  function nextMessageId() {
+    messageCounter += 1;
+    return "t-" + Date.now().toString(36) + "-" +
+      messageCounter.toString(36) + "-" + Math.random().toString(36).slice(2, 7);
+  }
 
   function memberNumber(value) {
     const n = Number(value);
@@ -105,6 +112,12 @@
     delete body.sender;
     body.protocol = PROTOCOL;
     body.version = MESSAGE_VERSION;
+    // Stable logical identity independent of the delivery route. A retry
+    // through the other mechanism keeps the same message id when supplied.
+    if (typeof body.messageId !== "string" || !body.messageId) {
+      body.messageId = nextMessageId();
+    }
+    if (!Number.isFinite(body.sentAt)) body.sentAt = Date.now();
     return body;
   }
 
@@ -161,7 +174,12 @@
   function sendTargeted(packet, targetRaw) {
     const target = memberNumber(targetRaw);
     if (!target) return false;
-    return targetIsInRoom(target) ? sendRoom(packet, target) : sendBeep(packet, target);
+    if (targetIsInRoom(target)) {
+      if (sendRoom(packet, target)) return true;
+      // Room route refused or unavailable: fall back to the account beep.
+      return sendBeep(packet, target);
+    }
+    return sendBeep(packet, target);
   }
 
   function create(options = {}) {
@@ -237,6 +255,8 @@
     createSession,
     sendRoom,
     sendBeep,
+    sendTargeted,
+    nextMessageId,
     status: () => ({ roomHookReady, beepHookReady, subscribers: listeners.size }),
     stop() {
       for (const remove of removers.splice(0)) {

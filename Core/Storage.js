@@ -10,6 +10,9 @@
   const RELATIONSHIP_SCHEMA = 1;
   const MAX_RECORD_CHARS = 200000;
   const MAX_JOURNAL_ENTRIES = 80;
+  // Hard safety bound: unacknowledged events are never truncated, but the
+  // queue cannot grow without limit if the store is abused.
+  const MAX_JOURNAL_ENTRIES_HARD = 400;
   const MAX_ACKNOWLEDGED_IDS = 256;
   // Activity logs are bounded history, separate from the durable journal.
   const MAX_ACTIVITY_ENTRIES = 240;
@@ -364,6 +367,16 @@
     function mutate(mutator) {
       const next = clone(data);
       mutator(next);
+      // Change-based persistence: identical snapshots do not trigger a server
+      // sync or bump the account revision. This keeps room scans, startup and
+      // repeated reconciliation from spamming ExtensionSettings writes.
+      const nextComparable = clone(next);
+      delete nextComparable.revision;
+      const currentComparable = clone(data);
+      delete currentComparable.revision;
+      if (JSON.stringify(nextComparable) === JSON.stringify(currentComparable)) {
+        return clone(data);
+      }
       next.revision = Number(next.revision || 0) + 1;
       sync(next);
       return clone(data);
@@ -515,6 +528,9 @@
           // Already pending or already acknowledged: replay is idempotent.
           if (next.journal.some(item => item.id === id) ||
               next.journalAcked.includes(id)) return;
+          if (next.journal.length >= MAX_JOURNAL_ENTRIES_HARD) {
+            throw new RangeError("The durable relationship journal is full; no unacknowledged event was deleted.");
+          }
           next.journal.push(clone(entry));
           changed = true;
         });

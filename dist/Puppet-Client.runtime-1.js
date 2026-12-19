@@ -370,6 +370,9 @@
   const RELATIONSHIP_SCHEMA = 1;
   const MAX_RECORD_CHARS = 200000;
   const MAX_JOURNAL_ENTRIES = 80;
+  // Hard safety bound: unacknowledged events are never truncated, but the
+  // queue cannot grow without limit if the store is abused.
+  const MAX_JOURNAL_ENTRIES_HARD = 400;
   const MAX_ACKNOWLEDGED_IDS = 256;
   // Activity logs are bounded history, separate from the durable journal.
   const MAX_ACTIVITY_ENTRIES = 240;
@@ -724,6 +727,16 @@
     function mutate(mutator) {
       const next = clone(data);
       mutator(next);
+      // Change-based persistence: identical snapshots do not trigger a server
+      // sync or bump the account revision. This keeps room scans, startup and
+      // repeated reconciliation from spamming ExtensionSettings writes.
+      const nextComparable = clone(next);
+      delete nextComparable.revision;
+      const currentComparable = clone(data);
+      delete currentComparable.revision;
+      if (JSON.stringify(nextComparable) === JSON.stringify(currentComparable)) {
+        return clone(data);
+      }
       next.revision = Number(next.revision || 0) + 1;
       sync(next);
       return clone(data);
@@ -875,6 +888,9 @@
           // Already pending or already acknowledged: replay is idempotent.
           if (next.journal.some(item => item.id === id) ||
               next.journalAcked.includes(id)) return;
+          if (next.journal.length >= MAX_JOURNAL_ENTRIES_HARD) {
+            throw new RangeError("The durable relationship journal is full; no unacknowledged event was deleted.");
+          }
           next.journal.push(clone(entry));
           changed = true;
         });
@@ -3189,6 +3205,13 @@
   let installed = false;
   let roomHookReady = false;
   let beepHookReady = false;
+  let messageCounter = 0;
+
+  function nextMessageId() {
+    messageCounter += 1;
+    return "t-" + Date.now().toString(36) + "-" +
+      messageCounter.toString(36) + "-" + Math.random().toString(36).slice(2, 7);
+  }
 
   function memberNumber(value) {
     const n = Number(value);
@@ -3281,6 +3304,12 @@
     delete body.sender;
     body.protocol = PROTOCOL;
     body.version = MESSAGE_VERSION;
+    // Stable logical identity independent of the delivery route. A retry
+    // through the other mechanism keeps the same message id when supplied.
+    if (typeof body.messageId !== "string" || !body.messageId) {
+      body.messageId = nextMessageId();
+    }
+    if (!Number.isFinite(body.sentAt)) body.sentAt = Date.now();
     return body;
   }
 
@@ -3337,7 +3366,12 @@
   function sendTargeted(packet, targetRaw) {
     const target = memberNumber(targetRaw);
     if (!target) return false;
-    return targetIsInRoom(target) ? sendRoom(packet, target) : sendBeep(packet, target);
+    if (targetIsInRoom(target)) {
+      if (sendRoom(packet, target)) return true;
+      // Room route refused or unavailable: fall back to the account beep.
+      return sendBeep(packet, target);
+    }
+    return sendBeep(packet, target);
   }
 
   function create(options = {}) {
@@ -3413,6 +3447,8 @@
     createSession,
     sendRoom,
     sendBeep,
+    sendTargeted,
+    nextMessageId,
     status: () => ({ roomHookReady, beepHookReady, subscribers: listeners.size }),
     stop() {
       for (const remove of removers.splice(0)) {
