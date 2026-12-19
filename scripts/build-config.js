@@ -46,6 +46,7 @@ const BUNDLES = Object.freeze({
     "Core/Puppet-Features.js",
     "Features/Speech-Rules.js",
     "Features/Text-Overlay-Shared.js",
+    "Features/Blindness-Timer.js",
     "Features/Executors/Speech-Controls.js",
     "Features/Executors/Words.js",
     "Features/Executors/Text-Overlay.js",
