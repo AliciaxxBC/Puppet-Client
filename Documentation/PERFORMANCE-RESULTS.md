@@ -51,3 +51,23 @@ Verification at Stage 2:
 - Full test suite: 218 tests pass, 0 fail, including new tests for hook forwarding/debouncing/restore, hidden-tab throttling and immediate visible-return reconciliation.
 - Existing reconnect, out-of-order/duplicate message, multi-Puppet isolation, Safemode and journal tests remain green.
 - Live Bondage Club testing remains unavailable; the hook is optional and fallback polling preserves baseline detection latency.
+
+## Stage 3 — Storage synchronisation optimisation
+
+Changes:
+- Only harmless presentation preferences are coalesced: `setControlSettings` (UI preference objects) and `setPanelPositions` (panel/bubble drag positions). Their API now returns a promise that resolves to `true` only after the existing verified sync/read-back succeeds; callers that ignore the promise still work, and rejections are handled without unhandled noise.
+- Pending preference writes update local desired state immediately but are persisted together in one verified snapshot on a bounded 250 ms timer from the first write. Identical writes are skipped.
+- Every critical write (relationship/world records, peer records, features, control libraries, imposed/requested controls, control history, activity log, journal, acknowledgements, last-controlled-peer) remains immediately and synchronously verified. If a preference write is pending, its changes are merged into that critical snapshot and its timer is cancelled, so no older pending write can overwrite a newer critical write.
+- Coalesced writes use the same bounded retries, read-back verification, `ExtensionSettings` rollback and revision ordering as before. On permanent failure the promise rejects and in-memory/persisted state rolls back to the last confirmed snapshot; later writes remain usable.
+- Hidden/pagehide flushes pending preferences without waiting for the timer. If a timer API is unavailable, the write flushes immediately.
+- Change detection now uses cached comparable serialisation instead of cloning the whole record twice per update.
+
+| Metric | Baseline | Stage 3 | Change |
+|---|---:|---:|---:|
+| Storage sync writes per 100 rapid UI settings | 100 | 1 | -99 (-99%) |
+| Storage workload time (100 updates) | 14.83 ms | 4.43 ms | -10.40 ms (-70.1%) |
+
+Verification at Stage 3:
+- Full test suite: 225 tests pass, 0 fail. New `Tests/StorageCoalesce.test.js` covers rapid bursts, latest-wins, identical-write skip, critical writes during pending, bounded retries, rollback, corrupted read-back, interrupted critical write, hidden/pagehide flush, multiple accounts and immediate journal acks.
+- Existing persistence, migration, control-state, control-sync, connectivity and activity-log suites remain green.
+- Real Bondage Club `ExtensionSettings` server latency and page-unload timing remain unmeasured in this environment.

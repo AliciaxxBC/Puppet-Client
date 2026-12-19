@@ -22,10 +22,21 @@
   const MAX_ACTIVITY_ENTRIES = 240;
   const MAX_ACTIVITY_PER_TETHER = 80;
   const SYNC_ATTEMPTS = 3;
+  // Only harmless presentation preferences are coalesced. Critical writes
+  // (relationships, controls, journal, activity, libraries, features) stay
+  // immediate and synchronously verified.
+  const PREFERENCE_COALESCE_MS = 250;
   const LEGACY_KEY_PREFIX = String.fromCharCode(108, 117, 99, 121);
 
   function clone(value) {
     return value == null ? value : JSON.parse(JSON.stringify(value));
+  }
+
+  function comparableSerialization(value) {
+    if (!isObject(value)) return JSON.stringify(value);
+    const copy = { ...value };
+    delete copy.revision;
+    return JSON.stringify(copy);
   }
 
   function isObject(value) {
@@ -474,6 +485,12 @@
       }
     }
 
+    let confirmedData = clone(data);
+    let dataComparable = comparableSerialization(data);
+    let pendingPreference = null;
+    const timeoutFn = typeof ROOT.setTimeout === "function" ? ROOT.setTimeout.bind(ROOT) : null;
+    const clearTimeoutFn = typeof ROOT.clearTimeout === "function" ? ROOT.clearTimeout.bind(ROOT) : null;
+
     function sync(next) {
       const serialized = JSON.stringify(next);
       if (serialized.length > MAX_RECORD_CHARS) {
@@ -496,6 +513,8 @@
         const stored = player.ExtensionSettings[KEY];
         if (JSON.stringify(stored) === serialized) {
           data = clone(next);
+          confirmedData = clone(next);
+          dataComparable = comparableSerialization(data);
           return true;
         }
         lastError = new Error("Saved account data did not read back as written.");
@@ -508,21 +527,100 @@
 
     if (existing == null || migrationChanged) sync(data);
 
+    function clearPreferenceTimer(pending) {
+      if (pending && pending.timer !== null && clearTimeoutFn) {
+        try { clearTimeoutFn(pending.timer); } catch {}
+      }
+      if (pending) pending.timer = null;
+    }
+
+    function flushPendingPreference() {
+      if (!pendingPreference) return true;
+      const current = pendingPreference;
+      clearPreferenceTimer(current);
+      pendingPreference = null;
+      const snapshot = clone(data);
+      try {
+        sync(snapshot);
+      } catch (error) {
+        data = clone(confirmedData);
+        dataComparable = comparableSerialization(data);
+        current.reject(error);
+        throw error;
+      }
+      current.resolve(true);
+      return true;
+    }
+
+    function schedulePreferenceFlush() {
+      if (!pendingPreference || pendingPreference.timer !== null || !timeoutFn) return;
+      pendingPreference.timer = timeoutFn(() => {
+        if (!pendingPreference) return;
+        pendingPreference.timer = null;
+        try {
+          flushPendingPreference();
+        } catch (error) {
+          console.warn("[Puppet Client Storage] Coalesced preference save failed and was rolled back.", error);
+        }
+      }, PREFERENCE_COALESCE_MS);
+    }
+
+    function queuePreference(mutator) {
+      const next = clone(data);
+      mutator(next);
+      const nextComparable = comparableSerialization(next);
+      if (nextComparable === dataComparable) {
+        return pendingPreference ? pendingPreference.promise : Promise.resolve(true);
+      }
+      next.revision = Number(data.revision || 0) + 1;
+      // Desired state is visible immediately to local readers, but the sync
+      // promise resolves only after the verified server read-back succeeds.
+      data = next;
+      dataComparable = nextComparable;
+      if (!pendingPreference) {
+        let resolve;
+        let reject;
+        const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+        // Callers may ignore the promise (UI preference writes); failures still
+        // reject it for callers that await confirmation, without unhandled noise.
+        promise.catch(() => {});
+        pendingPreference = { timer: null, promise, resolve, reject };
+      }
+      const promise = pendingPreference.promise;
+      schedulePreferenceFlush();
+      if (!timeoutFn) {
+        try { flushPendingPreference(); } catch {}
+      }
+      return promise;
+    }
+
     function mutate(mutator) {
       const next = clone(data);
       mutator(next);
       // Change-based persistence: identical snapshots do not trigger a server
       // sync or bump the account revision. This keeps room scans, startup and
       // repeated reconciliation from spamming ExtensionSettings writes.
-      const nextComparable = clone(next);
-      delete nextComparable.revision;
-      const currentComparable = clone(data);
-      delete currentComparable.revision;
-      if (JSON.stringify(nextComparable) === JSON.stringify(currentComparable)) {
+      const nextComparable = comparableSerialization(next);
+      if (nextComparable === dataComparable) {
         return clone(data);
       }
-      next.revision = Number(next.revision || 0) + 1;
-      sync(next);
+      next.revision = Number(data.revision || 0) + 1;
+      // A critical write is always immediate. If a harmless preference write
+      // is pending, merge it into this verified snapshot before returning.
+      const pending = pendingPreference;
+      if (pending) {
+        clearPreferenceTimer(pending);
+        pendingPreference = null;
+      }
+      try {
+        sync(next);
+      } catch (error) {
+        data = clone(confirmedData);
+        dataComparable = comparableSerialization(data);
+        if (pending) pending.reject(error);
+        throw error;
+      }
+      if (pending) pending.resolve(true);
       return clone(data);
     }
 
@@ -619,12 +717,11 @@
         if (!isObject(copy) || JSON.stringify(copy).length > 12000) {
           throw new TypeError("Control settings must be a small plain object.");
         }
-        mutate(next => {
+        return queuePreference(next => {
           if (!isObject(next.controlSettings)) next.controlSettings = {};
           if (!isObject(next.controlSettings[key])) next.controlSettings[key] = {};
           next.controlSettings[key][participant] = copy;
         });
-        return true;
       },
       getControlLibrary(featureId) {
         const key = String(featureId || "");
@@ -874,12 +971,38 @@
       getPanelPositions: () => clone(data.panelPositions),
       setPanelPositions(value) {
         const positions = cleanPositions(value);
-        mutate(next => { next.panelPositions = positions; });
-        return true;
+        return queuePreference(next => { next.panelPositions = positions; });
       },
+      flush: () => flushPendingPreference(),
       getMigrationStatus: () => clone(data.migrations),
-      sync: () => sync(data)
+      sync: () => {
+        if (pendingPreference) return flushPendingPreference();
+        return sync(data);
+      }
     });
+
+    // Flush coalesced preferences when the page may be hidden or closed so a
+    // quick tab switch or refresh does not drop a harmless UI change.
+    if (typeof ROOT.addEventListener === "function") {
+      const flushOnHide = () => {
+        if (ROOT.document && ROOT.document.hidden === true) {
+          try { flushPendingPreference(); } catch (error) {
+            console.warn("[Puppet Client Storage] Could not flush preferences while hidden.", error);
+          }
+        }
+      };
+      const flushOnPageHide = () => {
+        try { flushPendingPreference(); } catch (error) {
+          console.warn("[Puppet Client Storage] Could not flush preferences before page exit.", error);
+        }
+      };
+      try {
+        ROOT.addEventListener("pagehide", flushOnPageHide);
+        if (ROOT.document && typeof ROOT.document.addEventListener === "function") {
+          ROOT.document.addEventListener("visibilitychange", flushOnHide);
+        }
+      } catch {}
+    }
     return api;
   }
 
