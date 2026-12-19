@@ -99,6 +99,8 @@
       validDomBlock(record.domBlocked) &&
       (record.allowPuppeteerSafemode === undefined ||
         typeof record.allowPuppeteerSafemode === "boolean") &&
+      (record.allowForcedSpeech === undefined ||
+        typeof record.allowForcedSpeech === "boolean") &&
       validSafemode(record.safemode) &&
       (record.allowRequests === undefined || typeof record.allowRequests === "boolean") &&
       Array.isArray(record.blockedMembers) &&

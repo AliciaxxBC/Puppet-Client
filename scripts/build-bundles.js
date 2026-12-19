@@ -37,6 +37,9 @@ const BUNDLES = {
     "Features/Executors/Type.js"
   ],
   "dist/Puppet-Client.runtime-3.js": [
+    "Features/Speech-Rules.js",
+    "Features/Executors/Speech-Controls.js",
+    "Features/Controls/Speech-Controls.js",
     "Features/Executors/Words.js",
     "Features/Text-Overlay-Shared.js",
     "Features/Executors/Text-Overlay.js",

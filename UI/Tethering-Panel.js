@@ -712,7 +712,7 @@
       container.appendChild(row);
     }
 
-    function renderSafetySection(permissionOn, permissionLocked, hasParent) {
+    function renderSafetySection(permissionOn, permissionLocked, hasParent, forcedSpeechOn = true) {
       const safety = section("Safety");
       safety.appendChild(make("p", "pc-tether-meta",
         "Safeword is an emergency escape. It clears your tether and Dom Client block immediately, even if your Puppeteer is offline."));
@@ -767,6 +767,32 @@
         permWrap.appendChild(lock);
       }
       actions.appendChild(permWrap);
+
+      const speechWrap = make("label", "pc-tether-perm");
+      const speechBox = make("input", "pc-checkbox");
+      speechBox.type = "checkbox";
+      speechBox.id = "pc-tether-allow-forced-speech";
+      speechBox.checked = forcedSpeechOn !== false;
+      speechBox.disabled = !hasParent;
+      speechBox.title = hasParent
+        ? "Allow your Puppeteer to send room messages as your character with Forced Speech."
+        : "Available while you are tethered to a Puppeteer.";
+      speechBox.addEventListener("change", () => {
+        if (!hasParent) {
+          speechBox.checked = true;
+          return;
+        }
+        const next = speechBox.checked === true;
+        act({ type: "allowForcedSpeech", enabled: next }, {
+          title: next ? "Forced Speech allowed" : "Forced Speech disabled",
+          message: next
+            ? "Your Puppeteer can now send room messages for you with Forced Speech."
+            : "Your Puppeteer can no longer use Forced Speech on your character.",
+          isError: false
+        });
+      });
+      speechWrap.append(speechBox, make("span", "pc-tether-perm-label", "Allow Puppeteer to use Forced Speech"));
+      actions.appendChild(speechWrap);
       safety.appendChild(actions);
       if (permissionLocked) {
         safety.appendChild(make("p", "pc-tether-meta pc-tether-perm-hint",
@@ -860,7 +886,7 @@
 
       if (blocked) {
         // Only Puppet-side status, Puppeteer information and emergency safety remain.
-        mainView.appendChild(renderSafetySection(permissionOn, permissionLocked, !!record?.parent));
+        mainView.appendChild(renderSafetySection(permissionOn, permissionLocked, !!record?.parent, record?.allowForcedSpeech !== false));
         return;
       }
 
@@ -1126,7 +1152,7 @@
       }
 
       // Safety: always separate and always available while tethered.
-      mainView.appendChild(renderSafetySection(permissionOn, permissionLocked, !!record?.parent));
+      mainView.appendChild(renderSafetySection(permissionOn, permissionLocked, !!record?.parent, record?.allowForcedSpeech !== false));
       refreshControlButtons();
     }
 
