@@ -14,11 +14,13 @@ Full diff from baseline `main` `9d83ed45ecd70561265038bb51cc9cb13bfed449` (v0.17
 2. **Uncategorized fetch failures were reported as `initialisation`.** Cross-realm Error checks in the loader caused plain network errors to lose classification. Fixed in `10dcc83`: fetch errors are classified as `network`, and deterministic manifest/compatibility errors are not retried.
 3. **Strict manifest validation could break the real build.** Build metadata was extended with `runtimeContract`/`protocolVersion` before the loader accepted them; the loader and build are now aligned and `Tests/Build.test.js` checks drift in allow-lists and version constants.
 4. **Stale documentation versions.** Loader/application/storage versions in current docs were updated to loader 0.16.0, application 0.18.0 and storage schema 3; the audit baseline keeps the true baseline values.
+5. **Node 22 CI failure after merge.** The first merge commit (`6cab33d`) failed CI because Node 22 cancelled three compatibility tests: `waitForElement` unref'd its timeout timer, so a pending promise could be left when the event loop emptied. Fixed on `fix/node22-compat-timer` by removing the Node-only `unref()`; timeout is still bounded and cleared on resolution. Both Node 22.24.0 and Node 26.15.1 pass all 209 tests with the final build `f7fc35d6b0d16270`.
 
 ## Evidence checked
 
-- `npm run build:bundles`: pass; four bundles and manifest generated for version `0.18.0`, build `8006ef5b3caa550b`.
-- `npm test`: 209 pass, 0 fail (25 test files).
+- `npm run build:bundles`: pass; four bundles and manifest generated for version `0.18.0`, final build `f7fc35d6b0d16270`.
+- `npm test`: 209 pass, 0 fail (25 test files) on Node 26 and on Node 22.24.0 (the CI Node version).
+- Initial merge CI run `50548027247` failed on Node 22; corrective fix branch `fix/node22-compat-timer` was verified locally on Node 22 before merging again.
 - `node --check` on loader, Core, UI, Features, Controls, Executors and scripts: pass.
 - `git diff --exit-code -- dist` after committing regenerated output: verified before merge.
 - Loader tests execute the real `Puppet-Client.user.js` against mocked fetch/DOM/crypto and cover:
@@ -44,4 +46,4 @@ Full diff from baseline `main` `9d83ed45ecd70561265038bb51cc9cb13bfed449` (v0.17
 
 ## Decision
 
-Approve the working-branch diff for merge to `main` after the version/docs commit passes the same build/test checks. Live-game verification remains an explicit outstanding limitation, not a passed check.
+Approve the corrective branch and final `main` release after Node 22 and Node 26 tests pass and published-file hashes match. Live-game verification remains an explicit outstanding limitation, not a passed check.
