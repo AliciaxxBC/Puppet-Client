@@ -19,6 +19,7 @@ Maintained source lives under `Core/`, `UI/` and `Features/`. Run `npm run build
 ## Architecture
 
 - `Core/Layers.js`: centralized stacking priorities (Blindness below the menu, menu below active Text Overlay, popups above overlays).
+- `Core/Branding.js`: embeds the supplied `puppetlogo.png` as a local data URI for the panel header and restore bubble.
 - `Core/Bond-Engine.js`: pure tether, consent, release, Safemode and transaction state machine.
 - `Core/Transport.js`: versioned `PUPPET/1` room and account-beep transport using the server sender identity.
 - `Core/Storage.js`: account data, durable event journal and last-controlled peer persisted through `Player.ExtensionSettings.PuppetClient`.

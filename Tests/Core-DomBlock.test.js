@@ -8,6 +8,7 @@ const vm = require("node:vm");
 
 const root = path.resolve(__dirname, "..");
 const coreSource = fs.readFileSync(path.join(root, "Core/Puppeteer-Core.js"), "utf8");
+const brandingSource = fs.readFileSync(path.join(root, "Core/Branding.js"), "utf8");
 const controlPanelSource = fs.readFileSync(path.join(root, "UI/Control-Panel.js"), "utf8");
 
 function plain(value) {
@@ -133,9 +134,29 @@ function createHarness() {
     window, document, console, setTimeout, clearTimeout, Date, Math,
     innerWidth: 1200, innerHeight: 800
   });
+  vm.runInContext(brandingSource, context, { filename: "Core/Branding.js" });
   vm.runInContext(coreSource, context, { filename: "Core/Puppeteer-Core.js" });
   return { window, document, body, context };
 }
+
+test("panel header and restore bubble use the supplied Puppet Client logo PNG instead of placeholder P marks", () => {
+  const env = createHarness();
+  env.window.PuppetClientPuppeteerCore.create({ id: "1" });
+  const png = fs.readFileSync(path.join(root, "puppetlogo.png"));
+  const expected = "data:image/png;base64," + png.toString("base64");
+  assert.equal(env.window.PuppetClientBranding.asset, "puppetlogo.png");
+  assert.equal(env.window.PuppetClientBranding.dataUri, expected,
+    "embedded branding must be the exact supplied PNG bytes");
+  const logos = env.body.querySelectorAll("img");
+  assert.ok(logos.length >= 2, "header mark and restore bubble both show the logo");
+  assert.ok(logos.every(img => img.src === expected), "all logo images use the local embedded asset");
+  const mark = env.body.querySelector(".pc-brand-mark");
+  assert.ok(mark && mark.children.some(child => child.tagName === "IMG"), "header mark contains the logo image");
+  assert.equal(mark.textContent, "", "placeholder P text is removed");
+  const bubble = env.body.querySelector("#pc-bubble");
+  assert.ok(bubble && bubble.children.some(child => child.tagName === "IMG"), "restore bubble contains the logo image");
+  assert.equal(bubble.textContent, "", "restore bubble has no placeholder P text");
+});
 
 test("Dom Client block immediately hides Dom navigation/views and blocks stale commands", () => {
   const env = createHarness();

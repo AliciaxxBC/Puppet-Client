@@ -399,3 +399,13 @@ Branch: `main` (latest `main` at `a1500d3`, v0.13.0). Work is done sequentially 
 - Safeword: `Core/Bond-Engine.js` `emergencyRelease` plus the `safeword` packet, Session local action `safeword`, and the Tethering Safety button. Targeted searches for timed Safeword disabling (timed/time-limited/temporary Safeword, disable Safeword timers, handlers, packets, settings, persistence) found no such feature. Only Safemode has temporary/permanent override timers, and the Tethering countdown timers belong to consent gates and the request popup. No obsolete Safeword timer exists to remove; Stage 4 will re-run the search and record the finding without changing Safeword.
 - Test baseline: `npm test` = 123 pass, 0 fail, 8 test files. No lint/typecheck script exists; build check is `npm run build:bundles` plus `git diff --exit-code -- dist`.
 - Stage 0 changes: documentation only (`PROGRESS.md`). Commit and push follow.
+- Stage 0 commit: `8f98f3d`; pushed to `main` (exit 0).
+
+### Stage 1 — Supplied logo integration
+
+- Located and retained the exact supplied asset `puppetlogo.png` at the repository root (1254x1254 RGBA PNG, 951428 bytes). No new logo was generated, redesigned or substituted.
+- Added `Core/Branding.js` (generated from the root `puppetlogo.png` bytes) exposing `window.PuppetClientBranding = { asset: "puppetlogo.png", mime: "image/png", dataUri: "data:image/png;base64,..." }`. The PNG is embedded locally so it loads with the verified bundle and never depends on an external image host. `scripts/build-bundles.js` includes `Core/Branding.js` in `dist/Puppet-Client.runtime-1.js` before the panel module.
+- `Core/Puppeteer-Core.js`: replaced the header placeholder `P` in `.pc-brand-mark` and the restore-bubble placeholder `P` in `#pc-bubble` with `<img>` elements using the embedded logo. Added aspect-preserving CSS (`object-fit: contain`, fixed square containers, hidden overflow) for 28 px header size and 42 px bubble size. No other letter `P` or unrelated icon was changed.
+- Tests: extended `Tests/Core-DomBlock.test.js` to load `Core/Branding.js` and assert the embedded data URI equals the exact `puppetlogo.png` bytes, and that the header mark and restore bubble render logo images with no placeholder text. `npm run build:bundles` pass; `node --check` pass; targeted `Core-DomBlock` + `Loader` tests = 20 pass, 0 fail. Full `npm test` is run again before push.
+- Live Bondage Club/browser visual check: **NOT TESTED** in the live game; logo rendering is covered by VM DOM tests and the production bundles build.
+- Version remains 0.13.0 until the final release stage; manifest regenerated (`build 649cc2703d643b01`).

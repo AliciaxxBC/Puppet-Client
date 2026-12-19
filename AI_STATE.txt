@@ -51,6 +51,7 @@ Core (all source, bundle assignment in scripts/build-bundles.js):
 - Core/Vendor-Mod-SDK.js — vendored Mod SDK 1.2.0; bootstrap; do not edit casually.
 - Core/Mod-SDK.js — single PuppetClient Mod SDK registration; exposes window.PuppetClientModSDK. bootstrap.
 - Core/Layers.js — frozen stacking priorities (BLINDNESS, WORDS, WATERMARK, PANEL, TEXT_OVERLAY, POPUP, TYPE_OVERLAY, ERROR_BADGE). WATERMARK sits below PANEL so the repeating watermark never hides the Puppet Client menu. runtime-1.
+- Core/Branding.js — generated from the supplied root `puppetlogo.png`; exposes `window.PuppetClientBranding` with the exact PNG bytes as a local base64 data URI. runtime-1, before Puppeteer-Core. Do not redesign or substitute the logo; regenerate only if the supplied PNG changes.
 - Core/Storage.js — ExtensionSettings schema 2, migration, clone/validate, panel positions, durable journal, verified sync. runtime-1.
 - Core/Puppeteer-Core.js — panel UI/runtime, dashboard selection, feature registry, layer CSS, same-button countdowns, remembered selection. runtime-1.
 - Core/Puppet-Core.js — puppet-side command registry, request/response, presence, authorization. runtime-1.
@@ -173,6 +174,11 @@ L. TASK 6 — PREMIUM GUI REDESIGN AND UNIFIED DESIGN SYSTEM (v0.12.0)
 - Saved-library routing: Control-Panel context passes the control's `item.id` to `Puppeteer-Core` featureApi `getLibrary(id)` / `setLibrary(value,id)`; Text Overlay uses key `text-overlay`. If that key is empty, the legacy 0.11 `control`-key library is read once and migrated to `text-overlay`. Regression test in `Tests/Core-DomBlock.test.js`.
 - Testing visual changes: `npm run build:bundles` then load the real `dist` bundles in a browser harness. A local temporary `.preview/harness.html` + `.preview/cdp.js` (Node + Chrome CDP) was used in Task 6; it is not committed. Screens captured and inspected at 1400x900 and 480x820 are in `Documentation/GUI-REDESIGN/` (before from baseline 0.11, after from 0.12); this is NOT live Bondage Club verification.
 - Version/build: loader @version 0.12.0 and LOADER_VERSION 0.12.0; package.json 0.12.0; manifest minLoaderVersion stays 0.10.1. Tests: 8 files, 112 tests via `npm test`.
+
+N. TASK 8 — LOGO INTEGRATION, SHARED DOM/SUB LOGS AND SAFEWORD INVESTIGATION (v0.14.0 in progress)
+- Supplied logo: root `puppetlogo.png` (1254x1254 RGBA) is the authoritative asset; it is retained and never redesigned. `Core/Branding.js` embeds its exact bytes as `data:image/png;base64,...` on `window.PuppetClientBranding`; runtime-1 includes it before `Core/Puppeteer-Core.js`. The panel header `.pc-brand-mark` and restore bubble `#pc-bubble` render `<img>` elements from that data URI with `object-fit: contain`; the old text `P` placeholders are gone. No other `P` or icon is replaced. The loader does not fetch an extra image file, so the single verified bundle set remains unchanged.
+- Shared logs architecture and UI: see later Task 8 stage notes in `PROGRESS.md` once implemented.
+- Safeword timed-disable investigation: no such feature exists in the repository; no Safeword code was removed or rewritten.
 
 M. TASK 7 — SAFEMODE MENU CLEANUP, PUPPETEER SAFEMODE PERMISSION, SAFEWORD-DEPENDENT LOCK AND SECURE REMOTE CONTROL (v0.13.0)
 - Safemode engine/state ownership: `Core/Bond-Engine.js` owns `account.safemode = { enabled, override, highWater }` with `getSafemode`, `setSafemode`, `setSafemodeOverride`, `touchSafemode`; `Core/Storage.js` validates/migrates/persists it; `Core/Session.js` runs local/expiry maintenance. Safemode blocks new requests/accepts; it never blocks Release or Safeword. The direct Tethering Safemode section (Enable/Temporary Override/Permanent Override/Restore/countdown) was removed from `UI/Tethering-Panel.js`; engine actions `safemode`/`safemode-override`, override expiry and high-water rollback protection remain.

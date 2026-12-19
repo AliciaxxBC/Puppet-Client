@@ -15,6 +15,7 @@ const BUNDLES = {
   ],
   "dist/Puppet-Client.runtime-1.js": [
     "Core/Layers.js",
+    "Core/Branding.js",
     "Core/Storage.js",
     "Core/Puppeteer-Core.js",
     "Core/Puppet-Core.js",

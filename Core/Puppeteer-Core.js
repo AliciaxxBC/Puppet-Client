@@ -1258,6 +1258,20 @@
       });
     }
 
+    function createLogoImage(alt) {
+      const branding = ROOT.PuppetClientBranding;
+      const src = branding && typeof branding.dataUri === "string" &&
+        branding.dataUri.startsWith("data:image/png;base64,")
+        ? branding.dataUri : "";
+      if (!src) return null;
+      const img = document.createElement("img");
+      img.src = src;
+      img.alt = String(alt || "Puppet Client logo");
+      img.draggable = false;
+      img.decoding = "async";
+      return img;
+    }
+
     function buildUI() {
       const style = text("style");
       style.id = "pc-core-style";
@@ -1301,7 +1315,8 @@
       /* Panel shell */
       #pc-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 14px;background:var(--pc-bg-header);border-bottom:1px solid var(--pc-border);cursor:move;touch-action:none;user-select:none}
       #pc-head .pc-brand-wrap{display:flex;align-items:center;gap:10px;min-width:0}
-      .pc-brand-mark{flex:0 0 auto;width:28px;height:28px;display:grid;place-items:center;border-radius:8px;background:var(--pc-surface-active);border:1px solid var(--pc-border-accent);color:var(--pc-accent-soft);font-size:13px;font-weight:800;letter-spacing:0}
+      .pc-brand-mark{flex:0 0 auto;width:28px;height:28px;display:grid;place-items:center;overflow:hidden;border-radius:8px;background:var(--pc-surface-active);border:1px solid var(--pc-border-accent);color:var(--pc-accent-soft);font-size:13px;font-weight:800;letter-spacing:0}
+      .pc-brand-mark img{width:100%;height:100%;object-fit:contain;display:block}
       #pc-brand{font-size:12px;font-weight:700;letter-spacing:.08em;color:var(--pc-text);line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
       #pc-subtitle{font-size:10px;font-weight:500;letter-spacing:.06em;color:var(--pc-text-3);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
       #pc-main{min-height:0;flex:1;display:grid;grid-template-columns:172px minmax(0,1fr)}
@@ -1426,7 +1441,8 @@
       .pc-empty span{color:var(--pc-text-3)}
 
       /* Floating restore bubble */
-      #pc-bubble{position:fixed;z-index:${PANEL_Z + 1};right:24px;bottom:24px;width:42px;height:42px;border-radius:12px;display:grid;place-items:center;background:var(--pc-surface-2);border:1px solid var(--pc-border-accent);color:var(--pc-accent-text);font:700 16px var(--pc-font);box-shadow:0 8px 24px rgba(0,0,0,.5);cursor:grab;touch-action:none;user-select:none;transition:background var(--pc-ease),border-color var(--pc-ease),transform var(--pc-ease)}
+      #pc-bubble{position:fixed;z-index:${PANEL_Z + 1};right:24px;bottom:24px;width:42px;height:42px;border-radius:12px;display:grid;place-items:center;overflow:hidden;padding:0;background:var(--pc-surface-2);border:1px solid var(--pc-border-accent);color:var(--pc-accent-text);font:700 16px var(--pc-font);box-shadow:0 8px 24px rgba(0,0,0,.5);cursor:grab;touch-action:none;user-select:none;transition:background var(--pc-ease),border-color var(--pc-ease),transform var(--pc-ease)}
+      #pc-bubble img{width:100%;height:100%;object-fit:contain;display:block;pointer-events:none}
       #pc-bubble:hover{background:var(--pc-surface-active);border-color:var(--pc-accent)}
       #pc-bubble:focus-visible{outline:none;box-shadow:var(--pc-ring)}
 
@@ -1479,8 +1495,15 @@
       const brand = document.createElement("div");
       brand.className = "pc-brand-wrap";
 
+      const brandMark = text("span", "P", "pc-brand-mark");
+      const brandLogo = createLogoImage("Puppet Client logo");
+      if (brandLogo) {
+        brandMark.textContent = "";
+        brandMark.appendChild(brandLogo);
+      }
+
       brand.append(
-        text("span", "P", "pc-brand-mark"),
+        brandMark,
         (() => {
           const copy = document.createElement("div");
           copy.append(
@@ -1593,6 +1616,11 @@
       bubble.type = "button";
       bubble.title = "Restore Puppet Client";
       bubble.setAttribute("aria-label", "Restore Puppet Client window");
+      const bubbleLogo = createLogoImage("Puppet Client logo");
+      if (bubbleLogo) {
+        bubble.textContent = "";
+        bubble.appendChild(bubbleLogo);
+      }
       bubble.hidden = true;
 
       document.body.append(panel, bubble);
