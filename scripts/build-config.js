@@ -24,6 +24,7 @@ const BUNDLES = Object.freeze({
     "Core/Layers.js",
     "Core/Compatibility.js",
     "Core/Contracts.js",
+    "Core/Health.js",
     "Core/Activity-Log.js",
     "Core/Branding.js",
     "Core/Control-State.js",

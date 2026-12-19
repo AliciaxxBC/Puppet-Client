@@ -41,7 +41,7 @@
     console.info(PREFIX,"Loader already started on this page; skipping duplicate execution.");
     return;
   }
-  const state={status:"downloading",commit:null,executed:0,startedAt:Date.now(),failureCategory:null,activeVersion:null,failedVersion:null,health:null};
+  const state={status:"downloading",commit:null,executed:0,startedAt:Date.now(),loaderVersion:LOADER_VERSION,failureCategory:null,activeVersion:null,failedVersion:null,health:null};
   ROOT[BOOTSTRAP_KEY]=state;
   const log=(...args)=>console.info(PREFIX,...args);
   const warn=(...args)=>console.warn(PREFIX,...args);
@@ -404,6 +404,7 @@
       if (!ROOT.PuppetClientTethering) missing.push("PuppetClientTethering");
       if (!ROOT.PuppetClientLogs) missing.push("PuppetClientLogs");
       if (!ROOT.PuppetClientCompat) missing.push("PuppetClientCompat");
+      if (!ROOT.PuppetClientHealth || typeof ROOT.PuppetClientHealth.report !== "function") missing.push("PuppetClientHealth");
       if (!ROOT.PuppetClientModSDK?.api) missing.push("PuppetClientModSDK (Mod SDK registration)");
       return {ready:missing.length===0,missing};
     }
@@ -562,6 +563,7 @@
         puppeteerTransport = nextPuppeteerTransport;
         puppetTransport = nextPuppetTransport;
         memberNumber = nextMember;
+        ROOT.PuppetClientHealth?.logSummary?.({requireAccount:true});
         console.info("[Puppet Client] Unified account runtime connected for member " + nextMember + ".");
         return true;
       } catch (error) {
@@ -716,6 +718,9 @@
     state.failureCategory=null;
     state.activeVersion=manifest.version;
     state.failedVersion=null;
+    if(ROOT.PuppetClientHealth&&typeof ROOT.PuppetClientHealth.logSummary==="function"){
+      try{ROOT.PuppetClientHealth.logSummary();}catch{}
+    }
     log("Module loading complete for build"+(manifest.buildId?" "+manifest.buildId:"")+"; account runtime monitor started.");
   }
 
