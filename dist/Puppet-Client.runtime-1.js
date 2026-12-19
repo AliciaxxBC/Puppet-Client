@@ -26,6 +26,815 @@
   console.info("[Puppet Client Layers] Centralized stacking order ready.");
 })();
 
+/* ===== Puppet Client source: Core/Compatibility.js ===== */
+/* Puppet Client compatibility and capability layer.
+ * Central, read-only checks for external game/SDK features, owned hook
+ * registration, bounded DOM waiting and feature status reporting.
+ * This layer reports missing capabilities; it never fakes a working fallback.
+ */
+(() => {
+  "use strict";
+  const ROOT = typeof window !== "undefined" ? window : globalThis;
+  const FEATURE_STATES = Object.freeze([
+    "available", "initialising", "active", "degraded",
+    "unsupported", "failed", "stopped"
+  ]);
+  const features = new Map();
+  const hooks = new Map();
+  const capabilityDefs = new Map();
+  const hookStats = { installed: 0, rejected: 0, errors: 0, missingApi: 0 };
+
+  function clone(value) {
+    return value == null ? value : JSON.parse(JSON.stringify(value));
+  }
+
+  function resolvePath(path) {
+    const parts = String(path || "").split(".");
+    let current = ROOT;
+    for (const part of parts) {
+      if (current == null) return undefined;
+      try { current = current[part]; }
+      catch { return undefined; }
+    }
+    return current;
+  }
+
+  function typeOf(value) {
+    if (value === null) return "null";
+    if (Array.isArray(value)) return "array";
+    return typeof value;
+  }
+
+  function defineCapability(name, definition) {
+    if (typeof name !== "string" || !name) throw new TypeError("Capability name is required.");
+    if (!definition || typeof definition !== "object") throw new TypeError("Capability definition is required.");
+    capabilityDefs.set(name, Object.freeze({
+      name,
+      required: definition.required === true,
+      description: String(definition.description || ""),
+      test: typeof definition.test === "function" ? definition.test : null
+    }));
+    return true;
+  }
+
+  function describeCapability(name) {
+    const definition = capabilityDefs.get(name);
+    if (!definition) return { name: String(name), available: false, type: "undefined", required: false, detail: "unknown capability" };
+    let outcome;
+    try {
+      outcome = definition.test ? definition.test(ROOT) : { available: false };
+    } catch (error) {
+      outcome = { available: false, detail: "probe failed: " + String(error && error.message || error) };
+    }
+    if (typeof outcome === "boolean") outcome = { available: outcome };
+    const available = !!(outcome && outcome.available === true);
+    return {
+      name,
+      available,
+      type: outcome && outcome.type ? String(outcome.type) : (available ? "available" : "undefined"),
+      required: definition.required,
+      description: definition.description,
+      detail: outcome && outcome.detail ? String(outcome.detail) : (available ? "available" : "missing")
+    };
+  }
+
+  function probe(requiredNames = []) {
+    const snapshot = {};
+    for (const name of capabilityDefs.keys()) snapshot[name] = describeCapability(name);
+    const required = requiredNames.length
+      ? requiredNames
+      : [...capabilityDefs.values()].filter(item => item.required).map(item => item.name);
+    const missingRequired = required.filter(name => {
+      const entry = snapshot[name] || describeCapability(name);
+      snapshot[name] = entry;
+      return entry.available !== true;
+    });
+    return {
+      available: missingRequired.length === 0,
+      required,
+      missingRequired,
+      capabilities: clone(snapshot)
+    };
+  }
+
+  function safeCall(target, methodName, args = []) {
+    const owner = typeof target === "string" ? resolvePath(target) : target;
+    const fn = owner && owner[methodName];
+    if (typeof fn !== "function") {
+      return { ok: false, available: false, value: undefined, error: "Capability " + String(methodName) + " is unavailable." };
+    }
+    try {
+      return { ok: true, available: true, value: fn.apply(owner, Array.isArray(args) ? args : [args]), error: null };
+    } catch (error) {
+      return { ok: false, available: true, value: undefined, error: String(error && error.message || error) };
+    }
+  }
+
+  // Register one hook for one owner. Repeated registration for the same owner
+  // and function returns the existing handle, and cleanup is safe to repeat.
+  function registerHook(owner, functionName, priority, handler) {
+    if (typeof owner !== "string" || !owner || typeof functionName !== "string" || !functionName) {
+      throw new TypeError("Hook registration requires an owner and function name.");
+    }
+    if (typeof handler !== "function") throw new TypeError("Hook handler must be a function.");
+    const key = owner + ":" + functionName;
+    const existing = hooks.get(key);
+    if (existing) {
+      existing.refCount += 1;
+      return {
+        installed: true,
+        reused: true,
+        dispose() { releaseHook(key); }
+      };
+    }
+    const sdk = ROOT.PuppetClientModSDK;
+    const api = sdk && sdk.api;
+    if (!api || typeof api.hookFunction !== "function") {
+      hookStats.rejected += 1;
+      hookStats.missingApi += 1;
+      return {
+        installed: false,
+        reused: false,
+        error: "Mod SDK hook API is unavailable.",
+        dispose() {}
+      };
+    }
+    let remove = null;
+    const wrapped = (args, next) => {
+      try {
+        return handler(args, typeof next === "function" ? next : () => undefined);
+      } catch (error) {
+        hookStats.errors += 1;
+        try {
+          console.error("[Puppet Client Compat] Hook '" + owner + ":" + functionName + "' failed; passing through.", error);
+        } catch {}
+        return typeof next === "function" ? next(args) : undefined;
+      }
+    };
+    try {
+      remove = api.hookFunction(functionName, Number(priority) || 0, wrapped);
+    } catch (error) {
+      hookStats.rejected += 1;
+      return {
+        installed: false,
+        reused: false,
+        error: String(error && error.message || error),
+        dispose() {}
+      };
+    }
+    const record = {
+      owner,
+      functionName,
+      wrapped,
+      remove: typeof remove === "function" ? remove : null,
+      installedAt: Date.now(),
+      refCount: 1
+    };
+    hooks.set(key, record);
+    hookStats.installed += 1;
+    return {
+      installed: true,
+      reused: false,
+      dispose() { releaseHook(key); }
+    };
+  }
+
+  function releaseHook(key) {
+    const record = hooks.get(key);
+    if (!record) return false;
+    record.refCount -= 1;
+    if (record.refCount > 0) return false;
+    hooks.delete(key);
+    if (record.remove) {
+      try { record.remove(); }
+      catch (error) { console.warn("[Puppet Client Compat] Hook cleanup failed:", error); }
+    }
+    return true;
+  }
+
+  function setFeatureStatus(name, state, detail = "") {
+    const id = String(name || "");
+    if (!id) throw new TypeError("Feature status requires a name.");
+    const next = FEATURE_STATES.includes(state) ? state : "failed";
+    const previous = features.get(id);
+    const record = {
+      id,
+      state: next,
+      detail: String(detail || ""),
+      updatedAt: Date.now(),
+      previousState: previous ? previous.state : null
+    };
+    features.set(id, record);
+    return clone(record);
+  }
+
+  function getFeatureStatuses() {
+    const result = {};
+    for (const [id, record] of features.entries()) result[id] = clone(record);
+    return result;
+  }
+
+  // Bounded wait for a game DOM element. Stops after the timeout and never
+  // starts more than one observer.
+  function waitForElement(selector, options = {}) {
+    const doc = (options.document || ROOT.document);
+    if (!doc || typeof doc.querySelector !== "function") return Promise.resolve(null);
+    let immediate = null;
+    try { immediate = doc.querySelector(selector); } catch {}
+    if (immediate) return Promise.resolve(immediate);
+    const timeoutMs = Math.max(0, Math.min(30000, Number(options.timeoutMs) || 5000));
+    const Observer = options.MutationObserver || ROOT.MutationObserver;
+    if (!Observer || typeof doc.querySelector !== "function") return Promise.resolve(null);
+    return new Promise(resolve => {
+      let done = false;
+      let observer = null;
+      let timer = null;
+      const finish = element => {
+        if (done) return;
+        done = true;
+        if (observer) { try { observer.disconnect(); } catch {} }
+        if (timer !== null && typeof clearTimeout === "function") clearTimeout(timer);
+        resolve(element || null);
+      };
+      try {
+        observer = new Observer(() => {
+          let found = null;
+          try { found = doc.querySelector(selector); } catch {}
+          if (found) finish(found);
+        });
+        observer.observe(doc.documentElement || doc.body || doc, { childList: true, subtree: true });
+      } catch {
+        finish(null);
+        return;
+      }
+      timer = setTimeout(() => finish(null), timeoutMs);
+      if (timer && typeof timer.unref === "function") timer.unref();
+    });
+  }
+
+  // Default game/SDK capabilities. Required means essential for the core
+  // client; optional capabilities only degrade the feature that needs them.
+  defineCapability("modSdk.registerMod", {
+    required: true,
+    description: "Mod SDK registration API",
+    test: root => ({ available: !!root.bcModSdk && typeof root.bcModSdk.registerMod === "function", type: typeOf(root.bcModSdk && root.bcModSdk.registerMod) })
+  });
+  defineCapability("modSdk.hookFunction", {
+    required: true,
+    description: "Mod SDK hook API on our registration",
+    test: root => ({ available: !!(root.PuppetClientModSDK && root.PuppetClientModSDK.api && typeof root.PuppetClientModSDK.api.hookFunction === "function"), type: typeOf(root.PuppetClientModSDK && root.PuppetClientModSDK.api && root.PuppetClientModSDK.api.hookFunction) })
+  });
+  defineCapability("game.ServerSend", {
+    required: true,
+    description: "ServerSend function",
+    test: root => ({ available: typeof root.ServerSend === "function", type: typeOf(root.ServerSend) })
+  });
+  defineCapability("game.ChatRoomMessage", {
+    required: true,
+    description: "ChatRoomMessage function",
+    test: root => ({ available: typeof root.ChatRoomMessage === "function", type: typeOf(root.ChatRoomMessage) })
+  });
+  defineCapability("game.ServerPlayerExtensionSettingsSync", {
+    required: false,
+    description: "Extension settings sync function (required after login)",
+    test: root => ({ available: typeof root.ServerPlayerExtensionSettingsSync === "function", type: typeOf(root.ServerPlayerExtensionSettingsSync) })
+  });
+  defineCapability("game.Player", {
+    required: false,
+    description: "Logged-in Player object (required after login)",
+    test: root => {
+      const member = Number(root.Player && root.Player.MemberNumber);
+      const available = Number.isSafeInteger(member) && member > 0 && !!root.Player.ExtensionSettings && typeof root.Player.ExtensionSettings === "object";
+      return { available, type: typeOf(root.Player), detail: available ? "logged in with account settings" : "Player or ExtensionSettings unavailable" };
+    }
+  });
+  defineCapability("game.ChatRoomCharacter", {
+    required: false,
+    description: "Room character list for targeted room delivery",
+    test: root => ({ available: Array.isArray(root.ChatRoomCharacter), type: typeOf(root.ChatRoomCharacter) })
+  });
+  defineCapability("dom.chatInput", {
+    required: false,
+    description: "Chat input element #InputChat",
+    test: root => {
+      const doc = root.document;
+      let node = null;
+      try { node = doc && typeof doc.getElementById === "function" ? doc.getElementById("InputChat") : null; } catch {}
+      return { available: !!node, type: node ? "element" : "undefined" };
+    }
+  });
+  defineCapability("dom.body", {
+    required: true,
+    description: "Document body for UI mounting",
+    test: root => ({ available: !!(root.document && root.document.body), type: typeOf(root.document && root.document.body) })
+  });
+
+  const api = Object.freeze({
+    FEATURE_STATES,
+    defineCapability,
+    describeCapability,
+    probe,
+    safeCall,
+    registerHook,
+    releaseHook,
+    setFeatureStatus,
+    getFeatureStatuses,
+    waitForElement,
+    getHooks: () => [...hooks.values()].map(item => ({ owner: item.owner, functionName: item.functionName, refCount: item.refCount })),
+    getStats: () => ({ ...hookStats, activeHooks: hooks.size, featureStates: [...features.values()].map(item => ({ id: item.id, state: item.state })) }),
+    reset() {
+      for (const key of [...hooks.keys()]) {
+        const record = hooks.get(key);
+        if (record) record.refCount = 1;
+        releaseHook(key);
+      }
+      features.clear();
+      hookStats.installed = 0;
+      hookStats.rejected = 0;
+      hookStats.errors = 0;
+      hookStats.missingApi = 0;
+    }
+  });
+  ROOT.PuppetClientCompat = api;
+  console.info("[Puppet Client Compat] Capability and hook compatibility layer ready.");
+})();
+
+/* ===== Puppet Client source: Core/Contracts.js ===== */
+/* Puppet Client internal module contracts.
+ * Documents and validates the public interfaces modules rely on. Validation
+ * reports the module and missing member; it never substitutes fake methods.
+ */
+(() => {
+  "use strict";
+  const ROOT = typeof window !== "undefined" ? window : globalThis;
+  const CONTRACT_VERSION = 1;
+
+  const CONTRACTS = Object.freeze({
+    PuppetClientCompat: {
+      required: true,
+      requiredMethods: ["defineCapability", "describeCapability", "probe", "safeCall", "registerHook", "setFeatureStatus", "getFeatureStatuses", "getStats"],
+      optionalMethods: ["waitForElement", "releaseHook"]
+    },
+    PuppetClientStorage: {
+      required: true,
+      requiredProps: ["key", "version"],
+      requiredMethods: ["create"],
+      instanceRequiredMethods: [
+        "getSnapshot", "getRelationshipRecord", "saveRelationshipRecord", "saveWorldRecords",
+        "getPeerRecord", "savePeerRecord", "removePeerRecord", "getAllRecords",
+        "getFeatureState", "setFeatureState", "removeFeatureState",
+        "getControlSettings", "setControlSettings", "getControlLibrary", "setControlLibrary",
+        "getImposedControls", "getImposedControl", "saveImposedControl", "removeImposedControl", "clearImposedControls",
+        "getRequestedControls", "getRequestedControl", "saveRequestedControl", "removeRequestedControl", "clearRequestedControls",
+        "clearControlsForPeer", "getControlHistory", "appendControlHistory",
+        "getActivityLog", "appendActivityLog", "getJournal", "appendJournal", "ackJournal", "getJournalHealth",
+        "getLastControlledPeer", "setLastControlledPeer", "getPanelPositions", "setPanelPositions",
+        "getMigrationStatus", "sync"
+      ]
+    },
+    PuppetClientTransport: {
+      required: true,
+      requiredProps: ["protocol", "version"],
+      requiredMethods: ["create", "createSession", "sendRoom", "sendBeep", "sendTargeted", "status", "stop"],
+      optionalMethods: ["reinstall", "nextMessageId"]
+    },
+    PuppetBondEngine: {
+      required: true,
+      requiredProps: ["VERSION"],
+      requiredMethods: [
+        "createWorld", "snapshot", "hydrateWorld", "activeBond", "requestBond", "acceptRequest",
+        "confirmTransaction", "prepareTransaction", "finalizeTransaction", "releaseBond",
+        "reconcileAll", "reconcilePair", "authorizeCommand", "receive", "emergencyRelease",
+        "getSafemode", "setSafemode", "setDomBlock", "canBlockDom"
+      ],
+      optionalMethods: ["setAllowForcedSpeech", "setAllowPuppeteerSafemode", "setPuppetSafemode"]
+    },
+    PuppetClientSession: {
+      required: true,
+      requiredMethods: ["create"]
+    },
+    PuppetClientPuppeteerCore: {
+      required: true,
+      requiredMethods: ["create"]
+    },
+    PuppetClientPuppetCore: {
+      required: true,
+      requiredProps: ["protocol"],
+      requiredMethods: ["create"]
+    },
+    PuppetClientControls: {
+      required: true,
+      requiredProps: ["SCHEMA_VERSION"],
+      requiredMethods: ["classifyCommand", "commandForControl", "createRecord", "attachRuntime", "get", "set", "sync", "resetForPeer"]
+    },
+    PuppetClientPuppeteerFeatures: {
+      required: true,
+      requiredMethods: ["registerModule", "unregisterModule", "compose", "getModules", "getInstalledModules", "stop"]
+    },
+    PuppetClientPuppetFeatures: {
+      required: true,
+      requiredMethods: ["registerModule", "unregisterModule", "compose", "getModules", "getInstalledModules", "stop"]
+    },
+    PuppetClientActivityLog: {
+      required: false,
+      requiredMethods: ["validate", "build", "describe"]
+    },
+    PuppetClientPuppeteer: {
+      required: true,
+      requiredMethods: ["registerFeature", "getFeatureIds", "attachTransport", "setIdentity"]
+    },
+    PuppetClientPuppet: {
+      required: false,
+      requiredMethods: ["registerCommand", "attachTransport", "stop"]
+    }
+  });
+
+  function validateModule(name, target = ROOT) {
+    const contract = CONTRACTS[name];
+    if (!contract) {
+      return { module: name, ok: false, required: false, missing: ["contract definition"], errors: ["Unknown module contract: " + name] };
+    }
+    const api = target ? target[name] : undefined;
+    if (!api || typeof api !== "object") {
+      return {
+        module: name,
+        ok: false,
+        required: contract.required,
+        missing: [name],
+        errors: [name + " is not loaded"]
+      };
+    }
+    const missing = [];
+    for (const prop of contract.requiredProps || []) {
+      if (api[prop] === undefined || api[prop] === null) missing.push(prop);
+    }
+    for (const method of contract.requiredMethods || []) {
+      if (typeof api[method] !== "function") missing.push(method + "()");
+    }
+    return {
+      module: name,
+      ok: missing.length === 0,
+      required: contract.required,
+      missing,
+      errors: missing.length ? [name + " is missing: " + missing.join(", ")] : []
+    };
+  }
+
+  function validateInstance(contractName, instance) {
+    const contract = CONTRACTS[contractName];
+    if (!contract || !Array.isArray(contract.instanceRequiredMethods)) {
+      return { module: contractName, ok: false, missing: ["instance contract"], errors: ["No instance contract for " + contractName] };
+    }
+    if (!instance || typeof instance !== "object") {
+      return { module: contractName, ok: false, missing: [contractName + " instance"], errors: ["Instance is unavailable"] };
+    }
+    const missing = contract.instanceRequiredMethods.filter(method => typeof instance[method] !== "function");
+    return {
+      module: contractName + " instance",
+      ok: missing.length === 0,
+      missing,
+      errors: missing.length ? ["Missing instance methods: " + missing.join(", ")] : []
+    };
+  }
+
+  function validateAll(target = ROOT, options = {}) {
+    const results = [];
+    for (const name of Object.keys(CONTRACTS)) {
+      const contract = CONTRACTS[name];
+      if (options.loadedOnly && !target[name]) continue;
+      results.push(validateModule(name, target));
+    }
+    const failed = results.filter(result => !result.ok && result.required).map(result => result.module);
+    const optionalMissing = results.filter(result => !result.ok && !result.required).map(result => result.module);
+    return {
+      contractVersion: CONTRACT_VERSION,
+      ok: failed.length === 0,
+      failed,
+      optionalMissing,
+      modules: results
+    };
+  }
+
+  function assertModule(name, target = ROOT) {
+    const result = validateModule(name, target);
+    if (!result.ok && result.required) {
+      const error = new Error("Module contract failed for " + name + ": missing " + result.missing.join(", "));
+      error.code = "CONTRACT_MISMATCH";
+      error.module = name;
+      error.missing = result.missing;
+      throw error;
+    }
+    return result;
+  }
+
+  const api = Object.freeze({
+    CONTRACT_VERSION,
+    CONTRACTS: Object.freeze(Object.keys(CONTRACTS)),
+    validateModule,
+    validateInstance,
+    validateAll,
+    assertModule,
+    getContract: name => CONTRACTS[name] ? JSON.parse(JSON.stringify(CONTRACTS[name])) : null
+  });
+  ROOT.PuppetClientContracts = api;
+  console.info("[Puppet Client Contracts] Module contracts ready.");
+})();
+
+/* ===== Puppet Client source: Core/Health.js ===== */
+/* Puppet Client health and diagnostics.
+ * Reports component state, versions and capabilities without account data,
+ * messages or private player information. Never reports ready when an
+ * essential component is missing.
+ */
+(() => {
+  "use strict";
+  const ROOT = typeof window !== "undefined" ? window : globalThis;
+  const RUNTIME_CONTRACT_VERSION = 1;
+  const MANIFEST_FORMAT_VERSION = 1;
+  const PROTOCOL_VERSION = "PUPPET/1";
+  const checks = new Map();
+  let lastLoggedSignature = null;
+
+  function readLoaderState() {
+    const state = ROOT.__PUPPET_CLIENT_REMOTE_LOADER__;
+    if (!state || typeof state !== "object") return null;
+    return {
+      loaderVersion: state.loaderVersion || null,
+      applicationVersion: state.version || state.activeVersion || null,
+      manifestVersion: MANIFEST_FORMAT_VERSION,
+      buildId: state.buildId || null,
+      commit: state.commit || null,
+      status: state.status || null,
+      failureCategory: state.failureCategory || null,
+      failedVersion: state.failedVersion || null
+    };
+  }
+
+  function sdkStatus() {
+    const registration = ROOT.PuppetClientModSDK;
+    const sdk = ROOT.bcModSdk;
+    const registered = !!(registration && registration.api && typeof registration.api.hookFunction === "function");
+    let listed = false;
+    try {
+      listed = !!(sdk && typeof sdk.getModsInfo === "function" &&
+        sdk.getModsInfo().some(mod => mod && mod.name === "PuppetClient"));
+    } catch {}
+    const identityVersion = registration && registration.identity ? registration.identity.version : null;
+    return {
+      registered,
+      listed,
+      identityVersion,
+      detail: registered && listed ? "registered and listed" : registered ? "registered; mod list unavailable" : "registration missing"
+    };
+  }
+
+  function transportStatus() {
+    const transport = ROOT.PuppetClientTransport;
+    if (!transport || typeof transport.status !== "function") {
+      return { available: false, roomHookReady: false, beepHookReady: false, detail: "transport unavailable" };
+    }
+    try {
+      const status = transport.status();
+      return {
+        available: true,
+        roomHookReady: status.roomHookReady === true,
+        beepHookReady: status.beepHookReady === true,
+        subscribers: Number(status.subscribers) || 0,
+        stats: status.stats ? { ...status.stats } : null,
+        detail: status.roomHookReady ? (status.beepHookReady ? "room and beep hooks ready" : "room hook ready; beep hook optional unavailable") : "room hook missing"
+      };
+    } catch (error) {
+      return { available: false, roomHookReady: false, beepHookReady: false, detail: "status failed: " + String(error && error.message || error) };
+    }
+  }
+
+  function storageStatus(requireAccount = false) {
+    const store = ROOT.PuppetClientAccountStore;
+    if (!store) {
+      return {
+        available: !requireAccount,
+        initialized: false,
+        schemaVersion: null,
+        migrations: null,
+        detail: requireAccount ? "account store missing" : "waiting for account login"
+      };
+    }
+    try {
+      const snapshot = typeof store.getSnapshot === "function" ? store.getSnapshot() : null;
+      const migrations = typeof store.getMigrationStatus === "function" ? store.getMigrationStatus() : null;
+      const schemaVersion = snapshot && Number.isFinite(snapshot.schemaVersion) ? snapshot.schemaVersion : null;
+      return {
+        available: !!snapshot && schemaVersion !== null,
+        initialized: true,
+        schemaVersion,
+        migrations: migrations ? { schema: migrations.schema ?? null, textOverlay: migrations.textOverlay === true, panelPositions: migrations.panelPositions === true } : null,
+        detail: schemaVersion !== null ? "account store schema " + schemaVersion : "account store did not return a snapshot"
+      };
+    } catch (error) {
+      return { available: false, initialized: false, schemaVersion: null, migrations: null, detail: "account store read failed: " + String(error && error.message || error) };
+    }
+  }
+
+  function moduleStatus() {
+    const contracts = ROOT.PuppetClientContracts;
+    if (!contracts || typeof contracts.validateAll !== "function") {
+      return { available: false, ok: false, failed: ["PuppetClientContracts"], optionalMissing: [], detail: "contract validator unavailable" };
+    }
+    try {
+      const result = contracts.validateAll(ROOT);
+      return {
+        available: true,
+        ok: result.ok === true,
+        failed: [...result.failed],
+        optionalMissing: [...result.optionalMissing],
+        detail: result.ok ? "required module contracts satisfied" : "missing contract requirements: " + result.failed.join(", ")
+      };
+    } catch (error) {
+      return { available: false, ok: false, failed: ["module validation"], optionalMissing: [], detail: String(error && error.message || error) };
+    }
+  }
+
+  function capabilityStatus(requireAccount = false) {
+    const compat = ROOT.PuppetClientCompat;
+    if (!compat || typeof compat.probe !== "function") {
+      return { available: false, ok: false, missingRequired: ["PuppetClientCompat"], capabilities: {}, detail: "capability layer unavailable" };
+    }
+    try {
+      const requiredNames = [
+        "modSdk.registerMod", "modSdk.hookFunction", "game.ServerSend",
+        "game.ChatRoomMessage", "dom.body"
+      ];
+      if (requireAccount) requiredNames.push("game.Player", "game.ServerPlayerExtensionSettingsSync");
+      const probe = compat.probe(requiredNames);
+      return {
+        available: true,
+        ok: probe.available === true,
+        missingRequired: [...probe.missingRequired],
+        capabilities: probe.capabilities || {},
+        detail: probe.available ? "required capabilities available" : "missing capabilities: " + probe.missingRequired.join(", ")
+      };
+    } catch (error) {
+      return { available: false, ok: false, missingRequired: ["capability probe"], capabilities: {}, detail: String(error && error.message || error) };
+    }
+  }
+
+  function featureStatus() {
+    const compat = ROOT.PuppetClientCompat;
+    const states = compat && typeof compat.getFeatureStatuses === "function" ? compat.getFeatureStatuses() : {};
+    const degraded = [];
+    const failed = [];
+    const stopped = [];
+    let active = 0;
+    for (const [id, record] of Object.entries(states)) {
+      if (!record) continue;
+      if (record.state === "degraded" || record.state === "unsupported") degraded.push(id);
+      else if (record.state === "failed") failed.push(id);
+      else if (record.state === "stopped") stopped.push(id);
+      else if (record.state === "active") active += 1;
+    }
+    return { total: Object.keys(states).length, active, degraded, failed, stopped, states };
+  }
+
+  function uiStatus() {
+    const mounted = !!(ROOT.PuppetClientPuppeteer && ROOT.PuppetClientTethering);
+    return {
+      mounted,
+      detail: mounted ? "panel and tethering tab registered" : "panel or tethering tab missing"
+    };
+  }
+
+  function registerCheck(name, definition) {
+    if (typeof name !== "string" || !name) throw new TypeError("Health check requires a name.");
+    if (!definition || typeof definition.test !== "function") throw new TypeError("Health check requires test().");
+    checks.set(name, {
+      essential: definition.essential === true,
+      test: definition.test
+    });
+    return () => checks.delete(name);
+  }
+
+  function report(options = {}) {
+    const requireAccount = options.requireAccount === true;
+    const loader = readLoaderState();
+    const sdk = sdkStatus();
+    const transport = transportStatus();
+    const storage = storageStatus(requireAccount);
+    const modules = moduleStatus();
+    const capabilities = capabilityStatus(requireAccount);
+    const features = featureStatus();
+    const ui = uiStatus();
+
+    const failed = [];
+    const degraded = [];
+    if (!sdk.registered) failed.push("Mod SDK registration");
+    if (!modules.ok) failed.push("module contracts");
+    if (!capabilities.ok) failed.push("required game capabilities");
+    if (!transport.available || !transport.roomHookReady) failed.push("transport room hook");
+    if (!ui.mounted) failed.push("UI mount");
+    if (!storage.available) failed.push("account storage");
+    if (!transport.beepHookReady) degraded.push("account-beep hook (cross-room fallback unavailable)");
+    for (const id of features.failed) degraded.push("feature failed: " + id);
+    for (const id of features.degraded) degraded.push("feature degraded: " + id);
+    if (sdk.registered && !sdk.listed) degraded.push("Mod SDK mod list unavailable");
+
+    for (const [name, check] of checks.entries()) {
+      let value;
+      try {
+        value = check.test(ROOT);
+      } catch (error) {
+        value = { ok: false, detail: String(error && error.message || error) };
+      }
+      if (typeof value === "boolean") value = { ok: value };
+      value = value || {};
+      if (value.ok === false) {
+        if (check.essential) failed.push(name);
+        else degraded.push(name);
+      } else if (value.degraded === true) {
+        degraded.push(name + (value.detail ? ": " + value.detail : ""));
+      }
+    }
+
+    const summary = {
+      ready: failed.length === 0,
+      accountReady: failed.length === 0 && storage.available && storage.initialized,
+      failed: [...new Set(failed)],
+      degraded: [...new Set(degraded)]
+    };
+    return {
+      ready: summary.ready,
+      accountReady: summary.accountReady,
+      summary,
+      runtimeContract: RUNTIME_CONTRACT_VERSION,
+      manifestVersion: MANIFEST_FORMAT_VERSION,
+      protocol: PROTOCOL_VERSION,
+      loader,
+      sdk,
+      transport,
+      storage,
+      modules,
+      capabilities,
+      features,
+      ui
+    };
+  }
+
+  function format(reportValue = report()) {
+    const lines = [];
+    lines.push("Puppet Client health: " + (reportValue.ready ? "READY" : "NOT READY"));
+    lines.push("Loader: " + (reportValue.loader?.loaderVersion || "unknown") +
+      " | App: " + (reportValue.loader?.applicationVersion || "unknown") +
+      " | Build: " + (reportValue.loader?.buildId || "unknown") +
+      " | Manifest: " + reportValue.manifestVersion +
+      " | Runtime contract: " + reportValue.runtimeContract +
+      " | Protocol: " + reportValue.protocol);
+    lines.push("SDK: " + reportValue.sdk.detail);
+    lines.push("Modules: " + reportValue.modules.detail);
+    lines.push("Capabilities: " + reportValue.capabilities.detail);
+    lines.push("Transport: " + reportValue.transport.detail);
+    lines.push("Storage: " + reportValue.storage.detail);
+    lines.push("UI: " + reportValue.ui.detail);
+    if (reportValue.features.total) {
+      lines.push("Features: " + reportValue.features.active + " active, " +
+        reportValue.features.degraded.length + " degraded, " +
+        reportValue.features.failed.length + " failed, " +
+        reportValue.features.stopped.length + " stopped");
+    }
+    if (reportValue.summary.failed.length) lines.push("Failed: " + reportValue.summary.failed.join("; "));
+    if (reportValue.summary.degraded.length) lines.push("Degraded: " + reportValue.summary.degraded.join("; "));
+    return lines.join("\n");
+  }
+
+  function logSummary(options = {}) {
+    const value = report(options);
+    const signature = JSON.stringify(value.summary) + "|" + value.loader?.buildId + "|" + value.storage.schemaVersion;
+    if (signature === lastLoggedSignature) return value;
+    lastLoggedSignature = signature;
+    const line = "Puppet Client health: " + (value.ready ? "READY" : "NOT READY") +
+      (value.summary.failed.length ? " (failed: " + value.summary.failed.join(", ") + ")" : "") +
+      (value.summary.degraded.length ? " (degraded: " + value.summary.degraded.join(", ") + ")" : "") +
+      " | app " + (value.loader?.applicationVersion || "unknown") +
+      " build " + (value.loader?.buildId || "unknown") +
+      " contract " + value.runtimeContract + " protocol " + value.protocol;
+    if (value.ready) console.info(line);
+    else console.warn(line);
+    return value;
+  }
+
+  const api = Object.freeze({
+    RUNTIME_CONTRACT_VERSION,
+    MANIFEST_FORMAT_VERSION,
+    PROTOCOL_VERSION,
+    registerCheck,
+    report,
+    format,
+    logSummary,
+    resetLogState() { lastLoggedSignature = null; }
+  });
+  ROOT.PuppetClientHealth = api;
+  if (ROOT.__PUPPET_CLIENT_REMOTE_LOADER__?.status === "ready") logSummary();
+  console.info("[Puppet Client Health] Diagnostics ready.");
+})();
+
 /* ===== Puppet Client source: Core/Activity-Log.js ===== */
 /* Puppet Client shared activity log schema.
  * Pure shared definitions used by Session, Storage validation and the UI.
@@ -982,9 +1791,15 @@
     // state, controlSettings, libraries, journal or activity log. Schema 1
     // migrations keep their original empty-journal semantics.
     if (data.schemaVersion !== VERSION) {
+      // Schema 1 commonly predates the durable journal. If it already contains
+      // valid journal entries, keep them instead of clearing pending work.
       if (data.schemaVersion === 1) {
-        data.journal = [];
-        data.journalAcked = [];
+        data.journal = Array.isArray(data.journal)
+          ? data.journal.filter(validJournalEntry) : [];
+        data.journalAcked = Array.isArray(data.journalAcked)
+          ? data.journalAcked.filter(id => typeof id === "string" && /^[A-Za-z0-9._:-]{1,160}$/.test(id))
+            .slice(-MAX_ACKNOWLEDGED_IDS)
+          : [];
       }
       data.schemaVersion = VERSION;
       data.migrations.schema = VERSION;
@@ -4462,6 +5277,9 @@
   const ROOT = window;
   const PROTOCOL = "PUPPET/1";
   const MESSAGE_VERSION = 1;
+  const SUPPORTED_PROTOCOLS = Object.freeze([PROTOCOL]);
+  const SUPPORTED_VERSIONS = Object.freeze([MESSAGE_VERSION]);
+  const stats = { received: 0, accepted: 0, rejectedProtocol: 0, rejectedVersion: 0, malformed: 0 };
   const ROOM_CONTENT = "PuppetClient";
   const BEEP_NAMESPACE = "PuppetClient";
   const listeners = new Set();
@@ -4482,10 +5300,26 @@
     return Number.isSafeInteger(n) && n > 0 ? String(n) : null;
   }
 
+  function isCompatible(protocol, version) {
+    return SUPPORTED_PROTOCOLS.includes(protocol) && SUPPORTED_VERSIONS.includes(version);
+  }
+
   function dispatch(senderRaw, packet, channel) {
+    stats.received += 1;
     const sender = memberNumber(senderRaw);
-    if (!sender || !packet || typeof packet !== "object" || Array.isArray(packet) ||
-        packet.protocol !== PROTOCOL || packet.version !== MESSAGE_VERSION) return;
+    if (!sender || !packet || typeof packet !== "object" || Array.isArray(packet)) {
+      stats.malformed += 1;
+      return;
+    }
+    if (!SUPPORTED_PROTOCOLS.includes(packet.protocol)) {
+      stats.rejectedProtocol += 1;
+      return;
+    }
+    if (!SUPPORTED_VERSIONS.includes(packet.version)) {
+      stats.rejectedVersion += 1;
+      return;
+    }
+    stats.accepted += 1;
     const receivedPacket = { ...packet };
     // These packet-body fields are never identity authorities. The transport
     // removes any claims and injects only the sender supplied by the game.
@@ -4504,6 +5338,28 @@
     }
   }
 
+  function installOwnedHook(owner, functionName, handler) {
+    const compat = ROOT.PuppetClientCompat;
+    if (compat && typeof compat.registerHook === "function") {
+      const handle = compat.registerHook(owner, functionName, 100, handler);
+      if (handle && handle.installed) {
+        removers.push(() => handle.dispose());
+        return true;
+      }
+      return false;
+    }
+    const api = ROOT.PuppetClientModSDK && ROOT.PuppetClientModSDK.api;
+    if (!api || typeof api.hookFunction !== "function") return false;
+    try {
+      const remove = api.hookFunction(functionName, 100, handler);
+      if (typeof remove === "function") removers.push(remove);
+      return true;
+    } catch (error) {
+      console.warn("[Puppet Client Transport] Could not install owned hook " + functionName + ".", error);
+      return false;
+    }
+  }
+
   function installHooks() {
     if (installed) return;
     const api = ROOT.PuppetClientModSDK && ROOT.PuppetClientModSDK.api;
@@ -4512,38 +5368,32 @@
       return;
     }
     installed = true;
-    try {
-      const remove = api.hookFunction("ChatRoomMessage", 100, (args, next) => {
-        const data = args && args[0];
-        const packet = data && data.Dictionary;
-        if (data && data.Type === "Hidden" && data.Content === ROOM_CONTENT &&
-            packet && packet.protocol === PROTOCOL && typeof data.Sender === "number") {
-          dispatch(data.Sender, packet, "room");
-          return;
-        }
-        return next(args);
-      });
-      if (typeof remove === "function") removers.push(remove);
-      roomHookReady = true;
-    } catch (error) {
-      console.error("[Puppet Client Transport] Could not hook ChatRoomMessage.", error);
+    roomHookReady = installOwnedHook("transport", "ChatRoomMessage", (args, next) => {
+      const data = args && args[0];
+      if (data && data.Type === "Hidden" && data.Content === ROOM_CONTENT) {
+        // Owned hidden transport content is consumed. The compatibility
+        // dispatcher validates the envelope and counts malformed/unsupported
+        // protocol packets instead of passing them to the chat UI.
+        dispatch(data.Sender, data.Dictionary, "room");
+        return;
+      }
+      return next(args);
+    });
+    if (!roomHookReady) {
+      console.error("[Puppet Client Transport] Could not hook ChatRoomMessage.");
     }
 
-    try {
-      const remove = api.hookFunction("ServerAccountBeep", 100, (args, next) => {
-        const data = args && args[0];
-        const packet = data && data.Message && data.Message[BEEP_NAMESPACE];
-        if (data && data.BeepType === "BCX" && packet &&
-            packet.protocol === PROTOCOL && typeof data.MemberNumber === "number") {
-          dispatch(data.MemberNumber, packet, "beep");
-          return;
-        }
-        return next(args);
-      });
-      if (typeof remove === "function") removers.push(remove);
-      beepHookReady = true;
-    } catch (error) {
-      console.warn("[Puppet Client Transport] Account-beep hook is unavailable; cross-room reconciliation cannot run.", error);
+    beepHookReady = installOwnedHook("transport", "ServerAccountBeep", (args, next) => {
+      const data = args && args[0];
+      if (data && data.BeepType === "BCX" && data.Message &&
+          Object.prototype.hasOwnProperty.call(data.Message, BEEP_NAMESPACE)) {
+        dispatch(data.MemberNumber, data.Message[BEEP_NAMESPACE], "beep");
+        return;
+      }
+      return next(args);
+    });
+    if (!beepHookReady) {
+      console.warn("[Puppet Client Transport] Account-beep hook is unavailable; cross-room reconciliation cannot run.");
     }
   }
 
@@ -4707,13 +5557,23 @@
   const api = Object.freeze({
     protocol: PROTOCOL,
     version: MESSAGE_VERSION,
+    supportedProtocols: SUPPORTED_PROTOCOLS,
+    supportedVersions: SUPPORTED_VERSIONS,
+    isCompatible,
     create,
     createSession,
     sendRoom,
     sendBeep,
     sendTargeted,
     nextMessageId,
-    status: () => ({ roomHookReady, beepHookReady, subscribers: listeners.size }),
+    status: () => ({
+      roomHookReady,
+      beepHookReady,
+      subscribers: listeners.size,
+      protocol: PROTOCOL,
+      version: MESSAGE_VERSION,
+      stats: { ...stats }
+    }),
     stop() {
       for (const remove of removers.splice(0)) {
         try { remove(); } catch {}
@@ -4722,6 +5582,11 @@
       installed = false;
       roomHookReady = false;
       beepHookReady = false;
+    }
+    ,
+    reinstall() {
+      installHooks();
+      return { roomHookReady, beepHookReady };
     }
   });
   ROOT.PuppetClientTransport = api;

@@ -187,12 +187,12 @@
       replacementSection.append(
         make("div", "pc-feature-kicker", "Speech transform"),
         make("h2", "pc-feature-title", "Word Replacement"),
-        make("p", "pc-feature-desc", "Automatically replace words before the message is sent. Use the format word:replacementword, for example hate:like. Longer matches win, replacements never run recursively, and the transformed message is checked against Blocked Words and every limit.")
+        make("p", "pc-feature-desc", "Automatically replace words before the message is sent. Use the format word:replacementword. Longer matches win, replacements never run recursively, and the transformed message is checked against Blocked Words and every limit.")
       );
       const replaceInputRow = make("div", "pc-speech-row");
       const replaceInput = make("input", "pc-input");
       replaceInput.type = "text";
-      replaceInput.placeholder = "hate:like";
+      replaceInput.placeholder = "word:replacementword";
       replaceInput.setAttribute("aria-label", "New word replacement in word:replacementword format");
       replaceInput.maxLength = RULES.LIMITS.MAX_ENTRY_CHARS * 2 + 8;
       const replaceAdd = make("button", "pc-button pc-button--primary pc-button--compact", "Add");
@@ -203,7 +203,7 @@
       const replaceHead = make("div", "pc-speech-row");
       replaceHead.append(make("span", "pc-speech-label", "Saved replacements"), replaceCount);
       const replaceList = make("ul", "pc-speech-list");
-      const replaceEmpty = make("div", "pc-empty", "No replacements yet. Add an entry such as hate:like.");
+      const replaceEmpty = make("div", "pc-empty", "No replacements yet. Add an entry using word:replacementword.");
       replacementSection.append(replaceInputRow, replaceError, replaceHead, replaceList, replaceEmpty);
 
       const replaceTest = make("div", "pc-speech-limit");

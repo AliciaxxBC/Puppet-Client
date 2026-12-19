@@ -105,7 +105,7 @@ Safemode is a local self-protection state stored in the account relationship rec
 ## Persistence and journal safety
 
 - Canonical store: `Player.ExtensionSettings.PuppetClient` through `ServerPlayerExtensionSettingsSync`.
-- Storage schema version 2; additive migration from schema 1. Relationships, peers, feature/control settings, block lists, panel positions, Safemode state and `lastControlledPeer` are kept. Safemode and last-controlled fields default safely for older data.
+- Storage schema version 3; additive migration from schema 1 and 2. Relationships, peers, feature/control settings, control records/history, libraries, block lists, panel positions, Safemode state, activity log, journal and `lastControlledPeer` are kept. Missing optional fields default safely for older data; unknown fields are preserved for supported schemas. See `Documentation/COMPATIBILITY.md` and `Documentation/MIGRATION` notes in `PROGRESS.md`.
 - All valid peer records persist; there is no silent peer cap or truncation.
 - Writes clone, check size, sync and verify read-back; transient failures retry and roll back on failure. Journal entries are preserved, never silently truncated past the 80-event soft limit; health is reported instead. Acknowledged IDs are remembered; replay is idempotent.
 - Absence of a remote record is never treated as Release. A disabled userscript cannot process messages while off; changes reconcile at the next meeting.

@@ -386,9 +386,15 @@
     // state, controlSettings, libraries, journal or activity log. Schema 1
     // migrations keep their original empty-journal semantics.
     if (data.schemaVersion !== VERSION) {
+      // Schema 1 commonly predates the durable journal. If it already contains
+      // valid journal entries, keep them instead of clearing pending work.
       if (data.schemaVersion === 1) {
-        data.journal = [];
-        data.journalAcked = [];
+        data.journal = Array.isArray(data.journal)
+          ? data.journal.filter(validJournalEntry) : [];
+        data.journalAcked = Array.isArray(data.journalAcked)
+          ? data.journalAcked.filter(id => typeof id === "string" && /^[A-Za-z0-9._:-]{1,160}$/.test(id))
+            .slice(-MAX_ACKNOWLEDGED_IDS)
+          : [];
       }
       data.schemaVersion = VERSION;
       data.migrations.schema = VERSION;
