@@ -451,4 +451,11 @@ Branch: `main` (latest `main` at `a1500d3`, v0.13.0). Work is done sequentially 
 - Safeword review: no obsolete timed-disable code exists; existing emergency release, stale-peer release, Dom-block clearing, locked-permission handling, unrelated-relationship preservation, offline reconciliation and logging observability remain passing. No Safeword source changes were made.
 - Existing application regression: Dashboard, Control, Tethering, navigation, loader manifest/version and storage checks all pass in the full suite; local harness showed no broken imports or script errors. Live game multi-account networking, ExtensionSettings server sync, beep delivery and real browser UI in Bondage Club: **NOT TESTED**.
 - Issues found in Stage 5: none in application code; the Stage 3 test assertion was corrected earlier in Stage 3 to scope participant-isolation checks to history metadata rather than selector `<option>` labels. Temporary `.preview/` harness files used for the local visual check were removed.
-- Stage 5 commit follows; documentation only.
+- Stage 5 commit: `f90de03`; pushed to `main` (exit 0). Documentation only.
+
+### Stage 6 — Final review and release (v0.14.0)
+
+- Final review: implementation is confined to Task 8 scope — supplied logo branding (`Core/Branding.js`, `Core/Puppeteer-Core.js`, root `puppetlogo.png`), shared activity logging (`Core/Activity-Log.js`, `Core/Storage.js`, `Core/Session.js`, `Core/Puppet-Core.js`), Logs UI (`UI/Logs-Panel.js`), loader readiness/build order/tests/docs. No temporary preview/debug files or new dependencies remain; `.preview/` was removed. `git status` is clean before release edits. Safeword source is unchanged.
+- Version/docs: `package.json`, loader `@version` and `LOADER_VERSION` bumped to `0.14.0`; manifest `minLoaderVersion` remains `0.10.1`; `README.md`, `AI_STATE.txt` section N, `Documentation/PROJECT_SPEC.md`, `Documentation/TETHERING_SPEC.md`, `Documentation/FILE_INVENTORY.md` updated; `dist/` rebuilt with manifest version `0.14.0`.
+- Final checks: `npm run build:bundles` pass; `npm test` = **131 pass, 0 fail** (10 files); `node --check` pass on changed sources; `git diff --exit-code -- dist` clean after rebuild. Live Bondage Club/browser and multi-account verification: **NOT TESTED**.
+- Release commit: `PENDING`; pushed to `main` after commit. Final docs/progress hash recorded in the following commit.
