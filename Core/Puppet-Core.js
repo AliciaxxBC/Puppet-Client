@@ -153,11 +153,13 @@
       }
 
       let responded = false;
+      let respondedStatus = null;
 
       function respond(status, result, error) {
         if (responded || !active) return false;
 
         responded = true;
+        respondedStatus = status || "ok";
 
         const reply = createResponse(
           packet,
@@ -200,6 +202,19 @@
         // A handler may respond manually. Do not send a second response.
         if (!responded) {
           respond("ok", value);
+        }
+        // Observational activity logging only; it never changes the command.
+        if (respondedStatus === "ok") {
+          try {
+            ROOT.PuppetBondSession?.recordControlActivity?.({
+              actorId: sender,
+              action: command,
+              requestId: packet.requestId,
+              ok: true
+            });
+          } catch (error) {
+            console.warn("[Puppet Client] Control activity could not be logged.", error);
+          }
         }
       } catch (error) {
         // If the handler already responded, do not send another response.

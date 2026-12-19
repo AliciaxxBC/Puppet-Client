@@ -14,7 +14,8 @@
 - `Core/Branding.js` — generated local branding data URI from the supplied root `puppetlogo.png` (exact PNG bytes), used by the panel header and restore bubble.
 - `puppetlogo.png` — authoritative supplied Puppet Client logo PNG at the repository root; retained unchanged.
 - `Core/Bond-Engine.js` — pure relationship state machine, including immediate Yes, three-second Confirm/Transfer/Release gates, Safemode temporary/permanent overrides, Puppet-owned `allowPuppeteerSafemode` with Safeword/Dom-block locking, remote `setPuppetSafemode` ON/OFF authority checks, Safeword, Swap/Transfer Control and Dom Client blocking.
-- `Core/Storage.js` — account-owned ExtensionSettings store (schema 2), additive migration, write verification, durable journal, Safemode state, `allowPuppeteerSafemode` with locked-off write protection, last-controlled peer and additive per-account control libraries (`getControlLibrary` / `setControlLibrary`).
+- `Core/Activity-Log.js` — shared DOM/SUB activity event schema, strict validation, readable descriptions, command labels and retention constants; observational only.
+- `Core/Storage.js` — account-owned ExtensionSettings store (schema 2), additive migration, write verification, durable journal, bounded `activityLog` history (80 per tether, 240 total), Safemode state, `allowPuppeteerSafemode` with locked-off write protection, last-controlled peer and additive per-account control libraries (`getControlLibrary` / `setControlLibrary`).
 - `Core/Transport.js` — versioned room/account-beep transport with server-envelope sender identity.
 - `Core/Session.js` — relationship protocol/session, peer verification, journal retry, Safemode expiry, permission action, `puppet-safemode` request and `safemode-set`/`safemode-result` confirmation flow, remembered-peer reconciliation priority, Safeword propagation and automatic reconciliation.
 - `Core/Mod-SDK.js`, `Core/Vendor-Mod-SDK.js` — one SDK registration and its bundled SDK dependency.
@@ -40,6 +41,7 @@
 - `Tests/UI.test.js` — VM DOM tests for the Tethering tab, popup gates, same-button confirmations, removed direct Safemode controls, Safemode permission checkbox/locked state, Puppet-row Safemode controls and removed Synchronisation section.
 - `Tests/Core-DomBlock.test.js` — immediate Dom Client block/restore, remembered last-controlled participant restoration, atomic Tethering-to-Control selection/navigation and per-control saved-library routing with legacy key migration.
 - `Tests/Session-Reconcile.test.js` — automatic room-triggered reconciliation, gated Puppeteer-only release, remote Safemode confirmation and reload/reconnection/revocation safety.
+- `Tests/ActivityLog.test.js` — shared log schema/formatting, bounded storage/retention/isolation, DOM/SUB log sync, duplicate/forged-event rejection, observational guarantees and verified control-action logging.
 - `Tests/Persistence.test.js` — storage migration, journal, write-failure, offline reconciliation, Safemode override persistence/rollback and permission lock write-protection/reload tests.
 - `AI_STATE.txt` — compact source of truth for future agents.
 - `README.md`, `Documentation/PROJECT_SPEC.md`, `Documentation/TETHERING_SPEC.md`, `Documentation/VIOLENTMONKEY_LOADERS.md` — install, loader, architecture and feature documentation.

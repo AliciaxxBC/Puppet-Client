@@ -11,6 +11,9 @@
   const MAX_RECORD_CHARS = 200000;
   const MAX_JOURNAL_ENTRIES = 80;
   const MAX_ACKNOWLEDGED_IDS = 256;
+  // Activity logs are bounded history, separate from the durable journal.
+  const MAX_ACTIVITY_ENTRIES = 240;
+  const MAX_ACTIVITY_PER_TETHER = 80;
   const SYNC_ATTEMPTS = 3;
   const LEGACY_KEY_PREFIX = String.fromCharCode(108, 117, 99, 121);
 
@@ -105,6 +108,50 @@
       (entry.payload === undefined || isObject(entry.payload));
   }
 
+  function validActivityEntry(entry) {
+    if (!isObject(entry)) return false;
+    if (typeof entry.id !== "string" || !/^[A-Za-z0-9._:-]{1,160}$/.test(entry.id)) return false;
+    if (typeof entry.ts !== "number" || !Number.isFinite(entry.ts) || entry.ts < 0) return false;
+    if (typeof entry.type !== "string" || !/^[a-z][a-z0-9-]{0,60}$/.test(entry.type)) return false;
+    if (typeof entry.category !== "string" || !/^[a-z][a-z0-9-]{0,40}$/.test(entry.category)) return false;
+    if (!validMember(entry.puppeteer) || !validMember(entry.puppet) ||
+        String(entry.puppeteer) === String(entry.puppet)) return false;
+    const validActor = value => value === null || value === undefined || !!validMember(value);
+    if (!validActor(entry.actor) || !validActor(entry.subject)) return false;
+    if (entry.actor != null && String(entry.actor) !== String(entry.puppeteer) &&
+        String(entry.actor) !== String(entry.puppet)) return false;
+    if (entry.subject != null && String(entry.subject) !== String(entry.puppeteer) &&
+        String(entry.subject) !== String(entry.puppet)) return false;
+    if (!["ok", "denied", "failed", "info"].includes(entry.outcome)) return false;
+    if (entry.detail !== undefined && entry.detail !== null && typeof entry.detail !== "string") return false;
+    if (typeof entry.detail === "string" && Array.from(entry.detail).length > 80) return false;
+    if (JSON.stringify(entry).length > 600) return false;
+    const shared = ROOT.PuppetClientActivityLog;
+    if (shared && typeof shared.validate === "function") return !!shared.validate(entry);
+    return true;
+  }
+
+  function pruneActivityLog(entries) {
+    const unique = [];
+    const seen = new Set();
+    for (const entry of Array.isArray(entries) ? entries : []) {
+      if (!validActivityEntry(entry) || seen.has(entry.id)) continue;
+      seen.add(entry.id);
+      unique.push(clone(entry));
+    }
+    unique.sort((a, b) => a.ts - b.ts || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const byTether = new Map();
+    for (const entry of unique) {
+      const key = String(entry.puppeteer) + ":" + String(entry.puppet);
+      if (!byTether.has(key)) byTether.set(key, []);
+      byTether.get(key).push(entry);
+    }
+    const kept = [];
+    for (const list of byTether.values()) kept.push(...list.slice(-MAX_ACTIVITY_PER_TETHER));
+    kept.sort((a, b) => a.ts - b.ts || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    return kept.slice(-MAX_ACTIVITY_ENTRIES);
+  }
+
   function cleanPositions(value) {
     if (!isObject(value)) return null;
     const clean = {};
@@ -181,6 +228,7 @@
         panelPositions: null,
         journal: [],
         journalAcked: [],
+        activityLog: [],
         migrations: { textOverlay: false, panelPositions: false, schema: VERSION }
       };
     } else {
@@ -208,6 +256,7 @@
           .filter(id => typeof id === "string" && /^[A-Za-z0-9._:-]{1,160}$/.test(id))
           .slice(-MAX_ACKNOWLEDGED_IDS)
         : [];
+      data.activityLog = pruneActivityLog(data.activityLog);
     }
 
     let migrationChanged = false;
@@ -222,6 +271,10 @@
     }
     if (!Array.isArray(data.journal)) data.journal = [];
     if (!Array.isArray(data.journalAcked)) data.journalAcked = [];
+    if (!Array.isArray(data.activityLog)) {
+      data.activityLog = [];
+      migrationChanged = true;
+    }
     if (data.relationship.domBlocked === undefined) {
       data.relationship.domBlocked = null;
       migrationChanged = true;
@@ -434,6 +487,18 @@
         mutate(next => {
           if (!isObject(next.libraries)) next.libraries = {};
           next.libraries[key] = copy;
+        });
+        return true;
+      },
+      getActivityLog: () => clone(data.activityLog || []),
+      appendActivityLog(entry) {
+        if (!validActivityEntry(entry)) {
+          throw new TypeError("An activity log entry has an invalid shape or participant identity.");
+        }
+        // Replayed or mirrored events are idempotent by event id.
+        if ((data.activityLog || []).some(item => item.id === entry.id)) return true;
+        mutate(next => {
+          next.activityLog = pruneActivityLog([...(next.activityLog || []), clone(entry)]);
         });
         return true;
       },

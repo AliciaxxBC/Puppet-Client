@@ -6,6 +6,7 @@
   "use strict";
   const ROOT = window;
   const Engine = ROOT.PuppetBondEngine;
+  const ActivityLog = ROOT.PuppetClientActivityLog || null;
   const KEY = "PuppetBondSession";
   const VERSION = Engine && Engine.VERSION;
   // Network flow control only: no peer is ever silently dropped or truncated.
@@ -119,6 +120,7 @@
     const setTimeoutFn = options.setTimeout || setTimeout;
     const clearTimeoutFn = options.clearTimeout || clearTimeout;
     const verifiedPeers = new Set();
+    const seenVerifiedPeers = new Set();
     const changeListeners = new Set();
     const pendingOutgoing = new Map();
     const pendingSafemodeRequests = new Map();
@@ -186,6 +188,7 @@
         syncingPeers: [...waitingForRecords.keys()],
         names: Object.fromEntries(peerNames),
         journal: typeof store.getJournal === "function" ? store.getJournal() : [],
+        activityLog: typeof store.getActivityLog === "function" ? store.getActivityLog() : [],
         journalHealth: typeof store.getJournalHealth === "function"
           ? store.getJournalHealth()
           : { count: 0, softLimit: 80, healthy: true }
@@ -448,6 +451,127 @@
       return id;
     }
 
+    // Shared activity logging is observational only. It never mutates world
+    // state and failures are contained so a log write cannot break a tether.
+    function logActivityLocal(input) {
+      if (!ActivityLog || !input) return false;
+      try {
+        const entry = ActivityLog.build({
+          type: input.type,
+          puppeteer: input.puppeteer,
+          puppet: input.puppet,
+          actor: input.actor,
+          subject: input.subject,
+          outcome: input.outcome === undefined ? "ok" : input.outcome,
+          detail: input.detail,
+          id: input.id,
+          ts: input.ts === undefined ? now() : input.ts
+        });
+        if (!entry) return false;
+        if (typeof store.appendActivityLog === "function") {
+          store.appendActivityLog(entry);
+        }
+        if (input.peerId && input.broadcast === true) {
+          sendToPeer({ kind: "log-event", entry }, input.peerId, true);
+        }
+        if (active) notifyChange();
+        return entry;
+      } catch (error) {
+        console.warn("[Puppet Client] Activity log entry could not be stored.", error);
+        return false;
+      }
+    }
+
+    function logTransactionCompleted(tx) {
+      if (!tx || tx.phase !== "completed" || !ActivityLog) return;
+      const requester = memberNumber(tx.requester);
+      const target = memberNumber(tx.target);
+      if (!requester || !target) return;
+      const peerId = requester === ownId ? target : target === ownId ? requester : null;
+      if (!peerId) return;
+      if (tx.kind === "bond") {
+        logActivityLocal({
+          type: "tether-established",
+          puppeteer: requester, puppet: target,
+          actor: requester, subject: target,
+          outcome: "ok", id: "bond-established-" + tx.id,
+          peerId, broadcast: true
+        });
+      } else if (tx.kind === "swap") {
+        logActivityLocal({
+          type: "control-transferred",
+          puppeteer: target, puppet: requester,
+          actor: requester, subject: target,
+          outcome: "ok", id: "control-transferred-" + tx.id,
+          peerId, broadcast: true
+        });
+      }
+    }
+
+    function logConnectionChange(peerRaw, kind) {
+      if (!ActivityLog) return;
+      const peer = memberNumber(peerRaw);
+      const record = localRecord();
+      if (!peer || !record) return;
+      let puppeteer = null;
+      let puppet = null;
+      if (record.parent && String(record.parent.memberNumber) === peer) {
+        puppeteer = peer;
+        puppet = ownId;
+      } else if ((record.children || []).some(child => String(child.memberNumber) === peer)) {
+        puppeteer = ownId;
+        puppet = peer;
+      } else {
+        return;
+      }
+      logActivityLocal({
+        type: kind,
+        puppeteer, puppet,
+        actor: peer, subject: peer,
+        outcome: "ok", peerId: peer, broadcast: false
+      });
+    }
+
+    function logPairAllowed(sender, entry) {
+      const own = ownId;
+      const matches = ActivityLog.matchesPair(entry, own, sender) ||
+        ActivityLog.matchesPair(entry, sender, own);
+      if (!matches) return false;
+      // Only a current tether peer, a known peer record from an earlier
+      // relationship, or an existing log group for this exact pair is allowed.
+      if (relationPairFor(sender) || relationPairFromSnapshot(sender, store.getPeerRecord(sender))) {
+        return true;
+      }
+      if (store.getPeerRecord(sender)) return true;
+      const logs = typeof store.getActivityLog === "function" ? store.getActivityLog() : [];
+      return logs.some(item =>
+        ActivityLog.matchesPair(item, own, sender) || ActivityLog.matchesPair(item, sender, own)
+      );
+    }
+
+    // External hook used by Puppet-Core after a verified control command has
+    // been executed. The actor must be the current verified Puppeteer.
+    function recordControlActivity(input) {
+      if (!ActivityLog || !active || !input) return false;
+      const actor = memberNumber(input.actorId);
+      if (!actor || !isVerifiedPuppeteer(actor)) return false;
+      const requestId = typeof input.requestId === "string" || typeof input.requestId === "number"
+        ? String(input.requestId) : "";
+      const id = requestId ? "control-" + requestId : undefined;
+      return !!logActivityLocal({
+        type: "control-action",
+        puppeteer: actor,
+        puppet: ownId,
+        actor,
+        subject: ownId,
+        outcome: input.ok === false ? "failed" : "ok",
+        detail: ActivityLog.controlLabel(input.action || input.command),
+        id,
+        peerId: actor,
+        broadcast: true
+      });
+    }
+
     function retryJournal(force = false) {
       if (!active) return;
       const current = now();
@@ -520,7 +644,10 @@
         }
         saveWorld(result.state);
         sendTransactionEvent("finalize", peerId, txId);
-        if (result.active) publishCompleted(result.transaction);
+        if (result.active) {
+          publishCompleted(result.transaction);
+          logTransactionCompleted(result.transaction);
+        }
       }
     }
 
@@ -567,6 +694,13 @@
           if (rollback.ok) saveWorld(rollback.state);
           return { ok: false, message: "The request could not be sent in this room." };
         }
+        logActivityLocal({
+          type: "tether-requested",
+          puppeteer: ownId, puppet: target,
+          actor: ownId, subject: target,
+          outcome: "ok", id: "bond-request-" + txId,
+          peerId: target, broadcast: true
+        });
         return { ok: true, message: "Request sent. It creates no bond unless the target clicks Yes and then Confirm after the three-second confirmation delay." };
       }
 
@@ -579,6 +713,14 @@
         saveWorld(result.state);
         const parentId = localRecord()?.parent && memberNumber(localRecord().parent.memberNumber);
         if (parentId) sendToPeer({ kind: "bond-sync", record: localRecord() }, parentId, true);
+        if (parentId) {
+          logActivityLocal({
+            type: result.allowPuppeteerSafemode ? "permission-granted" : "permission-revoked",
+            puppeteer: parentId, puppet: ownId,
+            actor: ownId, subject: parentId,
+            outcome: "ok", peerId: parentId, broadcast: true
+          });
+        }
         return {
           ok: true,
           allowPuppeteerSafemode: result.allowPuppeteerSafemode === true,
@@ -658,6 +800,13 @@
         if (result.ok && tx) {
           peerId = tx.requester;
           message = { kind: "decline", transactionId: txId };
+          logActivityLocal({
+            type: "tether-declined",
+            puppeteer: String(tx.requester), puppet: String(tx.target),
+            actor: ownId, subject: String(tx.requester),
+            outcome: "ok", id: "bond-declined-" + txId,
+            peerId, broadcast: true
+          });
         }
       } else if (type === "confirm") {
         const txId = String(action.transactionId || "");
@@ -674,6 +823,13 @@
         if (result.ok && tx) {
           peerId = tx.requester === ownId ? tx.target : tx.requester;
           message = { kind: "cancel", transactionId: txId, reason: action.reason || "CANCELLED" };
+          logActivityLocal({
+            type: "tether-cancelled",
+            puppeteer: String(tx.requester), puppet: String(tx.target),
+            actor: ownId, subject: String(peerId),
+            outcome: "ok", id: "bond-cancelled-" + txId,
+            peerId, broadcast: true
+          });
         }
       } else if (type === "release") {
         const target = id;
@@ -741,6 +897,52 @@
           { kind: type, puppet: type === "safeword" ? undefined : (type === "release" ? id : peerId) },
           type === "release" ? `rel-${ownId}-${id}-${nowValue.toString(36)}-${Math.random().toString(36).slice(2, 7)}` : null);
         if (eventId) message.eventId = eventId;
+        if (eventId && peerId) {
+          if (type === "release") {
+            logActivityLocal({
+              type: "tether-released",
+              puppeteer: ownId, puppet: peerId,
+              actor: ownId, subject: peerId,
+              outcome: "ok", id: eventId, peerId, broadcast: true
+            });
+          } else if (type === "safeword") {
+            logActivityLocal({
+              type: "safeword-used",
+              puppeteer: peerId, puppet: ownId,
+              actor: ownId, subject: peerId,
+              outcome: "ok", id: eventId, peerId, broadcast: true
+            });
+          } else {
+            logActivityLocal({
+              type: type === "dom-block" ? "dom-client-blocked" : "dom-client-unblocked",
+              puppeteer: ownId, puppet: peerId,
+              actor: ownId, subject: peerId,
+              outcome: "ok", id: eventId, peerId, broadcast: true
+            });
+          }
+        }
+      }
+      if (result && result.ok && peerId) {
+        if (type === "seal") {
+          logActivityLocal({
+            type: "tether-restricted",
+            puppeteer: ownId, puppet: peerId,
+            actor: ownId, subject: peerId,
+            outcome: "ok", peerId, broadcast: true
+          });
+        } else if (type === "safemode" || type === "safemode-override") {
+          const parentId = localRecord()?.parent && memberNumber(localRecord().parent.memberNumber);
+          if (parentId) {
+            logActivityLocal({
+              type: type === "safemode"
+                ? (action.enabled === true ? "safemode-enabled" : "safemode-disabled")
+                : "safemode-overridden",
+              puppeteer: parentId, puppet: ownId,
+              actor: ownId, subject: ownId,
+              outcome: "ok", peerId: parentId, broadcast: true
+            });
+          }
+        }
       }
       if (type === "block" && Array.isArray(result.cancelledTransactions)) {
         for (const cancelled of result.cancelledTransactions) {
@@ -868,6 +1070,13 @@
       }
       world = result.state;
       saveWorld();
+      logActivityLocal({
+        type: "tether-requested",
+        puppeteer: sender, puppet: ownId,
+        actor: sender, subject: ownId,
+        outcome: "ok", id: "bond-request-" + incomingId,
+        peerId: sender, broadcast: false
+      });
       const record = localRecord();
       sendToPeer({
         kind: "request-pending",
@@ -930,7 +1139,18 @@
           puppet: ownId,
           enabled: packet.enabled
         }, now());
-        if (result.ok) saveWorld(result.state);
+        if (result.ok) {
+          saveWorld(result.state);
+          logActivityLocal({
+            type: result.safemode.enabled ? "safemode-enabled" : "safemode-disabled",
+            puppeteer: sender, puppet: ownId,
+            actor: sender, subject: ownId,
+            outcome: "ok",
+            id: requestId ? "safemode-" + requestId : undefined,
+            peerId: sender,
+            broadcast: true
+          });
+        }
         if (requestId) {
           sendToPeer({
             kind: "safemode-result",
@@ -972,6 +1192,23 @@
           showStatus("Safemode not changed",
             String(packet.message || "The Puppet's client rejected the Safemode change."),
             true);
+        }
+        return;
+      }
+
+      if (packet.kind === "log-event") {
+        if (!ActivityLog) return;
+        const entry = ActivityLog.validate(packet.entry);
+        if (!entry || !logPairAllowed(sender, entry)) return;
+        try {
+          const existing = typeof store.getActivityLog === "function" ? store.getActivityLog() : [];
+          if (!existing.some(item => item.id === entry.id) &&
+              typeof store.appendActivityLog === "function") {
+            store.appendActivityLog(entry);
+            notifyChange();
+          }
+        } catch (error) {
+          console.warn("[Puppet Client] A shared log entry was rejected.", error);
         }
         return;
       }
@@ -1065,6 +1302,37 @@
         saveWorld(result.state);
         if (packet.kind === "release" || packet.kind === "safeword") verifiedPeers.delete(sender);
         else if (packet.kind === "seal") verifiedPeers.add(sender);
+        const eventId = typeof packet.eventId === "string" &&
+          /^[A-Za-z0-9._:-]{1,160}$/.test(packet.eventId) ? packet.eventId : undefined;
+        if (packet.kind === "release") {
+          logActivityLocal({
+            type: "tether-released",
+            puppeteer: sender, puppet: ownId,
+            actor: sender, subject: ownId,
+            outcome: "ok", id: eventId, peerId: sender, broadcast: false
+          });
+        } else if (packet.kind === "safeword") {
+          logActivityLocal({
+            type: "safeword-used",
+            puppeteer: ownId, puppet: sender,
+            actor: sender, subject: ownId,
+            outcome: "ok", id: eventId, peerId: sender, broadcast: false
+          });
+        } else if (packet.kind === "dom-block" || packet.kind === "dom-unblock") {
+          logActivityLocal({
+            type: packet.kind === "dom-block" ? "dom-client-blocked" : "dom-client-unblocked",
+            puppeteer: sender, puppet: ownId,
+            actor: sender, subject: ownId,
+            outcome: "ok", id: eventId, peerId: sender, broadcast: false
+          });
+        } else if (packet.kind === "seal") {
+          logActivityLocal({
+            type: "tether-restricted",
+            puppeteer: sender, puppet: ownId,
+            actor: sender, subject: ownId,
+            outcome: "ok", id: eventId, peerId: sender, broadcast: false
+          });
+        }
         notifyChange();
         if (packet.eventId) sendToPeer({ kind: "event-ack", eventId: packet.eventId }, sender, true);
         sendBeep({ kind: "bond-sync", record: localRecord() }, sender);
@@ -1093,13 +1361,20 @@
       const reconciled = Engine.reconcilePair(world, pair[0], pair[1]);
       if (!reconciled.ok) return false;
       world = reconciled.state;
-      if (reconciled.status === "matched" &&
-          Engine.activeBond(world, pair[0], pair[1])) {
-        verifiedPeers.add(sender);
-      } else {
-        verifiedPeers.delete(sender);
-      }
+      const wasVerified = verifiedPeers.has(sender);
+      const verifiedNow = reconciled.status === "matched" &&
+        Engine.activeBond(world, pair[0], pair[1]);
+      if (verifiedNow) verifiedPeers.add(sender);
+      else verifiedPeers.delete(sender);
       saveWorld();
+      if (verifiedNow && !wasVerified) {
+        const kind = seenVerifiedPeers.has(sender)
+          ? "participant-reconnected" : "participant-connected";
+        seenVerifiedPeers.add(sender);
+        logConnectionChange(sender, kind);
+      } else if (!verifiedNow && wasVerified) {
+        logConnectionChange(sender, "participant-disconnected");
+      }
       waitingForRecords.delete(sender);
       lastPeerSyncAt.set(sender, now());
       if (reconciled.status === "one_sided_bond_cleared" ||
@@ -1280,7 +1555,10 @@
         if (current >= expiry) {
           waitingForRecords.delete(peer);
           lastPeerSyncAt.delete(peer);
-          verificationChanged = verifiedPeers.delete(peer) || verificationChanged;
+          if (verifiedPeers.delete(peer)) {
+            verificationChanged = true;
+            logConnectionChange(peer, "participant-disconnected");
+          }
         }
       }
       if (verificationChanged) notifyChange();
@@ -1380,6 +1658,7 @@
       }
       try { transport.close?.(); } catch {}
       verifiedPeers.clear();
+      seenVerifiedPeers.clear();
       changeListeners.clear();
       pendingOutgoing.clear();
       pendingSafemodeRequests.clear();
@@ -1413,6 +1692,8 @@
         return Engine.canBlockDom(world, ownId, puppetId);
       },
       getJournal: () => (typeof store.getJournal === "function" ? store.getJournal() : []),
+      getActivityLog: () => (typeof store.getActivityLog === "function" ? store.getActivityLog() : []),
+      recordControlActivity,
       isRequestsAllowed: () => !(localRecord() && localRecord().allowRequests === false),
       getSafemodeStatus: () => {
         if (!world || typeof Engine.getSafemode !== "function") return null;
