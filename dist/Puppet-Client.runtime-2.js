@@ -1485,6 +1485,7 @@
     const root = make("div", "pc-tether-popup");
     root.id = "pc-tether-popup";
     root.setAttribute("role", "dialog");
+    root.setAttribute("aria-modal", "true");
     root.setAttribute("aria-label", "Incoming tether request");
     root.hidden = true;
 
@@ -1493,15 +1494,19 @@
         styleNode = make("style");
         styleNode.id = POPUP_STYLE_ID;
         styleNode.textContent = `
-          .pc-tether-popup{position:fixed;z-index:${POPUP_Z};left:50%;top:50%;transform:translate(-50%,-50%);width:min(340px,92vw);max-height:88vh;overflow:auto;box-sizing:border-box;background:#100b11;color:#f8eaf2;border:1px solid #e85a9e;border-radius:14px;padding:16px;box-shadow:0 12px 50px #000c,0 0 28px #e85a9e44;font:14px/1.45 system-ui,Segoe UI,sans-serif}
+          .pc-tether-popup{position:fixed;z-index:${POPUP_Z};left:50%;top:50%;transform:translate(-50%,-50%);width:min(360px,92vw);max-height:88vh;overflow:auto;box-sizing:border-box;background:var(--pc-surface-2);color:var(--pc-text);border:1px solid var(--pc-border-accent);border-radius:var(--pc-radius-lg);padding:18px;box-shadow:var(--pc-shadow-dialog);font:13px/1.45 var(--pc-font);animation:pc-pop-in 140ms ease-out}
           .pc-tether-popup[hidden]{display:none}
           .pc-tether-popup *{box-sizing:border-box}
-          .pc-tether-popup h2{font-size:16px;color:#ff9bcc;margin:0 0 8px}
-          .pc-tether-popup p{font-size:12px;color:#d9c4d1;margin:6px 0;line-height:1.5}
-          .pc-tether-popup .pc-tether-name{font-weight:800;color:#ffe4f1;overflow-wrap:anywhere}
-          .pc-tether-popup .pc-tether-countdown{font-size:12px;font-weight:800;color:#ffd2e8;margin:10px 0}
-          .pc-tether-popup .pc-tether-actions{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 0}
-          .pc-tether-popup .pc-tether-error{color:#ffb5c2;font-size:12px;margin:8px 0 0}
+          .pc-tether-popup .pc-kicker{margin-bottom:4px}
+          .pc-tether-popup h2{font-size:16px;font-weight:700;letter-spacing:-.01em;color:var(--pc-text);margin:0 0 8px;line-height:1.3}
+          .pc-tether-popup p{font-size:11.5px;color:var(--pc-text-2);margin:6px 0;line-height:1.5}
+          .pc-tether-popup .pc-tether-name{font-size:14px;font-weight:700;color:var(--pc-text);overflow-wrap:anywhere;margin:2px 0 4px}
+          .pc-tether-popup .pc-tether-countdown{font-size:11.5px;font-weight:600;color:var(--pc-warning);background:var(--pc-warning-bg);border:1px solid var(--pc-warning-border);border-radius:var(--pc-radius-sm);padding:7px 9px;margin:10px 0}
+          .pc-tether-popup .pc-tether-actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0}
+          .pc-tether-popup .pc-tether-actions .pc-button{flex:1 1 auto;min-height:36px}
+          .pc-tether-popup .pc-tether-error{color:var(--pc-danger);font-size:11.5px;margin:8px 0 0}
+          @keyframes pc-pop-in{from{opacity:0;transform:translate(-50%,-48%) scale(.98)}to{opacity:1;transform:translate(-50%,-50%) scale(1)}}
+          @media (prefers-reduced-motion:reduce){.pc-tether-popup{animation:none}}
         `;
         (document.head || document.body).appendChild(styleNode);
         document.body.appendChild(root);
@@ -1529,6 +1534,7 @@
       refs = { key: lastKey, yes: null, no: null, confirm: null, cancel: null, countdown: null, error: null };
       root.replaceChildren();
       if (view.type === "request") {
+        root.appendChild(make("div", "Incoming request", "pc-kicker"));
         root.appendChild(make("h2", "", tx.kind === "swap" ? "Incoming Transfer Control Request" : "Incoming Tether Request"));
         root.appendChild(make("div", "pc-tether-name", playerLabel(requesterName, requesterId)));
         root.appendChild(make("p", "",
@@ -1553,7 +1559,7 @@
           actions.appendChild(no);
           refs.no = no;
         }
-        const yes = make("button", "pc-button", tx.kind === "swap" ? "Accept" : "Yes");
+        const yes = make("button", "pc-button pc-button--primary", tx.kind === "swap" ? "Accept" : "Yes");
         yes.type = "button";
         yes.addEventListener("click", () => {
           if (yes.disabled) return;
@@ -1568,6 +1574,7 @@
         root.appendChild(make("div", "pc-tether-error", ""));
         refs.error = root.children[root.children.length - 1];
       } else {
+        root.appendChild(make("div", "Confirmation", "pc-kicker"));
         root.appendChild(make("h2", "", "Confirm Tether"));
         root.appendChild(make("p", "",
           requesterName + " (" + requesterId + ") will become your sole Puppeteer."));
@@ -1576,7 +1583,7 @@
         const countdown = make("div", "pc-tether-countdown", "");
         root.appendChild(countdown);
         const actions = make("div", "pc-tether-actions");
-        const confirm = make("button", "pc-button", "Confirm");
+        const confirm = make("button", "pc-button pc-button--primary", "Confirm");
         confirm.type = "button";
         confirm.addEventListener("click", () => {
           if (confirm.disabled) return;
@@ -1752,37 +1759,40 @@
     const style = make("style");
     style.id = STYLE_ID;
     style.textContent = `
-      .pc-tether{display:grid;gap:12px}
-      .pc-tether-heading{font-size:20px;font-weight:800;color:#ff9bcc;margin:0}
-      .pc-tether-intro{color:#bba5b3;font-size:12px;margin:2px 0 0;line-height:1.5}
-      .pc-tether-notice{background:#211421;border:1px solid #70415b;border-radius:9px;padding:10px 12px;font-size:12px;color:#ffd2e8}
-      .pc-tether-notice.error{border-color:#a9506f;color:#ffd9e2}
+      .pc-tether{display:grid;gap:12px;min-width:0}
+      .pc-tether-head{display:flex;flex-direction:column;gap:3px}
+      .pc-tether-heading{font-size:20px;font-weight:700;letter-spacing:-.01em;color:var(--pc-text);margin:0;line-height:1.25}
+      .pc-tether-intro{color:var(--pc-text-3);font-size:11.5px;line-height:1.5;margin:0}
+      .pc-tether-notice{margin:0}
+      .pc-tether-notice.error{border-color:var(--pc-danger-border);background:var(--pc-danger-bg);color:#ffd6dc}
       .pc-tether-notice[hidden]{display:none}
-      .pc-tether-section{background:#151017;border:1px solid #48273b;border-radius:11px;padding:13px}
-      .pc-tether-section h3{font-size:13px;color:#ff9bcc;letter-spacing:.4px;margin:0 0 8px}
-      .pc-tether-row{display:grid;grid-template-columns:1fr auto;align-items:start;gap:8px 10px;padding:9px 0;border-top:1px solid #33202d}
-      .pc-tether-row:first-of-type{border-top:0;padding-top:0}
-      .pc-tether-row .pc-tether-actions{grid-column:1 / -1}
-      .pc-tether-name{font-weight:700;overflow-wrap:anywhere}
-      .pc-tether-meta{font-size:11px;color:#bba5b3;line-height:1.5;margin:3px 0 0}
-      .pc-tether-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-      .pc-tether-status{font-size:11px;font-weight:800;color:#ff8fc6}
-      .pc-tether-status.offline{color:#9e8998}
-      .pc-tether-status.pending{color:#ffd08a}
-      .pc-tether-empty{font-size:12px;color:#bba5b3;margin:2px 0}
-      .pc-tether-countdown{font-size:13px;font-weight:800;color:#ffd2e8;margin:8px 0}
-      .pc-tether-select{width:100%;box-sizing:border-box;background:#100c11;color:#ffe4f1;border:1px solid #68415a;border-radius:8px;padding:9px 10px;font:inherit;margin:4px 0 8px}
-      .pc-tether-safety{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-      .pc-tether-safety .pc-button{background:#492b42;border-color:#9c638d}
-            .pc-tether-sub{margin-top:10px;padding-top:10px;border-top:1px solid #33202d}
-      .pc-tether-actions .pc-button[aria-pressed="true"]{border-color:#ff9bcc;background:#451b33;box-shadow:inset 0 0 0 1px #ff9bcc66}
-
-      @media(max-width:460px){.pc-tether-row{grid-template-columns:1fr}}
+      .pc-tether-main{display:grid;gap:10px;min-width:0}
+      .pc-tether-section{background:var(--pc-surface-1);border:1px solid var(--pc-border);border-radius:var(--pc-radius-md);padding:13px;min-width:0}
+      .pc-tether-section h3{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;color:var(--pc-text);letter-spacing:0;margin:0 0 8px;line-height:1.3}
+      .pc-tether-section h3::before{content:"";flex:0 0 auto;width:3px;height:11px;border-radius:2px;background:var(--pc-accent)}
+      .pc-tether-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:7px 10px;padding:10px 0;border-top:1px solid var(--pc-border)}
+      .pc-tether-section > .pc-tether-row:first-of-type{border-top:0;padding-top:0}
+      .pc-tether-row .pc-tether-actions{grid-column:1 / -1;margin-top:2px}
+      .pc-tether-name{font-size:13.5px;font-weight:700;color:var(--pc-text);overflow-wrap:anywhere;line-height:1.35}
+      .pc-tether-meta{font-size:11px;color:var(--pc-text-2);line-height:1.5;margin:4px 0 0;overflow-wrap:anywhere}
+      .pc-tether-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}
+      .pc-tether-status{font-size:10px}
+      .pc-tether-empty{display:block;font-size:11.5px;color:var(--pc-text-2);line-height:1.5;padding:11px 12px;border:1px dashed var(--pc-border-strong);border-radius:8px;background:var(--pc-bg-sidebar);margin:6px 0 0}
+      .pc-tether-countdown{font-size:11.5px;font-weight:600;color:var(--pc-warning);background:var(--pc-warning-bg);border:1px solid var(--pc-warning-border);border-radius:var(--pc-radius-sm);padding:7px 9px;margin:8px 0;line-height:1.4}
+      .pc-tether-select{margin:4px 0 8px}
+      .pc-tether-safety{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+      .pc-tether-sub{margin-top:10px;padding:10px 11px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px}
+      .pc-tether-sub h3{font-size:10px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--pc-text-3);margin:0 0 5px}
+      .pc-tether-sub h3::before{display:none}
+      .pc-tether-sub .pc-tether-actions{margin-top:8px}
+      .pc-tether-actions .pc-button[aria-pressed="true"]{border-color:var(--pc-border-accent);background:var(--pc-surface-active);color:var(--pc-accent-soft)}
+      @media(max-width:460px){.pc-tether-row{grid-template-columns:1fr}.pc-tether-actions .pc-button{flex:1 1 auto}}
     `;
 
     const root = make("div", "pc-tether");
-    const header = make("div");
+    const header = make("div", "pc-tether-head");
     header.append(
+      make("div", "Relationships", "pc-kicker"),
       make("h1", "pc-tether-heading", "Tethering"),
       make("p", "pc-tether-intro",
         "Your tether status, Puppets, Puppeteer, consent requests and safety controls. All actions are checked by the relationship engine.")
@@ -2024,13 +2034,14 @@
     }
 
     function statusBadge(text, kind = "") {
-      return make("span", "pc-tether-status" + (kind ? " " + kind : ""), text);
+      const tone = kind === "ok" ? "pc-pill--ok" : kind === "pending" ? "pc-pill--warn" : kind === "offline" ? "pc-pill--muted" : "pc-pill--muted";
+      return make("span", "pc-pill pc-tether-status " + tone, text);
     }
 
     function connectionFor(id) {
       const peer = memberNumber(id);
       const verified = (snapshot?.verifiedPeers || []).map(String).includes(peer);
-      if (verified) return { text: "Connected", kind: "" };
+      if (verified) return { text: "Connected", kind: "ok" };
       const syncing = (snapshot?.syncingPeers || []).map(String).includes(peer);
       if (syncing) return { text: "Connecting", kind: "pending" };
       const inRoom = roomPlayers().some(player => String(player.memberNumber) === peer);
@@ -2142,7 +2153,7 @@
         safetyBlocked.appendChild(make("p", "pc-tether-meta",
           "Safeword is an emergency escape. It clears your tether and the Dom Client block immediately, even if your Puppeteer is offline."));
         const actions = make("div", "pc-tether-safety");
-        const safeword = make("button", "pc-button", "Safeword");
+        const safeword = make("button", "pc-button pc-button--danger", "Safeword");
         safeword.type = "button";
         safeword.disabled = !record?.parent;
         safeword.title = "Emergency release from your current Puppeteer tether";
@@ -2225,7 +2236,7 @@
         }
         const actions = make("div", "pc-tether-actions");
         const connected = meta.conn.text === "Connected";
-        const view = make("button", "pc-button", "Open Control");
+        const view = make("button", "pc-button pc-button--primary", "Open Control");
         view.type = "button";
         const selectable = (ROOT.PuppetClientPuppeteer?.getParticipants?.() || [])
           .some(item => String(item.id) === puppetId && item.bonded);
@@ -2265,17 +2276,17 @@
           });
         actions.appendChild(transfer);
 
-        const release = make("button", "pc-button", "Release");
+        const release = make("button", "pc-button pc-button--danger", "Release");
         release.type = "button";
+        release.title = "Release " + playerLabel(name, puppetId) + " (3 second confirm)";
         const releaseDisabled = !connected || !!pending;
         bindPanelConfirmButton(release, "release", puppetId,
           "Release", "Confirm Release", releaseDisabled, startedAt => {
             act({ type: "release", puppetMemberNumber: Number(puppetId), initiatedAt: startedAt },
               { title: "Tether released", message: "Released " + playerLabel(name, puppetId) + ". The Puppet does not need to accept. Unrelated relationships and settings are kept.", isError: false });
           });
-        actions.appendChild(release);
 
-        const block = make("button", "pc-button", blockedBy === own ? "Unblock Dom Client" : "Block Dom Client");
+        const block = make("button", "pc-button" + (blockedBy === own ? "" : " pc-button--danger"), blockedBy === own ? "Unblock Dom Client" : "Block Dom Client");
         block.type = "button";
         if (blockedBy === own) {
           block.addEventListener("click", () => {
@@ -2291,7 +2302,7 @@
               { title: "Dom Client blocked", message: "Dom-side controls are removed for " + playerLabel(name, puppetId) + " immediately. Their Puppet-side controls and Safeword stay available.", isError: false });
           });
         }
-        actions.appendChild(block);
+        actions.append(block, release);
 
         addRow(puppetsSection, info, statusBadge(meta.conn.text, meta.conn.kind), actions);
       }
@@ -2305,7 +2316,7 @@
         manageSection.appendChild(make("p", "pc-tether-empty",
           "No other players are in this room right now."));
       } else {
-        const select = make("select", "pc-tether-select");
+        const select = make("select", "pc-select pc-tether-select");
         select.setAttribute("aria-label", "Select a player in this room");
         const placeholder = make("option", "", "Select a player…");
         placeholder.value = "";
@@ -2325,7 +2336,7 @@
         });
         manageSection.appendChild(select);
         const actions = make("div", "pc-tether-actions");
-        const request = make("button", "pc-button", "Request Tether");
+        const request = make("button", "pc-button pc-button--primary", "Request Tether");
         request.type = "button";
         request.disabled = !selectedTarget || !!pending;
         request.addEventListener("click", () => {
@@ -2355,7 +2366,7 @@
             ". It does not release a tether, block a Dom Client or change current control."));
           const blockedMembers = (record?.blockedMembers || []).map(String);
           const isBlocked = blockedMembers.includes(selectedTarget);
-          const toggle = make("button", "pc-button", isBlocked ? "Unblock Requests" : "Block Requests");
+          const toggle = make("button", "pc-button" + (isBlocked ? "" : " pc-button--danger"), isBlocked ? "Unblock Requests" : "Block Requests");
           toggle.type = "button";
           toggle.addEventListener("click", () => {
             act({ type: isBlocked ? "unblock" : "block", memberNumber: Number(selectedTarget) },
@@ -2401,7 +2412,7 @@
         safemodeSection.appendChild(make("p", "pc-tether-meta",
           "Safemode is off. When enabled, Safemode blocks new tether requests and accepts until you override it. Release and Safeword are never blocked."));
         const actions = make("div", "pc-tether-actions");
-        const enable = make("button", "pc-button", "Enable Safemode");
+        const enable = make("button", "pc-button pc-button--primary", "Enable Safemode");
         enable.type = "button";
         enable.addEventListener("click", () => {
           act({ type: "safemode", enabled: true }, {
@@ -2417,7 +2428,7 @@
         safemodeSection.appendChild(make("p", "pc-tether-meta",
           "Safemode is active. New tether requests and accepts are blocked. Release and Safeword keep working."));
         const actions = make("div", "pc-tether-actions");
-        const duration = make("select", "pc-tether-select");
+        const duration = make("select", "pc-select pc-tether-select");
         duration.setAttribute("aria-label", "Temporary Override duration");
         for (const option of [
           [60_000, "1 minute"],
@@ -2472,7 +2483,7 @@
         safemodeSection.appendChild(safemodeCountdownNode);
         ensureSafemodeTimer(sm);
         const actions = make("div", "pc-tether-actions");
-        const restore = make("button", "pc-button", "Restore Safemode");
+        const restore = make("button", "pc-button pc-button--primary", "Restore Safemode");
         restore.type = "button";
         restore.addEventListener("click", () => {
           act({ type: "safemode-override", mode: "off" }, {
@@ -2491,7 +2502,7 @@
       safety.appendChild(make("p", "pc-tether-meta",
         "Safeword is an emergency escape from your current Puppeteer. It clears your tether and Dom Client block immediately, even if they are offline."));
       const safetyActions = make("div", "pc-tether-safety");
-      const safeword = make("button", "pc-button", "Safeword");
+      const safeword = make("button", "pc-button pc-button--danger", "Safeword");
       safeword.type = "button";
       safeword.disabled = !record?.parent;
       safeword.title = "Emergency release from your current Puppeteer tether";
@@ -2520,11 +2531,11 @@
 
       if (feedback) {
         notice.hidden = false;
-        notice.className = "pc-tether-notice" + (feedback.isError ? " error" : "");
+        notice.className = "pc-notice pc-tether-notice" + (feedback.isError ? " pc-notice--error" : " pc-notice--success");
         notice.textContent = feedback.title + ": " + feedback.message;
       } else if (snapshot?.notice && snapshot.notice.message) {
         notice.hidden = false;
-        notice.className = "pc-tether-notice" + (snapshot.notice.isError ? " error" : "");
+        notice.className = "pc-notice pc-tether-notice" + (snapshot.notice.isError ? " pc-notice--error" : " pc-notice--success");
         notice.textContent = snapshot.notice.title + ": " + snapshot.notice.message;
       } else {
         notice.hidden = true;
