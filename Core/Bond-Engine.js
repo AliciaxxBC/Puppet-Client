@@ -874,6 +874,17 @@
     return success(state, { allowRequests: enabledRaw, cancelledTransactions });
   }
 
+  // The authoritative DOM-imposed block is domBlocked (Block Dom Client).
+  // While that block exists, an already-enabled Safemode permission is locked
+  // ON and the Puppet cannot revoke it. Unblocking unlocks without clearing it.
+  function isSafewordBlocked(record) {
+    return !!(record && record.domBlocked);
+  }
+
+  function isSafemodePermissionLocked(record) {
+    return !!(record && record.allowPuppeteerSafemode === true && isSafewordBlocked(record));
+  }
+
   function setAllowPuppeteerSafemode(world, actorRaw, enabledRaw, now) {
     const actor = memberNumber(actorRaw);
     if (!actor || typeof enabledRaw !== "boolean" || !validNow(now)) {
@@ -883,7 +894,15 @@
     const record = ensureAccount(state, actor);
     const current = record.allowPuppeteerSafemode === true;
     if (current === enabledRaw) {
-      return success(state, { allowPuppeteerSafemode: current, changed: false });
+      return success(state, {
+        allowPuppeteerSafemode: current,
+        changed: false,
+        locked: isSafemodePermissionLocked(record)
+      });
+    }
+    if (!enabledRaw && isSafemodePermissionLocked(record)) {
+      return failure(world, "PERMISSION_LOCKED",
+        "Locked while your Safeword is blocked by your DOM.");
     }
     const parentId = record.parent && memberNumber(record.parent.memberNumber);
     if (enabledRaw && (!parentId || !activeBond(state, parentId, actor))) {
@@ -891,7 +910,11 @@
     }
     record.allowPuppeteerSafemode = enabledRaw;
     record.revision += 1;
-    return success(state, { allowPuppeteerSafemode: enabledRaw, changed: true });
+    return success(state, {
+      allowPuppeteerSafemode: enabledRaw,
+      changed: true,
+      locked: isSafemodePermissionLocked(record)
+    });
   }
 
   function getSafemode(world, actorRaw, now) {
@@ -1539,6 +1562,8 @@
     expireTransactions,
     releaseBond,
     setAllowRequests,
+    isSafewordBlocked,
+    isSafemodePermissionLocked,
     setAllowPuppeteerSafemode,
     getSafemode,
     setSafemode,

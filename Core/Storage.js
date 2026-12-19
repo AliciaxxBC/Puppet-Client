@@ -73,6 +73,10 @@
     return true;
   }
 
+  function permissionLocked(record) {
+    return !!(isObject(record) && record.allowPuppeteerSafemode === true && record.domBlocked);
+  }
+
   function validRelationship(record, expectedMember) {
     return isObject(record) &&
       record.schemaVersion === RELATIONSHIP_SCHEMA &&
@@ -321,12 +325,20 @@
         if (!validRelationship(record, memberNumber)) {
           throw new TypeError("Relationship snapshot does not belong to this account or has an invalid shape.");
         }
+        if (permissionLocked(data.relationship) && record.domBlocked &&
+            record.allowPuppeteerSafemode !== true) {
+          throw new Error("Locked while your Safeword is blocked by your DOM.");
+        }
         mutate(next => { next.relationship = clone(record); });
         return true;
       },
       saveWorldRecords(ownRecord, peerRecords) {
         if (!validRelationship(ownRecord, memberNumber) || !Array.isArray(peerRecords)) {
           throw new TypeError("World snapshots are invalid or do not belong to this account.");
+        }
+        if (permissionLocked(data.relationship) && ownRecord.domBlocked &&
+            ownRecord.allowPuppeteerSafemode !== true) {
+          throw new Error("Locked while your Safeword is blocked by your DOM.");
         }
         const peers = {};
         for (const record of peerRecords) {

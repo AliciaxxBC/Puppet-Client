@@ -628,6 +628,71 @@ test("Allow Puppeteer to turn off Safemode checkbox sits beside Safeword and def
   mounted.unmount();
 });
 
+test("permission checkbox locks ON while the DOM blocks Safeword and unlocks without turning OFF", () => {
+  const env = createHarness();
+  const session = createFakeSession({
+    snapshot: baseSnapshot({
+      parent: { memberNumber: "2", name: "Alice" },
+      domBlocked: { by: "2", at: 10 },
+      allowPuppeteerSafemode: true
+    }, {
+      verifiedPeers: ["2"],
+      domBlocked: true,
+      allowPuppeteerSafemode: true,
+      safemodePermissionLocked: true
+    })
+  });
+  env.window.PuppetBondSession = session.api;
+  const mounted = env.mount();
+  const texts = env.allTexts();
+  assert.ok(texts.includes("Locked"), "lock indicator is visible");
+  assert.ok(texts.some(text => text.includes("Locked while your Safeword is blocked by your DOM.")));
+  const lockedBox = collect(env.workspace).find(node => node.tagName === "INPUT" && node.type === "checkbox");
+  assert.equal(lockedBox.checked, true, "locked permission remains checked");
+  assert.equal(lockedBox.disabled, true, "locked permission cannot be changed");
+  assert.equal(lockedBox.title, "Locked while your Safeword is blocked by your DOM.");
+  // Direct checkbox manipulation cannot call the action while locked.
+  lockedBox.checked = false;
+  lockedBox.dispatch("change");
+  assert.equal(session.actions.length, 0, "locked checkbox does not send a disable action");
+  assert.equal(lockedBox.checked, true, "locked checkbox is forced back ON");
+  assert.ok(env.allTexts().some(text => text.includes("Permission locked")));
+
+  // DOM allows Safeword again: unlock without clearing the saved permission.
+  session.api.emit(baseSnapshot({
+    parent: { memberNumber: "2", name: "Alice" },
+    allowPuppeteerSafemode: true
+  }, {
+    verifiedPeers: ["2"],
+    domBlocked: false,
+    allowPuppeteerSafemode: true,
+    safemodePermissionLocked: false
+  }));
+  const unlockedBox = collect(env.workspace).find(node => node.tagName === "INPUT" && node.type === "checkbox");
+  assert.equal(unlockedBox.checked, true, "permission stays ON after unlocking");
+  assert.equal(unlockedBox.disabled, false, "checkbox is editable again");
+  assert.equal(env.allTexts().includes("Locked"), false, "lock indicator is removed");
+  unlockedBox.checked = false;
+  unlockedBox.dispatch("change");
+  assert.deepEqual(session.actions.at(-1), { type: "allowSafemodePermission", enabled: false });
+
+  // OFF + blocked stays unchecked and editable.
+  session.api.emit(baseSnapshot({
+    parent: { memberNumber: "2", name: "Alice" },
+    domBlocked: { by: "2", at: 10 },
+    allowPuppeteerSafemode: false
+  }, {
+    verifiedPeers: ["2"],
+    domBlocked: true,
+    allowPuppeteerSafemode: false,
+    safemodePermissionLocked: false
+  }));
+  const offBlockedBox = collect(env.workspace).find(node => node.tagName === "INPUT" && node.type === "checkbox");
+  assert.equal(offBlockedBox.checked, false, "blocking does not enable the permission");
+  assert.equal(offBlockedBox.disabled, false, "unchecked permission remains editable");
+  mounted.unmount();
+});
+
 test("journal health warning is shown without deleting events or exposing a manual button", () => {
   const env = createHarness();
   const session = createFakeSession({

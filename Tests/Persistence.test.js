@@ -139,6 +139,29 @@ test("Safemode permission is stored on the Puppet account record and defaults of
   assert.equal(reloaded.getRelationshipRecord().allowPuppeteerSafemode, true);
 });
 
+test("storage refuses to persist a permission disable while the record is locked by a Dom block", () => {
+  const env = loadStorage("1");
+  const store = env.create();
+  const locked = store.getRelationshipRecord();
+  locked.domBlocked = { by: "2", at: 10 };
+  locked.allowPuppeteerSafemode = true;
+  store.saveRelationshipRecord(locked);
+  const tampered = store.getRelationshipRecord();
+  tampered.allowPuppeteerSafemode = false;
+  assert.throws(() => store.saveRelationshipRecord(tampered), /Locked while your Safeword is blocked/);
+  assert.throws(() => store.saveWorldRecords(tampered, []), /Locked while your Safeword is blocked/);
+  assert.equal(env.create().getRelationshipRecord().allowPuppeteerSafemode, true,
+    "locked ON value is kept after reload");
+  // Unblocking first (domBlocked cleared) allows the Puppet to disable it.
+  const unlocked = store.getRelationshipRecord();
+  unlocked.domBlocked = null;
+  store.saveRelationshipRecord(unlocked);
+  const disabled = store.getRelationshipRecord();
+  disabled.allowPuppeteerSafemode = false;
+  store.saveRelationshipRecord(disabled);
+  assert.equal(env.create().getRelationshipRecord().allowPuppeteerSafemode, false);
+});
+
 test("durable relationship journal persists, is idempotent and acknowledges by id", () => {
   const env = loadStorage("1");
   const store = env.create();

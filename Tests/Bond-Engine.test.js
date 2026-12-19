@@ -905,6 +905,41 @@ test("Safemode permission defaults off, belongs to the Puppet and resets with th
   assert.equal(Bond.hydrateWorld([invalid]).ok, false);
 });
 
+test("Safemode permission locks ON while the DOM blocks Safeword and unlocks without clearing it", () => {
+  let state = makeBond(createAccounts("1", "2", "3"), "1", "2", "perm-lock", 0);
+  // OFF + blocked stays OFF and editable.
+  state = must(Bond.setDomBlock(state, "1", "2", true, 20_000));
+  assert.equal(Bond.isSafemodePermissionLocked(state.accounts["2"]), false);
+  assert.equal(state.accounts["2"].allowPuppeteerSafemode, false);
+  // Enabling while blocked is allowed, then the permission locks ON.
+  state = must(Bond.setAllowPuppeteerSafemode(state, "2", true, 20_001));
+  assert.equal(Bond.isSafemodePermissionLocked(state.accounts["2"]), true);
+  mustFail(Bond.setAllowPuppeteerSafemode(state, "2", false, 20_002), "PERMISSION_LOCKED");
+  // Repeating enable while locked is a safe no-op that keeps the lock.
+  state = must(Bond.setAllowPuppeteerSafemode(state, "2", true, 20_003));
+  assert.equal(state.accounts["2"].allowPuppeteerSafemode, true);
+  // Reload/reconnection reconstructs the lock from the persisted record.
+  const hydrated = Bond.hydrateWorld(Object.values(state.accounts)
+    .map(record => Bond.snapshot(state, record.memberNumber)));
+  assert.equal(hydrated.ok, true, hydrated.code);
+  state = hydrated.state;
+  assert.equal(Bond.isSafemodePermissionLocked(state.accounts["2"]), true);
+  mustFail(Bond.setAllowPuppeteerSafemode(state, "2", false, 20_004), "PERMISSION_LOCKED");
+  // Locking or unlocking the permission never changes the actual Safemode state.
+  assert.equal(Bond.getSafemode(state, "2", 20_004).enabled, false);
+  // DOM unblocks: checkbox unlocks, permission stays ON, Puppet can now disable it.
+  state = must(Bond.setDomBlock(state, "1", "2", false, 30_000));
+  assert.equal(Bond.isSafemodePermissionLocked(state.accounts["2"]), false);
+  assert.equal(state.accounts["2"].allowPuppeteerSafemode, true);
+  state = must(Bond.setAllowPuppeteerSafemode(state, "2", false, 30_001));
+  assert.equal(state.accounts["2"].allowPuppeteerSafemode, false);
+  // Blocking again with the permission OFF does not silently enable it.
+  state = must(Bond.setDomBlock(state, "1", "2", true, 40_000));
+  assert.equal(state.accounts["2"].allowPuppeteerSafemode, false);
+  assert.equal(Bond.isSafemodePermissionLocked(state.accounts["2"]), false);
+  state = must(Bond.setDomBlock(state, "1", "2", false, 41_000));
+});
+
 test("Safeword still works while Safemode is active and protects unrelated tethers", () => {
   let state = makeBond(createAccounts("1", "2", "3"), "1", "2", "safe-safeword", 0);
   state = makeBond(state, "1", "3", "safe-other", 100_000);
