@@ -136,6 +136,21 @@
     return { ok: true, relationshipId, puppetAccountId: puppet, puppeteerAccountId: own };
   }
 
+  function effectiveEnabled(controlId, payload, action) {
+    if (action === "clear") return false;
+    const data = payload && typeof payload === "object" ? payload : {};
+    if (controlId === "luck") return data.enabled === true;
+    if (controlId === "blindness") return data.blurEnabled === true || data.blackoutEnabled === true;
+    if (controlId === "sedate") {
+      return data.blockSelfEscape === true || data.blockTyingOthers === true ||
+        data.blockCommunication === true;
+    }
+    if (controlId === "text-overlay" || controlId === "text-overlay-watermark") {
+      return data.enabled === true;
+    }
+    return action === "set";
+  }
+
   function statusLabel(record) {
     if (!record) return "Not set";
     if (record.status === "pending") return "Pending delivery";
@@ -163,6 +178,7 @@
     createRecord,
     imposedRelationshipFor,
     requestedRelationshipFor,
+    effectiveEnabled,
     statusLabel,
     attachRuntime,
     getRuntime: () => runtime,

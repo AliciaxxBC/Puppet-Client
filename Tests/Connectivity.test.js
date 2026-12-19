@@ -64,6 +64,7 @@ function createSessionHarness(options = {}) {
   for (const record of options.records) records.set(String(record.memberNumber), plain(record));
   const journal = [];
   const acknowledged = new Set();
+  const controlClears = [];
   const store = {
     memberNumber: ownId,
     getAllRecords: () => [...records.values()].map(plain),
@@ -91,6 +92,10 @@ function createSessionHarness(options = {}) {
         }
       }
       return removed;
+    },
+    clearControlsForPeer(peer) {
+      controlClears.push(String(peer));
+      return { imposed: [], requested: [] };
     },
     getJournal: () => plain(journal),
     getJournalHealth: () => ({ count: journal.length, softLimit: 80, healthy: journal.length <= 80 })
@@ -172,9 +177,52 @@ function createSessionHarness(options = {}) {
       for (const fn of [...(listeners.get(type) || [])]) fn({ type });
     },
     journal: () => journal,
+    controlClears,
     records
   };
 }
+
+test("ending one tether clears only its controls, queued control commands and runtime enforcement", () => {
+  let world = Bond.createWorld(["1", "2", "3"]);
+  world = makeBond(world, "1", "2", "conn-clear-controls", 0);
+  world = makeBond(world, "1", "3", "conn-clear-controls-3", 100_000);
+  const env = createSessionHarness({
+    ownId: "1",
+    records: [Bond.snapshot(world, "1"), Bond.snapshot(world, "2"), Bond.snapshot(world, "3")],
+    beepDelivered: true
+  });
+  env.store.appendJournal({
+    id: "ctrl-ev-2", kind: "control-set", peer: "2", createdAt: env.clock.now,
+    payload: { kind: "command", command: "sedate.set", to: "2" }
+  });
+  env.store.appendJournal({
+    id: "ctrl-ev-3", kind: "control-set", peer: "3", createdAt: env.clock.now,
+    payload: { kind: "command", command: "luck.set", to: "3" }
+  });
+  const resets = [];
+  const cancels = [];
+  env.window.PuppetClientPuppet = {
+    resetPuppetControls(peer) { resets.push(String(peer)); return Promise.resolve(true); }
+  };
+  env.window.PuppetClientPuppeteer = {
+    cancelPendingForPeer(peer) { cancels.push(String(peer)); }
+  };
+  const released = env.session.handleAction({
+    type: "release", puppetMemberNumber: 2,
+    initiatedAt: env.clock.now - 3000
+  });
+  assert.equal(released.ok, true, released.message);
+  assert.deepEqual(plain(env.controlClears), ["2"], "only the ended relation is cleared");
+  assert.deepEqual(resets, ["2"], "the Sub runtime resets only the ended controller's controls");
+  assert.deepEqual(cancels, ["2"], "the Puppeteer cancels only the ended Puppet's pending requests");
+  const journal = env.journal();
+  assert.equal(journal.some(entry => entry.id === "ctrl-ev-2"), false,
+    "queued controls for the ended tether are removed");
+  assert.equal(journal.some(entry => entry.id === "ctrl-ev-3"), true,
+    "queued controls for another Puppet remain");
+  assert.ok(journal.some(entry => entry.kind === "release" && entry.peer === "2"));
+  env.session.stop();
+});
 
 test("duplicate journaled events are acknowledged again and forged acks are rejected", () => {
   let world = Bond.createWorld(["1", "2", "3"]);

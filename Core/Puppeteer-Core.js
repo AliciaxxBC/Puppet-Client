@@ -84,6 +84,9 @@
     const statusListeners = new Set();
     const selectionListeners = new Set();
     const pending = new Map();
+    const Controls = ROOT.PuppetClientControls || null;
+    const lastControlRequests = new Map();
+    const lastControlSyncAt = new Map();
 
     const requestTimeoutMs = Math.max(
       1000,
@@ -349,18 +352,7 @@
       }
       for (const [id, previous] of participants) {
         if (next.has(id)) continue;
-        for (const [requestId, request] of pending) {
-          if (String(request.packet.to) !== id) continue;
-          clearTimeout(request.timer);
-          pending.delete(requestId);
-          emitResponse({
-            protocol: PROTOCOL, version: MESSAGE_VERSION, kind: "response",
-            from: id, to: puppeteerId, requestId,
-            feature: request.packet.feature, command: request.packet.command,
-            status: "error", result: null,
-            error: { code: "BOND_REVOKED", message: "The mutually verified Puppet tether no longer exists." }
-          });
-        }
+        cancelPendingForPeer(id, "BOND_REVOKED");
         clearActionGate("release:" + id);
         clearActionGate("transfer:" + id);
         notifyStatus({ ...previous, bonded: false, lastResponse: "Relationship no longer verified" });
@@ -369,6 +361,12 @@
       for (const item of next.values()) {
         participants.set(item.id, item);
         notifyStatus({ ...item, metadata: { ...item.metadata } });
+      }
+      // Fetch the Puppet's authoritative control records when it becomes
+      // reachable. Repeated notifications are throttled; state exchange is
+      // revision-aware and never overwrites a newer requested revision.
+      for (const item of next.values()) {
+        syncControlsForParticipant(item.id);
       }
       if (selectedId && !participants.has(selectedId)) setSelected(null);
       restoreRememberedSelection();
@@ -481,8 +479,16 @@
           String(packet.feature || "") !== request.packet.feature ||
           String(packet.command || "") !== request.packet.command ||
           !participants.has(sender)) return;
-      clearTimeout(request.timer);
+      if (request.controlRevision != null &&
+          (packet.controlRevision == null ||
+            Number(packet.controlRevision) !== Number(request.controlRevision))) return;
+      if (request.timer) clearTimeout(request.timer);
       pending.delete(requestId);
+      if (request.controlSync) {
+        applyControlSnapshot(sender, packet.result);
+      } else if (request.persistent) {
+        requestedControlCompleted(request, sender, packet);
+      }
       emitResponse(packet);
     }
 
@@ -570,6 +576,15 @@
       return true;
     }
 
+    function cloneData(value) {
+      try { return value == null ? value : JSON.parse(JSON.stringify(value)); }
+      catch { return null; }
+    }
+
+    function nextRequestId() {
+      return `${puppeteerId}:${Date.now().toString(36)}:${++requestSequence}`;
+    }
+
     function sendCommand(
       command,
       payload = {},
@@ -603,56 +618,328 @@
 
       const normalizedCommand = command.trim();
       const normalizedFeature = String(featureId || "");
-      rememberControlledPeer(participantId);
+      const targetId = String(participantId);
+      rememberControlledPeer(targetId);
 
-      const requestId =
-        `${puppeteerId}:${Date.now().toString(36)}:${++requestSequence}`;
-
+      const spec = Controls ? Controls.classifyCommand(normalizedCommand) : null;
+      const requestId = nextRequestId();
       const packet = {
         kind: "command",
-        to: String(participantId),
+        to: targetId,
         requestId,
         feature: normalizedFeature,
         command: normalizedCommand,
         payload
       };
+      const session = ROOT.PuppetBondSession;
+      let requestedRecord = null;
+      let store = null;
+      let queued = false;
+
+      if (spec && spec.persistent) {
+        store = activeAccountStore();
+        if (!Controls || !store || typeof store.saveRequestedControl !== "function") {
+          throw new Error("The account control store is unavailable; the change was not sent.");
+        }
+        const relation = Controls.requestedRelationshipFor(store, targetId);
+        if (!relation.ok) {
+          throw new Error("A saved mutually verified tether is required before changing a control.");
+        }
+        const existing = store.getRequestedControl(targetId, spec.controlId);
+        const sameLineage = !!(existing && existing.relationshipId === relation.relationshipId);
+        const revision = sameLineage ? existing.revision + 1 : 1;
+        const effectivePayload = spec.action === "clear" ? {} : cloneData(payload);
+        const enabled = Controls.effectiveEnabled(spec.controlId, effectivePayload, spec.action);
+        requestedRecord = Controls.createRecord({
+          controlId: spec.controlId,
+          enabled,
+          puppetAccountId: targetId,
+          puppeteerAccountId: puppeteerId,
+          relationshipId: relation.relationshipId,
+          revision,
+          updatedAt: Date.now(),
+          updatedBy: puppeteerId,
+          source: "puppeteer",
+          status: "pending",
+          payload: effectivePayload,
+          applied: false,
+          appliedAt: null,
+          lastError: null,
+          operationId: requestId
+        });
+        // Persist the requested revision before any network attempt. A UI
+        // change is never treated as saved merely because it was clicked.
+        store.saveRequestedControl(requestedRecord);
+        packet.controlId = spec.controlId;
+        packet.controlRevision = revision;
+        packet.operationId = requestId;
+
+        // A newer change for the same control supersedes the older queued
+        // request; the old journal entry is removed because revisions are
+        // monotonic and the stale request can never win on the Puppet.
+        const key = targetId + ":" + spec.controlId;
+        const previousId = lastControlRequests.get(key);
+        if (previousId && previousId !== requestId) {
+          const old = pending.get(previousId);
+          if (old) {
+            if (old.timer) clearTimeout(old.timer);
+            pending.delete(previousId);
+          }
+          try { session?.cancelControlCommand?.(previousId, targetId); } catch {}
+        }
+        lastControlRequests.set(key, requestId);
+
+        if (session && typeof session.queueControlCommand === "function") {
+          const queuedId = session.queueControlCommand({ requestId, puppetId: targetId, packet });
+          if (!queuedId) {
+            try {
+              store.saveRequestedControl({
+                ...requestedRecord, status: "failed", applied: false,
+                lastError: "The control change could not be queued durably."
+              });
+            } catch {}
+            throw new Error("The control change could not be queued durably.");
+          }
+          queued = true;
+        }
+      }
 
       const timer = setTimeout(() => {
         const request = pending.get(requestId);
-
         if (!request) return;
-
-        pending.delete(requestId);
-
-        emitResponse({
-          protocol: PROTOCOL,
-          kind: "response",
-          from: String(participantId),
-          to: puppeteerId,
-          requestId,
-          feature: normalizedFeature,
-          command: normalizedCommand,
-          status: "timeout",
-          result: null,
+        request.timer = null;
+        const synthetic = {
+          protocol: PROTOCOL, version: MESSAGE_VERSION, kind: "response",
+          from: request.packet.to, to: puppeteerId, requestId,
+          feature: request.packet.feature, command: request.packet.command,
+          status: "timeout", result: null,
           error: {
             code: "TIMEOUT",
-            message: "No response before the request timed out."
+            message: request.persistent
+              ? "Saved and queued. The Puppet has not confirmed yet; delivery will retry automatically."
+              : "No response before the request timed out."
           }
-        });
+        };
+        if (request.controlId) {
+          synthetic.controlId = request.controlId;
+          synthetic.controlRevision = request.controlRevision;
+        }
+        if (request.persistent) {
+          // Keep the pending entry: a journal retry may still deliver and
+          // confirm this exact revision later.
+          request.timedOut = true;
+          emitResponse(synthetic);
+        } else {
+          pending.delete(requestId);
+          emitResponse(synthetic);
+        }
       }, requestTimeoutMs);
 
       pending.set(requestId, {
         timer,
-        packet
+        packet,
+        requestId,
+        persistent: !!(spec && spec.persistent),
+        controlId: requestedRecord ? requestedRecord.controlId : null,
+        controlRevision: requestedRecord ? requestedRecord.revision : null,
+        relationshipId: requestedRecord ? requestedRecord.relationshipId : null,
+        queued
       });
 
       if (!sendPacket(packet)) {
-        clearTimeout(timer);
-        pending.delete(requestId);
-        throw new Error("Transport could not send the command.");
+        if (queued) {
+          // Leave the pending entry and durable journal in place. The timeout
+          // path will report the honest pending status if no confirmation arrives.
+          emitResponse({
+            protocol: PROTOCOL, version: MESSAGE_VERSION, kind: "response",
+            from: targetId, to: puppeteerId, requestId,
+            feature: normalizedFeature, command: normalizedCommand,
+            status: "queued", result: null,
+            controlId: requestedRecord?.controlId,
+            controlRevision: requestedRecord?.revision,
+            error: {
+              code: "QUEUED",
+              message: "Saved and queued for automatic delivery when the Puppet is reachable."
+            }
+          });
+        } else {
+          clearTimeout(timer);
+          pending.delete(requestId);
+          if (store && requestedRecord) {
+            try {
+              store.saveRequestedControl({
+                ...requestedRecord, status: "failed", applied: false,
+                lastError: "Transport could not send the command."
+              });
+            } catch {}
+          }
+          throw new Error("Transport could not send the command.");
+        }
       }
 
       return requestId;
+    }
+
+    function requestedControlCompleted(request, sender, packet) {
+      const session = ROOT.PuppetBondSession;
+      try { session?.acknowledgeControlCommand?.(request.requestId, sender); } catch {}
+      const store = activeAccountStore();
+      if (!store || !Controls || !request.controlId) return;
+      const current = store.getRequestedControl(sender, request.controlId);
+      // A stale response must not overwrite a newer requested revision.
+      if (!current || current.revision !== request.controlRevision ||
+          current.operationId !== request.requestId) return;
+      const ok = packet.status === "ok";
+      const nowMs = Date.now();
+      const next = {
+        ...current,
+        status: ok ? "confirmed" : "failed",
+        applied: ok && current.enabled === true,
+        appliedAt: ok && current.enabled === true ? nowMs : null,
+        lastError: ok ? null : String(packet.error?.message || packet.status || "The Puppet rejected the change.").slice(0, 240)
+      };
+      try { store.saveRequestedControl(next); }
+      catch (error) { console.warn("[Puppet Client] Could not record control result.", error); }
+      try {
+        store.appendControlHistory({
+          id: "ch-resp-" + String(request.requestId).slice(0, 180),
+          ts: nowMs,
+          controlId: current.controlId,
+          puppet: sender,
+          puppeteer: puppeteerId,
+          relationshipId: current.relationshipId,
+          revision: current.revision,
+          enabled: current.enabled,
+          action: current.enabled ? "set" : "clear",
+          status: next.status,
+          operationId: current.operationId
+        });
+      } catch (error) {
+        console.warn("[Puppet Client] Could not record control response history.", error);
+      }
+    }
+
+    function applyControlSnapshot(sender, result) {
+      const store = activeAccountStore();
+      if (!store || !Controls || !result || !Array.isArray(result.controls)) return false;
+      const relation = Controls.requestedRelationshipFor(store, sender);
+      if (!relation.ok) return false;
+      if (result.relationshipId && result.relationshipId !== relation.relationshipId) return false;
+      let changed = false;
+      for (const remote of result.controls) {
+        if (!remote || !Controls.classifyCommand(remote.controlId + ".set", {
+          controlId: remote.controlId, action: "set"
+        })) continue;
+        if (!Number.isSafeInteger(remote.revision) || remote.revision < 0) continue;
+        if (remote.relationshipId && remote.relationshipId !== relation.relationshipId) continue;
+        const existing = store.getRequestedControl(sender, remote.controlId);
+        if (existing && existing.relationshipId === relation.relationshipId &&
+            existing.revision > remote.revision) {
+          // The Puppet is behind this Puppet's saved revision. The requested
+          // record remains authoritative and the next user action or resync
+          // will carry the newer revision.
+          continue;
+        }
+        let next;
+        try {
+          next = Controls.createRecord({
+            controlId: remote.controlId,
+            enabled: remote.enabled === true,
+            puppetAccountId: sender,
+            puppeteerAccountId: puppeteerId,
+            relationshipId: relation.relationshipId,
+            revision: remote.revision,
+            updatedAt: Number.isFinite(remote.updatedAt) ? remote.updatedAt : Date.now(),
+            updatedBy: sender,
+            source: "puppeteer",
+            status: "confirmed",
+            payload: cloneData(remote.payload) || {},
+            applied: remote.applied === true,
+            appliedAt: Number.isFinite(remote.appliedAt) ? remote.appliedAt : null,
+            lastError: null,
+            operationId: typeof remote.operationId === "string" ? remote.operationId :
+              (existing && existing.operationId) || "sync-" + remote.controlId
+          });
+        } catch { continue; }
+        if (existing && JSON.stringify(existing) === JSON.stringify(next)) continue;
+        try {
+          store.saveRequestedControl(next);
+          changed = true;
+        } catch (error) {
+          // Same-revision divergence keeps the local record and reports it
+          // through diagnostics rather than silently overwriting newer data.
+          console.warn("[Puppet Client] Control snapshot could not be merged for " +
+            remote.controlId + ":", error);
+        }
+      }
+      if (changed) {
+        notifyStatus({ ...(participants.get(String(sender)) || { id: String(sender), bonded: true }), metadata: {} });
+      }
+      return changed;
+    }
+
+    function syncControlsForParticipant(participantId, force = false) {
+      if (stopped || !transport || !Controls) return false;
+      const targetId = String(participantId);
+      const peer = participants.get(targetId);
+      if (!peer || !peer.bonded || !participantIsAuthorized(targetId)) return false;
+      const current = Date.now();
+      if (!force && current - (lastControlSyncAt.get(targetId) || 0) < 10000) return false;
+      lastControlSyncAt.set(targetId, current);
+      const requestId = nextRequestId();
+      const packet = {
+        kind: "command", to: targetId, requestId,
+        feature: "control-sync", command: "controlState.get", payload: {}
+      };
+      const timer = setTimeout(() => {
+        const request = pending.get(requestId);
+        if (!request) return;
+        pending.delete(requestId);
+        emitResponse({
+          protocol: PROTOCOL, version: MESSAGE_VERSION, kind: "response",
+          from: targetId, to: puppeteerId, requestId,
+          feature: "control-sync", command: "controlState.get",
+          status: "timeout", result: null,
+          error: { code: "TIMEOUT", message: "No control-state snapshot arrived." }
+        });
+      }, requestTimeoutMs);
+      pending.set(requestId, { timer, packet, requestId, controlSync: true });
+      if (!sendPacket(packet)) {
+        clearTimeout(timer);
+        pending.delete(requestId);
+        return false;
+      }
+      return true;
+    }
+
+    function cancelPendingForPeer(peerRaw, reason = "RELATIONSHIP_ENDED") {
+      const peer = String(peerRaw || "");
+      if (!peer) return false;
+      for (const [key, id] of [...lastControlRequests]) {
+        if (key.startsWith(peer + ":")) {
+          try { ROOT.PuppetBondSession?.cancelControlCommand?.(id, peer); } catch {}
+          lastControlRequests.delete(key);
+        }
+      }
+      for (const [requestId, request] of [...pending]) {
+        if (String(request.packet.to) !== peer) continue;
+        if (request.timer) clearTimeout(request.timer);
+        pending.delete(requestId);
+        if (request.persistent) {
+          try { ROOT.PuppetBondSession?.cancelControlCommand?.(requestId, peer); } catch {}
+        }
+        emitResponse({
+          protocol: PROTOCOL, version: MESSAGE_VERSION, kind: "response",
+          from: peer, to: puppeteerId, requestId,
+          feature: request.packet.feature, command: request.packet.command,
+          status: "error", result: null,
+          error: { code: reason, message: "The tether ended; this control change was not confirmed." },
+          controlId: request.controlId || undefined,
+          controlRevision: request.controlRevision || undefined
+        });
+      }
+      lastControlSyncAt.delete(peer);
+      return true;
     }
 
     function createWorkspace(featureId) {
@@ -797,7 +1084,22 @@
       const store = activeAccountStore();
       if (!store || !participantId) return {};
       try {
-        return store.getControlSettings(featureId, participantId);
+        let settings = store.getControlSettings(featureId, participantId);
+        // The shared requested record is authoritative over legacy desired
+        // form snapshots. All controls use their own id, never one shared key.
+        const requested = typeof store.getRequestedControl === "function"
+          ? store.getRequestedControl(participantId, featureId) : null;
+        if (requested) {
+          settings = {
+            ...settings,
+            state: cloneData(requested.payload),
+            controlStatus: requested.status,
+            controlRevision: requested.revision,
+            controlApplied: requested.applied === true,
+            controlError: requested.lastError || null
+          };
+        }
+        return settings;
       } catch (error) {
         console.warn("[Puppet Client] Could not read saved control settings.", error);
         return {};
@@ -812,10 +1114,35 @@
       if (!store || typeof store.setControlSettings !== "function") {
         throw new Error("The current account store is unavailable; control settings were not saved.");
       }
-      const settings = readSettings(featureId, participantId);
+      const settings = store.getControlSettings(featureId, participantId);
       settings[key] = value;
       store.setControlSettings(featureId, participantId, settings);
       return value;
+    }
+
+    function controlStateFor(controlId, participantId = selectedId) {
+      const store = activeAccountStore();
+      if (!store || !participantId || typeof store.getRequestedControl !== "function") return null;
+      try { return store.getRequestedControl(participantId, String(controlId)); }
+      catch { return null; }
+    }
+
+    function controlStatusFor(controlId, participantId = selectedId) {
+      const record = controlStateFor(controlId, participantId);
+      if (!record) {
+        return { status: "none", label: "Not set", enabled: false, revision: 0, applied: false, pending: false, error: null };
+      }
+      return {
+        controlId: record.controlId,
+        status: record.status,
+        label: Controls ? Controls.statusLabel(record) : record.status,
+        enabled: record.enabled === true,
+        revision: record.revision,
+        applied: record.applied === true,
+        pending: record.status === "pending",
+        failed: record.status === "failed",
+        error: record.lastError || null
+      };
     }
 
     function featureApi(featureId) {
@@ -834,6 +1161,20 @@
 
         sendCommand: (command, payload, participantId) =>
           sendCommand(command, payload, participantId, featureId),
+
+        getControlSetting: (controlId, key, fallback, participantId = selectedId) => {
+          const settings = readSettings(String(controlId), participantId);
+          return own(settings, key) ? settings[key] : fallback;
+        },
+
+        setControlSetting: (controlId, key, value, participantId = selectedId) =>
+          writeSetting(String(controlId), key, value, participantId),
+
+        getControlState: (controlId, participantId = selectedId) =>
+          controlStateFor(controlId, participantId),
+
+        getControlStatus: (controlId, participantId = selectedId) =>
+          controlStatusFor(controlId, participantId),
 
         onResponse: callback => {
           if (typeof callback !== "function") {
@@ -1745,6 +2086,9 @@
 
       sendCommand: (command, payload, participantId) =>
         sendCommand(command, payload, participantId),
+      syncControlsForParticipant,
+      cancelPendingForPeer,
+      getControlStatus: controlStatusFor,
 
       onResponse,
       onParticipantStatus,

@@ -203,6 +203,40 @@
       return send(reply);
     }
 
+    // Built-in read-only snapshot used by a returning Puppeteer to inspect the
+    // authoritative imposed records for its active tether.
+    commands.set("controlState.get", {
+      metadata: {},
+      handler: async (payload, context) => {
+        const store = controlStore();
+        if (!Controls || !store || typeof store.getImposedControls !== "function") {
+          throw new Error("The Puppet control store is unavailable.");
+        }
+        const sender = memberNumber(context && context.puppeteerId);
+        const relation = Controls.imposedRelationshipFor(store, sender, puppetId);
+        if (!relation.ok) {
+          throw new Error("Only the verified Puppeteer of an active tether can read control state.");
+        }
+        return {
+          relationshipId: relation.relationshipId,
+          puppetAccountId: puppetId,
+          controls: Object.values(store.getImposedControls(sender) || {})
+            .filter(record => record && record.relationshipId === relation.relationshipId)
+            .map(record => ({
+              controlId: record.controlId,
+              enabled: record.enabled === true,
+              revision: record.revision,
+              status: record.status,
+              payload: clonePayload(record.payload) || {},
+              applied: record.applied === true,
+              appliedAt: record.appliedAt || null,
+              updatedAt: record.updatedAt,
+              operationId: record.operationId || null
+            }))
+        };
+      }
+    });
+
     async function executeCommand(packet, cacheKey) {
       const sender = String(packet.from);
       const requestId = String(packet.requestId);

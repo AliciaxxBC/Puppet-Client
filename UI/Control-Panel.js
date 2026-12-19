@@ -72,8 +72,10 @@
       sendCommand:(command,payload,participantId)=>featureApi.sendCommand(command,payload,participantId),
       onResponse:fn=>featureApi.onResponse(fn),onSelectionChange:fn=>featureApi.onSelectionChange(fn),
       onParticipantStatus:fn=>featureApi.onParticipantStatus(fn),
-      getSetting:(key,fallback,id)=>featureApi.getSetting(key,fallback,id),
-      setSetting:(key,value,id)=>featureApi.setSetting(key,value,id),
+      getSetting:(key,fallback,id)=>featureApi.getControlSetting?featureApi.getControlSetting(item.id,key,fallback,id):featureApi.getSetting(key,fallback,id),
+      setSetting:(key,value,id)=>featureApi.setControlSetting?featureApi.setControlSetting(item.id,key,value,id):featureApi.setSetting(key,value,id),
+      getControlStatus:(controlId,id)=>featureApi.getControlStatus?featureApi.getControlStatus(controlId||item.id,id):null,
+      getControlState:(controlId,id)=>featureApi.getControlState?featureApi.getControlState(controlId||item.id,id):null,
       getLibrary:()=>{
         const own=featureApi.getLibrary(item.id);
         if(own&&Array.isArray(own.items)&&own.items.length)return own;
