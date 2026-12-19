@@ -182,6 +182,15 @@ function baseConfig(overrides = {}) {
   };
 }
 
+test("Speech Controls replacement examples use the neutral word:replacementword format", () => {
+  const controlSource = fs.readFileSync(path.join(root, "Features/Controls/Speech-Controls.js"), "utf8");
+  assert.equal(controlSource.includes("hate:like"), false, "visible examples must not suggest a specific replacement");
+  assert.match(controlSource, /Use the format word:replacementword\./);
+  assert.match(controlSource, /replaceInput\.placeholder = "word:replacementword";/);
+  assert.match(controlSource, /Add an entry using word:replacementword\./);
+  assert.match(controlSource, /toInput\.placeholder = "replacementword";/);
+});
+
 test("blocked words block chat, keep the draft, send room feedback once, and persist", async () => {
   const env = createEnv();
   assert.equal(env.installed.find(item => item.id === "speech-controls")?.installed, true);
