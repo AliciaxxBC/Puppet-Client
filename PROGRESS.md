@@ -193,3 +193,9 @@ Branch `main`.
 - `Features/Controls/Luck.js`, `Sedate.js`, `Type.js`, `Words.js`, `Blindness.js`: "no Puppet selected" messages now consistently point to Dashboard or **Open Control in Tethering**.
 - `Features/Controls/Text-Overlay.js`: tooltips on Apply, Clear and the overlay switch; `aria-live="polite"` on overlay status, confirmed overlay state, watermark state and status line.
 - Tests: `npm run build:bundles`, `npm test` (110 pass). Live Bondage Club: NOT TESTED.
+
+### Stage 6 details — Performance and reliability
+
+- `Features/Controls/Text-Overlay.js`: saved-overlay rows are built once and only their Edit/Apply/Delete disabled states are refreshed (`refreshSavedButtons`) for participant status, pending and confirmation changes. Full list rebuilds now happen only when saved entries or editing state change; delete confirmation timers are preserved across status updates.
+- Verified no duplicate resize/listener subscriptions: watermark executor keeps one `resize` listener only while active and removes it on deactivate/cleanup; control preview uses a single rAF-coalesced `resize` listener and clears pending frames on unmount; Tethering selection listener is removed in `stop()`.
+- Tests: `Tests/TextOverlay.test.js` adds a saved-row identity test proving no DOM rebuild on status/pending changes. `npm run build:bundles`, `npm test` (111 pass). Live Bondage Club: NOT TESTED.

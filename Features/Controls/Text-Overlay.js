@@ -45,6 +45,7 @@
       let deleteArmedTimer = null;
       let saved = loadLibrary();
       let savedCounter = 0;
+      const savedActionButtons = [];
       let watermarkDraft = SHARED.watermarkDefaults();
       let confirmedWatermark = SHARED.watermarkDefaults();
       let watermarkKnown = false;
@@ -616,6 +617,7 @@
       }
 
       function renderSavedList() {
+        savedActionButtons.length = 0;
         savedList.replaceChildren();
         if (!saved.length) {
           savedList.appendChild(make("p", "lto-saved-empty", "No saved overlays yet. Write a message and press Save new."));
@@ -651,6 +653,7 @@
           remove.title = "Delete this saved overlay (it does not clear the Puppet's screen by itself)";
           remove.addEventListener("click", () => requestDelete(entry, remove));
           actionsHost.appendChild(remove);
+          savedActionButtons.push({ edit, apply, remove });
 
           row.append(nameButton, actionsHost);
           savedList.appendChild(row);
@@ -801,7 +804,18 @@
         for (const input of formInputs()) {
           input.disabled = !!pending;
         }
+        refreshSavedButtons();
         renderWatermarkButtons();
+      }
+
+      // Only toggle the existing saved-row buttons; the list DOM is not rebuilt
+      // for participant status or pending-request changes.
+      function refreshSavedButtons() {
+        for (const item of savedActionButtons) {
+          item.edit.disabled = !!pending;
+          item.apply.disabled = !!pending || !selectedBonded;
+          item.remove.disabled = !!pending;
+        }
       }
 
       function updateAvailability(peer) {
@@ -813,7 +827,7 @@
         for (const input of formInputs()) {
           input.disabled = !!pending;
         }
-        renderSavedList();
+        renderButtons();
         renderWatermarkRemote();
       }
 
@@ -920,7 +934,6 @@
           pending = { requestId: String(requestId), action, peerId: String(peer.id) };
           status.textContent = "Waiting for Puppet confirmation…";
           renderButtons();
-          renderSavedList();
         } catch (error) {
           status.textContent = "The Puppet did not confirm the change: " +
             (error && error.message ? error.message : "send failed");
@@ -935,7 +948,6 @@
           const requestId = context.sendCommand("textOverlay.get", {}, peer.id);
           pending = { requestId: String(requestId), action: "sync", peerId: String(peer.id) };
           renderButtons();
-          renderSavedList();
         } catch (error) {
           status.textContent = "Puppet is online but its Text Overlay state could not be requested: " +
             (error && error.message ? error.message : "send failed");
@@ -987,7 +999,6 @@
                 : "The Puppet could not update the watermark: " + errorText;
             renderWatermarkRemote();
             renderConfirmed();
-            renderSavedList();
             updateAvailability(context.getSelectedParticipant());
             return;
           }
@@ -996,7 +1007,6 @@
             : "The Puppet could not update Text Overlay: " +
               (message.error?.message || message.status || "unknown error");
           renderConfirmed();
-          renderSavedList();
           updateAvailability(context.getSelectedParticipant());
           return;
         }
@@ -1046,7 +1056,6 @@
         syncForm();
         renderPreview();
         renderConfirmed();
-        renderSavedList();
         status.textContent = action === "clear"
           ? "Puppet confirmed: text cleared and overlay turned off."
           : action === "off"

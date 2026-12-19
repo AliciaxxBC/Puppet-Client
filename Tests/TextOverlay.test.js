@@ -905,3 +905,22 @@ test("control reports a Puppet without watermark support and refuses activation 
   assert.equal(env.sent.length, 1);
   env.unmount();
 });
+
+test("saved overlay rows are reused when status or pending state changes", () => {
+  const library = { value: { version: 1, items: [{ id: "ov-1", name: "One", config: overlayResult({ enabled: false, text: "One" }) }] } };
+  const env = createControlHarness({ library });
+  const rowBefore = env.row("One");
+  const applyBefore = env.button("Apply", rowBefore);
+
+  // A participant status update disables/enables actions in place, not by rebuilding rows.
+  env.emitStatus({ id: "2", label: "Alice", bonded: true });
+  assert.equal(env.row("One"), rowBefore);
+
+  env.button("Apply", rowBefore).click();
+  assert.equal(env.row("One"), rowBefore, "pending state does not rebuild the saved list");
+  assert.equal(applyBefore.disabled, true);
+  env.response(env.sent[0].requestId, overlayResult({ text: "One" }));
+  assert.equal(env.row("One"), rowBefore, "confirmation does not rebuild the saved list");
+  assert.equal(applyBefore.disabled, false);
+  env.unmount();
+});
