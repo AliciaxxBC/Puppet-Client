@@ -401,8 +401,6 @@
     let boundSession = null;
     const actionGates = new Map();
     let actionTickTimer = null;
-    let safemodeTimer = null;
-    let safemodeCountdownNode = null;
     const controlButtons = new Map();
     let selectionUnsubscribe = null;
 
@@ -585,10 +583,6 @@
         clearInterval(actionTickTimer);
         actionTickTimer = null;
       }
-      if (safemodeTimer !== null) {
-        clearInterval(safemodeTimer);
-        safemodeTimer = null;
-      }
     }
 
     function prunePanelActionGates(record, pending) {
@@ -663,53 +657,6 @@
         run(current.startedAt);
       });
       return button;
-    }
-
-    function safemodeCountdownText(expiresAt) {
-      const remaining = Math.max(0, expiresAt - Date.now());
-      if (remaining <= 0) return "Temporary Override expired. Safemode is restoring.";
-      const totalSeconds = Math.ceil(remaining / 1000);
-      const minutes = Math.floor(totalSeconds / 60);
-      const seconds = totalSeconds % 60;
-      return "Temporary Override remaining: " +
-        (minutes > 0 ? minutes + "m " : "") + seconds + "s";
-    }
-
-    function stopSafemodeTimer() {
-      if (safemodeTimer !== null) {
-        clearInterval(safemodeTimer);
-        safemodeTimer = null;
-      }
-    }
-
-    function ensureSafemodeTimer(sm) {
-      if (!sm || !sm.overridden || sm.mode !== "temporary" ||
-          !Number.isFinite(sm.expiresAt) || !safemodeCountdownNode) {
-        stopSafemodeTimer();
-        return;
-      }
-      safemodeCountdownNode.textContent = safemodeCountdownText(sm.expiresAt);
-      if (safemodeTimer !== null) return;
-      safemodeTimer = setInterval(() => {
-        if (stopped || !safemodeCountdownNode) return;
-        const current = readSnapshot()?.safemode;
-        if (!current || !current.overridden || current.mode !== "temporary" ||
-            !Number.isFinite(current.expiresAt)) {
-          stopSafemodeTimer();
-          return;
-        }
-        safemodeCountdownNode.textContent = safemodeCountdownText(current.expiresAt);
-        if (current.expiresAt <= Date.now()) stopSafemodeTimer();
-      }, 500);
-    }
-
-    function formatExpiry(ts) {
-      try {
-        if (Number.isFinite(ts) && typeof ROOT.Date === "function") {
-          return new ROOT.Date(ts).toLocaleTimeString();
-        }
-      } catch {}
-      return "";
     }
 
     function section(title) {
@@ -1087,101 +1034,6 @@
         mainView.appendChild(preferences);
       }
 
-      // Safemode: local self-protection that can be temporarily or permanently overridden.
-      const sm = snapshot?.safemode || {
-        enabled: false, protected: false, overridden: false,
-        mode: null, expiresAt: null, remainingMs: null
-      };
-      const safemodeSection = section("Safemode");
-      if (!sm.enabled) {
-        safemodeSection.appendChild(make("p", "pc-tether-meta",
-          "Safemode is off. When enabled, Safemode blocks new tether requests and accepts until you override it. Release and Safeword are never blocked."));
-        const actions = make("div", "pc-tether-actions");
-        const enable = make("button", "pc-button pc-button--primary", "Enable Safemode");
-        enable.type = "button";
-        enable.addEventListener("click", () => {
-          act({ type: "safemode", enabled: true }, {
-            title: "Safemode enabled",
-            message: "New tether requests and accepts are blocked until you choose a Temporary Override or Permanent Override.",
-            isError: false
-          });
-        });
-        actions.appendChild(enable);
-        safemodeSection.appendChild(actions);
-        stopSafemodeTimer();
-      } else if (sm.protected) {
-        safemodeSection.appendChild(make("p", "pc-tether-meta",
-          "Safemode is active. New tether requests and accepts are blocked. Release and Safeword keep working."));
-        const actions = make("div", "pc-tether-actions");
-        const duration = make("select", "pc-select pc-tether-select");
-        duration.setAttribute("aria-label", "Temporary Override duration");
-        for (const option of [
-          [60_000, "1 minute"],
-          [15 * 60_000, "15 minutes"],
-          [60 * 60_000, "1 hour"],
-          [8 * 60 * 60_000, "8 hours"],
-          [24 * 60 * 60_000, "24 hours"],
-          [7 * 24 * 60 * 60_000, "7 days"]
-        ]) {
-          const item = make("option", "", option[1]);
-          item.value = String(option[0]);
-          duration.appendChild(item);
-        }
-        duration.value = String(15 * 60_000);
-        const temporary = make("button", "pc-button", "Temporary Override");
-        temporary.type = "button";
-        temporary.addEventListener("click", () => {
-          const durationMs = Number(duration.value);
-          act({ type: "safemode-override", mode: "temporary", durationMs }, {
-            title: "Temporary Override started",
-            message: "Safemode turns off for the selected duration, then returns automatically.",
-            isError: false
-          });
-        });
-        const permanent = make("button", "pc-button", "Permanent Override");
-        permanent.type = "button";
-        permanent.title = "Turn Safemode off until you restore it manually.";
-        permanent.addEventListener("click", () => {
-          act({ type: "safemode-override", mode: "permanent" }, {
-            title: "Permanent Override active",
-            message: "Safemode is off until you choose Restore Safemode.",
-            isError: false
-          });
-        });
-        actions.append(duration, temporary, permanent);
-        safemodeSection.appendChild(actions);
-        stopSafemodeTimer();
-      } else {
-        const modeText = sm.mode === "permanent" ? "permanently" : "temporarily";
-        safemodeSection.appendChild(make("p", "pc-tether-meta",
-          "Safemode is overridden " + modeText + ". " +
-          (sm.mode === "permanent"
-            ? "It stays off until you choose Restore Safemode."
-            : "Safemode returns automatically when the temporary override expires.")));
-        if (Number.isFinite(sm.expiresAt)) {
-          const expiryTime = formatExpiry(sm.expiresAt);
-          safemodeSection.appendChild(make("p", "pc-tether-meta",
-            expiryTime ? "Temporary Override expires at " + expiryTime + "." : "Temporary Override has a saved absolute expiry."));
-        }
-        safemodeCountdownNode = make("p", "pc-tether-countdown", "");
-        safemodeCountdownNode.textContent = safemodeCountdownText(sm.expiresAt);
-        safemodeSection.appendChild(safemodeCountdownNode);
-        ensureSafemodeTimer(sm);
-        const actions = make("div", "pc-tether-actions");
-        const restore = make("button", "pc-button pc-button--primary", "Restore Safemode");
-        restore.type = "button";
-        restore.addEventListener("click", () => {
-          act({ type: "safemode-override", mode: "off" }, {
-            title: "Safemode restored",
-            message: "Safemode is active again and blocks new tether requests and accepts.",
-            isError: false
-          });
-        });
-        actions.appendChild(restore);
-        safemodeSection.appendChild(actions);
-      }
-      mainView.appendChild(safemodeSection);
-
       // Safety: always separate and always available while tethered.
       const safety = section("Safety");
       safety.appendChild(make("p", "pc-tether-meta",
@@ -1207,8 +1059,6 @@
     function render() {
       if (stopped) return;
       stopCountdown();
-      stopSafemodeTimer();
-      safemodeCountdownNode = null;
       snapshot = readSnapshot();
       const own = ownIdNow();
       const record = snapshot?.record || null;

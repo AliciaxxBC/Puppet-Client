@@ -339,7 +339,7 @@ test("Tethering tab is simplified, has no manual reconcile, and wires release an
   assert.ok(texts.includes("Your Puppeteer"));
   assert.ok(texts.includes("Your Puppets"));
   assert.ok(texts.includes("Manage Tethers"));
-  assert.ok(texts.includes("Safemode"));
+  assert.equal(texts.includes("Safemode"), false, "old Safemode section is removed");
   assert.ok(texts.includes("Safety"));
   assert.equal(texts.includes("Synchronisation"), false, "bottom Synchronisation menu is removed");
   assert.ok(!texts.some(text => /reconcile/i.test(text)), "no manual reconcile text or button");
@@ -576,52 +576,22 @@ test("saved relationships are not labelled verified until the peer is actually v
   mounted.unmount();
 });
 
-test("Safemode supports temporary and permanent overrides, restore, and keeps Safeword separate", () => {
+test("direct Safemode controls are removed from Tethering while Safeword stays available", () => {
   const env = createHarness();
   const session = createFakeSession({
     snapshot: baseSnapshot({ parent: { memberNumber: "2", name: "Alice" } })
   });
   env.window.PuppetBondSession = session.api;
   const mounted = env.mount();
-  assert.ok(env.allTexts().includes("Safemode"));
-  env.button("Enable Safemode").click();
-  assert.deepEqual(session.actions.at(-1), { type: "safemode", enabled: true });
-  assert.equal(env.button("Safeword").disabled, false, "Safeword stays independent");
-
-  // Active Safemode offers a timed override and an explicit permanent override.
-  session.api.emit(baseSnapshot({ parent: { memberNumber: "2", name: "Alice" } }, {
-    safemode: { enabled: true, protected: true, overridden: false, mode: null, expiresAt: null, remainingMs: null }
-  }));
-  const duration = collect(env.workspace).find(node =>
-    node.tagName === "SELECT" && node.getAttribute("aria-label") === "Temporary Override duration"
-  );
-  assert.ok(duration);
-  duration.value = "3600000";
-  env.button("Temporary Override").click();
-  assert.deepEqual(session.actions.at(-1), {
-    type: "safemode-override", mode: "temporary", durationMs: 3600000
-  });
-  env.button("Permanent Override").click();
-  assert.deepEqual(session.actions.at(-1), { type: "safemode-override", mode: "permanent" });
-  assert.equal(env.button("Safeword").disabled, false);
-
-  // Temporary override shows remaining time and a manual restore action.
-  const expiresAt = env.clock.now + 65000;
-  session.api.emit(baseSnapshot({ parent: { memberNumber: "2", name: "Alice" } }, {
-    safemode: { enabled: true, protected: false, overridden: true, mode: "temporary", expiresAt, remainingMs: 65000 }
-  }));
-  assert.ok(env.allTexts().some(text => text.includes("Temporary Override remaining")));
-  env.advance(1000);
-  assert.ok(env.allTexts().some(text => text.includes("Temporary Override remaining: 1m 4s")));
-  env.button("Restore Safemode").click();
-  assert.deepEqual(session.actions.at(-1), { type: "safemode-override", mode: "off" });
-
-  // Permanent override is shown as a distinct state.
-  session.api.emit(baseSnapshot({ parent: { memberNumber: "2", name: "Alice" } }, {
-    safemode: { enabled: true, protected: false, overridden: true, mode: "permanent", expiresAt: null, remainingMs: null }
-  }));
-  assert.ok(env.allTexts().some(text => text.includes("Safemode is overridden permanently")));
-  assert.equal(env.button("Restore Safemode").disabled, false);
+  const texts = env.allTexts();
+  assert.equal(texts.includes("Safemode"), false, "old Safemode section is removed");
+  for (const label of ["Enable Safemode", "Temporary Override", "Permanent Override", "Restore Safemode"]) {
+    assert.equal(env.buttons(label).length, 0, label + " must not appear in Tethering");
+  }
+  const safeword = env.button("Safeword");
+  assert.equal(safeword.disabled, false, "Safeword stays available");
+  safeword.click();
+  assert.deepEqual(session.actions.at(-1), { type: "safeword" });
   mounted.unmount();
 });
 

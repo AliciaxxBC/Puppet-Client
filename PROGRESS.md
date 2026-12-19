@@ -333,3 +333,9 @@ Branch: `main` (latest `main` at `fb5593e`, v0.12.0).
   - Remote packet `safemode-set { puppet, requestId, enabled }` from Puppeteer to Puppet -> `setPuppetSafemode` validates authenticated sender, active bond/authority, and current `allowPuppeteerSafemode === true`, then applies `setSafemode` on the Puppet; replies `safemode-result` and syncs the updated record.
   - UI: remove the Tethering Safemode section; add checkbox beside Safeword labelled exactly `Allow Puppeteer to turn off Safemode`; show checked/locked state with a compact Locked pill and tooltip `Locked while your Safeword is blocked by your DOM.`; add Puppeteer-row Safemode On/Off controls.
 - Tests baseline: 112 pass, 0 fail.
+
+### Stage 1 — Tethering UI cleanup (direct Safemode option removed)
+
+- `UI/Tethering-Panel.js`: removed the Safemode section (Enable Safemode, Temporary Override/Permanent Override, Restore Safemode, countdown), its exclusive timer state/functions and render calls. Safemode engine, storage, Session local actions `safemode`/`safemode-override`, and Safeword are unchanged.
+- `Tests/UI.test.js`: replaced the old Safemode UI test with a regression test that asserts no direct Safemode controls remain in Tethering and Safeword still works.
+- Tests: `node --check UI/Tethering-Panel.js` pass; `node --test Tests/UI.test.js` 8 pass, 0 fail.
