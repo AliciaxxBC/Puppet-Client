@@ -2912,6 +2912,8 @@
       onParticipantStatus:fn=>featureApi.onParticipantStatus(fn),
       getSetting:(key,fallback,id)=>featureApi.getSetting(key,fallback,id),
       setSetting:(key,value,id)=>featureApi.setSetting(key,value,id),
+      getLibrary:()=>featureApi.getLibrary(),
+      setLibrary:value=>featureApi.setLibrary(value),
       setStatus:message=>featureApi.setStatus(message)
     });
     try{const result=item.mount(context,mountPoint);if(typeof result==="function")activeCleanup=result;else if(result?.unmount)activeCleanup=()=>result.unmount();}

@@ -169,6 +169,7 @@
         peers: {},
         features: {},
         controlSettings: {},
+        libraries: {},
         lastControlledPeer: null,
         panelPositions: null,
         journal: [],
@@ -188,6 +189,7 @@
       }
       data = clone(existing);
       data.controlSettings = isObject(data.controlSettings) ? data.controlSettings : {};
+      data.libraries = isObject(data.libraries) ? data.libraries : {};
       data.lastControlledPeer = data.lastControlledPeer ? validMember(data.lastControlledPeer) : null;
       data.panelPositions = cleanPositions(data.panelPositions);
       // Never silently discard durable journal entries on load. Every entry
@@ -388,6 +390,27 @@
           if (!isObject(next.controlSettings)) next.controlSettings = {};
           if (!isObject(next.controlSettings[key])) next.controlSettings[key] = {};
           next.controlSettings[key][participant] = copy;
+        });
+        return true;
+      },
+      getControlLibrary(featureId) {
+        const key = String(featureId || "");
+        if (!/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(key)) return null;
+        const value = data.libraries && data.libraries[key];
+        return isObject(value) ? clone(value) : null;
+      },
+      setControlLibrary(featureId, value) {
+        const key = String(featureId || "");
+        if (!/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(key)) {
+          throw new TypeError("Control library requires a valid feature key.");
+        }
+        const copy = clone(value);
+        if (!isObject(copy) || JSON.stringify(copy).length > 12000) {
+          throw new TypeError("Control library must be a small plain object.");
+        }
+        mutate(next => {
+          if (!isObject(next.libraries)) next.libraries = {};
+          next.libraries[key] = copy;
         });
         return true;
       },

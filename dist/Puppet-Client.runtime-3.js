@@ -1490,7 +1490,7 @@
 })();
 
 /* ===== Puppet Client source: Features/Controls/Text-Overlay.js ===== */
-/* Puppet Client Text Overlay control: compose locally and apply only after explicit confirmation. */
+/* Puppet Client Text Overlay control: compose locally, save reusable overlays and apply only after explicit confirmation. */
 (() => {
   "use strict";
 
@@ -1501,6 +1501,8 @@
   }
 
   const MAX_TEXT_CHARS = 280;
+  const MAX_SAVED_OVERLAYS = 20;
+  const MAX_NAME_CHARS = 40;
   const FONTS = {
     system: "system-ui, -apple-system, Segoe UI, sans-serif",
     arial: "Arial, Helvetica, sans-serif",
@@ -1575,11 +1577,17 @@
     };
   }
 
+  function derivedName(text) {
+    const line = String(text || "").split(/\r?\n/).map(part => part.trim()).find(Boolean) || "Overlay";
+    const chars = Array.from(line);
+    return chars.length > 28 ? chars.slice(0, 28).join("") + "…" : line;
+  }
+
   ROOT.PuppetClientControlPanel.registerControl({
     id: "text-overlay",
     title: "Text Overlay",
-    description: "Design a message and display it on the selected Puppet's screen.",
-    keywords: ["text", "overlay", "screen", "message", "font", "colour", "color", "position"],
+    description: "Design a message, save reusable overlays and display one on the selected Puppet's screen.",
+    keywords: ["text", "overlay", "screen", "message", "font", "colour", "color", "position", "saved", "preset", "template"],
 
     mount(context, workspace) {
       let selectedId = null;
@@ -1590,6 +1598,11 @@
       let pending = null;
       let syncRequestedFor = null;
       let remoteKnown = false;
+      let editingId = null;
+      let deleteArmedId = null;
+      let deleteArmedTimer = null;
+      let saved = loadLibrary();
+      let savedCounter = 0;
       const make = (tag, className, value) => {
         const node = document.createElement(tag);
         if (className) node.className = className;
@@ -1602,6 +1615,7 @@
         ".pc-text-overlay-control{display:grid;gap:11px;color:#f8eaf2}",
         ".lto-card{display:grid;gap:9px;padding:12px;background:#171019;border:1px solid #63334f;border-radius:10px}",
         ".lto-heading{font-size:13px;font-weight:800;color:#ff9bcc}",
+        ".lto-heading-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}",
         ".lto-caption{font-size:10px;line-height:1.45;color:#a9909e;margin:0}",
         ".lto-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}",
         ".lto-field{display:grid;gap:5px;min-width:0}",
@@ -1620,19 +1634,43 @@
         ".lto-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}",
         ".lto-button{border:1px solid #874568;border-radius:8px;padding:9px 10px;background:#512541;color:#fff0f8;font:inherit;font-size:11px;font-weight:800;cursor:pointer}",
         ".lto-button-secondary{background:#211421;border-color:#63334f;color:#ffc6e1}",
+        ".lto-button-compact{padding:9px 8px;font-size:10px}",
         ".lto-button:disabled,.lto-toggle:disabled,.lto-input:disabled,.lto-select:disabled,.lto-range:disabled,.lto-text:disabled{opacity:.42;cursor:not-allowed}",
         ".lto-status{min-height:18px;margin:0;color:#ffb5d8;font-size:11px;line-height:1.45}",
         ".lto-confirmed{padding:9px 10px;background:#211421;border:1px solid #63334f;border-radius:8px;color:#ffc6e1;font-size:10px;line-height:1.45}",
-        "@media(max-width:420px){.lto-fields{grid-template-columns:1fr}.lto-actions{grid-template-columns:1fr 1fr}.lto-card{padding:10px}}"
+        ".lto-saved-list{display:grid;gap:2px;max-height:176px;overflow:auto}",
+        ".lto-saved-row{display:flex;align-items:center;gap:6px;min-width:0;padding:4px 2px;border-top:1px solid #2c1a27}",
+        ".lto-saved-row:first-child{border-top:0}",
+        ".lto-saved-row.editing{background:#241521;border-radius:6px}",
+        ".lto-saved-name{flex:1 1 auto;min-width:0;text-align:left;background:transparent;border:0;padding:4px 5px;color:#ffd2e8;font:inherit;font-size:11px;font-weight:700;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:5px}",
+        ".lto-saved-name:hover{color:#fff;background:#2f1a29}",
+        ".lto-saved-actions{display:flex;gap:4px;flex:0 0 auto}",
+        ".lto-mini{border:1px solid #63334f;border-radius:6px;padding:4px 6px;background:#211421;color:#ffc6e1;font:inherit;font-size:10px;font-weight:700;cursor:pointer}",
+        ".lto-mini:hover:not(:disabled){border-color:#ff8fc6;color:#fff}",
+        ".lto-mini-danger{color:#ffb4c4;border-color:#7a3a4d}",
+        ".lto-mini:disabled{opacity:.42;cursor:not-allowed}",
+        ".lto-saved-empty{font-size:10px;color:#a9909e;padding:2px 0}",
+        ".lto-edit-hint{font-size:10px;color:#ffb5d8;margin:0}",
+        "@media(max-width:420px){.lto-fields{grid-template-columns:1fr}.lto-actions{grid-template-columns:1fr 1fr}.lto-card{padding:10px}.lto-saved-row{flex-wrap:wrap}}"
       ].join("");
 
       const shell = make("div", "pc-text-overlay-control");
       const target = make("div", "pc-control-target", "No Puppet selected.");
+
       const compose = make("section", "lto-card");
       compose.append(
         make("div", "lto-heading", "Message"),
         make("p", "lto-caption", "Write and design the text here. The preview is local; nothing is sent to the Puppet until you turn the overlay on or press Apply.")
       );
+
+      const nameField = make("label", "lto-field");
+      nameField.appendChild(make("span", "lto-label", "Overlay name (optional)"));
+      const nameInput = make("input", "lto-input");
+      nameInput.type = "text";
+      nameInput.maxLength = MAX_NAME_CHARS;
+      nameInput.placeholder = "Example: Short reminder";
+      nameInput.setAttribute("aria-label", "Saved overlay name");
+      nameField.appendChild(nameInput);
 
       const textField = make("label", "lto-field");
       textField.appendChild(make("span", "lto-label", "Text (maximum " + MAX_TEXT_CHARS + " characters)"));
@@ -1719,7 +1757,24 @@
       verticalInput.step = "1";
       verticalField.append(verticalHead, verticalInput);
 
-      compose.append(textField, fields, sizeField, positionField, horizontalField, verticalField);
+      compose.append(nameField, textField, fields, sizeField, positionField, horizontalField, verticalField);
+
+      // Compact saved overlay list.
+      const savedCard = make("section", "lto-card");
+      const savedHead = make("div", "lto-heading-row");
+      savedHead.appendChild(make("div", "lto-heading", "Saved overlays"));
+      const newOverlayButton = make("button", "lto-button lto-button-secondary lto-button-compact", "New");
+      newOverlayButton.type = "button";
+      newOverlayButton.title = "Start a new saved overlay";
+      const saveOverlayButton = make("button", "lto-button lto-button-compact", "Save new");
+      saveOverlayButton.type = "button";
+      saveOverlayButton.title = "Save the current text and settings as a reusable overlay";
+      savedHead.append(newOverlayButton, saveOverlayButton);
+      const editHint = make("p", "lto-edit-hint", "");
+      editHint.hidden = true;
+      const savedList = make("div", "lto-saved-list");
+      savedCard.append(savedHead, editHint, savedList,
+        make("p", "lto-caption", "Click a name to load it, Edit to change it, or Apply to send it to the selected Puppet."));
 
       const previewCard = make("section", "lto-card");
       previewCard.append(make("div", "lto-heading", "Live preview"));
@@ -1727,7 +1782,7 @@
       const previewText = make("div", "lto-preview-text");
       preview.appendChild(previewText);
       previewCard.append(preview, make("p", "lto-caption", "Black 16:9 screen preview. The text is scaled to the preview and mirrors the Puppet's screen-relative size and placement."));
-      
+
       const liveRow = make("label", "lto-toggle-row");
       const liveCopy = make("span", "lto-toggle-copy");
       liveCopy.append(make("span", "lto-toggle-title", "Overlay on Puppet"));
@@ -1746,8 +1801,50 @@
 
       const confirmedLabel = make("div", "lto-confirmed", "Puppet state has not been received yet.");
       const status = make("p", "lto-status", "Choose an online Puppet to synchronise Text Overlay.");
-      shell.append(target, compose, previewCard, liveRow, actions, confirmedLabel, status);
+      shell.append(target, compose, savedCard, previewCard, liveRow, actions, confirmedLabel, status);
       workspace.append(style, shell);
+
+      function loadLibrary() {
+        let raw = null;
+        try { raw = context.getLibrary?.(); } catch { raw = null; }
+        const items = raw && Array.isArray(raw.items) ? raw.items : [];
+        const seen = new Set();
+        const clean = [];
+        for (const item of items) {
+          if (!item || typeof item !== "object") continue;
+          if (typeof item.id !== "string" || !/^[A-Za-z0-9_-]{1,40}$/.test(item.id) || seen.has(item.id)) continue;
+          const config = normalise({ ...(item.config || {}), enabled: false });
+          if (!config || !config.text.trim()) continue;
+          const name = typeof item.name === "string" ? item.name.trim().slice(0, MAX_NAME_CHARS) : "";
+          seen.add(item.id);
+          clean.push({ id: item.id, name: name || derivedName(config.text), config });
+          if (clean.length >= MAX_SAVED_OVERLAYS) break;
+        }
+        return clean;
+      }
+
+      function persistLibrary(next) {
+        try {
+          context.setLibrary?.({ version: 1, items: next.map(item => ({ id: item.id, name: item.name, config: item.config })) });
+          saved = next;
+          return true;
+        } catch (error) {
+          status.textContent = "Could not save the overlay list: " + (error && error.message ? error.message : "account storage is unavailable.");
+          return false;
+        }
+      }
+
+      function newOverlayId() {
+        savedCounter += 1;
+        return "ov-" + Date.now().toString(36) + "-" + savedCounter.toString(36);
+      }
+
+      function clearDeleteTimer() {
+        if (deleteArmedTimer !== null) {
+          clearTimeout(deleteArmedTimer);
+          deleteArmedTimer = null;
+        }
+      }
 
       function syncForm() {
         textInput.value = draft.text;
@@ -1776,6 +1873,179 @@
         previewText.style.textAlign = coords.align;
       }
 
+      function renderEditorChrome() {
+        const editing = editingId ? saved.find(item => item.id === editingId) : null;
+        saveOverlayButton.textContent = editing ? "Update" : "Save new";
+        saveOverlayButton.title = editing
+          ? "Update the saved overlay that is being edited"
+          : "Save the current text and settings as a new reusable overlay";
+        newOverlayButton.hidden = !editing;
+        if (editing) {
+          editHint.hidden = false;
+          editHint.textContent = "Editing saved overlay: " + editing.name;
+        } else {
+          editHint.hidden = true;
+          editHint.textContent = "";
+        }
+      }
+
+      function renderSavedList() {
+        savedList.replaceChildren();
+        if (!saved.length) {
+          savedList.appendChild(make("p", "lto-saved-empty", "No saved overlays yet. Write a message and press Save new."));
+          renderEditorChrome();
+          return;
+        }
+        for (const entry of saved) {
+          const row = make("div", "lto-saved-row" + (editingId === entry.id ? " editing" : ""));
+          const nameButton = make("button", "lto-saved-name", entry.name);
+          nameButton.type = "button";
+          nameButton.title = "Load \"" + entry.name + "\" into the editor";
+          nameButton.addEventListener("click", () => editSaved(entry));
+          const actionsHost = make("span", "lto-saved-actions");
+
+          const edit = make("button", "lto-mini", editingId === entry.id ? "Editing" : "Edit");
+          edit.type = "button";
+          edit.disabled = !!pending;
+          edit.title = "Load this saved overlay into the editor";
+          edit.addEventListener("click", () => editSaved(entry));
+          actionsHost.appendChild(edit);
+
+          const apply = make("button", "lto-mini", "Apply");
+          apply.type = "button";
+          apply.disabled = !!pending || !selectedBonded;
+          apply.title = selectedBonded
+            ? "Send this saved overlay to the selected Puppet"
+            : "Select a verified Puppet before applying a saved overlay.";
+          apply.addEventListener("click", () => applySaved(entry));
+          actionsHost.appendChild(apply);
+
+          const remove = make("button", "lto-mini lto-mini-danger", deleteArmedId === entry.id ? "Confirm delete" : "Delete");
+          remove.type = "button";
+          remove.title = "Delete this saved overlay (it does not clear the Puppet's screen by itself)";
+          remove.addEventListener("click", () => requestDelete(entry, remove));
+          actionsHost.appendChild(remove);
+
+          row.append(nameButton, actionsHost);
+          savedList.appendChild(row);
+        }
+        renderEditorChrome();
+        renderButtons();
+      }
+
+      function requestDelete(entry, button) {
+        if (deleteArmedId !== entry.id) {
+          deleteArmedId = entry.id;
+          button.textContent = "Confirm delete";
+          if (deleteArmedTimer !== null) clearTimeout(deleteArmedTimer);
+          deleteArmedTimer = setTimeout(() => {
+            deleteArmedTimer = null;
+            if (deleteArmedId === entry.id) {
+              deleteArmedId = null;
+              renderSavedList();
+            }
+          }, 3000);
+          return;
+        }
+        clearDeleteTimer();
+        deleteArmedId = null;
+        deleteSaved(entry);
+      }
+
+      function deleteSaved(entry) {
+        const next = saved.filter(item => item.id !== entry.id);
+        if (next.length === saved.length) return;
+        if (editingId === entry.id) {
+          editingId = null;
+          nameInput.value = "";
+        }
+        if (persistLibrary(next)) {
+          status.textContent = "Deleted saved overlay \"" + entry.name + "\". The Puppet's current screen was not changed.";
+          renderSavedList();
+        }
+      }
+
+      function editSaved(entry) {
+        clearDeleteTimer();
+        deleteArmedId = null;
+        if (pending) {
+          status.textContent = "Wait for the current Text Overlay change to finish before editing a saved overlay.";
+          return;
+        }
+        editingId = entry.id;
+        nameInput.value = entry.name;
+        draft = { ...entry.config, enabled: confirmed.enabled };
+        dirty = true;
+        syncForm();
+        renderPreview();
+        renderSavedList();
+        status.textContent = "Editing saved overlay \"" + entry.name + "\". Press Update to save the changes.";
+      }
+
+      function startNewOverlay() {
+        editingId = null;
+        nameInput.value = "";
+        draft = defaults();
+        dirty = false;
+        syncForm();
+        renderPreview();
+        renderSavedList();
+        status.textContent = "New overlay. Write text and press Save new to keep it in the list.";
+      }
+
+      function saveCurrentOverlay() {
+        if (pending) {
+          status.textContent = "Wait for the current Text Overlay change to finish before saving.";
+          return;
+        }
+        const config = normalise({ ...draft, enabled: false });
+        if (!config || !config.text.trim()) {
+          status.textContent = "Write some text before saving an overlay.";
+          return;
+        }
+        const name = String(nameInput.value || "").trim().slice(0, MAX_NAME_CHARS) || derivedName(config.text);
+        nameInput.value = name;
+        if (editingId) {
+          const index = saved.findIndex(item => item.id === editingId);
+          if (index >= 0) {
+            const next = saved.slice();
+            next[index] = { ...next[index], name, config };
+            if (persistLibrary(next)) {
+              status.textContent = "Updated saved overlay \"" + name + "\".";
+              renderSavedList();
+            }
+            return;
+          }
+        }
+        if (saved.length >= MAX_SAVED_OVERLAYS) {
+          status.textContent = "You can keep up to " + MAX_SAVED_OVERLAYS + " saved overlays. Delete one before saving another.";
+          return;
+        }
+        const entry = { id: newOverlayId(), name, config };
+        editingId = entry.id;
+        if (persistLibrary([...saved, entry])) {
+          status.textContent = "Saved overlay \"" + name + "\".";
+          renderSavedList();
+        }
+      }
+
+      function applySaved(entry) {
+        const next = normalise({ ...entry.config, enabled: true });
+        if (!next || !next.text.trim()) {
+          status.textContent = "This saved overlay has no text to send.";
+          return;
+        }
+        draft = { ...entry.config, enabled: confirmed.enabled };
+        syncForm();
+        renderPreview();
+        if (!context.getSelectedParticipant()?.bonded) {
+          status.textContent = "The Puppet tether is not verified. No change was sent.";
+          renderButtons();
+          return;
+        }
+        send("textOverlay.set", next, "apply-saved");
+      }
+
       function renderConfirmed() {
         if (!remoteKnown) {
           confirmedLabel.textContent = "Puppet state has not been received yet.";
@@ -1788,12 +2058,18 @@
         renderButtons();
       }
 
+      function formInputs() {
+        return [nameInput, textInput, colorInput, fontInput, sizeInput, positionInput, horizontalInput, verticalInput];
+      }
+
       function renderButtons() {
         const available = selectedBonded && !pending;
         liveToggle.disabled = !available || (!confirmed.enabled && !draft.text.trim());
         applyButton.disabled = !available || !confirmed.enabled || !draft.text.trim();
         clearButton.disabled = !available;
-        for (const input of [textInput, colorInput, fontInput, sizeInput, positionInput, horizontalInput, verticalInput]) {
+        saveOverlayButton.disabled = !!pending || !draft.text.trim();
+        newOverlayButton.disabled = !!pending;
+        for (const input of formInputs()) {
           input.disabled = !!pending;
         }
       }
@@ -1804,9 +2080,10 @@
         liveToggle.disabled = disabled || (!confirmed.enabled && !draft.text.trim());
         applyButton.disabled = disabled || !confirmed.enabled || !draft.text.trim();
         clearButton.disabled = disabled;
-        for (const input of [textInput, colorInput, fontInput, sizeInput, positionInput, horizontalInput, verticalInput]) {
+        for (const input of formInputs()) {
           input.disabled = !!pending;
         }
+        renderSavedList();
       }
 
       function readDraft() {
@@ -1846,15 +2123,20 @@
           syncRequestedFor = null;
           dirty = false;
           pending = null;
+          editingId = null;
+          deleteArmedId = null;
+          clearDeleteTimer();
           confirmed = defaults();
           draft = defaults();
+          nameInput.value = "";
           syncForm();
           renderPreview();
           renderConfirmed();
+          renderSavedList();
         }
         target.textContent = peer
           ? "Target Puppet: " + (peer.label || peer.id) + " · ID " + peer.id
-          : "No Puppet selected. Select a verified Puppet tether on Dashboard.";
+          : "No Puppet selected. Select a verified Puppet tether on Dashboard or Tethering.";
         if (!peer) {
           selectedBonded = false;
           status.textContent = "Choose a Puppet to configure Text Overlay.";
@@ -1891,6 +2173,7 @@
           pending = { requestId: String(requestId), action, peerId: String(peer.id) };
           status.textContent = "Waiting for Puppet confirmation…";
           renderButtons();
+          renderSavedList();
         } catch (error) {
           status.textContent = "The Puppet did not confirm the change: " +
             (error && error.message ? error.message : "send failed");
@@ -1905,6 +2188,7 @@
           const requestId = context.sendCommand("textOverlay.get", {}, peer.id);
           pending = { requestId: String(requestId), action: "sync", peerId: String(peer.id) };
           renderButtons();
+          renderSavedList();
         } catch (error) {
           status.textContent = "Puppet is online but its Text Overlay state could not be requested: " +
             (error && error.message ? error.message : "send failed");
@@ -1950,6 +2234,7 @@
             : "The Puppet could not update Text Overlay: " +
               (message.error?.message || message.status || "unknown error");
           renderConfirmed();
+          renderSavedList();
           updateAvailability(context.getSelectedParticipant());
           return;
         }
@@ -1973,6 +2258,7 @@
         syncForm();
         renderPreview();
         renderConfirmed();
+        renderSavedList();
         status.textContent = action === "clear"
           ? "Puppet confirmed: text cleared and overlay turned off."
           : action === "off"
@@ -1996,6 +2282,8 @@
       liveToggle.addEventListener("change", sendToggle);
       applyButton.addEventListener("click", applyChanges);
       clearButton.addEventListener("click", clearOverlay);
+      saveOverlayButton.addEventListener("click", saveCurrentOverlay);
+      newOverlayButton.addEventListener("click", startNewOverlay);
 
       const offSelection = context.onSelectionChange(peer => setPeer(peer, true));
       const offStatus = context.onParticipantStatus(peer => {
@@ -2005,16 +2293,30 @@
       });
       const offResponse = context.onResponse(applyResponse);
 
-      window.addEventListener("resize", renderPreview);
+      let previewFrame = null;
+      function schedulePreview() {
+        if (previewFrame !== null) return;
+        previewFrame = requestAnimationFrame(() => {
+          previewFrame = null;
+          renderPreview();
+        });
+      }
+      window.addEventListener("resize", schedulePreview);
       syncForm();
       renderPreview();
+      renderSavedList();
       setPeer(context.getSelectedParticipant(), true);
 
       return () => {
         offSelection?.();
         offStatus?.();
         offResponse?.();
-        window.removeEventListener("resize", renderPreview);
+        clearDeleteTimer();
+        if (previewFrame !== null) {
+          cancelAnimationFrame(previewFrame);
+          previewFrame = null;
+        }
+        window.removeEventListener("resize", schedulePreview);
         style.remove();
       };
     }

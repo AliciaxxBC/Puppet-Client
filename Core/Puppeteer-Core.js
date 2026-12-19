@@ -862,6 +862,26 @@
         setSetting: (key, value, participantId = selectedId) =>
           writeSetting(featureId, key, value, participantId),
 
+        getLibrary: () => {
+          const store = activeAccountStore();
+          if (!store || typeof store.getControlLibrary !== "function") return null;
+          try {
+            return store.getControlLibrary(featureId);
+          } catch (error) {
+            console.warn("[Puppet Client] Could not read saved control library.", error);
+            return null;
+          }
+        },
+
+        setLibrary: value => {
+          const store = activeAccountStore();
+          if (!store || typeof store.setControlLibrary !== "function") {
+            throw new Error("The current account store is unavailable; the saved list was not changed.");
+          }
+          store.setControlLibrary(featureId, value);
+          return value;
+        },
+
         setStatus: message => {
           if (statusLine) statusLine.textContent = String(message);
         }

@@ -161,3 +161,11 @@ Branch `main`.
 - `UI/Tethering-Panel.js`: replaced **View Controls** with **Open Control**; calls `selectParticipantAndOpen(puppetId, "control")`, shows feedback on failure, keeps a single selection listener to update the "Selected" state without rebuilding the panel.
 - `Tests/UI.test.js`, `Tests/Core-DomBlock.test.js`: new tests for button flow, selected state, missing workspace, revoked/blocked/disconnected players.
 - Tests: `npm run build:bundles`, `npm test` (97 pass). Live Bondage Club: NOT TESTED.
+
+### Stage 2 details — Saved Text Overlays
+
+- `Core/Storage.js`: additive `libraries` map with validated `getControlLibrary(featureId)` / `setControlLibrary(featureId, value)` (12 KB cap), preserved across reloads.
+- `Core/Puppeteer-Core.js` feature API and `UI/Control-Panel.js` context: `getLibrary()` / `setLibrary(value)`.
+- `Features/Controls/Text-Overlay.js`: compact **Saved overlays** list (up to 20 entries, name + Edit/Apply/Delete), optional overlay name field, **Save new** / **Update** / **New** editor states, two-click delete confirmation (never clears the remote screen), Apply reuses `textOverlay.set` with `enabled: true` through the existing permission checks. Saved templates store `enabled: false` so templates are not active overlays. Empty/oversized text rejected; Unicode preserved.
+- `Tests/TextOverlay.test.js` (new, wired into `npm test`): storage library persistence/validation; create/edit/apply/delete without duplicates; persistence across remount; 20-entry limit; unverified tether refuses Apply.
+- Tests: `npm run build:bundles`, `npm test` (101 pass). Live Bondage Club: NOT TESTED.
