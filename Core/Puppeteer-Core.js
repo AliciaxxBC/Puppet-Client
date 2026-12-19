@@ -1056,23 +1056,37 @@
         return;
       }
       summary.textContent = total + (total === 1 ? " tethered Puppet" : " tethered Puppets");
+      if (summary.className !== undefined) {
+        summary.className = "pc-pill " + (total ? "pc-pill--accent" : "pc-pill--muted");
+      }
       list.replaceChildren();
-      if (!total) list.appendChild(text(
-        "p", "No mutually verified Puppet tethers yet. Open the Tethering tab to send a tether request.", "pc-muted"
-      ));
+      if (!total) {
+        const empty = text("div", undefined, "pc-empty");
+        empty.append(
+          text("strong", "No Puppets yet"),
+          text("span", "Open the Tethering tab to send a tether request. Verified Puppets appear here.")
+        );
+        list.appendChild(empty);
+      }
       for (const peer of [...participants.values()].sort((a, b) =>
         String(a.label || a.id).localeCompare(String(b.label || b.id))
       )) {
-        const card = text("article", undefined, `pc-peer${selectedId === peer.id ? " selected" : ""}`);
+        const selected = selectedId === peer.id;
+        const card = text("article", undefined, `pc-peer${selected ? " selected" : ""}`);
         const row = text("div", undefined, "pc-peer-row");
-        const name = text("strong", peer.label || peer.id);
-        row.append(name, text("span", peer.bonded ? "ACTIVE" : "RELEASED", "pc-online"));
+        const identity = text("div", undefined, "pc-peer-identity");
+        identity.append(
+          text("strong", peer.label || peer.id, "pc-peer-name"),
+          text("p", `Player ID ${peer.id} · ${peer.lastResponse || "Mutually verified tether"}`, "pc-peer-meta")
+        );
+        row.append(identity, text("span", peer.bonded ? "ACTIVE" : "RELEASED", "pc-pill " + (peer.bonded ? "pc-pill--ok" : "pc-pill--muted")));
         card.appendChild(row);
-        card.appendChild(text("p", `User ID ${peer.id} · ${peer.lastResponse || "Last sync: mutually verified tether"}`, "pc-muted"));
-        const controls = text("div", undefined, "pbd-actions");
-        const select = text("button", selectedId === peer.id ? "Selected" : "View Puppet", "pc-button");
+        const controls = text("div", undefined, "pc-peer-actions");
+        const select = text("button", selected ? "Selected" : "View Puppet", "pc-button " + (selected ? "" : "pc-button--primary"));
         select.type = "button";
+        if (selected) select.setAttribute("aria-pressed", "true");
         select.disabled = domBlocked || !peer.bonded || !participantIsAuthorized(peer.id);
+        select.title = selected ? "This is the current target" : "Select " + (peer.label || peer.id) + " as the current target";
         select.addEventListener("click", () => {
           setSelected(peer.id);
           renderDashboard();
@@ -1080,6 +1094,7 @@
         });
         const swap = text("button", "Transfer Control", "pc-button");
         swap.type = "button";
+        swap.title = "Transfer control of " + (peer.label || peer.id) + " to another player (3 second confirm)";
         const swapDisabled = domBlocked || !peer.bonded || !participantIsAuthorized(peer.id);
         bindConfirmButton(swap, "transfer", peer.id, "Transfer Control", "Confirm Transfer",
           swapDisabled, startedAt => {
@@ -1092,8 +1107,9 @@
               console.warn("[Puppet Client] Transfer Control failed:", error);
             }
           });
-        const release = text("button", "Release", "pc-button");
+        const release = text("button", "Release", "pc-button pc-button--danger");
         release.type = "button";
+        release.title = "Release " + (peer.label || peer.id) + " (3 second confirm)";
         const releaseDisabled = domBlocked || !peer.bonded || !participantIsAuthorized(peer.id);
         bindConfirmButton(release, "release", peer.id, "Release", "Confirm Release",
           releaseDisabled, startedAt => {
@@ -1115,6 +1131,8 @@
 
     function updateSelectionLabel() {
       const label = panel?.querySelector("[data-selection]");
+      const meta = panel?.querySelector("[data-target-meta]");
+      const state = panel?.querySelector("[data-target-state]");
       if (!label) return;
 
       const peer = selectedId
@@ -1122,8 +1140,17 @@
         : null;
 
       label.textContent = peer
-        ? `${peer.label || peer.id} · mutually verified tether`
-        : "No Puppet selected — press Open Control in Tethering";
+        ? (peer.label || peer.id)
+        : "No Puppet selected";
+      if (meta) {
+        meta.textContent = peer
+          ? `Player ID ${peer.id} · ${peer.bonded ? "Verified connection" : "Tether not verified"}`
+          : "Press Open Control in Tethering to choose a Puppet.";
+      }
+      if (state) {
+        state.textContent = peer ? (peer.bonded ? "Connected" : "Not verified") : "No target";
+        state.className = "pc-pill " + (peer ? (peer.bonded ? "pc-pill--ok" : "pc-pill--warn") : "pc-pill--muted");
+      }
     }
 
     function updateConnectionStatus() {
@@ -1309,7 +1336,27 @@
       .pc-card{background:var(--pc-surface-1);border:1px solid var(--pc-border);border-radius:var(--pc-radius-md);padding:14px;margin-bottom:10px;min-width:0}
       .pc-card:last-child{margin-bottom:0}
       .pc-card--nested{background:var(--pc-surface-2);border-color:var(--pc-border);border-radius:8px;padding:11px}
-      .pc-card--accent{border-color:var(--pc-border-accent);background:linear-gradient(180deg,var(--pc-surface-active) 0,var(--pc-surface-1) 70%)}
+      .pc-card--accent{border-color:var(--pc-border-accent);background:var(--pc-surface-2)}
+      .pc-card--compact{padding:11px 14px}
+      .pc-card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
+      .pc-target-card{position:relative;overflow:hidden}
+      .pc-target-card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--pc-accent)}
+      .pc-target-top{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px}
+      .pc-target-name{font-size:23px;font-weight:700;letter-spacing:-.01em;line-height:1.2;color:var(--pc-text);overflow-wrap:anywhere}
+      .pc-target-meta{font-size:11.5px;line-height:1.5;color:var(--pc-text-2);margin:5px 0 0;overflow-wrap:anywhere}
+      .pc-connection{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+      .pc-connection .pc-card-title{margin:0}
+      .pc-peer{background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:var(--pc-radius-md);padding:12px;margin:0 0 8px;transition:border-color var(--pc-ease),background var(--pc-ease)}
+      .pc-peer:last-child{margin-bottom:0}
+      .pc-peer:hover{border-color:var(--pc-border-strong)}
+      .pc-peer.selected{border-color:var(--pc-border-accent);background:var(--pc-surface-active)}
+      .pc-peer-row{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+      .pc-peer-identity{min-width:0;display:grid;gap:3px}
+      .pc-peer-name{font-size:14px;font-weight:700;color:var(--pc-text);overflow-wrap:anywhere;line-height:1.3}
+      .pc-peer-meta{font-size:11px;color:var(--pc-text-3);margin:0;line-height:1.45;overflow-wrap:anywhere}
+      .pc-peer-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+      .pc-online{color:var(--pc-success);font-size:10px;font-weight:700}
+      .pc-offline{color:var(--pc-text-3);font-size:10px;font-weight:700}
 
       /* Buttons: secondary by default, primary for the main action, danger for destructive actions. */
       :is(#pc-puppeteer,.pc-tether-popup) .pc-button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:var(--pc-control-h);padding:0 12px;border:1px solid var(--pc-border-strong);border-radius:var(--pc-radius-sm);background:var(--pc-surface-2);color:var(--pc-text);font:600 12px/1 var(--pc-font);cursor:pointer;white-space:nowrap;transition:background var(--pc-ease),border-color var(--pc-ease),color var(--pc-ease),box-shadow var(--pc-ease)}
@@ -1451,55 +1498,45 @@
       dashboard = text("section", undefined, "pc-workspace");
       dashboard.setAttribute("aria-label", "Dashboard");
 
-      dashboard.appendChild(
-        text("h1", "Dashboard", "pc-title")
+      const pageHead = text("div", undefined, "pc-page-head");
+      pageHead.append(
+        text("div", "Overview", "pc-kicker"),
+        text("h1", "Dashboard", "pc-title"),
+        text("p", "Mutually verified Puppet tethers and selection.", "pc-page-sub")
       );
+      dashboard.appendChild(pageHead);
 
-      dashboard.appendChild(
-        text(
-          "p",
-          "Mutually verified Puppet tethers and selection.",
-          "pc-muted"
-        )
-      );
+      const selection = text("div", undefined, "pc-card pc-card--accent pc-target-card");
+      const targetTop = text("div", undefined, "pc-target-top");
+      targetTop.appendChild(text("div", "Current target", "pc-kicker"));
+      const targetState = text("span", "No target", "pc-pill pc-pill--muted");
+      targetState.dataset.targetState = "";
+      targetTop.appendChild(targetState);
+      const targetName = text("div", "No Puppet selected", "pc-target-name");
+      targetName.dataset.selection = "";
+      const targetMeta = text("p", "Press Open Control in Tethering to choose a Puppet.", "pc-target-meta");
+      targetMeta.dataset.targetMeta = "";
+      selection.append(targetTop, targetName, targetMeta);
+      dashboard.appendChild(selection);
 
-      const connection = text("div", undefined, "pc-card");
-      connection.appendChild(text("strong", "Connection"));
-
-      statusLine = text(
-        "p",
-        "No transport connected",
-        "pc-muted"
-      );
-
+      const connection = text("div", undefined, "pc-card pc-card--compact pc-connection");
+      connection.appendChild(text("div", "Connection", "pc-card-title"));
+      statusLine = text("p", "No transport connected", "pc-status");
       statusLine.dataset.connectionStatus = "";
       connection.appendChild(statusLine);
       dashboard.appendChild(connection);
 
-      const selection = text("div", undefined, "pc-card");
-      selection.appendChild(text("strong", "Selected participant"));
-
-      selection.appendChild(
-        text("p", "No Puppet selected — press Open Control in Tethering", "pc-muted")
-      );
-
-      selection.lastChild.dataset.selection = "";
-      dashboard.appendChild(selection);
-
       const participantsCard = text("div", undefined, "pc-card");
-
-      participantsCard.appendChild(
-        text("strong", "Tethered Puppets", "pc-title")
-      );
-
+      const participantsHead = text("div", undefined, "pc-card-head");
+      participantsHead.appendChild(text("div", "Tethered Puppets", "pc-section-title"));
       const summary = text(
-        "p",
+        "span",
         "0 tethered Puppets",
-        "pc-muted"
+        "pc-pill pc-pill--muted"
       );
-
       summary.dataset.summary = "";
-      participantsCard.appendChild(summary);
+      participantsHead.appendChild(summary);
+      participantsCard.appendChild(participantsHead);
 
       const list = text("div");
       list.dataset.participants = "";
