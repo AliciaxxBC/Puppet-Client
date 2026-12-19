@@ -11,7 +11,7 @@
       const state={blurEnabled:false,blackoutEnabled:false,blurCoverage:"room",blackoutCoverage:"room",blurStrength:50,blackoutOpacity:100};
       let selectedId=null,lastBonded=false;
       const el=(tag,cls,txt)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=txt;return n;};
-      const root=el("div","pc-blindness"),target=el("div","pc-control-target","No Puppet selected."),status=el("p","pc-control-state","Choose a Puppet.");
+      const root=el("div","pc-feature pc-blindness"),target=el("div","pc-control-target","No Puppet selected."),status=el("p","pc-feature-status pc-control-state","Choose a Puppet.");
       const controls={};
       const previews={};
       const previewBase="https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/reform/Features/Controls/assets/";
@@ -36,50 +36,54 @@
       }
       const style=el("style");
       style.textContent=`
-        .pc-blindness{display:grid;gap:12px;color:#f8eaf2}
-        .lb-card{background:#171019;border:1px solid #63334f;border-radius:10px;padding:13px;display:grid;gap:10px}
-        .lb-heading{font-size:14px;font-weight:800;color:#ff9bcc}
-        .lb-toggle-row,.lb-value-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
-        .lb-toggle{accent-color:#e879b1;width:18px;height:18px}
-        .lb-coverage{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
-        .lb-choice{border:1px solid #68415a;border-radius:7px;padding:8px 4px;background:#100c11;color:#eacddd;cursor:pointer;font-size:11px}
-        .lb-choice[aria-pressed=true]{background:#512541;border-color:#ff9bcc;color:#fff}
-        .lb-range{width:100%;accent-color:#e879b1}
-        .lb-number{width:76px;box-sizing:border-box;background:#100c11;color:#ffe4f1;border:1px solid #68415a;border-radius:7px;padding:7px}
-        .lb-caption{font-size:11px;color:#ad98a7;line-height:1.45}
-        .lb-preview-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
-        .lb-preview-card{position:relative;min-width:0;aspect-ratio:1.42;overflow:hidden;border:1px solid #68415a;border-radius:8px;background:#0c0b10}
+        .pc-blindness{display:grid;gap:10px;min-width:0}
+        .lb-card{display:grid;gap:10px;min-width:0}
+        .lb-heading{font-size:11.5px;font-weight:700;color:var(--pc-text)}
+        .lb-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 11px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px;cursor:pointer}
+        .lb-toggle-row .lb-heading{font-size:12px;font-weight:700}
+        .lb-value-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+        .lb-coverage{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+        .lb-coverage .pc-button{width:100%}
+        .lb-number{width:78px;flex:0 0 auto;text-align:right}
+        .lb-caption{font-size:10.5px;line-height:1.5;color:var(--pc-text-3);margin:0}
+        .lb-preview-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+        .lb-preview-card{position:relative;min-width:0;aspect-ratio:1.42;overflow:hidden;border:1px solid var(--pc-border-strong);border-radius:8px;background:#0c0b10}
         .lb-preview-image{display:block;width:100%;height:100%;object-fit:cover;object-position:center}
         .lb-preview-blur{position:absolute;inset:0;pointer-events:none;-webkit-backdrop-filter:blur(0);backdrop-filter:blur(0)}
         .lb-preview-darken{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity .12s ease}
-        .lb-preview-label{position:absolute;left:8px;top:8px;padding:4px 8px;border-radius:6px;background:rgba(16,12,17,.88);color:#fff;font-size:10px;font-weight:800;letter-spacing:.04em;pointer-events:none}
-        @media(max-width:360px){.lb-preview-grid{gap:6px}.lb-preview-label{left:5px;top:5px;padding:3px 6px;font-size:9px}}
+        .lb-preview-label{position:absolute;left:8px;top:8px;padding:3px 7px;border-radius:5px;background:rgba(11,9,14,.82);border:1px solid rgba(255,255,255,.08);color:var(--pc-text);font-size:9.5px;font-weight:700;letter-spacing:.05em;pointer-events:none}
+        @media(max-width:360px){.lb-preview-grid{gap:6px}.lb-preview-label{left:5px;top:5px;padding:2px 5px;font-size:9px}}
       `;
       function field(label,control){const wrap=el("div","");const l=el("div","lb-value-row");l.append(el("span","lb-heading",label),control);wrap.append(l);return wrap;}
       function makeToggle(key,label,desc){
         const row=el("label","lb-toggle-row"),copy=el("div","");copy.append(el("div","lb-heading",label),el("div","lb-caption",desc));
-        const input=el("input","lb-toggle");input.type="checkbox";input.checked=state[key];input.addEventListener("change",()=>{state[key]=input.checked;refreshPreviews();send(true);});controls[key]=input;row.append(copy,input);return row;
+        const input=el("input","pc-toggle lb-toggle");input.type="checkbox";input.checked=state[key];input.addEventListener("change",()=>{state[key]=input.checked;refreshPreviews();send(true);});controls[key]=input;
+        row.append(copy,input);
+        return row;
       }
       function makeCoverage(key){
         const wrap=el("div","lb-coverage");
         for(const [value,label] of [["room","Room"],["chat","Chat"],["both","Both"]]){
-          const b=el("button","lb-choice",label);b.type="button";b.setAttribute("aria-pressed",String(state[key]===value));
+          const b=el("button","pc-button pc-button--compact lb-choice",label);b.type="button";b.setAttribute("aria-pressed",String(state[key]===value));
           b.addEventListener("click",()=>{state[key]=value;for(const x of wrap.children)x.setAttribute("aria-pressed",String(x===b));refreshPreviews();send(true);});wrap.append(b);
         }return wrap;
       }
       function makePercent(key,label,max=100){
-        const wrap=el("div","");const head=el("div","lb-value-row");head.append(el("span","lb-heading",label));
-        const number=el("input","lb-number");number.type="number";number.min="0";number.max=String(max);number.step="1";number.value=String(state[key]);number.setAttribute("aria-label",label+" percentage");head.append(number);
-        const range=el("input","lb-range");range.type="range";range.min="0";range.max=String(max);range.step="1";range.value=String(state[key]);
+        const wrap=el("div","pc-control-field");const head=el("div","lb-value-row");head.append(el("span","lb-heading",label));
+        const number=el("input","pc-input lb-number");number.type="number";number.min="0";number.max=String(max);number.step="1";number.value=String(state[key]);number.setAttribute("aria-label",label+" percentage");head.append(number);
+        const range=el("input","pc-range lb-range");range.type="range";range.min="0";range.max=String(max);range.step="1";range.value=String(state[key]);range.setAttribute("aria-label",label);
         const set=v=>{const n=Math.max(0,Math.min(max,Math.round(Number(v)||0)));state[key]=n;range.value=String(n);number.value=String(n);refreshPreviews();};
         range.addEventListener("input",()=>{set(range.value);});range.addEventListener("change",()=>send(true));
         number.addEventListener("input",()=>{if(number.value!=="")set(number.value);});
         number.addEventListener("change",()=>{set(number.value);send(true);});
         wrap.append(head,range);return wrap;
       }
-      const blur=el("section","lb-card");blur.append(el("div","lb-heading","Blur"),makeToggle("blurEnabled","Enable blur","Applies a backdrop blur to the selected area."),field("Coverage",makeCoverage("blurCoverage")),makePercent("blurStrength","Blur strength"));
-      const previewSection=el("section","lb-card lb-preview-section");
-      previewSection.append(el("div","lb-heading","What the Puppet sees"));
+      const blur=el("section","pc-feature-card lb-card");
+      const blurHead=el("div","pc-feature-head");blurHead.append(el("div","Visual overlay","pc-feature-kicker"),el("h2","Blur","pc-feature-title"));
+      blur.append(blurHead,makeToggle("blurEnabled","Enable blur","Applies a backdrop blur to the selected area."),field("Coverage",makeCoverage("blurCoverage")),makePercent("blurStrength","Blur strength"));
+      const previewSection=el("section","pc-feature-card lb-card lb-preview-section");
+      const previewHead=el("div","pc-feature-head");previewHead.append(el("div","Preview","pc-feature-kicker"),el("h2","What the Puppet sees","pc-feature-title"));
+      previewSection.append(previewHead);
       const previewGrid=el("div","lb-preview-grid");
       for(const [area,label,file] of [["room","ROOM","pc-blindness-room.webp"],["chat","CHAT","pc-blindness-chat.webp"]]){
         const card=el("div","lb-preview-card");
@@ -96,8 +100,10 @@
         previews[area]={card,image,blur,darken};
       }
       previewSection.append(previewGrid,el("div","lb-caption","These previews mirror the selected Puppet's Room and Chat blur and blackout settings."));
-      const blackout=el("section","lb-card");blackout.append(el("div","lb-heading","Blackout"),makeToggle("blackoutEnabled","Enable blackout","Adds a black overlay; percentage controls its opacity."),field("Coverage",makeCoverage("blackoutCoverage")),makePercent("blackoutOpacity","Blackout opacity"));
-      root.append(target,blur,previewSection,blackout,status,el("p","lb-caption","Effects remain active on the Puppet until changed or disabled by the Puppeteer. Overlays are click-through. Room/chat bounds use a fixed 50/50 screen split."));
+      const blackout=el("section","pc-feature-card lb-card");
+      const blackoutHead=el("div","pc-feature-head");blackoutHead.append(el("div","Visual overlay","pc-feature-kicker"),el("h2","Blackout","pc-feature-title"));
+      blackout.append(blackoutHead,makeToggle("blackoutEnabled","Enable blackout","Adds a black overlay; percentage controls its opacity."),field("Coverage",makeCoverage("blackoutCoverage")),makePercent("blackoutOpacity","Blackout opacity"));
+      root.append(target,blur,previewSection,blackout,status,el("p","pc-feature-note lb-caption","Effects remain active on the Puppet until changed or disabled by the Puppeteer. Overlays are click-through. Room/chat bounds use a fixed 50/50 screen split."));
       workspace.append(style,root);
       refreshPreviews();
       function payload(){return {...state};}

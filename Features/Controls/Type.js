@@ -27,44 +27,37 @@
       };
 
       const style = make("style");
-      style.textContent = [
-        ".pc-type{display:grid;gap:12px;color:#f8eaf2}",
-        ".lt-card{display:grid;gap:10px;padding:14px;background:#171019;border:1px solid #63334f;border-radius:11px}",
-        ".lt-heading{font-size:14px;font-weight:800;color:#ff9bcc}",
-        ".lt-intro{font-size:11px;line-height:1.55;color:#bba5b3;margin:0}",
-        ".lt-field{display:grid;gap:6px}",
-        ".lt-field-label{font-size:12px;font-weight:700;color:#eacddd}",
-        ".lt-sentence{width:100%;min-height:104px;resize:vertical;box-sizing:border-box;padding:12px 13px;background:#100c11;color:#ffe4f1;border:1px solid #68415a;border-radius:9px;font:inherit;font-size:13px;line-height:1.5;outline:none}",
-        ".lt-sentence:focus,.lt-number:focus{border-color:#ff9bcc;box-shadow:0 0 0 2px rgba(255,155,204,.12)}",
-        ".lt-row{display:flex;align-items:center;justify-content:space-between;gap:12px}",
-        ".lt-number{width:100px;box-sizing:border-box;padding:9px 10px;background:#100c11;color:#ffe4f1;border:1px solid #68415a;border-radius:8px;font:inherit}",
-        ".lt-hint{font-size:10px;color:#a9909e;line-height:1.45}",
-        ".lt-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 12px;background:#211421;border:1px solid #63334f;border-radius:9px}",
-        ".lt-toggle-copy{display:grid;gap:3px}",
-        ".lt-toggle-title{font-size:12px;font-weight:800;color:#ffb5d8}",
-        ".lt-toggle-description{font-size:10px;color:#ad98a7;line-height:1.4}",
-        ".lt-toggle{width:18px;height:18px;accent-color:#e879b1;flex:0 0 auto}",
-        ".lt-actions{display:grid;grid-template-columns:1fr 1fr;gap:9px}",
-        ".lt-button{border:1px solid #874568;border-radius:9px;padding:11px 12px;background:#512541;color:#fff0f8;font:inherit;font-size:12px;font-weight:800;cursor:pointer;transition:background .12s,border-color .12s}",
-        ".lt-button:hover:not(:disabled){background:#703455;border-color:#ff9bcc}",
-        ".lt-button-secondary{background:#211421;border-color:#63334f;color:#ffc6e1}",
-        ".lt-button:disabled{opacity:.42;cursor:not-allowed}",
-        ".lt-status{min-height:18px;margin:0;color:#ffb5d8;font-size:11px;line-height:1.45}",
-        ".lt-note{margin:0;color:#927f8c;font-size:10px;line-height:1.55}",
-        "@media(max-width:420px){.lt-actions{grid-template-columns:1fr}.lt-number{width:88px}}"
-      ].join("");
+      style.textContent = `
+      .pc-type{display:grid;gap:10px;min-width:0}
+      .lt-card{display:grid;gap:10px;min-width:0}
+      .lt-field{display:grid;gap:5px;min-width:0}
+      .lt-field-label{font-size:11px;font-weight:600;color:var(--pc-text-2)}
+      .lt-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+      .lt-number{width:100px;flex:0 0 auto}
+      .lt-hint{font-size:10px;color:var(--pc-text-3);line-height:1.45}
+      .lt-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 11px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px;cursor:pointer}
+      .lt-toggle-copy{display:grid;gap:3px;min-width:0}
+      .lt-toggle-title{font-size:12px;font-weight:700;color:var(--pc-text)}
+      .lt-toggle-description{font-size:10.5px;color:var(--pc-text-3);line-height:1.45}
+      .lt-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+      .lt-actions .pc-button{min-height:34px}
+      @media(max-width:420px){.lt-actions{grid-template-columns:1fr}.lt-number{width:88px}}
+      `;
 
-      const shell = make("div", "pc-type");
+      const shell = make("div", "pc-feature pc-type");
       const target = make("div", "pc-control-target", "No Puppet selected.");
-      const compose = make("section", "lt-card");
-      compose.append(
-        make("div", "lt-heading", "Typing task"),
-        make("p", "lt-intro", "Enter the sentence exactly as you want it displayed. Completion is detected automatically as the Puppet types; the sentence is never sent to game chat.")
+      const compose = make("section", "pc-feature-card lt-card");
+      const composeHead = make("div", "pc-feature-head");
+      composeHead.append(
+        make("div", "On-screen task", "pc-feature-kicker"),
+        make("h2", "Typing task", "pc-feature-title"),
+        make("p", "Enter the sentence exactly as you want it displayed. Completion is detected automatically as the Puppet types; the sentence is never sent to game chat.", "pc-feature-desc")
       );
+      compose.append(composeHead);
 
       const sentenceField = make("label", "lt-field");
       sentenceField.appendChild(make("span", "lt-field-label", "Sentence to type"));
-      const sentence = make("textarea", "lt-sentence");
+      const sentence = make("textarea", "pc-textarea lt-sentence");
       sentence.rows = 3;
       sentence.maxLength = 2000;
       sentence.placeholder = "Write the sentence here…";
@@ -79,7 +72,7 @@
         make("div", "lt-field-label", "Number of repetitions"),
         make("div", "lt-hint", "The same sentence must be entered this many times.")
       );
-      const repetitions = make("input", "lt-number");
+      const repetitions = make("input", "pc-input lt-number");
       repetitions.type = "number";
       repetitions.min = "1";
       repetitions.max = "100";
@@ -95,7 +88,7 @@
         make("span", "lt-toggle-title", "Full-screen blackout"),
         make("span", "lt-toggle-description", "Makes the area behind the typing interface completely black.")
       );
-      const blackout = make("input", "lt-toggle");
+      const blackout = make("input", "pc-toggle lt-toggle");
       blackout.type = "checkbox";
       blackoutRow.append(blackoutCopy, blackout);
 
@@ -105,7 +98,7 @@
         make("span", "lt-toggle-title", "Strict mode"),
         make("span", "lt-toggle-description", "One incorrect character immediately clears the Puppet's entry.")
       );
-      const strictMode = make("input", "lt-toggle");
+      const strictMode = make("input", "pc-toggle lt-toggle");
       strictMode.type = "checkbox";
       strictMode.setAttribute("aria-label", "Enable strict typing mode");
       strictRow.append(strictCopy, strictMode);
@@ -113,14 +106,14 @@
       compose.append(sentenceField, repeatField, blackoutRow, strictRow);
 
       const actions = make("div", "lt-actions");
-      const sendButton = make("button", "lt-button", "Send typing task");
+      const sendButton = make("button", "pc-button pc-button--primary", "Send typing task");
       sendButton.type = "button";
-      const clearButton = make("button", "lt-button lt-button-secondary", "Clear task");
+      const clearButton = make("button", "pc-button", "Clear task");
       clearButton.type = "button";
       actions.append(sendButton, clearButton);
 
-      const status = make("p", "lt-status", "Choose a verified Puppet tether to begin.");
-      const note = make("p", "lt-note", "The Puppet sees a Puppet Client overlay, not a chat message. Exact matches complete automatically. In normal mode Enter clears the current entry; Strict mode clears it immediately after an incorrect character. You can also clear the whole task here.");
+      const status = make("p", "pc-feature-status lt-status", "Choose a verified Puppet tether to begin.");
+      const note = make("p", "pc-feature-note lt-note", "The Puppet sees a Puppet Client overlay, not a chat message. Exact matches complete automatically. In normal mode Enter clears the current entry; Strict mode clears it immediately after an incorrect character. You can also clear the whole task here.");
       shell.append(target, compose, actions, status, note);
       workspace.append(style, shell);
 

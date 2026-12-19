@@ -34,9 +34,9 @@
         return node;
       };
 
-      const shell = make("div", "pc-sedate");
+      const shell = make("div", "pc-feature pc-sedate");
       const target = make("div", "pc-control-target", "No Puppet selected.");
-      const status = make("p", "pc-control-state", "Choose a Puppet to configure Sedate.");
+      const status = make("p", "pc-feature-status pc-control-state", "Choose a Puppet to configure Sedate.");
       const feedback = make("div", "pc-sedate-feedback");
       feedback.append(
         make("span", "pc-sedate-feedback-label", "Blocked-action feedback"),
@@ -64,7 +64,7 @@
             make("span", "pc-sedate-card-description", entry.description)
           );
 
-          const toggle = make("input", "pc-sedate-toggle");
+          const toggle = make("input", "pc-toggle pc-sedate-toggle");
           toggle.type = "checkbox";
           toggle.checked = state[entry.key];
           toggle.addEventListener("change", () => {
@@ -87,42 +87,39 @@
 
       const style = make("style");
       style.textContent = `
-        .pc-sedate{display:grid;gap:12px}
-        .pc-sedate-header{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:2px 0}
-        .pc-sedate-kicker{font-size:10px;font-weight:800;letter-spacing:1.5px;color:#ed8abb}
-        .pc-sedate-pill{font-size:10px;color:#ffc6e1;background:#291522;border:1px solid #70415b;border-radius:20px;padding:4px 8px;white-space:nowrap}
-        .pc-sedate-intro{font-size:12px;line-height:1.55;color:#bba5b3;margin:0 0 2px}
-        .pc-sedate-section{background:#140f16;border:1px solid #4d2a41;border-radius:11px;overflow:hidden}
-        .pc-sedate-section[open]{border-color:#70415b}
-        .pc-sedate-section-summary{list-style:none;cursor:pointer;display:flex;flex-direction:column;gap:4px;padding:12px 13px;position:relative}
+        .pc-sedate{display:grid;gap:10px;min-width:0}
+        .pc-sedate-header{display:flex;align-items:center;justify-content:space-between;gap:10px}
+        .pc-sedate-kicker{font-size:9.5px;font-weight:700;letter-spacing:.11em;color:var(--pc-accent);text-transform:uppercase}
+        .pc-sedate-pill{font-size:10px}
+        .pc-sedate-intro{font-size:11px;line-height:1.5;color:var(--pc-text-3);margin:0}
+        .pc-sedate-section{background:var(--pc-surface-1);border:1px solid var(--pc-border);border-radius:var(--pc-radius-md);overflow:hidden;min-width:0}
+        .pc-sedate-section[open]{border-color:var(--pc-border-strong)}
+        .pc-sedate-section-summary{list-style:none;cursor:pointer;display:flex;flex-direction:column;gap:3px;padding:11px 13px;position:relative;background:transparent;transition:background var(--pc-ease)}
         .pc-sedate-section-summary::-webkit-details-marker{display:none}
-        .pc-sedate-section-summary:after{content:"＋";position:absolute;right:13px;top:12px;color:#ed8abb;font-size:15px;font-weight:700}
-        .pc-sedate-section[open]>.pc-sedate-section-summary:after{content:"−"}
-        .pc-sedate-section-title{font-size:13px;font-weight:800;color:#ff9bcc;padding-right:24px}
-        .pc-sedate-section-subtitle{font-size:11px;color:#a9909e;padding-right:24px;line-height:1.4}
-        .pc-sedate-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:0 10px 10px}
-        .pc-sedate-card{min-width:0;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px;background:#1b141e;border:1px solid #503047;border-radius:9px;cursor:pointer}
-        .pc-sedate-card:hover{border-color:#a95782;background:#211621}
-        .pc-sedate-card-copy{display:grid;gap:4px;min-width:0}
-        .pc-sedate-card-title{font-size:12px;font-weight:800;color:#f8e6f0}
-        .pc-sedate-card-description{font-size:10px;line-height:1.45;color:#ae9aa8}
+        .pc-sedate-section-summary:hover{background:var(--pc-surface-2)}
+        .pc-sedate-section-summary:focus-visible{outline:none;box-shadow:var(--pc-ring);border-radius:var(--pc-radius-md)}
+        .pc-sedate-section-summary:after{content:"+";position:absolute;right:13px;top:10px;color:var(--pc-text-3);font-size:15px;font-weight:600;line-height:1}
+        .pc-sedate-section[open]>.pc-sedate-section-summary:after{content:"−";color:var(--pc-accent-text)}
+        .pc-sedate-section-title{font-size:12.5px;font-weight:700;color:var(--pc-text);padding-right:24px;line-height:1.3}
+        .pc-sedate-section-subtitle{font-size:10.5px;color:var(--pc-text-3);padding-right:24px;line-height:1.45}
+        .pc-sedate-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:0 11px 11px}
+        .pc-sedate-card{min-width:0;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 11px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px;cursor:pointer;transition:background var(--pc-ease),border-color var(--pc-ease)}
+        .pc-sedate-card:hover{border-color:var(--pc-border-accent);background:var(--pc-surface-hover)}
+        .pc-sedate-card-copy{display:grid;gap:3px;min-width:0}
+        .pc-sedate-card-title{font-size:12px;font-weight:700;color:var(--pc-text);line-height:1.35}
+        .pc-sedate-card-description{font-size:10.5px;line-height:1.45;color:var(--pc-text-3)}
         .pc-sedate-switch{flex:0 0 auto;display:flex;align-items:center}
-        .pc-sedate-toggle{appearance:none;-webkit-appearance:none;width:34px;height:19px;border-radius:20px;background:#51424f;border:1px solid #796477;position:relative;cursor:pointer;transition:background .15s,border-color .15s;margin:0}
-        .pc-sedate-toggle:before{content:"";position:absolute;width:13px;height:13px;left:2px;top:2px;border-radius:50%;background:#e8dbe3;transition:transform .15s}
-        .pc-sedate-toggle:checked{background:#d85b9b;border-color:#ff9bcc}
-        .pc-sedate-toggle:checked:before{transform:translateX(15px);background:#fff}
-        .pc-sedate-toggle:disabled{opacity:.4;cursor:not-allowed}
-        .pc-sedate-feedback{display:grid;gap:5px;padding:10px 12px;background:#211421;border:1px solid #63334f;border-radius:9px}
-        .pc-sedate-feedback-label{font-size:10px;text-transform:uppercase;letter-spacing:1px;color:#a9909e;font-weight:800}
-        .pc-sedate-feedback-message{font-size:12px;color:#ffb5d8;font-weight:700}
-        .pc-sedate-note{font-size:10px;color:#917e8b;line-height:1.5;margin:0}
-        @media(max-width:460px){.pc-sedate-grid{grid-template-columns:1fr}.pc-sedate-card{padding:10px}}
+        .pc-sedate-feedback{display:grid;gap:4px;padding:9px 11px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-left:2px solid var(--pc-border-accent);border-radius:8px}
+        .pc-sedate-feedback-label{font-size:9.5px;text-transform:uppercase;letter-spacing:.09em;color:var(--pc-text-3);font-weight:700}
+        .pc-sedate-feedback-message{font-size:11px;color:var(--pc-text);font-weight:600;line-height:1.45}
+        .pc-sedate-note{font-size:10px;color:var(--pc-text-3);line-height:1.55;margin:0}
+        @media(max-width:460px){.pc-sedate-grid{grid-template-columns:1fr}.pc-sedate-card{padding:9px 10px}}
       `;
 
       const header = make("div", "pc-sedate-header");
       header.append(
         make("span", "pc-sedate-kicker", "Puppet RESTRICTIONS"),
-        make("span", "pc-sedate-pill", "Expandable controls")
+        make("span", "pc-pill pc-pill--muted pc-sedate-pill", "Expandable controls")
       );
 
       shell.append(

@@ -919,12 +919,23 @@
     mount(context,workspace){
       let enabled=false,luck=0,selectedId=null;
       const make=(tag,cls,value)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(value!==undefined)n.textContent=String(value);return n;};
-      const toggle=make("input");toggle.type="checkbox";
-      const number=make("input");number.type="number";number.min="-99";number.max="10000";number.step="1";number.value="0";
+      const toggle=make("input","pc-toggle");
+      toggle.type="checkbox";
+      const number=make("input","pc-input");
+      number.type="number";number.min="-99";number.max="10000";number.step="1";number.value="0";
+      number.setAttribute("aria-label","Luck setting");
       const valueLabel=make("span","pc-control-value","0");
       const multiplier=make("div","pc-control-multiplier");
-      const status=make("p","pc-control-state","");
+      const status=make("p","pc-feature-status pc-control-state","");
       const target=make("div","pc-control-target","No Puppet selected.");
+      const shell=make("div","pc-feature pc-luck");
+      const card=make("section","pc-feature-card");
+      const head=make("div","pc-feature-head");
+      head.append(
+        make("div","Dice weighting","pc-feature-kicker"),
+        make("h2","Luck","pc-feature-title"),
+        make("p","Adjust the selected Puppet's outgoing dice-roll weighting.","pc-feature-desc")
+      );
       const enableLabel=make("label","pc-control-toggle");
       enableLabel.append(toggle,make("span","","Enable luck control"));
       const valueField=make("div","pc-control-field");
@@ -932,7 +943,9 @@
       valueField.append(label,number);
       const scale=make("div","pc-control-scale");scale.append(make("span","","-99"),make("span","","0 = Fair"),make("span","","+10,000"));
       valueField.append(scale);
-      workspace.append(target,enableLabel,valueField,multiplier,make("p","pc-control-note","Positive values favour higher dice results. Negative values favour lower results. A value of 0 keeps normal fair rolls."),status);
+      card.append(head,enableLabel,valueField,multiplier,make("p","pc-control-note","Positive values favour higher dice results. Negative values favour lower results. A value of 0 keeps normal fair rolls."),status);
+      shell.append(target,card);
+      workspace.append(shell);
 
       function update(){
         toggle.checked=enabled;number.value=String(luck);valueLabel.textContent=luck>0?"+"+luck:String(luck);
@@ -1025,9 +1038,9 @@
         return node;
       };
 
-      const shell = make("div", "pc-sedate");
+      const shell = make("div", "pc-feature pc-sedate");
       const target = make("div", "pc-control-target", "No Puppet selected.");
-      const status = make("p", "pc-control-state", "Choose a Puppet to configure Sedate.");
+      const status = make("p", "pc-feature-status pc-control-state", "Choose a Puppet to configure Sedate.");
       const feedback = make("div", "pc-sedate-feedback");
       feedback.append(
         make("span", "pc-sedate-feedback-label", "Blocked-action feedback"),
@@ -1055,7 +1068,7 @@
             make("span", "pc-sedate-card-description", entry.description)
           );
 
-          const toggle = make("input", "pc-sedate-toggle");
+          const toggle = make("input", "pc-toggle pc-sedate-toggle");
           toggle.type = "checkbox";
           toggle.checked = state[entry.key];
           toggle.addEventListener("change", () => {
@@ -1078,42 +1091,39 @@
 
       const style = make("style");
       style.textContent = `
-        .pc-sedate{display:grid;gap:12px}
-        .pc-sedate-header{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:2px 0}
-        .pc-sedate-kicker{font-size:10px;font-weight:800;letter-spacing:1.5px;color:#ed8abb}
-        .pc-sedate-pill{font-size:10px;color:#ffc6e1;background:#291522;border:1px solid #70415b;border-radius:20px;padding:4px 8px;white-space:nowrap}
-        .pc-sedate-intro{font-size:12px;line-height:1.55;color:#bba5b3;margin:0 0 2px}
-        .pc-sedate-section{background:#140f16;border:1px solid #4d2a41;border-radius:11px;overflow:hidden}
-        .pc-sedate-section[open]{border-color:#70415b}
-        .pc-sedate-section-summary{list-style:none;cursor:pointer;display:flex;flex-direction:column;gap:4px;padding:12px 13px;position:relative}
+        .pc-sedate{display:grid;gap:10px;min-width:0}
+        .pc-sedate-header{display:flex;align-items:center;justify-content:space-between;gap:10px}
+        .pc-sedate-kicker{font-size:9.5px;font-weight:700;letter-spacing:.11em;color:var(--pc-accent);text-transform:uppercase}
+        .pc-sedate-pill{font-size:10px}
+        .pc-sedate-intro{font-size:11px;line-height:1.5;color:var(--pc-text-3);margin:0}
+        .pc-sedate-section{background:var(--pc-surface-1);border:1px solid var(--pc-border);border-radius:var(--pc-radius-md);overflow:hidden;min-width:0}
+        .pc-sedate-section[open]{border-color:var(--pc-border-strong)}
+        .pc-sedate-section-summary{list-style:none;cursor:pointer;display:flex;flex-direction:column;gap:3px;padding:11px 13px;position:relative;background:transparent;transition:background var(--pc-ease)}
         .pc-sedate-section-summary::-webkit-details-marker{display:none}
-        .pc-sedate-section-summary:after{content:"＋";position:absolute;right:13px;top:12px;color:#ed8abb;font-size:15px;font-weight:700}
-        .pc-sedate-section[open]>.pc-sedate-section-summary:after{content:"−"}
-        .pc-sedate-section-title{font-size:13px;font-weight:800;color:#ff9bcc;padding-right:24px}
-        .pc-sedate-section-subtitle{font-size:11px;color:#a9909e;padding-right:24px;line-height:1.4}
-        .pc-sedate-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:0 10px 10px}
-        .pc-sedate-card{min-width:0;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px;background:#1b141e;border:1px solid #503047;border-radius:9px;cursor:pointer}
-        .pc-sedate-card:hover{border-color:#a95782;background:#211621}
-        .pc-sedate-card-copy{display:grid;gap:4px;min-width:0}
-        .pc-sedate-card-title{font-size:12px;font-weight:800;color:#f8e6f0}
-        .pc-sedate-card-description{font-size:10px;line-height:1.45;color:#ae9aa8}
+        .pc-sedate-section-summary:hover{background:var(--pc-surface-2)}
+        .pc-sedate-section-summary:focus-visible{outline:none;box-shadow:var(--pc-ring);border-radius:var(--pc-radius-md)}
+        .pc-sedate-section-summary:after{content:"+";position:absolute;right:13px;top:10px;color:var(--pc-text-3);font-size:15px;font-weight:600;line-height:1}
+        .pc-sedate-section[open]>.pc-sedate-section-summary:after{content:"−";color:var(--pc-accent-text)}
+        .pc-sedate-section-title{font-size:12.5px;font-weight:700;color:var(--pc-text);padding-right:24px;line-height:1.3}
+        .pc-sedate-section-subtitle{font-size:10.5px;color:var(--pc-text-3);padding-right:24px;line-height:1.45}
+        .pc-sedate-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:0 11px 11px}
+        .pc-sedate-card{min-width:0;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 11px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px;cursor:pointer;transition:background var(--pc-ease),border-color var(--pc-ease)}
+        .pc-sedate-card:hover{border-color:var(--pc-border-accent);background:var(--pc-surface-hover)}
+        .pc-sedate-card-copy{display:grid;gap:3px;min-width:0}
+        .pc-sedate-card-title{font-size:12px;font-weight:700;color:var(--pc-text);line-height:1.35}
+        .pc-sedate-card-description{font-size:10.5px;line-height:1.45;color:var(--pc-text-3)}
         .pc-sedate-switch{flex:0 0 auto;display:flex;align-items:center}
-        .pc-sedate-toggle{appearance:none;-webkit-appearance:none;width:34px;height:19px;border-radius:20px;background:#51424f;border:1px solid #796477;position:relative;cursor:pointer;transition:background .15s,border-color .15s;margin:0}
-        .pc-sedate-toggle:before{content:"";position:absolute;width:13px;height:13px;left:2px;top:2px;border-radius:50%;background:#e8dbe3;transition:transform .15s}
-        .pc-sedate-toggle:checked{background:#d85b9b;border-color:#ff9bcc}
-        .pc-sedate-toggle:checked:before{transform:translateX(15px);background:#fff}
-        .pc-sedate-toggle:disabled{opacity:.4;cursor:not-allowed}
-        .pc-sedate-feedback{display:grid;gap:5px;padding:10px 12px;background:#211421;border:1px solid #63334f;border-radius:9px}
-        .pc-sedate-feedback-label{font-size:10px;text-transform:uppercase;letter-spacing:1px;color:#a9909e;font-weight:800}
-        .pc-sedate-feedback-message{font-size:12px;color:#ffb5d8;font-weight:700}
-        .pc-sedate-note{font-size:10px;color:#917e8b;line-height:1.5;margin:0}
-        @media(max-width:460px){.pc-sedate-grid{grid-template-columns:1fr}.pc-sedate-card{padding:10px}}
+        .pc-sedate-feedback{display:grid;gap:4px;padding:9px 11px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-left:2px solid var(--pc-border-accent);border-radius:8px}
+        .pc-sedate-feedback-label{font-size:9.5px;text-transform:uppercase;letter-spacing:.09em;color:var(--pc-text-3);font-weight:700}
+        .pc-sedate-feedback-message{font-size:11px;color:var(--pc-text);font-weight:600;line-height:1.45}
+        .pc-sedate-note{font-size:10px;color:var(--pc-text-3);line-height:1.55;margin:0}
+        @media(max-width:460px){.pc-sedate-grid{grid-template-columns:1fr}.pc-sedate-card{padding:9px 10px}}
       `;
 
       const header = make("div", "pc-sedate-header");
       header.append(
         make("span", "pc-sedate-kicker", "Puppet RESTRICTIONS"),
-        make("span", "pc-sedate-pill", "Expandable controls")
+        make("span", "pc-pill pc-pill--muted pc-sedate-pill", "Expandable controls")
       );
 
       shell.append(
@@ -1252,7 +1262,7 @@
       const state={blurEnabled:false,blackoutEnabled:false,blurCoverage:"room",blackoutCoverage:"room",blurStrength:50,blackoutOpacity:100};
       let selectedId=null,lastBonded=false;
       const el=(tag,cls,txt)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=txt;return n;};
-      const root=el("div","pc-blindness"),target=el("div","pc-control-target","No Puppet selected."),status=el("p","pc-control-state","Choose a Puppet.");
+      const root=el("div","pc-feature pc-blindness"),target=el("div","pc-control-target","No Puppet selected."),status=el("p","pc-feature-status pc-control-state","Choose a Puppet.");
       const controls={};
       const previews={};
       const previewBase="https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/reform/Features/Controls/assets/";
@@ -1277,50 +1287,54 @@
       }
       const style=el("style");
       style.textContent=`
-        .pc-blindness{display:grid;gap:12px;color:#f8eaf2}
-        .lb-card{background:#171019;border:1px solid #63334f;border-radius:10px;padding:13px;display:grid;gap:10px}
-        .lb-heading{font-size:14px;font-weight:800;color:#ff9bcc}
-        .lb-toggle-row,.lb-value-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
-        .lb-toggle{accent-color:#e879b1;width:18px;height:18px}
-        .lb-coverage{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
-        .lb-choice{border:1px solid #68415a;border-radius:7px;padding:8px 4px;background:#100c11;color:#eacddd;cursor:pointer;font-size:11px}
-        .lb-choice[aria-pressed=true]{background:#512541;border-color:#ff9bcc;color:#fff}
-        .lb-range{width:100%;accent-color:#e879b1}
-        .lb-number{width:76px;box-sizing:border-box;background:#100c11;color:#ffe4f1;border:1px solid #68415a;border-radius:7px;padding:7px}
-        .lb-caption{font-size:11px;color:#ad98a7;line-height:1.45}
-        .lb-preview-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
-        .lb-preview-card{position:relative;min-width:0;aspect-ratio:1.42;overflow:hidden;border:1px solid #68415a;border-radius:8px;background:#0c0b10}
+        .pc-blindness{display:grid;gap:10px;min-width:0}
+        .lb-card{display:grid;gap:10px;min-width:0}
+        .lb-heading{font-size:11.5px;font-weight:700;color:var(--pc-text)}
+        .lb-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 11px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px;cursor:pointer}
+        .lb-toggle-row .lb-heading{font-size:12px;font-weight:700}
+        .lb-value-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+        .lb-coverage{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+        .lb-coverage .pc-button{width:100%}
+        .lb-number{width:78px;flex:0 0 auto;text-align:right}
+        .lb-caption{font-size:10.5px;line-height:1.5;color:var(--pc-text-3);margin:0}
+        .lb-preview-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+        .lb-preview-card{position:relative;min-width:0;aspect-ratio:1.42;overflow:hidden;border:1px solid var(--pc-border-strong);border-radius:8px;background:#0c0b10}
         .lb-preview-image{display:block;width:100%;height:100%;object-fit:cover;object-position:center}
         .lb-preview-blur{position:absolute;inset:0;pointer-events:none;-webkit-backdrop-filter:blur(0);backdrop-filter:blur(0)}
         .lb-preview-darken{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity .12s ease}
-        .lb-preview-label{position:absolute;left:8px;top:8px;padding:4px 8px;border-radius:6px;background:rgba(16,12,17,.88);color:#fff;font-size:10px;font-weight:800;letter-spacing:.04em;pointer-events:none}
-        @media(max-width:360px){.lb-preview-grid{gap:6px}.lb-preview-label{left:5px;top:5px;padding:3px 6px;font-size:9px}}
+        .lb-preview-label{position:absolute;left:8px;top:8px;padding:3px 7px;border-radius:5px;background:rgba(11,9,14,.82);border:1px solid rgba(255,255,255,.08);color:var(--pc-text);font-size:9.5px;font-weight:700;letter-spacing:.05em;pointer-events:none}
+        @media(max-width:360px){.lb-preview-grid{gap:6px}.lb-preview-label{left:5px;top:5px;padding:2px 5px;font-size:9px}}
       `;
       function field(label,control){const wrap=el("div","");const l=el("div","lb-value-row");l.append(el("span","lb-heading",label),control);wrap.append(l);return wrap;}
       function makeToggle(key,label,desc){
         const row=el("label","lb-toggle-row"),copy=el("div","");copy.append(el("div","lb-heading",label),el("div","lb-caption",desc));
-        const input=el("input","lb-toggle");input.type="checkbox";input.checked=state[key];input.addEventListener("change",()=>{state[key]=input.checked;refreshPreviews();send(true);});controls[key]=input;row.append(copy,input);return row;
+        const input=el("input","pc-toggle lb-toggle");input.type="checkbox";input.checked=state[key];input.addEventListener("change",()=>{state[key]=input.checked;refreshPreviews();send(true);});controls[key]=input;
+        row.append(copy,input);
+        return row;
       }
       function makeCoverage(key){
         const wrap=el("div","lb-coverage");
         for(const [value,label] of [["room","Room"],["chat","Chat"],["both","Both"]]){
-          const b=el("button","lb-choice",label);b.type="button";b.setAttribute("aria-pressed",String(state[key]===value));
+          const b=el("button","pc-button pc-button--compact lb-choice",label);b.type="button";b.setAttribute("aria-pressed",String(state[key]===value));
           b.addEventListener("click",()=>{state[key]=value;for(const x of wrap.children)x.setAttribute("aria-pressed",String(x===b));refreshPreviews();send(true);});wrap.append(b);
         }return wrap;
       }
       function makePercent(key,label,max=100){
-        const wrap=el("div","");const head=el("div","lb-value-row");head.append(el("span","lb-heading",label));
-        const number=el("input","lb-number");number.type="number";number.min="0";number.max=String(max);number.step="1";number.value=String(state[key]);number.setAttribute("aria-label",label+" percentage");head.append(number);
-        const range=el("input","lb-range");range.type="range";range.min="0";range.max=String(max);range.step="1";range.value=String(state[key]);
+        const wrap=el("div","pc-control-field");const head=el("div","lb-value-row");head.append(el("span","lb-heading",label));
+        const number=el("input","pc-input lb-number");number.type="number";number.min="0";number.max=String(max);number.step="1";number.value=String(state[key]);number.setAttribute("aria-label",label+" percentage");head.append(number);
+        const range=el("input","pc-range lb-range");range.type="range";range.min="0";range.max=String(max);range.step="1";range.value=String(state[key]);range.setAttribute("aria-label",label);
         const set=v=>{const n=Math.max(0,Math.min(max,Math.round(Number(v)||0)));state[key]=n;range.value=String(n);number.value=String(n);refreshPreviews();};
         range.addEventListener("input",()=>{set(range.value);});range.addEventListener("change",()=>send(true));
         number.addEventListener("input",()=>{if(number.value!=="")set(number.value);});
         number.addEventListener("change",()=>{set(number.value);send(true);});
         wrap.append(head,range);return wrap;
       }
-      const blur=el("section","lb-card");blur.append(el("div","lb-heading","Blur"),makeToggle("blurEnabled","Enable blur","Applies a backdrop blur to the selected area."),field("Coverage",makeCoverage("blurCoverage")),makePercent("blurStrength","Blur strength"));
-      const previewSection=el("section","lb-card lb-preview-section");
-      previewSection.append(el("div","lb-heading","What the Puppet sees"));
+      const blur=el("section","pc-feature-card lb-card");
+      const blurHead=el("div","pc-feature-head");blurHead.append(el("div","Visual overlay","pc-feature-kicker"),el("h2","Blur","pc-feature-title"));
+      blur.append(blurHead,makeToggle("blurEnabled","Enable blur","Applies a backdrop blur to the selected area."),field("Coverage",makeCoverage("blurCoverage")),makePercent("blurStrength","Blur strength"));
+      const previewSection=el("section","pc-feature-card lb-card lb-preview-section");
+      const previewHead=el("div","pc-feature-head");previewHead.append(el("div","Preview","pc-feature-kicker"),el("h2","What the Puppet sees","pc-feature-title"));
+      previewSection.append(previewHead);
       const previewGrid=el("div","lb-preview-grid");
       for(const [area,label,file] of [["room","ROOM","pc-blindness-room.webp"],["chat","CHAT","pc-blindness-chat.webp"]]){
         const card=el("div","lb-preview-card");
@@ -1337,8 +1351,10 @@
         previews[area]={card,image,blur,darken};
       }
       previewSection.append(previewGrid,el("div","lb-caption","These previews mirror the selected Puppet's Room and Chat blur and blackout settings."));
-      const blackout=el("section","lb-card");blackout.append(el("div","lb-heading","Blackout"),makeToggle("blackoutEnabled","Enable blackout","Adds a black overlay; percentage controls its opacity."),field("Coverage",makeCoverage("blackoutCoverage")),makePercent("blackoutOpacity","Blackout opacity"));
-      root.append(target,blur,previewSection,blackout,status,el("p","lb-caption","Effects remain active on the Puppet until changed or disabled by the Puppeteer. Overlays are click-through. Room/chat bounds use a fixed 50/50 screen split."));
+      const blackout=el("section","pc-feature-card lb-card");
+      const blackoutHead=el("div","pc-feature-head");blackoutHead.append(el("div","Visual overlay","pc-feature-kicker"),el("h2","Blackout","pc-feature-title"));
+      blackout.append(blackoutHead,makeToggle("blackoutEnabled","Enable blackout","Adds a black overlay; percentage controls its opacity."),field("Coverage",makeCoverage("blackoutCoverage")),makePercent("blackoutOpacity","Blackout opacity"));
+      root.append(target,blur,previewSection,blackout,status,el("p","pc-feature-note lb-caption","Effects remain active on the Puppet until changed or disabled by the Puppeteer. Overlays are click-through. Room/chat bounds use a fixed 50/50 screen split."));
       workspace.append(style,root);
       refreshPreviews();
       function payload(){return {...state};}
@@ -1405,44 +1421,37 @@
       };
 
       const style = make("style");
-      style.textContent = [
-        ".pc-type{display:grid;gap:12px;color:#f8eaf2}",
-        ".lt-card{display:grid;gap:10px;padding:14px;background:#171019;border:1px solid #63334f;border-radius:11px}",
-        ".lt-heading{font-size:14px;font-weight:800;color:#ff9bcc}",
-        ".lt-intro{font-size:11px;line-height:1.55;color:#bba5b3;margin:0}",
-        ".lt-field{display:grid;gap:6px}",
-        ".lt-field-label{font-size:12px;font-weight:700;color:#eacddd}",
-        ".lt-sentence{width:100%;min-height:104px;resize:vertical;box-sizing:border-box;padding:12px 13px;background:#100c11;color:#ffe4f1;border:1px solid #68415a;border-radius:9px;font:inherit;font-size:13px;line-height:1.5;outline:none}",
-        ".lt-sentence:focus,.lt-number:focus{border-color:#ff9bcc;box-shadow:0 0 0 2px rgba(255,155,204,.12)}",
-        ".lt-row{display:flex;align-items:center;justify-content:space-between;gap:12px}",
-        ".lt-number{width:100px;box-sizing:border-box;padding:9px 10px;background:#100c11;color:#ffe4f1;border:1px solid #68415a;border-radius:8px;font:inherit}",
-        ".lt-hint{font-size:10px;color:#a9909e;line-height:1.45}",
-        ".lt-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 12px;background:#211421;border:1px solid #63334f;border-radius:9px}",
-        ".lt-toggle-copy{display:grid;gap:3px}",
-        ".lt-toggle-title{font-size:12px;font-weight:800;color:#ffb5d8}",
-        ".lt-toggle-description{font-size:10px;color:#ad98a7;line-height:1.4}",
-        ".lt-toggle{width:18px;height:18px;accent-color:#e879b1;flex:0 0 auto}",
-        ".lt-actions{display:grid;grid-template-columns:1fr 1fr;gap:9px}",
-        ".lt-button{border:1px solid #874568;border-radius:9px;padding:11px 12px;background:#512541;color:#fff0f8;font:inherit;font-size:12px;font-weight:800;cursor:pointer;transition:background .12s,border-color .12s}",
-        ".lt-button:hover:not(:disabled){background:#703455;border-color:#ff9bcc}",
-        ".lt-button-secondary{background:#211421;border-color:#63334f;color:#ffc6e1}",
-        ".lt-button:disabled{opacity:.42;cursor:not-allowed}",
-        ".lt-status{min-height:18px;margin:0;color:#ffb5d8;font-size:11px;line-height:1.45}",
-        ".lt-note{margin:0;color:#927f8c;font-size:10px;line-height:1.55}",
-        "@media(max-width:420px){.lt-actions{grid-template-columns:1fr}.lt-number{width:88px}}"
-      ].join("");
+      style.textContent = `
+      .pc-type{display:grid;gap:10px;min-width:0}
+      .lt-card{display:grid;gap:10px;min-width:0}
+      .lt-field{display:grid;gap:5px;min-width:0}
+      .lt-field-label{font-size:11px;font-weight:600;color:var(--pc-text-2)}
+      .lt-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+      .lt-number{width:100px;flex:0 0 auto}
+      .lt-hint{font-size:10px;color:var(--pc-text-3);line-height:1.45}
+      .lt-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 11px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px;cursor:pointer}
+      .lt-toggle-copy{display:grid;gap:3px;min-width:0}
+      .lt-toggle-title{font-size:12px;font-weight:700;color:var(--pc-text)}
+      .lt-toggle-description{font-size:10.5px;color:var(--pc-text-3);line-height:1.45}
+      .lt-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+      .lt-actions .pc-button{min-height:34px}
+      @media(max-width:420px){.lt-actions{grid-template-columns:1fr}.lt-number{width:88px}}
+      `;
 
-      const shell = make("div", "pc-type");
+      const shell = make("div", "pc-feature pc-type");
       const target = make("div", "pc-control-target", "No Puppet selected.");
-      const compose = make("section", "lt-card");
-      compose.append(
-        make("div", "lt-heading", "Typing task"),
-        make("p", "lt-intro", "Enter the sentence exactly as you want it displayed. Completion is detected automatically as the Puppet types; the sentence is never sent to game chat.")
+      const compose = make("section", "pc-feature-card lt-card");
+      const composeHead = make("div", "pc-feature-head");
+      composeHead.append(
+        make("div", "On-screen task", "pc-feature-kicker"),
+        make("h2", "Typing task", "pc-feature-title"),
+        make("p", "Enter the sentence exactly as you want it displayed. Completion is detected automatically as the Puppet types; the sentence is never sent to game chat.", "pc-feature-desc")
       );
+      compose.append(composeHead);
 
       const sentenceField = make("label", "lt-field");
       sentenceField.appendChild(make("span", "lt-field-label", "Sentence to type"));
-      const sentence = make("textarea", "lt-sentence");
+      const sentence = make("textarea", "pc-textarea lt-sentence");
       sentence.rows = 3;
       sentence.maxLength = 2000;
       sentence.placeholder = "Write the sentence here…";
@@ -1457,7 +1466,7 @@
         make("div", "lt-field-label", "Number of repetitions"),
         make("div", "lt-hint", "The same sentence must be entered this many times.")
       );
-      const repetitions = make("input", "lt-number");
+      const repetitions = make("input", "pc-input lt-number");
       repetitions.type = "number";
       repetitions.min = "1";
       repetitions.max = "100";
@@ -1473,7 +1482,7 @@
         make("span", "lt-toggle-title", "Full-screen blackout"),
         make("span", "lt-toggle-description", "Makes the area behind the typing interface completely black.")
       );
-      const blackout = make("input", "lt-toggle");
+      const blackout = make("input", "pc-toggle lt-toggle");
       blackout.type = "checkbox";
       blackoutRow.append(blackoutCopy, blackout);
 
@@ -1483,7 +1492,7 @@
         make("span", "lt-toggle-title", "Strict mode"),
         make("span", "lt-toggle-description", "One incorrect character immediately clears the Puppet's entry.")
       );
-      const strictMode = make("input", "lt-toggle");
+      const strictMode = make("input", "pc-toggle lt-toggle");
       strictMode.type = "checkbox";
       strictMode.setAttribute("aria-label", "Enable strict typing mode");
       strictRow.append(strictCopy, strictMode);
@@ -1491,14 +1500,14 @@
       compose.append(sentenceField, repeatField, blackoutRow, strictRow);
 
       const actions = make("div", "lt-actions");
-      const sendButton = make("button", "lt-button", "Send typing task");
+      const sendButton = make("button", "pc-button pc-button--primary", "Send typing task");
       sendButton.type = "button";
-      const clearButton = make("button", "lt-button lt-button-secondary", "Clear task");
+      const clearButton = make("button", "pc-button", "Clear task");
       clearButton.type = "button";
       actions.append(sendButton, clearButton);
 
-      const status = make("p", "lt-status", "Choose a verified Puppet tether to begin.");
-      const note = make("p", "lt-note", "The Puppet sees a Puppet Client overlay, not a chat message. Exact matches complete automatically. In normal mode Enter clears the current entry; Strict mode clears it immediately after an incorrect character. You can also clear the whole task here.");
+      const status = make("p", "pc-feature-status lt-status", "Choose a verified Puppet tether to begin.");
+      const note = make("p", "pc-feature-note lt-note", "The Puppet sees a Puppet Client overlay, not a chat message. Exact matches complete automatically. In normal mode Enter clears the current entry; Strict mode clears it immediately after an incorrect character. You can also clear the whole task here.");
       shell.append(target, compose, actions, status, note);
       workspace.append(style, shell);
 
@@ -1670,44 +1679,39 @@
       };
 
       const style = make("style");
-      style.textContent = [
-        ".pc-words{display:grid;gap:12px;color:#f8eaf2}",
-        ".lw-card{display:grid;gap:11px;padding:14px;background:#171019;border:1px solid #63334f;border-radius:11px}",
-        ".lw-heading{font-size:14px;font-weight:800;color:#ff9bcc}",
-        ".lw-intro{font-size:11px;line-height:1.55;color:#bba5b3;margin:0}",
-        ".lw-field{display:grid;gap:6px}",
-        ".lw-label{font-size:12px;font-weight:700;color:#eacddd}",
-        ".lw-input{width:100%;box-sizing:border-box;padding:11px 12px;background:#100c11;color:#ffe4f1;border:1px solid #68415a;border-radius:9px;font:inherit;font-size:15px;outline:none}",
-        ".lw-input:focus{border-color:#ff9bcc;box-shadow:0 0 0 2px rgba(255,155,204,.12)}",
-        ".lw-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}",
-        ".lw-stat{padding:13px 10px;background:#211421;border:1px solid #63334f;border-radius:10px;text-align:center;min-width:0}",
-        ".lw-stat-label{display:block;color:#a9909e;font-size:10px;text-transform:uppercase;letter-spacing:1px;font-weight:800;margin-bottom:5px}",
-        ".lw-stat-value{display:block;color:#ffb5d8;font-size:25px;line-height:1.1;font-weight:900;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}",
-        ".lw-progress{height:8px;overflow:hidden;border-radius:99px;background:rgba(255,255,255,.1)}",
-        ".lw-progress-fill{height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,#d65b9d,#ffb2d8);transition:width .18s ease}",
-        ".lw-lock{padding:10px 12px;border-radius:9px;border:1px solid #63334f;background:#211421;color:#ffc6e1;font-size:11px;font-weight:800}",
-        ".lw-lock-active{border-color:#a44d78;background:#35182b;color:#ff9fca}",
-        ".lw-actions{display:grid;grid-template-columns:1fr 1fr;gap:9px}",
-        ".lw-button{border:1px solid #874568;border-radius:9px;padding:11px 12px;background:#512541;color:#fff0f8;font:inherit;font-size:12px;font-weight:800;cursor:pointer}",
-        ".lw-button:hover:not(:disabled){background:#703455;border-color:#ff9bcc}",
-        ".lw-button-secondary{background:#211421;border-color:#63334f;color:#ffc6e1}",
-        ".lw-button:disabled{opacity:.42;cursor:not-allowed}",
-        ".lw-status{min-height:18px;margin:0;color:#ffb5d8;font-size:11px;line-height:1.45}",
-        ".lw-note{margin:0;color:#927f8c;font-size:10px;line-height:1.55}",
-        "@media(max-width:420px){.lw-actions{grid-template-columns:1fr}}"
-      ].join("");
+      style.textContent = `
+      .pc-words{display:grid;gap:10px;min-width:0}
+      .lw-card{display:grid;gap:10px;min-width:0}
+      .lw-field{display:grid;gap:5px;min-width:0}
+      .lw-label{font-size:11px;font-weight:600;color:var(--pc-text-2)}
+      .lw-input{font-size:14px;font-weight:600}
+      .lw-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+      .lw-stat{padding:11px 10px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px;text-align:center;min-width:0}
+      .lw-stat-label{display:block;color:var(--pc-text-3);font-size:9.5px;text-transform:uppercase;letter-spacing:.09em;font-weight:700;margin-bottom:4px}
+      .lw-stat-value{display:block;color:var(--pc-accent-text);font-size:23px;line-height:1.1;font-weight:700;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+      .lw-progress{height:6px;overflow:hidden;border-radius:99px;background:var(--pc-surface-active)}
+      .lw-progress-fill{height:100%;width:0;border-radius:99px;background:var(--pc-accent);transition:width .18s ease}
+      .lw-lock{padding:9px 11px;border-radius:8px;border:1px solid var(--pc-border);background:var(--pc-surface-2);color:var(--pc-text-2);font-size:10.5px;font-weight:600;line-height:1.45}
+      .lw-lock-active{border-color:var(--pc-warning-border);background:var(--pc-warning-bg);color:var(--pc-warning)}
+      .lw-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+      .lw-actions .pc-button{min-height:34px}
+      @media(max-width:420px){.lw-actions{grid-template-columns:1fr}}
+      `;
 
-      const shell = make("div", "pc-words");
+      const shell = make("div", "pc-feature pc-words");
       const target = make("div", "pc-control-target", "No Puppet selected.");
-      const compose = make("section", "lw-card");
-      compose.append(
-        make("div", "lw-heading", "Word allowance"),
-        make("p", "lw-intro", "Set how many words the Puppet may send in chat. Regular messages, whispers, and spoken /me, /action or /do text are counted once. When the allowance reaches zero, Puppet Client automatically activates Sedate's existing Block outgoing communication restriction.")
+      const compose = make("section", "pc-feature-card lw-card");
+      const composeHead = make("div", "pc-feature-head");
+      composeHead.append(
+        make("div", "Chat limit", "pc-feature-kicker"),
+        make("h2", "Word allowance", "pc-feature-title"),
+        make("p", "Set how many words the Puppet may send in chat. Regular messages, whispers, and spoken /me, /action or /do text are counted once. When the allowance reaches zero, Puppet Client automatically activates Sedate's existing Block outgoing communication restriction.", "pc-feature-desc")
       );
+      compose.append(composeHead);
 
       const field = make("label", "lw-field");
       field.appendChild(make("span", "lw-label", "Words allowed"));
-      const input = make("input", "lw-input");
+      const input = make("input", "pc-input lw-input");
       input.type = "number";
       input.min = "0";
       input.max = "1000000";
@@ -1735,14 +1739,14 @@
       compose.append(stats, progress, lock);
 
       const actions = make("div", "lw-actions");
-      const setButton = make("button", "lw-button", "Set word allowance");
+      const setButton = make("button", "pc-button pc-button--primary", "Set word allowance");
       setButton.type = "button";
-      const clearButton = make("button", "lw-button lw-button-secondary", "Clear word count");
+      const clearButton = make("button", "pc-button", "Clear word count");
       clearButton.type = "button";
       actions.append(setButton, clearButton);
 
-      const status = make("p", "lw-status", "Choose a verified Puppet tether to begin.");
-      const note = make("p", "lw-note", "Regular chat, whisper text and spoken /me, /action or /do text are counted; utility commands and Puppet Client's hidden control traffic are not. A manual Sedate communication lock remains independent and is not removed when the word counter is cleared.");
+      const status = make("p", "pc-feature-status lw-status", "Choose a verified Puppet tether to begin.");
+      const note = make("p", "pc-feature-note lw-note", "Regular chat, whisper text and spoken /me, /action or /do text are counted; utility commands and Puppet Client's hidden control traffic are not. A manual Sedate communication lock remains independent and is not removed when the word counter is cleared.");
       shell.append(target, compose, actions, status, note);
       workspace.append(style, shell);
 

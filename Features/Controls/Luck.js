@@ -9,12 +9,23 @@
     mount(context,workspace){
       let enabled=false,luck=0,selectedId=null;
       const make=(tag,cls,value)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(value!==undefined)n.textContent=String(value);return n;};
-      const toggle=make("input");toggle.type="checkbox";
-      const number=make("input");number.type="number";number.min="-99";number.max="10000";number.step="1";number.value="0";
+      const toggle=make("input","pc-toggle");
+      toggle.type="checkbox";
+      const number=make("input","pc-input");
+      number.type="number";number.min="-99";number.max="10000";number.step="1";number.value="0";
+      number.setAttribute("aria-label","Luck setting");
       const valueLabel=make("span","pc-control-value","0");
       const multiplier=make("div","pc-control-multiplier");
-      const status=make("p","pc-control-state","");
+      const status=make("p","pc-feature-status pc-control-state","");
       const target=make("div","pc-control-target","No Puppet selected.");
+      const shell=make("div","pc-feature pc-luck");
+      const card=make("section","pc-feature-card");
+      const head=make("div","pc-feature-head");
+      head.append(
+        make("div","Dice weighting","pc-feature-kicker"),
+        make("h2","Luck","pc-feature-title"),
+        make("p","Adjust the selected Puppet's outgoing dice-roll weighting.","pc-feature-desc")
+      );
       const enableLabel=make("label","pc-control-toggle");
       enableLabel.append(toggle,make("span","","Enable luck control"));
       const valueField=make("div","pc-control-field");
@@ -22,7 +33,9 @@
       valueField.append(label,number);
       const scale=make("div","pc-control-scale");scale.append(make("span","","-99"),make("span","","0 = Fair"),make("span","","+10,000"));
       valueField.append(scale);
-      workspace.append(target,enableLabel,valueField,multiplier,make("p","pc-control-note","Positive values favour higher dice results. Negative values favour lower results. A value of 0 keeps normal fair rolls."),status);
+      card.append(head,enableLabel,valueField,multiplier,make("p","pc-control-note","Positive values favour higher dice results. Negative values favour lower results. A value of 0 keeps normal fair rolls."),status);
+      shell.append(target,card);
+      workspace.append(shell);
 
       function update(){
         toggle.checked=enabled;number.value=String(luck);valueLabel.textContent=luck>0?"+"+luck:String(luck);

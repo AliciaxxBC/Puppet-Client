@@ -27,44 +27,39 @@
       };
 
       const style = make("style");
-      style.textContent = [
-        ".pc-words{display:grid;gap:12px;color:#f8eaf2}",
-        ".lw-card{display:grid;gap:11px;padding:14px;background:#171019;border:1px solid #63334f;border-radius:11px}",
-        ".lw-heading{font-size:14px;font-weight:800;color:#ff9bcc}",
-        ".lw-intro{font-size:11px;line-height:1.55;color:#bba5b3;margin:0}",
-        ".lw-field{display:grid;gap:6px}",
-        ".lw-label{font-size:12px;font-weight:700;color:#eacddd}",
-        ".lw-input{width:100%;box-sizing:border-box;padding:11px 12px;background:#100c11;color:#ffe4f1;border:1px solid #68415a;border-radius:9px;font:inherit;font-size:15px;outline:none}",
-        ".lw-input:focus{border-color:#ff9bcc;box-shadow:0 0 0 2px rgba(255,155,204,.12)}",
-        ".lw-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}",
-        ".lw-stat{padding:13px 10px;background:#211421;border:1px solid #63334f;border-radius:10px;text-align:center;min-width:0}",
-        ".lw-stat-label{display:block;color:#a9909e;font-size:10px;text-transform:uppercase;letter-spacing:1px;font-weight:800;margin-bottom:5px}",
-        ".lw-stat-value{display:block;color:#ffb5d8;font-size:25px;line-height:1.1;font-weight:900;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}",
-        ".lw-progress{height:8px;overflow:hidden;border-radius:99px;background:rgba(255,255,255,.1)}",
-        ".lw-progress-fill{height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,#d65b9d,#ffb2d8);transition:width .18s ease}",
-        ".lw-lock{padding:10px 12px;border-radius:9px;border:1px solid #63334f;background:#211421;color:#ffc6e1;font-size:11px;font-weight:800}",
-        ".lw-lock-active{border-color:#a44d78;background:#35182b;color:#ff9fca}",
-        ".lw-actions{display:grid;grid-template-columns:1fr 1fr;gap:9px}",
-        ".lw-button{border:1px solid #874568;border-radius:9px;padding:11px 12px;background:#512541;color:#fff0f8;font:inherit;font-size:12px;font-weight:800;cursor:pointer}",
-        ".lw-button:hover:not(:disabled){background:#703455;border-color:#ff9bcc}",
-        ".lw-button-secondary{background:#211421;border-color:#63334f;color:#ffc6e1}",
-        ".lw-button:disabled{opacity:.42;cursor:not-allowed}",
-        ".lw-status{min-height:18px;margin:0;color:#ffb5d8;font-size:11px;line-height:1.45}",
-        ".lw-note{margin:0;color:#927f8c;font-size:10px;line-height:1.55}",
-        "@media(max-width:420px){.lw-actions{grid-template-columns:1fr}}"
-      ].join("");
+      style.textContent = `
+      .pc-words{display:grid;gap:10px;min-width:0}
+      .lw-card{display:grid;gap:10px;min-width:0}
+      .lw-field{display:grid;gap:5px;min-width:0}
+      .lw-label{font-size:11px;font-weight:600;color:var(--pc-text-2)}
+      .lw-input{font-size:14px;font-weight:600}
+      .lw-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+      .lw-stat{padding:11px 10px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px;text-align:center;min-width:0}
+      .lw-stat-label{display:block;color:var(--pc-text-3);font-size:9.5px;text-transform:uppercase;letter-spacing:.09em;font-weight:700;margin-bottom:4px}
+      .lw-stat-value{display:block;color:var(--pc-accent-text);font-size:23px;line-height:1.1;font-weight:700;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+      .lw-progress{height:6px;overflow:hidden;border-radius:99px;background:var(--pc-surface-active)}
+      .lw-progress-fill{height:100%;width:0;border-radius:99px;background:var(--pc-accent);transition:width .18s ease}
+      .lw-lock{padding:9px 11px;border-radius:8px;border:1px solid var(--pc-border);background:var(--pc-surface-2);color:var(--pc-text-2);font-size:10.5px;font-weight:600;line-height:1.45}
+      .lw-lock-active{border-color:var(--pc-warning-border);background:var(--pc-warning-bg);color:var(--pc-warning)}
+      .lw-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+      .lw-actions .pc-button{min-height:34px}
+      @media(max-width:420px){.lw-actions{grid-template-columns:1fr}}
+      `;
 
-      const shell = make("div", "pc-words");
+      const shell = make("div", "pc-feature pc-words");
       const target = make("div", "pc-control-target", "No Puppet selected.");
-      const compose = make("section", "lw-card");
-      compose.append(
-        make("div", "lw-heading", "Word allowance"),
-        make("p", "lw-intro", "Set how many words the Puppet may send in chat. Regular messages, whispers, and spoken /me, /action or /do text are counted once. When the allowance reaches zero, Puppet Client automatically activates Sedate's existing Block outgoing communication restriction.")
+      const compose = make("section", "pc-feature-card lw-card");
+      const composeHead = make("div", "pc-feature-head");
+      composeHead.append(
+        make("div", "Chat limit", "pc-feature-kicker"),
+        make("h2", "Word allowance", "pc-feature-title"),
+        make("p", "Set how many words the Puppet may send in chat. Regular messages, whispers, and spoken /me, /action or /do text are counted once. When the allowance reaches zero, Puppet Client automatically activates Sedate's existing Block outgoing communication restriction.", "pc-feature-desc")
       );
+      compose.append(composeHead);
 
       const field = make("label", "lw-field");
       field.appendChild(make("span", "lw-label", "Words allowed"));
-      const input = make("input", "lw-input");
+      const input = make("input", "pc-input lw-input");
       input.type = "number";
       input.min = "0";
       input.max = "1000000";
@@ -92,14 +87,14 @@
       compose.append(stats, progress, lock);
 
       const actions = make("div", "lw-actions");
-      const setButton = make("button", "lw-button", "Set word allowance");
+      const setButton = make("button", "pc-button pc-button--primary", "Set word allowance");
       setButton.type = "button";
-      const clearButton = make("button", "lw-button lw-button-secondary", "Clear word count");
+      const clearButton = make("button", "pc-button", "Clear word count");
       clearButton.type = "button";
       actions.append(setButton, clearButton);
 
-      const status = make("p", "lw-status", "Choose a verified Puppet tether to begin.");
-      const note = make("p", "lw-note", "Regular chat, whisper text and spoken /me, /action or /do text are counted; utility commands and Puppet Client's hidden control traffic are not. A manual Sedate communication lock remains independent and is not removed when the word counter is cleared.");
+      const status = make("p", "pc-feature-status lw-status", "Choose a verified Puppet tether to begin.");
+      const note = make("p", "pc-feature-note lw-note", "Regular chat, whisper text and spoken /me, /action or /do text are counted; utility commands and Puppet Client's hidden control traffic are not. A manual Sedate communication lock remains independent and is not removed when the word counter is cleared.");
       shell.append(target, compose, actions, status, note);
       workspace.append(style, shell);
 

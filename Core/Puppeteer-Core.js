@@ -1430,6 +1430,18 @@
       #pc-bubble:hover{background:var(--pc-surface-active);border-color:var(--pc-accent)}
       #pc-bubble:focus-visible{outline:none;box-shadow:var(--pc-ring)}
 
+      /* Feature workspace helpers shared by all control screens */
+      .pc-feature{display:grid;gap:10px;min-width:0}
+      .pc-feature-card{display:grid;gap:10px;padding:13px;background:var(--pc-surface-1);border:1px solid var(--pc-border);border-radius:var(--pc-radius-md);min-width:0}
+      .pc-feature-head{display:grid;gap:3px;min-width:0}
+      .pc-feature-kicker{font-size:9.5px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--pc-accent)}
+      .pc-feature-title{font-size:13px;font-weight:700;color:var(--pc-text);line-height:1.3;margin:0}
+      .pc-feature-desc{font-size:10.5px;line-height:1.5;color:var(--pc-text-3);margin:0}
+      .pc-feature-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+      .pc-feature-actions .pc-button{min-height:34px}
+      .pc-feature-status{font-size:11px;line-height:1.5;color:var(--pc-text-2);min-height:17px;margin:0}
+      .pc-feature-note{font-size:10px;line-height:1.55;color:var(--pc-text-3);margin:0}
+
       @media (prefers-reduced-motion:reduce){
         :is(#pc-puppeteer,.pc-tether-popup) *,#pc-bubble{transition-duration:.001ms!important;animation-duration:.001ms!important}
       }
