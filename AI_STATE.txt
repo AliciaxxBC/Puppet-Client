@@ -10,7 +10,7 @@ A. PROJECT IDENTITY
 - Users: Bondage Club players who install the one userscript in Violentmonkey/Tampermonkey. Every player runs the same client and can be Puppeteer, Puppet, or both.
 - Environment: Bondage Club page context (@inject-into page, @run-at document-end, @grant none, HTTPS, page CSP). Requires Bondage Club Mod SDK 1.2.0, vendored in Core/Vendor-Mod-SDK.js, and browser globals TextEncoder, crypto.subtle, fetch, Blob/URL (fallbacks in loader).
 - Technologies: plain browser JavaScript (IIFE modules, no bundler/dependencies), Node 20+ for build/tests, node:test, node:vm, GitHub Actions, raw.githubusercontent.com hosting.
-- Versions: loader/userscript 0.10.1; application package version 0.10.1; Mod SDK registration identity version 1.31.0 (Core/Mod-SDK.js — separate from package version); manifest format version 1; storage schema version 2; transport protocol PUPPET/1.
+- Versions: loader/userscript 0.11.0; application package version 0.11.0; manifest minLoaderVersion 0.10.1; Mod SDK registration identity version 1.31.0 (Core/Mod-SDK.js — separate from package version); manifest format version 1; storage schema version 2; transport protocol PUPPET/1.
 - Relationship with Mod SDK: the loader injects dist/Puppet-Client.bootstrap.js (Vendor-Mod-SDK.js then Core/Mod-SDK.js) before login. Core/Mod-SDK.js registers one identity named "PuppetClient" once and exposes window.PuppetClientModSDK.api. Feature/runtime modules reuse that API; Transport.js hooks ChatRoomMessage and ServerAccountBeep through it.
 
 B. ARCHITECTURE
@@ -29,9 +29,9 @@ B. ARCHITECTURE
 3. Runtime bundles (load order is mandatory; global APIs are passed on window):
    - runtime-1: Core/Layers.js, Core/Storage.js, Core/Puppeteer-Core.js, Core/Puppet-Core.js, Core/Transport.js, Core/Bond-Engine.js.
    - runtime-2: Core/Session.js, UI/Tethering-Panel.js, Core/Puppeteer-Features.js, UI/Control-Panel.js, Core/Puppet-Features.js, Features/Executors/Luck.js, Sedate.js, Blindness.js, Type.js.
-   - runtime-3: Features/Executors/Words.js, Text-Overlay.js; Features/Controls/Luck.js, Sedate.js, Blindness.js, Type.js, Words.js, Text-Overlay.js.
+   - runtime-3: Features/Executors/Words.js, Features/Text-Overlay-Shared.js, Features/Executors/Text-Overlay.js; Features/Controls/Luck.js, Sedate.js, Blindness.js, Type.js, Words.js, Text-Overlay.js. Text-Overlay-Shared must stay before the Text Overlay executor and control.
 4. Global module handles (window): PuppetClientLayers, PuppetClientStorage, PuppetClientPuppeteerCore, PuppetClientPuppeteer, PuppetClientPuppetCore, PuppetClientPuppet, PuppetClientTransport, PuppetBondEngine, PuppetClientSession, PuppetClientTethering, PuppetClientPuppeteerFeatures, PuppetClientControlPanel, PuppetClientPuppetFeatures, PuppetClientModSDK, PuppetClientShowError, PuppetClientSedateIntegration, PuppetClientWordsCounter, __PUPPET_CLIENT_REMOTE_LOADER__, __PUPPET_CLIENT_RUNTIME__, __PUPPET_CLIENT_MOD_SDK_REGISTRATION__.
-5. GUI: Core/Puppeteer-Core.js builds the floating Puppet Client panel pre-login with tabs/features (Dashboard, Control, Tethering). UI/Tethering-Panel.js registers the Tethering tab and an independent centered request popup on document.body. UI/Control-Panel.js is the searchable controls catalogue; Features/Controls/* are the six control workspaces (with executors in Features/Executors/*). Core/Layers.js owns all stacking priorities.
+5. GUI: Core/Puppeteer-Core.js builds the floating Puppet Client panel pre-login with tabs/features (Dashboard, Control, Tethering). UI/Tethering-Panel.js registers the Tethering tab and an independent centered request popup on document.body; its **Open Control** button calls PuppeteerCore.selectParticipantAndOpen(puppetId, "control") to select the exact verified Puppet and open Control atomically (selected state shown as "Open Control · Selected"). UI/Control-Panel.js is the searchable controls catalogue and exposes getLibrary/setLibrary to controls; Features/Controls/* are the six control workspaces (with executors in Features/Executors/*). Core/Layers.js owns all stacking priorities: BLINDNESS < WORDS < WATERMARK < PANEL < TEXT_OVERLAY < POPUP < TYPE_OVERLAY < ERROR_BADGE.
 6. Communication: Core/Transport.js sends/receives versioned PUPPET/1 packets through hidden room messages (Content "PuppetClient") and BCX account beeps. Inbound identity always comes from the server envelope (ChatRoomMessage.Sender / ServerAccountBeep.MemberNumber); packet-body sender claims are stripped. Core/Session.js authenticates/verifies peers, runs consent transactions, journal retries, Safemode expiry, room scan (2 s) and automatic reconciliation. Core/Bond-Engine.js is the pure state machine (no DOM/network/timers/storage) and rejects forged/stale/early/unauthorised operations.
 7. State and storage: Core/Storage.js persists account state in Player.ExtensionSettings.PuppetClient via ServerPlayerExtensionSettingsSync (schema 2, additive migration from schema 1): relationship graph, peers, domBlocked, safemode, lastControlledPeer, settings, durable journal with acknowledged-ID memory. Writes verify read-back, retry 3x and roll back on failure. No authoritative localStorage state.
 8. Loader account runtime (inside Puppet-Client.user.js, startRuntime): polls every 2.5–15 s until game globals are ready (Player.MemberNumber > 0, ServerSend, ChatRoomMessage, all PuppetClient globals incl. Mod SDK). For the current account it creates storage, session, Puppet core + transport, PuppetTransport, installs PuppetFeatures executors, and attaches the shared Puppeteer panel. Detaches/cleans up on logout, account switch, pagehide or error. Pre-login panel stays visible; post-login services attach when ready.
@@ -50,7 +50,7 @@ Root:
 Core (all source, bundle assignment in scripts/build-bundles.js):
 - Core/Vendor-Mod-SDK.js — vendored Mod SDK 1.2.0; bootstrap; do not edit casually.
 - Core/Mod-SDK.js — single PuppetClient Mod SDK registration; exposes window.PuppetClientModSDK. bootstrap.
-- Core/Layers.js — frozen stacking priorities (BLINDNESS, WORDS, PANEL, TEXT_OVERLAY, POPUP, TYPE_OVERLAY, ERROR_BADGE). runtime-1.
+- Core/Layers.js — frozen stacking priorities (BLINDNESS, WORDS, WATERMARK, PANEL, TEXT_OVERLAY, POPUP, TYPE_OVERLAY, ERROR_BADGE). WATERMARK sits below PANEL so the repeating watermark never hides the Puppet Client menu. runtime-1.
 - Core/Storage.js — ExtensionSettings schema 2, migration, clone/validate, panel positions, durable journal, verified sync. runtime-1.
 - Core/Puppeteer-Core.js — panel UI/runtime, dashboard selection, feature registry, layer CSS, same-button countdowns, remembered selection. runtime-1.
 - Core/Puppet-Core.js — puppet-side command registry, request/response, presence, authorization. runtime-1.
@@ -64,7 +64,8 @@ UI (source):
 - UI/Control-Panel.js — searchable control list/workspace. runtime-2.
 Features (source):
 - Features/Controls/*.js — menu/workspace controls: Luck, Sedate, Blindness, Type, Words, Text-Overlay (each registers a feature with Puppeteer-Features). runtime-2: Luck, Sedate, Blindness, Type; runtime-3: Words, Text-Overlay.
-- Features/Executors/*.js — puppet-side command executors (register with Puppet-Features). runtime-2: Luck, Sedate, Blindness, Type; runtime-3: Words, Text-Overlay.
+- Features/Text-Overlay-Shared.js — shared Text Overlay and watermark schema/validation/style/SVG helpers (ROOT.PuppetClientTextOverlayShared). runtime-3.
+- Features/Executors/*.js — puppet-side command executors (register with Puppet-Features). runtime-2: Luck, Sedate, Blindness, Type; runtime-3: Words, Text-Overlay. Text-Overlay owns textOverlay.set/get/clear and textOverlay.watermark.set/get/clear; persists ordinary overlay under feature key text-overlay and watermark under text-overlay-watermark (Puppet-Core skips generic persistence for the textOverlay feature prefix).
 - Features/Controls/assets/*.webp — Blindness preview images (docs/assets only, not bundled).
 Tests (source):
 - Tests/Bond-Engine.test.js — engine/protocol/consent/Safemode/Swap/Dom-block tests.
@@ -72,7 +73,8 @@ Tests (source):
 - Tests/Layers.test.js — centralized layer ordering/wiring.
 - Tests/UI.test.js — VM DOM Tethering/UI tests.
 - Tests/Persistence.test.js — storage migration/journal/rollback/Safemode persistence.
-- Tests/Core-DomBlock.test.js — Dom Client block and remembered selection.
+- Tests/Core-DomBlock.test.js — Dom Client block, remembered selection and selectParticipantAndOpen workflow.
+- Tests/TextOverlay.test.js — Text Overlay control library/saved overlays/customisation, executor validation/rendering/persistence/cleanup and watermark control/executor/render/resize/escaping.
 - Tests/Session-Reconcile.test.js — room reconciliation and release gating.
 Documentation/*.md — specs and loader notes (update when behaviour changes).
 
@@ -101,7 +103,7 @@ F. DEVELOPMENT WORKFLOW
 - Required: Node >=20, git, npm (no npm install needed; zero dependencies).
 - Commands that exist in package.json:
   - npm run build:bundles — regenerate all four dist bundles + dist/manifest.json from source. Run after changing Core/UI/Features or MIN_LOADER_VERSION (also bump package.json version).
-  - npm test — runs all 7 test files (95 tests currently).
+  - npm test — runs all 8 test files (111 tests currently).
   - npm run test:bond-engine — Bond-Engine.test.js only.
   - npm run test:ui — UI.test.js only.
 - Syntax check examples: node --check Puppet-Client.user.js (and any changed source/bundle).
@@ -119,7 +121,7 @@ G. ARCHITECTURAL RULES
 - Preserve pre-login panel and post-login account attach/cleanup; guard duplicate runtime startup.
 - Preserve PUPPET/1 packet fields and envelope-derived sender identity (never trust packet-body sender). Do not change persistent ExtensionSettings schema non-additively; schema 2 migration must keep old data.
 - Keep engine pure: authorization/validation in Core/Bond-Engine.js and Session, not GUI.
-- Keep centralized layer priorities in Core/Layers.js; UI text via textContent.
+- Keep centralized layer priorities in Core/Layers.js; UI text via textContent. Keep WATERMARK below PANEL and TEXT_OVERLAY above PANEL. Saved overlays are templates stored in the controller account's control library (`libraries` map, getControlLibrary/setControlLibrary); they never bypass tether checks and are stored with enabled:false. Watermark commands validate core ranges strictly and apply safe defaults to optional fields; the watermark is one click-through fixed layer with a repeating SVG data-URI background (never innerHTML).
 - Keep Safeword always available, never blocked by Safemode; Release remains Puppeteer-only with 3 s gate; incoming Yes immediate, only separate Confirm has 3 s gate.
 - Do not add dependencies unless truly required; project has none.
 - Keep error handling fail-closed: do not swallow startup errors with empty catches.
@@ -133,7 +135,7 @@ H. KNOWN ISSUES AND LIMITATIONS
 - Client-side security limits: each player controls their browser/userscript and can bypass local checks including Safemode; peer records are snapshots, not server-signed; disabled userscript cannot receive live messages.
 - Legacy seal from old saved data can still hide the panel; new UI does not create seals.
 - VM DOM tests are not a real browser.
-- package.json version and manifest version are app version; loader version is separate (currently both 0.10.1, but keep them independent when only one changes; Tests/Loader asserts @version == package.json version).
+- package.json version and manifest version are app version; loader version is separate (both 0.11.0 now; manifest minLoaderVersion remains 0.10.1 for existing installs; Tests/Loader asserts @version == package.json version).
 
 I. RECENT CHANGES (Task 4 — loader startup repair)
 - Failure: permanent loader showed "Puppet Client could not start: encoder.encode is not a function" when receiving/running newest repository build.
@@ -152,3 +154,12 @@ J. INSTRUCTIONS FOR FUTURE AI AGENTS
 5. For loader changes: keep the manifest/allow-list/SHA-256 design, construct TextEncoder with new, keep retries bounded, keep duplicate guard and error badge, verify via mocked-browser loader tests (not only string assertions), and bump loader version + minLoaderVersion + package.json version when needed.
 6. Do not reintroduce profile menu/dialog integration or removed Synchronisation UI; check Tests/Loader and Tests/UI guards.
 7. When landing a release: push working branch, ensure CI build+dist diff+95 tests pass, merge to main, then verify hosted Puppet-Client.user.js + dist/manifest.json + bundles match the main commit and report live-game items as NOT TESTED unless actually observed in Bondage Club.
+
+K. TASK 5 — TETHERING WORKFLOW, SAVED/CUSTOM TEXT OVERLAY, WATERMARK AND POLISH (v0.11.0)
+- Tethering to Control: Core/Puppeteer-Core.js exposes selectParticipantAndOpen(id, featureId="control") and getActiveFeature(). It rejects stopped/sealed/locallyBlocked/domBlocked state, unknown/unbonded/unauthorised participants and missing workspaces BEFORE changing selection; on success it calls setSelected(key), renderDashboard(), activateFeature(target) and restores the panel if minimised, synchronously. UI/Tethering-Panel.js replaces the old View Controls button with Open Control (label becomes "Open Control · Selected" for the active Puppet) and shows feedback when a player is no longer eligible. It subscribes once to onSelectionChange for lightweight label updates and unsubscribes in stop(). Tests: Tests/UI.test.js, Tests/Core-DomBlock.test.js.
+- Saved Text Overlays: Core/Storage.js adds an additive `libraries` map (getControlLibrary/setControlLibrary, 12KB limit). Puppeteer-Core featureApi and Control-Panel context expose getLibrary/setLibrary. Features/Controls/Text-Overlay.js keeps up to 20 saved entries {id, name, config} with a compact list (name button = load, Edit = load into editor, Apply = send enabled config through textOverlay.set, Delete = two-click confirm that never clears the remote screen). Save new / Update (editing existing id, no duplicates) / New. Optional name (fallback first line of text). Configs are normalised with enabled:false as templates. Library stored on the controller account, persists across reloads.
+- Overlay configuration (Features/Text-Overlay-Shared.js -> ROOT.PuppetClientTextOverlayShared): core fields enabled, text (280), color, font, fontSize (1-10 vh), position (9 anchors), offsetX/Y (-20..20). Advanced optional fields with safe defaults: opacity (10-100, default 100), weight (normal/semibold/bold -> 400/600/800), align (auto/left/center/right), lineHeight (1-2, default 1.2), letterSpacing (0-12 px), maxWidth (30-100%, default 90), effect (none/shadow/outline -> generated text-shadow), bg (0-80 black behind text). sanitiseOverlay is lenient (stored/remote replies); normaliseOverlay is strict for core fields and lenient for advanced; JSON cap 1600. Executor validates core strictly, accepts legacy payloads, renders via textContent and whitelisted CSS only. Control has collapsed Advanced appearance group and mirrors styles in the live preview (rAF-throttled resize). Saved rows are reused; only action disabled states refresh for status/pending changes (refreshSavedButtons).
+- Watermark: shared watermarkDefaults/sanitiseWatermark/normaliseWatermark/watermarkBackground/watermarkStyles/watermarkPreviewStyles. Config: enabled, text (120), color, fontSize (1-15 vh, default 4), opacity (1-100, default 12), angle (-90..90, default -30), spacingX (10-100% of viewport width, default 35 = tile width), spacingY (5-60% of viewport height, default 18 = tile height), weight (default bold), effect (none/shadow/outline), offsetX/offsetY (-50..50% viewport, background position); JSON cap 800. Commands: textOverlay.watermark.set/get/clear (validated in executor; state in account feature key text-overlay-watermark with revision; presence provider includes watermark). Renderer: single fixed div id pc-watermark-overlay at Layers.WATERMARK, size 200vmax centered, rotated by angle, opacity on layer, pointer-events none, overflow hidden, background-repeat repeat with an XML-escaped SVG data-URI tile (no innerHTML, no per-word nodes). Settings changes restyle the same element; resize listener registered only while active with 120ms debounce and removed on deactivate/cleanup (layer, timer and commands cleaned). Control card: text, colour, size, opacity, angle, spacing X/Y, weight, effect, offsets; Preview/Hide preview (local), Activate/Deactivate on Puppet, Restore defaults; remote state requested after overlay state sync; older receivers returning "unsupported" show a clear message. Independent from ordinary Text Overlay.
+- Layering: Core/Layers.js now BLINDNESS < WORDS < WATERMARK (2147483200) < PANEL < TEXT_OVERLAY < POPUP < TYPE_OVERLAY < ERROR_BADGE.
+- Version/build: loader @version 0.11.0 and LOADER_VERSION 0.11.0; package.json 0.11.0; scripts/build-bundles.js MIN_LOADER_VERSION stays 0.10.1 (old loaders remain compatible); runtime-3 source order includes Features/Text-Overlay-Shared.js.
+- Tests: 8 files, 111 tests via `npm test`; new Tests/TextOverlay.test.js. Live Bondage Club verification is NOT TESTED (real browser layout, SVG background rendering in BC, room/beep delivery, ExtensionSettings sync across accounts).

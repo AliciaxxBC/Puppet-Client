@@ -199,3 +199,10 @@ Branch `main`.
 - `Features/Controls/Text-Overlay.js`: saved-overlay rows are built once and only their Edit/Apply/Delete disabled states are refreshed (`refreshSavedButtons`) for participant status, pending and confirmation changes. Full list rebuilds now happen only when saved entries or editing state change; delete confirmation timers are preserved across status updates.
 - Verified no duplicate resize/listener subscriptions: watermark executor keeps one `resize` listener only while active and removes it on deactivate/cleanup; control preview uses a single rAF-coalesced `resize` listener and clears pending frames on unmount; Tethering selection listener is removed in `stop()`.
 - Tests: `Tests/TextOverlay.test.js` adds a saved-row identity test proving no DOM rebuild on status/pending changes. `npm run build:bundles`, `npm test` (111 pass). Live Bondage Club: NOT TESTED.
+
+### Stage 7 details — Integration, version and documentation
+
+- Version `0.11.0`: `package.json`, `Puppet-Client.user.js` `@version` and `LOADER_VERSION`; `scripts/build-bundles.js` `MIN_LOADER_VERSION` remains `0.10.1` so installed 0.10.1+ loaders keep auto-updating. Rebuilt all four bundles and `dist/manifest.json` (version 0.11.0, build `4d9f30abe134b187`).
+- Documentation: `AI_STATE.txt` (sections A–J updated, new section K for Task 5 architecture/rules/limitations), `Documentation/PROJECT_SPEC.md`, `Documentation/TETHERING_SPEC.md` (Open Control, watermark layering, verification), `Documentation/FILE_INVENTORY.md`, `README.md`.
+- Production checks: `npm run build:bundles`, `npm test` (111 pass, 0 fail), `node --check` on loader, changed sources and all four bundles, `git diff --exit-code -- dist`.
+- Remaining limitations: live Bondage Club verification NOT TESTED (real browser layout, SVG background rendering, live room/beep delivery, ExtensionSettings sync, real multi-account flows). Beep transport still has its pre-existing 900-character packet limit for cross-room commands; saved overlays accommodate typical text/config sizes.

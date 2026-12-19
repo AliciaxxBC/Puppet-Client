@@ -35,17 +35,20 @@ Maintained source lives under `Core/`, `UI/` and `Features/`. Run `npm run build
 - **Release**: Puppeteer-only, with a same-button three-second countdown and **Confirm Release**. The Puppet does not accept. The engine rejects early confirmation. Safeword remains a separate immediate emergency release.
 - **Safemode**: a separate local self-protection state that blocks new tether requests and accepts. It can be turned off with a **Temporary Override** (fixed duration from one minute to thirty days) or a clearly separate **Permanent Override**, and can be restored manually. The temporary expiry is stored as an absolute time with a rollback high-water mark, persists across reload/login, and restores automatically. Safeword is never blocked by Safemode.
 - **Dom Client blocking**, Allow Tether Requests, Block Requests and the accurate relationship status labels are unchanged from the tethering release.
-- **Layering**: the menu stays above Blindness and Words presentation. Active Text Overlay sits above the menu. Request popups sit above overlays.
+- **Open Control**: pressing **Open Control** on a connected Puppet in Tethering selects that exact Puppet, synchronises the active target and opens the Control tab immediately, so no second selection on Dashboard is needed.
+- **Text Overlay**: reusable saved overlays (up to 20 per account) with a compact Edit/Apply/Delete list, optional names, live preview, advanced appearance (opacity, weight, alignment, line spacing, letter spacing, max width, outline/shadow, background darkness), and legacy payload compatibility. Saved templates never bypass tether permissions.
+- **Screen watermark**: an independent, non-interactive repeating text pattern across the Puppet's whole game screen with configurable text, size, colour, opacity, rotation angle, spacing, weight, outline/shadow and position; local preview, activate/deactivate, restore defaults, resized automatically and kept below the Puppet Client menu.
+- **Layering**: the menu stays above Blindness, Words and the repeating watermark. Active Text Overlay sits above the menu. Request popups sit above overlays.
 - **Automatic reconnection**: the most recently selected or controlled verified Puppet is remembered per account. When that peer returns and reconciles, the client restores the selection without opening the dashboard. Released, blocked, unauthorised or Dom-blocked peers are not restored and the client never switches silently to another player.
 - The separate **Synchronisation** section at the bottom of Tethering is removed; essential pending/error feedback appears in the relationship status. The automatic reconciliation engine is unchanged.
 - Luck, Blindness, Sedate, Type, Words and Text Overlay.
 
 ## Persistence and safety limits
 
-Storage schema 2 migrates schema 1 additively. All saved peers, relationships, feature settings and journal events are kept. Writes are verified and retried; failures do not report success. Unacknowledged journal events are never silently truncated.
+Storage schema 2 migrates schema 1 additively. All saved peers, relationships, feature settings, per-account control libraries (saved Text Overlays), watermark state and journal events are kept. Writes are verified and retried; failures do not report success. Unacknowledged journal events are never silently truncated.
 
 Safemode runs in each player's browser. A player who controls their browser or modifies their own userscript can bypass local checks. Absolute expiry, a persisted rollback high-water mark and a monotonic page clock stop simple clock rollback and reload resets; they are not cryptographic anti-tamper protection. Safeword stays independent.
 
 ## Verification boundary
 
-Automated tests cover the loader manifest/bundle integrity, engine consent and Safemode rules, transfer and release gates, storage persistence, DOM-block core behaviour, remembered selection, layer ordering and the VM DOM Tethering panel. Real Bondage Club login, live room/beep delivery, ExtensionSettings server sync, real multi-account flows and browser visual layout are **NOT TESTED** until exercised in the live game.
+Automated tests cover the loader manifest/bundle integrity, engine consent and Safemode rules, transfer and release gates, storage persistence, DOM-block core behaviour, remembered selection, layer ordering, the VM DOM Tethering panel, the Tethering-to-Control workflow, saved Text Overlays, overlay customisation and the watermark executor/control. Real Bondage Club login, live room/beep delivery, ExtensionSettings server sync, real multi-account flows and browser visual layout are **NOT TESTED** until exercised in the live game.

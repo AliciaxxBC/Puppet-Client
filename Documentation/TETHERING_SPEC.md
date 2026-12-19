@@ -24,7 +24,11 @@ The Tethering tab has these sections:
 
 - **Your Relationship Status**: name, member ID, role, request availability, Dom Client block notice, connection summary, and essential pending-event or synchronisation-error feedback.
 - **Your Puppeteer**: the current Puppeteer's display name, stable ID, actual status badge and tether explanation.
-- **Your Puppets**: one row per saved Puppet with display name, stable ID, status badge and management actions: View Controls, Transfer Control, Release, Block/Unblock Dom Client.
+- **Your Puppets**: one row per saved Puppet with display name, stable ID, status badge and management actions: Open Control, Transfer Control, Release, Block/Unblock Dom Client.
+
+## Open Control
+
+When a connected, verified Puppet row is shown, **Open Control** selects that exact Puppet (by stable member ID) and opens the Control tab in one synchronous operation (`selectParticipantAndOpen`). The active-player state updates immediately, the panel is restored if minimised, and the Control workspace shows the correct player without a manual Dashboard selection. The button is disabled until the Puppet is connected and verified, and the core re-checks stopped/sealed/Dom-blocked state, bond, authorisation and workspace availability before changing selection. Already-selected Puppets simply reopen Control. Ineligible, revoked or disconnected players are not selected and a clear message is shown. Selection alone never sends a control command.
 - **Manage Tethers**: room-player selector built from live `ChatRoomCharacter` with stable member numbers, Request Tether, and a separate **Selected Player Management** area for Block Requests/Unblock Requests.
 - **Preferences**: Allow/Disable Tether Requests. Hidden while the player has an active Puppeteer; the saved preference is preserved and restored when untethered.
 - **Safemode**: enable/override controls described below.
@@ -109,6 +113,7 @@ Safemode is a local self-protection state stored in the account relationship rec
 - Blindness effects and Words presentation stay below the Puppet Client menu.
 - The menu stays usable with both Blindness settings and a Words task active.
 - Active Text Overlay sits above the Puppet Client menu, so the menu never covers displayed Text Overlay text. Turning Text Overlay off removes its layer and normal menu visibility returns immediately.
+- The repeating full-screen watermark sits above Blindness/Words and the game, but below the Puppet Client menu, so it never hides application controls. It is click-through (`pointer-events: none`) and does not create scrollbars.
 - Request popups sit above Text Overlay; full-screen Type task and startup error badge stay highest.
 
 ## Protocol and security
@@ -120,4 +125,4 @@ Safemode is a local self-protection state stored in the account relationship rec
 
 ## Verification boundary
 
-Automated tests cover engine/protocol, loader manifest and bundle integrity, layer ordering, Safemode persistence/rollback/expiry, transfer/release gates, session room reconciliation and release, storage journal/peers, Dom-block core UI and remembered selection, and VM DOM Tethering UI. Real Bondage Club login, live room/beep delivery, ExtensionSettings server sync, real multi-account flows and browser visual review are NOT TESTED until observed in the live game.
+Automated tests cover engine/protocol, loader manifest and bundle integrity, layer ordering, Safemode persistence/rollback/expiry, transfer/release gates, session room reconciliation and release, storage journal/peers/control libraries, Dom-block core UI and remembered selection, Open Control workflow, saved Text Overlays, overlay customisation and watermark control/executor behaviour, and VM DOM Tethering UI. Real Bondage Club login, live room/beep delivery, ExtensionSettings server sync, real multi-account flows and browser visual review are NOT TESTED until observed in the live game.
