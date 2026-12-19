@@ -4982,6 +4982,9 @@
   const ROOT = window;
   const PROTOCOL = "PUPPET/1";
   const MESSAGE_VERSION = 1;
+  const SUPPORTED_PROTOCOLS = Object.freeze([PROTOCOL]);
+  const SUPPORTED_VERSIONS = Object.freeze([MESSAGE_VERSION]);
+  const stats = { received: 0, accepted: 0, rejectedProtocol: 0, rejectedVersion: 0, malformed: 0 };
   const ROOM_CONTENT = "PuppetClient";
   const BEEP_NAMESPACE = "PuppetClient";
   const listeners = new Set();
@@ -5002,10 +5005,26 @@
     return Number.isSafeInteger(n) && n > 0 ? String(n) : null;
   }
 
+  function isCompatible(protocol, version) {
+    return SUPPORTED_PROTOCOLS.includes(protocol) && SUPPORTED_VERSIONS.includes(version);
+  }
+
   function dispatch(senderRaw, packet, channel) {
+    stats.received += 1;
     const sender = memberNumber(senderRaw);
-    if (!sender || !packet || typeof packet !== "object" || Array.isArray(packet) ||
-        packet.protocol !== PROTOCOL || packet.version !== MESSAGE_VERSION) return;
+    if (!sender || !packet || typeof packet !== "object" || Array.isArray(packet)) {
+      stats.malformed += 1;
+      return;
+    }
+    if (!SUPPORTED_PROTOCOLS.includes(packet.protocol)) {
+      stats.rejectedProtocol += 1;
+      return;
+    }
+    if (!SUPPORTED_VERSIONS.includes(packet.version)) {
+      stats.rejectedVersion += 1;
+      return;
+    }
+    stats.accepted += 1;
     const receivedPacket = { ...packet };
     // These packet-body fields are never identity authorities. The transport
     // removes any claims and injects only the sender supplied by the game.
@@ -5056,10 +5075,11 @@
     installed = true;
     roomHookReady = installOwnedHook("transport", "ChatRoomMessage", (args, next) => {
       const data = args && args[0];
-      const packet = data && data.Dictionary;
-      if (data && data.Type === "Hidden" && data.Content === ROOM_CONTENT &&
-          packet && packet.protocol === PROTOCOL && typeof data.Sender === "number") {
-        dispatch(data.Sender, packet, "room");
+      if (data && data.Type === "Hidden" && data.Content === ROOM_CONTENT) {
+        // Owned hidden transport content is consumed. The compatibility
+        // dispatcher validates the envelope and counts malformed/unsupported
+        // protocol packets instead of passing them to the chat UI.
+        dispatch(data.Sender, data.Dictionary, "room");
         return;
       }
       return next(args);
@@ -5070,10 +5090,9 @@
 
     beepHookReady = installOwnedHook("transport", "ServerAccountBeep", (args, next) => {
       const data = args && args[0];
-      const packet = data && data.Message && data.Message[BEEP_NAMESPACE];
-      if (data && data.BeepType === "BCX" && packet &&
-          packet.protocol === PROTOCOL && typeof data.MemberNumber === "number") {
-        dispatch(data.MemberNumber, packet, "beep");
+      if (data && data.BeepType === "BCX" && data.Message &&
+          Object.prototype.hasOwnProperty.call(data.Message, BEEP_NAMESPACE)) {
+        dispatch(data.MemberNumber, data.Message[BEEP_NAMESPACE], "beep");
         return;
       }
       return next(args);
@@ -5243,13 +5262,23 @@
   const api = Object.freeze({
     protocol: PROTOCOL,
     version: MESSAGE_VERSION,
+    supportedProtocols: SUPPORTED_PROTOCOLS,
+    supportedVersions: SUPPORTED_VERSIONS,
+    isCompatible,
     create,
     createSession,
     sendRoom,
     sendBeep,
     sendTargeted,
     nextMessageId,
-    status: () => ({ roomHookReady, beepHookReady, subscribers: listeners.size }),
+    status: () => ({
+      roomHookReady,
+      beepHookReady,
+      subscribers: listeners.size,
+      protocol: PROTOCOL,
+      version: MESSAGE_VERSION,
+      stats: { ...stats }
+    }),
     stop() {
       for (const remove of removers.splice(0)) {
         try { remove(); } catch {}
