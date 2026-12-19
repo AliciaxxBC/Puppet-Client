@@ -48,6 +48,14 @@
         state={blurEnabled:payload.blurEnabled,blackoutEnabled:payload.blackoutEnabled,blurCoverage:validCoverage(payload.blurCoverage),blackoutCoverage:validCoverage(payload.blackoutCoverage),blurStrength:num(payload.blurStrength,"Blur strength"),blackoutOpacity:num(payload.blackoutOpacity,"Blackout opacity")};
         if(state.blurEnabled||state.blackoutEnabled){mount();render();}else unmount();
         return {...state};
+      }, {
+        controlId: "blindness",
+        action: "set",
+        defaultPayload: {
+          blurEnabled: false, blackoutEnabled: false,
+          blurCoverage: "room", blackoutCoverage: "room",
+          blurStrength: 50, blackoutOpacity: 100
+        }
       });
       return()=>{closed=true;unregister?.();unmount();};
     }

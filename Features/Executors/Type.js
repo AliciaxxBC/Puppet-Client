@@ -263,8 +263,8 @@
         return { cleared: true };
       }
 
-      unregisterSet = Puppet.registerCommand("type.set", setTask);
-      unregisterClear = Puppet.registerCommand("type.clear", clearTask);
+      unregisterSet = Puppet.registerCommand("type.set", setTask, { controlId: "type", action: "set" });
+      unregisterClear = Puppet.registerCommand("type.clear", clearTask, { controlId: "type", action: "clear" });
 
       return () => {
         closed = true;

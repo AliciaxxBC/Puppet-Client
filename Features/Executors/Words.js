@@ -182,8 +182,8 @@
       const counterApi = Object.freeze({ onChatSent });
       ROOT.PuppetClientWordsCounter = counterApi;
 
-      const unregisterSet = Puppet.registerCommand("words.set", setAllowance);
-      const unregisterClear = Puppet.registerCommand("words.clear", clearAllowance);
+      const unregisterSet = Puppet.registerCommand("words.set", setAllowance, { controlId: "words", action: "set" });
+      const unregisterClear = Puppet.registerCommand("words.clear", clearAllowance, { controlId: "words", action: "clear" });
 
       return () => {
         closed = true;

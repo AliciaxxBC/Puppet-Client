@@ -84,6 +84,10 @@
         enabled = payload.enabled;
         luck = nextLuck;
         return { enabled, luck, multiplier: 1 + luck / 100 };
+      }, {
+        controlId: "luck",
+        action: "set",
+        defaultPayload: { enabled: false, luck: 0 }
       });
 
       return () => {

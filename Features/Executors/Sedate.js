@@ -476,6 +476,14 @@
             blockTyingOthers,
             blockCommunication
           };
+        }, {
+          controlId: "sedate",
+          action: "set",
+          defaultPayload: {
+            blockSelfEscape: false,
+            blockTyingOthers: false,
+            blockCommunication: false
+          }
         });
       } catch (error) {
         cleanup();

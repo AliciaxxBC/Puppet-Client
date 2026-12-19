@@ -125,22 +125,28 @@
       let watermarkRevision = 0;
       let watermarkLayer = null;
       let watermarkResizeTimer = null;
+      const sharedControls = ROOT.PuppetClientControls || null;
 
-      try {
-        const stored = accountStore.getFeatureState("text-overlay");
-        if (stored) {
-          state = SHARED.sanitiseOverlay(stored);
-          if (Number.isSafeInteger(stored.revision) && stored.revision >= 0) revision = stored.revision;
-        }
-        const storedWatermark = accountStore.getFeatureState("text-overlay-watermark");
-        if (storedWatermark) {
-          watermark = SHARED.sanitiseWatermark(storedWatermark);
-          if (Number.isSafeInteger(storedWatermark.revision) && storedWatermark.revision >= 0) {
-            watermarkRevision = storedWatermark.revision;
+      // In the full runtime Puppet-Core owns validation, persistence and
+      // restart restore through the shared control-state system. The legacy
+      // accountStore fallback remains only for isolated module use.
+      if (!sharedControls) {
+        try {
+          const stored = accountStore.getFeatureState("text-overlay");
+          if (stored) {
+            state = SHARED.sanitiseOverlay(stored);
+            if (Number.isSafeInteger(stored.revision) && stored.revision >= 0) revision = stored.revision;
           }
+          const storedWatermark = accountStore.getFeatureState("text-overlay-watermark");
+          if (storedWatermark) {
+            watermark = SHARED.sanitiseWatermark(storedWatermark);
+            if (Number.isSafeInteger(storedWatermark.revision) && storedWatermark.revision >= 0) {
+              watermarkRevision = storedWatermark.revision;
+            }
+          }
+        } catch (error) {
+          console.warn("[Puppet Client Text Overlay] Could not restore this account's saved overlay:", error);
         }
-      } catch (error) {
-        console.warn("[Puppet Client Text Overlay] Could not restore this account's saved overlay:", error);
       }
 
       function snapshot() {
@@ -148,6 +154,7 @@
       }
 
       function save(next, nextRevision) {
+        if (sharedControls) return;
         try {
           accountStore.setFeatureState("text-overlay", { ...next, revision: nextRevision });
         } catch (error) {
@@ -211,6 +218,7 @@
       }
 
       function saveWatermark(next, nextRevision) {
+        if (sharedControls) return;
         try {
           accountStore.setFeatureState("text-overlay-watermark", { ...next, revision: nextRevision });
         } catch (error) {
@@ -272,26 +280,30 @@
       const unregisterSet = Puppet.registerCommand("textOverlay.set", payload => {
         if (closed) throw new Error("Text Overlay is unavailable.");
         return apply(validateCommand(payload));
-      });
+      }, { controlId: "text-overlay", action: "set" });
 
       const unregisterClear = Puppet.registerCommand("textOverlay.clear", () => {
         if (closed) throw new Error("Text Overlay is unavailable.");
         return apply(SHARED.defaults());
-      });
+      }, { controlId: "text-overlay", action: "clear" });
 
-      const unregisterGet = Puppet.registerCommand("textOverlay.get", () => snapshot());
+      const unregisterGet = Puppet.registerCommand("textOverlay.get", () => snapshot(), {
+        controlId: "text-overlay", action: "get"
+      });
 
       const unregisterWatermarkSet = Puppet.registerCommand("textOverlay.watermark.set", payload => {
         if (closed) throw new Error("Watermark is unavailable.");
         return applyWatermark(validateWatermarkCommand(payload));
-      });
+      }, { controlId: "text-overlay-watermark", action: "set" });
 
       const unregisterWatermarkClear = Puppet.registerCommand("textOverlay.watermark.clear", () => {
         if (closed) throw new Error("Watermark is unavailable.");
         return applyWatermark(SHARED.watermarkDefaults());
-      });
+      }, { controlId: "text-overlay-watermark", action: "clear" });
 
-      const unregisterWatermarkGet = Puppet.registerCommand("textOverlay.watermark.get", () => watermarkSnapshot());
+      const unregisterWatermarkGet = Puppet.registerCommand("textOverlay.watermark.get", () => watermarkSnapshot(), {
+        controlId: "text-overlay-watermark", action: "get"
+      });
 
       const presenceProvider = () => ({ textOverlay: snapshot(), watermark: watermarkSnapshot() });
       const unregisterPresence = Puppet.registerPresenceProvider(presenceProvider);
