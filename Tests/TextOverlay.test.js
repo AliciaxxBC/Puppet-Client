@@ -153,11 +153,18 @@ function createControlHarness(options = {}) {
   vm.runInContext(controlSource, sandbox, { filename: "Features/Controls/Text-Overlay.js" });
   assert.ok(control, "Text Overlay control must register");
   const cleanup = control.mount(context, workspace);
-  // A real Puppet answers the initial textOverlay.get state request.
-  if (sent.length && sent[0].command === "textOverlay.get" && responseHandler) {
-    responseHandler({ from: "2", requestId: sent[0].requestId, status: "ok", result: overlayResult({ enabled: false, text: "" }) });
-    sent.length = 0;
+  // A real Puppet answers the initial overlay and watermark state requests.
+  if (responseHandler) {
+    const overlayRequest = sent.find(item => item.command === "textOverlay.get");
+    if (overlayRequest) {
+      responseHandler({ from: "2", requestId: overlayRequest.requestId, status: "ok", result: overlayResult({ enabled: false, text: "" }) });
+    }
+    const watermarkRequest = sent.find(item => item.command === "textOverlay.watermark.get");
+    if (watermarkRequest) {
+      responseHandler({ from: "2", requestId: watermarkRequest.requestId, status: "ok", result: watermarkResult({ enabled: false, text: "" }) });
+    }
   }
+  sent.length = 0;
   const find = predicate => collect(workspace).find(predicate);
   const buttons = (label, scope = workspace) =>
     collect(scope).filter(node => node.tagName === "BUTTON" && (label === undefined || node.textContent === label));
@@ -178,6 +185,8 @@ function createControlHarness(options = {}) {
     find, buttons, button, savedList, rows, row,
     byLabel: label => find(node => node.getAttribute("aria-label") === label),
     previewText: () => find(node => node.className === "lto-preview-text"),
+    watermarkPreview: () => find(node => node.className === "lto-watermark-preview"),
+    watermarkPreviewLayer: () => find(node => node.className === "lto-watermark-preview-layer"),
     textInput: () => find(node => node.tagName === "TEXTAREA"),
     nameInput: () => find(node => node.tagName === "INPUT" && node.getAttribute("aria-label") === "Saved overlay name"),
     status: () => find(node => node.className === "lto-status"),
@@ -185,8 +194,8 @@ function createControlHarness(options = {}) {
       assert.ok(responseHandler, "response handler must be registered");
       responseHandler({ from: selected ? selected.id : "2", requestId, status: "ok", result });
     },
-    replyError(requestId, message) {
-      responseHandler({ from: selected ? selected.id : "2", requestId, status: "error", error: { message } });
+    replyError(requestId, message, status = "error") {
+      responseHandler({ from: selected ? selected.id : "2", requestId, status, error: { message } });
     },
     select(next) { selected = next; if (selectionHandler) selectionHandler(next); },
     emitStatus(next) { if (statusHandler) statusHandler(next); },
@@ -199,6 +208,14 @@ function overlayResult(overrides = {}) {
   return {
     enabled: true, text: "Hello", color: "#ffffff", font: "system", fontSize: 4,
     position: "center", offsetX: 0, offsetY: 0, ...overrides
+  };
+}
+
+function watermarkResult(overrides = {}) {
+  return {
+    enabled: true, text: "PUPPET CLIENT TEST", color: "#ffffff", fontSize: 4, opacity: 12,
+    angle: -30, spacingX: 35, spacingY: 18, weight: "bold", effect: "none", offsetX: 0, offsetY: 0,
+    ...overrides
   };
 }
 
@@ -365,6 +382,24 @@ function createExecutorHarness(options = {}) {
     }
   };
   let moduleDefinition = null;
+  const timers = new Map();
+  let timerId = 0;
+  function fakeSetTimeout(fn, delay) {
+    const id = ++timerId;
+    timers.set(id, { fn, at: delayMs + Math.max(0, Number(delay) || 0) });
+    return id;
+  }
+  function fakeClearTimeout(id) { timers.delete(id); }
+  let delayMs = 0;
+  function advance(ms) {
+    delayMs += ms;
+    for (const [id, timer] of [...timers.entries()].sort((a, b) => a[1].at - b[1].at)) {
+      if (timer.at <= delayMs) {
+        timers.delete(id);
+        timer.fn();
+      }
+    }
+  }
   const window = {
     console,
     document,
@@ -379,10 +414,10 @@ function createExecutorHarness(options = {}) {
     removeEventListener(type, handler) {
       if (listeners[type]) listeners[type] = listeners[type].filter(item => item !== handler);
     },
-    setTimeout,
-    clearTimeout
+    setTimeout: fakeSetTimeout,
+    clearTimeout: fakeClearTimeout
   };
-  const sandbox = vm.createContext({ window, document, console, setTimeout, clearTimeout, Date, Math });
+  const sandbox = vm.createContext({ window, document, console, setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout, Date, Math });
   vm.runInContext(sharedSource, sandbox, { filename: "Features/Text-Overlay-Shared.js" });
   vm.runInContext(executorSource, sandbox, { filename: "Features/Executors/Text-Overlay.js" });
   assert.ok(moduleDefinition && moduleDefinition.id === "text-overlay", "executor must register its module");
@@ -392,12 +427,18 @@ function createExecutorHarness(options = {}) {
     const host = layer();
     return host ? host.children.find(node => node.id === "pc-text-overlay-text") || null : null;
   };
+  const watermarkLayer = () => document.documentElement.children.find(node => node.id === "pc-watermark-overlay") || null;
   return {
-    window, document, featureState, commands, puppet, cleanup, layer, textNode,
+    window, document, featureState, commands, puppet, cleanup, layer, textNode, watermarkLayer, listeners,
     presence: () => (presenceProvider ? presenceProvider() : null),
     set: payload => commands.get("textOverlay.set")(payload),
     get: () => commands.get("textOverlay.get")(),
     clear: () => commands.get("textOverlay.clear")(),
+    setWatermark: payload => commands.get("textOverlay.watermark.set")(payload),
+    getWatermark: () => commands.get("textOverlay.watermark.get")(),
+    clearWatermark: () => commands.get("textOverlay.watermark.clear")(),
+    advance,
+    fireResize() { for (const handler of [...(listeners.resize || [])]) handler({}); },
     mountAgain() {
       const next = moduleDefinition.register(puppet);
       return next;
@@ -622,5 +663,245 @@ test("legacy saved overlay and legacy Puppet response load with default advanced
   });
   assert.ok(env.status().textContent.includes("Puppet confirmed"));
   assert.equal(env.byLabel("Text opacity").value, "100");
+  env.unmount();
+});
+
+const WATERMARK_PAYLOAD = {
+  enabled: true, text: "PUPPET CLIENT TEST", color: "#ffffff", fontSize: 4,
+  opacity: 12, angle: -30, spacingX: 35, spacingY: 18
+};
+
+test("executor renders a lightweight repeating watermark layer and validates its settings", () => {
+  const env = createExecutorHarness();
+  const result = env.setWatermark(WATERMARK_PAYLOAD);
+  assert.equal(result.enabled, true);
+  assert.equal(result.weight, "bold");
+  assert.equal(result.effect, "none");
+  assert.equal(result.offsetX, 0);
+  assert.equal(result.offsetY, 0);
+
+  const layer = env.watermarkLayer();
+  assert.ok(layer, "watermark layer must exist");
+  assert.equal(layer.style.position, "fixed");
+  assert.equal(layer.style.pointerEvents, "none");
+  assert.equal(layer.style.userSelect, "none");
+  assert.equal(layer.style.overflow, "hidden");
+  assert.equal(layer.style.width, "200vmax");
+  assert.equal(layer.style.height, "200vmax");
+  assert.equal(layer.style.opacity, "0.12");
+  assert.equal(layer.style.transform, "translate(-50%,-50%) rotate(-30deg)");
+  assert.equal(layer.style.backgroundRepeat, "repeat");
+  assert.equal(layer.style.backgroundSize, "560px 162px", "tile size follows viewport and spacing percentages");
+  assert.ok(layer.style.backgroundImage.startsWith('url("data:image/svg+xml,'), "one SVG tile background");
+  const decoded = decodeURIComponent(layer.style.backgroundImage);
+  assert.ok(decoded.includes("PUPPET CLIENT TEST"));
+  assert.ok(decoded.includes('fill="#ffffff"'));
+  assert.ok(decoded.includes('font-weight="800"'));
+  assert.equal(layer.children.length, 0, "no per-word DOM elements are created");
+
+  // Horizontal angle, other spacing and effects are respected.
+  env.setWatermark({ ...WATERMARK_PAYLOAD, angle: 0, spacingX: 50, spacingY: 25, effect: "outline", weight: "normal", color: "#ff00aa" });
+  assert.equal(layer.style.transform, "translate(-50%,-50%) rotate(0deg)");
+  assert.equal(layer.style.backgroundSize, "800px 225px");
+  assert.ok(layer.style.backgroundImage.startsWith('url("data:image/svg+xml,'));
+  const outlined = decodeURIComponent(layer.style.backgroundImage);
+  assert.ok(outlined.includes("stroke="), "outline effect is drawn inside the safe SVG");
+  assert.ok(outlined.includes('font-weight="400"'));
+  assert.ok(outlined.includes('fill="#ff00aa"'));
+
+  // Text that looks like markup is escaped inside the SVG, never executed.
+  env.setWatermark({ ...WATERMARK_PAYLOAD, text: "<script>alert('x')</script> & \"q\"" });
+  const encoded = env.watermarkLayer().style.backgroundImage;
+  assert.equal(encoded.includes("<script"), false);
+  const escaped = decodeURIComponent(encoded);
+  assert.ok(escaped.includes("&lt;script&gt;") && escaped.includes("&amp;"));
+  assert.equal(env.document.documentElement.children.length >= 1, true);
+
+  // Invalid advanced values fall back to defaults.
+  env.setWatermark({ ...WATERMARK_PAYLOAD, weight: "evil", effect: "<b>", offsetX: 999, offsetY: -999 });
+  const sanitised = decodeURIComponent(env.watermarkLayer().style.backgroundImage);
+  assert.ok(sanitised.includes('font-weight="800"'));
+  assert.ok(sanitised.includes("stroke=") === false, "unknown effect falls back to none");
+
+  // Invalid core settings are rejected and keep the previous state.
+  for (const bad of [
+    null,
+    { ...WATERMARK_PAYLOAD, enabled: "yes" },
+    { ...WATERMARK_PAYLOAD, text: "" },
+    { ...WATERMARK_PAYLOAD, text: "x".repeat(121) },
+    { ...WATERMARK_PAYLOAD, color: "white" },
+    { ...WATERMARK_PAYLOAD, fontSize: 0 },
+    { ...WATERMARK_PAYLOAD, fontSize: 16 },
+    { ...WATERMARK_PAYLOAD, opacity: 0 },
+    { ...WATERMARK_PAYLOAD, opacity: 101 },
+    { ...WATERMARK_PAYLOAD, angle: 91 },
+    { ...WATERMARK_PAYLOAD, spacingX: 5 },
+    { ...WATERMARK_PAYLOAD, spacingY: 70 }
+  ]) {
+    assert.throws(() => env.setWatermark(bad), /Watermark|watermark/i);
+  }
+  assert.equal(env.getWatermark().text, "PUPPET CLIENT TEST");
+  assert.equal(env.getWatermark().weight, "bold", "invalid weight falls back to the default");
+  env.cleanup();
+  assert.equal(env.watermarkLayer(), null, "cleanup removes the watermark layer");
+  assert.equal(env.commands.size, 0, "all overlay and watermark commands are unregistered");
+});
+
+test("watermark persists, follows window resizes, works beside the ordinary overlay and restores on remount", () => {
+  const env = createExecutorHarness();
+  env.set(CORE_PAYLOAD);
+  assert.ok(env.layer(), "ordinary overlay is rendered");
+  env.setWatermark(WATERMARK_PAYLOAD);
+  assert.ok(env.watermarkLayer(), "both overlays coexist");
+  assert.equal(env.featureState.get("text-overlay-watermark").text, "PUPPET CLIENT TEST");
+  assert.equal(env.featureState.get("text-overlay-watermark").revision, 1);
+  assert.equal(env.presence().watermark.angle, -30);
+  assert.equal(env.presence().textOverlay.text, "Hello");
+
+  // Clearing the ordinary overlay does not affect the watermark.
+  env.clear();
+  assert.equal(env.layer(), null);
+  assert.ok(env.watermarkLayer(), "watermark stays active when the normal overlay is cleared");
+
+  // The watermark follows viewport changes with one debounced style update.
+  env.window.innerWidth = 1000;
+  env.window.innerHeight = 500;
+  env.fireResize();
+  assert.equal(env.watermarkLayer().style.backgroundSize, "560px 162px", "resize is debounced until the timer fires");
+  env.advance(150);
+  assert.equal(env.watermarkLayer().style.backgroundSize, "350px 90px", "tile recalculates for the new viewport");
+  const listenersAfterMount = env.listeners.resize.length;
+  assert.equal(listenersAfterMount, 1, "one resize listener is registered");
+
+  // Setting a single value updates the existing layer instead of recreating it.
+  const layerBefore = env.watermarkLayer();
+  env.setWatermark({ ...WATERMARK_PAYLOAD, opacity: 40 });
+  assert.equal(env.watermarkLayer(), layerBefore, "same DOM layer is reused");
+  assert.equal(env.watermarkLayer().style.opacity, "0.4");
+  assert.equal(env.listeners.resize.length, 1, "listeners are not duplicated");
+
+  // Watermark clear hides only the watermark.
+  env.set(CORE_PAYLOAD);
+  env.clearWatermark();
+  assert.equal(env.watermarkLayer(), null);
+  assert.ok(env.layer(), "ordinary overlay is untouched by watermark clear");
+  assert.equal(env.listeners.resize.length, 0, "resize listener is removed when the watermark is inactive");
+  env.cleanup();
+
+  // Remount restores an enabled watermark from saved account state.
+  const stored = {
+    "text-overlay-watermark": {
+      ...watermarkResult({ enabled: true, text: "Restored", opacity: 20 }), revision: 4
+    }
+  };
+  const restored = createExecutorHarness({ stored });
+  assert.ok(restored.watermarkLayer());
+  assert.equal(restored.watermarkLayer().style.opacity, "0.2");
+  assert.equal(restored.getWatermark().text, "Restored");
+  assert.equal(restored.getWatermark().revision, 4);
+  assert.equal(restored.listeners.resize.length, 1);
+  restored.cleanup();
+  assert.equal(restored.listeners.resize.length, 0);
+});
+
+test("control configures, previews, activates and deactivates the watermark independently", () => {
+  const env = createControlHarness();
+  assert.equal(env.byLabel("Watermark opacity").value, "12");
+  assert.equal(env.byLabel("Watermark angle").value, "-30");
+  assert.equal(env.watermarkPreview().hidden, true);
+
+  // Empty text cannot activate.
+  env.button("Activate on Puppet").click();
+  assert.equal(env.sent.length, 0);
+  assert.ok(env.status().textContent.includes("Enter watermark text first"));
+
+  const text = env.byLabel("Watermark text");
+  text.value = "PUPPET CLIENT TEST";
+  text.dispatch("input");
+  const opacity = env.byLabel("Watermark opacity");
+  opacity.value = "25";
+  opacity.dispatch("input");
+  const angle = env.byLabel("Watermark angle");
+  angle.value = "0";
+  angle.dispatch("input");
+  const spacing = env.byLabel("Watermark horizontal spacing");
+  spacing.value = "50";
+  spacing.dispatch("input");
+  const weight = env.byLabel("Watermark font weight");
+  weight.value = "normal";
+  weight.dispatch("change");
+
+  // Local preview shows the repeating pattern without sending anything.
+  env.button("Preview").click();
+  assert.equal(env.watermarkPreview().hidden, false);
+  assert.ok(env.buttons("Hide preview").length === 1);
+  const previewLayer = env.watermarkPreviewLayer();
+  assert.ok(previewLayer.style.backgroundImage.startsWith('url("data:image/svg+xml,'));
+  assert.equal(previewLayer.style.opacity, "0.25");
+  assert.ok(previewLayer.style.transform.includes("rotate(0deg)"));
+  assert.equal(env.sent.length, 0, "previewing is local");
+
+  // Activate sends only the watermark command through the verified tether.
+  env.button("Activate on Puppet").click();
+  assert.equal(env.sent.length, 1);
+  assert.equal(env.sent[0].command, "textOverlay.watermark.set");
+  assert.equal(env.sent[0].participantId, "2");
+  assert.equal(env.sent[0].payload.enabled, true);
+  assert.equal(env.sent[0].payload.text, "PUPPET CLIENT TEST");
+  assert.equal(env.sent[0].payload.opacity, 25);
+  assert.equal(env.sent[0].payload.angle, 0);
+  assert.equal(env.sent[0].payload.spacingX, 50);
+  assert.equal(env.sent[0].payload.weight, "normal");
+  assert.equal(env.sent.some(item => item.command === "textOverlay.set" || item.command === "textOverlay.clear"), false,
+    "watermark activation never overwrites the ordinary Text Overlay");
+  env.response(env.sent[0].requestId, watermarkResult({
+    enabled: true, text: "PUPPET CLIENT TEST", opacity: 25, angle: 0, spacingX: 50, weight: "normal"
+  }));
+  assert.ok(env.status().textContent.includes("watermark turned on"));
+  assert.equal(env.buttons("Deactivate on Puppet").length, 1);
+  const wmCard = env.find(node => node.tagName === "SECTION" && String(node.className).includes("lto-watermark"));
+  const wmState = () => collect(wmCard).find(node => node.className === "lto-confirmed");
+  assert.ok(wmState().textContent.includes("watermark ON"));
+
+  // Deactivate keeps the configured settings on the controller and turns the Puppet watermark off.
+  env.button("Deactivate on Puppet").click();
+  assert.equal(env.sent.length, 2);
+  assert.equal(env.sent[1].command, "textOverlay.watermark.set");
+  assert.equal(env.sent[1].payload.enabled, false);
+  env.response(env.sent[1].requestId, watermarkResult({ enabled: false, text: "PUPPET CLIENT TEST", opacity: 25, angle: 0, spacingX: 50 }));
+  assert.ok(env.status().textContent.includes("watermark turned off"));
+  assert.equal(env.buttons("Activate on Puppet").length, 1);
+  assert.ok(wmState().textContent.includes("watermark OFF"));
+  assert.equal(env.byLabel("Watermark text").value, "PUPPET CLIENT TEST");
+
+  // Restore defaults resets local fields without sending a command.
+  env.button("Restore defaults").click();
+  assert.equal(env.byLabel("Watermark text").value, "");
+  assert.equal(env.byLabel("Watermark opacity").value, "12");
+  assert.equal(env.byLabel("Watermark angle").value, "-30");
+  assert.equal(env.sent.length, 2);
+  env.unmount();
+});
+
+test("control reports a Puppet without watermark support and refuses activation for an unverified tether", () => {
+  const env = createControlHarness();
+  const text = env.byLabel("Watermark text");
+  text.value = "TEST";
+  text.dispatch("input");
+  env.button("Activate on Puppet").click();
+  assert.equal(env.sent.length, 1);
+  env.replyError(env.sent[0].requestId, "No handler is registered for 'textOverlay.watermark.set'.", "unsupported");
+  assert.ok(env.status().textContent.includes("does not support the screen watermark"));
+  const wmCard = env.find(node => node.tagName === "SECTION" && String(node.className).includes("lto-watermark"));
+  const wmState = collect(wmCard).find(node => node.className === "lto-confirmed");
+  assert.ok(wmState.textContent.includes("does not support the screen watermark"));
+  assert.equal(env.buttons("Activate on Puppet").length, 1, "state stays off after an unsupported reply");
+
+  // An unverified tether cannot send a watermark command.
+  env.select({ id: "2", label: "Alice", bonded: false });
+  const toggle = env.button("Activate on Puppet");
+  assert.equal(toggle.disabled, true);
+  env.button("Restore defaults").click();
+  assert.equal(env.sent.length, 1);
   env.unmount();
 });

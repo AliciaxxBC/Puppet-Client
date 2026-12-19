@@ -22,6 +22,8 @@ test("central layer order keeps the menu above Blindness/Words and below Text Ov
   assert.ok(layers.BLINDNESS < layers.WORDS, "Blindness sits below Words presentation");
   assert.ok(layers.WORDS < layers.PANEL, "Words presentation sits below the menu");
   assert.ok(layers.BLINDNESS < layers.PANEL, "Blindness never hides the menu");
+  assert.ok(layers.WORDS < layers.WATERMARK, "the repeating watermark sits above Words presentation");
+  assert.ok(layers.WATERMARK < layers.PANEL, "the repeating watermark never hides the Puppet Client menu");
   assert.ok(layers.PANEL < layers.TEXT_OVERLAY, "active Text Overlay stays above the menu");
   assert.ok(layers.TEXT_OVERLAY < layers.POPUP, "request popup stays visible above overlays");
   assert.ok(layers.POPUP <= layers.TYPE_OVERLAY, "full-screen Type task stays above dialogs");
@@ -41,6 +43,8 @@ test("features use the centralized layer values instead of isolated values", () 
   const overlay = read("Features/Executors/Text-Overlay.js");
   assert.equal(overlay.includes("function removeOverlay()"), true);
   assert.equal(overlay.includes("layer?.remove()"), true);
+  assert.equal(overlay.includes("removeWatermark()"), true, "watermark cleans up its layer");
+  assert.equal(read("Features/Text-Overlay-Shared.js").includes("watermarkStyles"), true);
 
   // Words has no separate fixed overlay that can cover the menu.
   const words = read("Features/Executors/Words.js");

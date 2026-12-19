@@ -29,6 +29,8 @@
   const EFFECTS = Object.freeze(["none", "shadow", "outline"]);
   const MAX_TEXT_CHARS = 280;
   const MAX_CONFIG_CHARS = 1600;
+  const MAX_WATERMARK_TEXT_CHARS = 120;
+  const MAX_WATERMARK_CONFIG_CHARS = 800;
   const RANGES = Object.freeze({
     fontSize: [1, 10],
     offsetX: [-20, 20],
@@ -38,6 +40,15 @@
     letterSpacing: [0, 12],
     maxWidth: [30, 100],
     bg: [0, 80]
+  });
+  const WATERMARK_RANGES = Object.freeze({
+    fontSize: [1, 15],
+    opacity: [1, 100],
+    angle: [-90, 90],
+    spacingX: [10, 100],
+    spacingY: [5, 60],
+    offsetX: [-50, 50],
+    offsetY: [-50, 50]
   });
 
   const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
@@ -201,6 +212,147 @@
     return { styles, coords };
   }
 
+  function watermarkDefaults() {
+    return {
+      enabled: false,
+      text: "",
+      color: "#ffffff",
+      fontSize: 4,
+      opacity: 12,
+      angle: -30,
+      spacingX: 35,
+      spacingY: 18,
+      weight: "bold",
+      effect: "none",
+      offsetX: 0,
+      offsetY: 0
+    };
+  }
+
+  function safeWatermarkRange(value, key, fallback, decimals) {
+    const range = WATERMARK_RANGES[key];
+    if (typeof value !== "number" || !Number.isFinite(value) ||
+        value < range[0] || value > range[1]) return fallback;
+    const factor = Math.pow(10, decimals);
+    return Math.round(value * factor) / factor;
+  }
+
+  // Lenient sanitising for stored watermark state and incoming remote replies.
+  function sanitiseWatermark(value) {
+    const base = watermarkDefaults();
+    if (!value || typeof value !== "object" || Array.isArray(value)) return base;
+    const text = typeof value.text === "string" && Array.from(value.text).length <= MAX_WATERMARK_TEXT_CHARS
+      ? value.text : "";
+    const color = typeof value.color === "string" && /^#[0-9a-f]{6}$/i.test(value.color)
+      ? value.color.toLowerCase() : base.color;
+    return {
+      enabled: value.enabled === true && text.trim().length > 0,
+      text,
+      color,
+      fontSize: safeWatermarkRange(value.fontSize, "fontSize", base.fontSize, 2),
+      opacity: Math.round(safeWatermarkRange(value.opacity, "opacity", base.opacity, 0)),
+      angle: Math.round(safeWatermarkRange(value.angle, "angle", base.angle, 0)),
+      spacingX: Math.round(safeWatermarkRange(value.spacingX, "spacingX", base.spacingX, 0)),
+      spacingY: Math.round(safeWatermarkRange(value.spacingY, "spacingY", base.spacingY, 0)),
+      weight: pickEnum(value.weight, Object.keys(WEIGHTS), base.weight),
+      effect: pickEnum(value.effect, EFFECTS, base.effect),
+      offsetX: Math.round(safeWatermarkRange(value.offsetX, "offsetX", base.offsetX, 0)),
+      offsetY: Math.round(safeWatermarkRange(value.offsetY, "offsetY", base.offsetY, 0))
+    };
+  }
+
+  // Strict normalising for outbound watermark configuration.
+  function normaliseWatermark(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    if (typeof value.enabled !== "boolean" || typeof value.text !== "string" ||
+        Array.from(value.text).length > MAX_WATERMARK_TEXT_CHARS) return null;
+    if (value.enabled && !value.text.trim()) return null;
+    if (typeof value.color !== "string" || !/^#[0-9a-f]{6}$/i.test(value.color)) return null;
+    const strict = (key) => {
+      const range = WATERMARK_RANGES[key];
+      return typeof value[key] === "number" && Number.isFinite(value[key]) &&
+        value[key] >= range[0] && value[key] <= range[1];
+    };
+    if (!strict("fontSize") || !strict("opacity") || !strict("angle") ||
+        !strict("spacingX") || !strict("spacingY")) return null;
+    const state = sanitiseWatermark(value);
+    state.enabled = value.enabled;
+    state.text = value.text;
+    state.color = value.color.toLowerCase();
+    return JSON.stringify(state).length <= MAX_WATERMARK_CONFIG_CHARS ? state : null;
+  }
+
+  function escapeXml(value) {
+    return String(value)
+      .replace(/[\u0000-\u001f\u007f]/g, " ")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&apos;");
+  }
+
+  // One SVG tile repeated as a CSS background keeps the watermark to a single
+  // non-interactive DOM layer. Values are generated from the validated config.
+  function watermarkBackground(state, width, height) {
+    const safeW = Number.isFinite(width) && width > 0 ? width : 1280;
+    const safeH = Number.isFinite(height) && height > 0 ? height : 720;
+    const tileW = Math.max(80, Math.round(safeW * state.spacingX / 100));
+    const tileH = Math.max(40, Math.round(safeH * state.spacingY / 100));
+    const fontSizePx = Math.max(8, Math.min(tileH * 0.9, safeH * state.fontSize / 100));
+    const text = escapeXml(String(state.text || "").replace(/\s+/g, " ").trim());
+    const weight = WEIGHTS[state.weight] || WEIGHTS.bold;
+    let effectAttr = "";
+    if (state.effect === "outline") {
+      effectAttr = ' stroke="#000000" stroke-width="' +
+        Math.max(1, Math.round(fontSizePx * 0.06)) + '" paint-order="stroke"';
+    } else if (state.effect === "shadow") {
+      effectAttr = ' filter="drop-shadow(2px 2px 3px #000000)"';
+    }
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + tileW + '" height="' + tileH +
+      '" viewBox="0 0 ' + tileW + ' ' + tileH + '">' +
+      '<text x="50%" y="50%" text-anchor="middle" dominant-baseline="central" ' +
+      'font-family="Arial, Helvetica, sans-serif" font-size="' + fontSizePx.toFixed(1) +
+      '" font-weight="' + weight + '" fill="' + state.color + '"' + effectAttr + '>' + text + '</text></svg>';
+    return {
+      backgroundImage: 'url("data:image/svg+xml,' + encodeURIComponent(svg) + '")',
+      backgroundRepeat: "repeat",
+      backgroundSize: tileW + "px " + tileH + "px",
+      backgroundPosition: Math.round(state.offsetX * safeW / 100) + "px " +
+        Math.round(state.offsetY * safeH / 100) + "px"
+    };
+  }
+
+  function watermarkStyles(state, width, height, zIndex) {
+    return Object.assign({
+      position: "fixed",
+      left: "50%",
+      top: "50%",
+      width: "200vmax",
+      height: "200vmax",
+      transform: "translate(-50%,-50%) rotate(" + state.angle + "deg)",
+      opacity: String(state.opacity / 100),
+      pointerEvents: "none",
+      userSelect: "none",
+      overflow: "hidden",
+      zIndex: String(Number.isFinite(zIndex) ? zIndex : 2147483200)
+    }, watermarkBackground(state, width, height));
+  }
+
+  function watermarkPreviewStyles(state, width, height) {
+    return Object.assign({
+      position: "absolute",
+      left: "50%",
+      top: "50%",
+      width: "200%",
+      height: "200%",
+      transform: "translate(-50%,-50%) rotate(" + state.angle + "deg)",
+      opacity: String(state.opacity / 100),
+      pointerEvents: "none",
+      overflow: "hidden"
+    }, watermarkBackground(state, width, height));
+  }
+
   ROOT.PuppetClientTextOverlayShared = Object.freeze({
     FONTS,
     POSITIONS,
@@ -209,10 +361,18 @@
     EFFECTS,
     MAX_TEXT_CHARS,
     MAX_CONFIG_CHARS,
+    MAX_WATERMARK_TEXT_CHARS,
+    MAX_WATERMARK_CONFIG_CHARS,
     defaults,
     sanitiseOverlay,
     normaliseOverlay,
     coordinates,
-    textStyles
+    textStyles,
+    watermarkDefaults,
+    sanitiseWatermark,
+    normaliseWatermark,
+    watermarkBackground,
+    watermarkStyles,
+    watermarkPreviewStyles
   });
 })();

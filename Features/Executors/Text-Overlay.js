@@ -15,6 +15,7 @@
 
   const LAYERS = ROOT.PuppetClientLayers || {};
   const TEXT_OVERLAY_Z = Number(LAYERS.TEXT_OVERLAY) || 2147483360;
+  const WATERMARK_Z = Number(LAYERS.WATERMARK) || 2147483200;
   const MAX_TEXT_CHARS = SHARED.MAX_TEXT_CHARS;
 
   function validateCommand(payload) {
@@ -60,6 +61,52 @@
     return next;
   }
 
+  function validateWatermarkCommand(payload) {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      throw new TypeError("Watermark settings must be an object.");
+    }
+    if (typeof payload.enabled !== "boolean") {
+      throw new TypeError("Watermark enabled must be a boolean.");
+    }
+    if (typeof payload.text !== "string") {
+      throw new TypeError("Watermark text must be a string.");
+    }
+    if (Array.from(payload.text).length > SHARED.MAX_WATERMARK_TEXT_CHARS) {
+      throw new RangeError("Watermark text cannot exceed " + SHARED.MAX_WATERMARK_TEXT_CHARS + " characters.");
+    }
+    if (payload.enabled && !payload.text.trim()) {
+      throw new TypeError("Enter watermark text before turning the watermark on.");
+    }
+    if (typeof payload.color !== "string" || !/^#[0-9a-f]{6}$/i.test(payload.color)) {
+      throw new TypeError("Watermark colour must be a six-digit hexadecimal colour.");
+    }
+    if (typeof payload.fontSize !== "number" || !Number.isFinite(payload.fontSize) ||
+        payload.fontSize < 1 || payload.fontSize > 15) {
+      throw new RangeError("Watermark text size must be from 1 to 15 percent of screen height.");
+    }
+    if (typeof payload.opacity !== "number" || !Number.isFinite(payload.opacity) ||
+        payload.opacity < 1 || payload.opacity > 100) {
+      throw new RangeError("Watermark opacity must be from 1 to 100 percent.");
+    }
+    if (typeof payload.angle !== "number" || !Number.isFinite(payload.angle) ||
+        payload.angle < -90 || payload.angle > 90) {
+      throw new RangeError("Watermark angle must be from -90 to +90 degrees.");
+    }
+    if (typeof payload.spacingX !== "number" || !Number.isFinite(payload.spacingX) ||
+        payload.spacingX < 10 || payload.spacingX > 100) {
+      throw new RangeError("Watermark horizontal spacing must be from 10 to 100 percent.");
+    }
+    if (typeof payload.spacingY !== "number" || !Number.isFinite(payload.spacingY) ||
+        payload.spacingY < 5 || payload.spacingY > 60) {
+      throw new RangeError("Watermark vertical spacing must be from 5 to 60 percent.");
+    }
+    const next = SHARED.normaliseWatermark(payload);
+    if (!next) {
+      throw new RangeError("Watermark settings exceed the safe message size.");
+    }
+    return next;
+  }
+
   ROOT.PuppetClientPuppetFeatures.registerModule({
     id: "text-overlay",
 
@@ -74,12 +121,23 @@
       let closed = false;
       let layer = null;
       let textNode = null;
+      let watermark = SHARED.watermarkDefaults();
+      let watermarkRevision = 0;
+      let watermarkLayer = null;
+      let watermarkResizeTimer = null;
 
       try {
         const stored = accountStore.getFeatureState("text-overlay");
         if (stored) {
           state = SHARED.sanitiseOverlay(stored);
           if (Number.isSafeInteger(stored.revision) && stored.revision >= 0) revision = stored.revision;
+        }
+        const storedWatermark = accountStore.getFeatureState("text-overlay-watermark");
+        if (storedWatermark) {
+          watermark = SHARED.sanitiseWatermark(storedWatermark);
+          if (Number.isSafeInteger(storedWatermark.revision) && storedWatermark.revision >= 0) {
+            watermarkRevision = storedWatermark.revision;
+          }
         }
       } catch (error) {
         console.warn("[Puppet Client Text Overlay] Could not restore this account's saved overlay:", error);
@@ -146,6 +204,71 @@
         return snapshot();
       }
 
+      // Watermark: one fixed, click-through layer with a repeating SVG tile.
+      // Setting changes restyle the same element; the DOM is not rebuilt.
+      function watermarkSnapshot() {
+        return { ...watermark, revision: watermarkRevision };
+      }
+
+      function saveWatermark(next, nextRevision) {
+        try {
+          accountStore.setFeatureState("text-overlay-watermark", { ...next, revision: nextRevision });
+        } catch (error) {
+          throw new Error("Could not save Watermark to this Puppet account: " +
+            (error && error.message ? error.message : "account synchronisation is unavailable."));
+        }
+      }
+
+      function paintWatermark() {
+        if (!watermarkLayer) return;
+        const width = ROOT.innerWidth || 1280;
+        const height = ROOT.innerHeight || 720;
+        Object.assign(watermarkLayer.style, SHARED.watermarkStyles(watermark, width, height, WATERMARK_Z));
+      }
+
+      function onWatermarkResize() {
+        if (closed || !watermark.enabled || !watermarkLayer) return;
+        if (watermarkResizeTimer !== null) clearTimeout(watermarkResizeTimer);
+        watermarkResizeTimer = setTimeout(() => {
+          watermarkResizeTimer = null;
+          if (!closed && watermark.enabled) paintWatermark();
+        }, 120);
+      }
+
+      function renderWatermark() {
+        if (closed || !watermark.enabled) {
+          removeWatermark();
+          return;
+        }
+        if (!watermarkLayer) {
+          watermarkLayer = document.createElement("div");
+          watermarkLayer.id = "pc-watermark-overlay";
+          watermarkLayer.setAttribute("aria-hidden", "true");
+          document.documentElement.appendChild(watermarkLayer);
+          ROOT.addEventListener("resize", onWatermarkResize, true);
+        }
+        paintWatermark();
+      }
+
+      function removeWatermark() {
+        if (watermarkResizeTimer !== null) {
+          clearTimeout(watermarkResizeTimer);
+          watermarkResizeTimer = null;
+        }
+        ROOT.removeEventListener("resize", onWatermarkResize, true);
+        watermarkLayer?.remove();
+        watermarkLayer = null;
+      }
+
+      function applyWatermark(next) {
+        const nextRevision = watermarkRevision + 1;
+        saveWatermark(next, nextRevision);
+        watermark = next;
+        watermarkRevision = nextRevision;
+        renderWatermark();
+        return watermarkSnapshot();
+      }
+
       const unregisterSet = Puppet.registerCommand("textOverlay.set", payload => {
         if (closed) throw new Error("Text Overlay is unavailable.");
         return apply(validateCommand(payload));
@@ -158,18 +281,35 @@
 
       const unregisterGet = Puppet.registerCommand("textOverlay.get", () => snapshot());
 
-      const presenceProvider = () => ({ textOverlay: snapshot() });
+      const unregisterWatermarkSet = Puppet.registerCommand("textOverlay.watermark.set", payload => {
+        if (closed) throw new Error("Watermark is unavailable.");
+        return applyWatermark(validateWatermarkCommand(payload));
+      });
+
+      const unregisterWatermarkClear = Puppet.registerCommand("textOverlay.watermark.clear", () => {
+        if (closed) throw new Error("Watermark is unavailable.");
+        return applyWatermark(SHARED.watermarkDefaults());
+      });
+
+      const unregisterWatermarkGet = Puppet.registerCommand("textOverlay.watermark.get", () => watermarkSnapshot());
+
+      const presenceProvider = () => ({ textOverlay: snapshot(), watermark: watermarkSnapshot() });
       const unregisterPresence = Puppet.registerPresenceProvider(presenceProvider);
 
       if (state.enabled) render();
+      if (watermark.enabled) renderWatermark();
 
       return () => {
         closed = true;
         removeOverlay();
+        removeWatermark();
         unregisterPresence?.();
         unregisterSet?.();
         unregisterClear?.();
         unregisterGet?.();
+        unregisterWatermarkSet?.();
+        unregisterWatermarkClear?.();
+        unregisterWatermarkGet?.();
       };
     }
   });

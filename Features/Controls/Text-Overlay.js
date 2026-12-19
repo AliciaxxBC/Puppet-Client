@@ -45,6 +45,12 @@
       let deleteArmedTimer = null;
       let saved = loadLibrary();
       let savedCounter = 0;
+      let watermarkDraft = SHARED.watermarkDefaults();
+      let confirmedWatermark = SHARED.watermarkDefaults();
+      let watermarkKnown = false;
+      let watermarkUnsupported = false;
+      let watermarkSyncRequestedFor = null;
+      let watermarkPreviewVisible = false;
       const make = (tag, className, value) => {
         const node = document.createElement(tag);
         if (className) node.className = className;
@@ -97,7 +103,11 @@
         ".lto-advanced-title{font-size:11px;font-weight:800;color:#eacddd;cursor:pointer;user-select:none}",
         ".lto-advanced[open] .lto-advanced-title{margin-bottom:8px}",
         ".lto-advanced-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}",
-        "@media(max-width:420px){.lto-fields{grid-template-columns:1fr}.lto-actions{grid-template-columns:1fr 1fr}.lto-card{padding:10px}.lto-saved-row{flex-wrap:wrap}}"
+        ".lto-wm-actions{grid-template-columns:repeat(3,minmax(0,1fr))}",
+        ".lto-watermark-preview{position:relative;width:100%;max-width:373px;aspect-ratio:16/9;margin-inline:auto;overflow:hidden;background:#000;border:1px solid #68415a;border-radius:8px}",
+        ".lto-watermark-preview[hidden]{display:none}",
+        ".lto-watermark-preview-layer{will-change:transform}",
+        "@media(max-width:420px){.lto-fields{grid-template-columns:1fr}.lto-actions,.lto-wm-actions{grid-template-columns:1fr 1fr}.lto-card{padding:10px}.lto-saved-row{flex-wrap:wrap}}"
       ].join("");
 
       const shell = make("div", "pc-text-overlay-control");
@@ -301,8 +311,66 @@
       actions.append(applyButton, clearButton);
 
       const confirmedLabel = make("div", "lto-confirmed", "Puppet state has not been received yet.");
+
+      // Full-screen repeating watermark: independent from the normal Text Overlay.
+      const watermarkCard = make("section", "lto-card lto-watermark");
+      watermarkCard.append(
+        make("div", "lto-heading", "Screen watermark"),
+        make("p", "lto-caption", "A repeating text pattern across the Puppet's whole game screen. It is separate from the normal Text Overlay, never blocks game clicks and stays below the Puppet Client menu.")
+      );
+      const wmGrid = make("div", "lto-fields");
+      const wmTextField = make("label", "lto-field");
+      wmTextField.appendChild(make("span", "lto-label", "Watermark text (maximum " + SHARED.MAX_WATERMARK_TEXT_CHARS + " characters)"));
+      const wmTextInput = make("input", "lto-input");
+      wmTextInput.type = "text";
+      wmTextInput.maxLength = SHARED.MAX_WATERMARK_TEXT_CHARS;
+      wmTextInput.placeholder = "PUPPET CLIENT TEST";
+      wmTextInput.setAttribute("aria-label", "Watermark text");
+      const wmCounter = make("span", "lto-caption", "0 / " + SHARED.MAX_WATERMARK_TEXT_CHARS);
+      wmTextField.append(wmTextInput, wmCounter);
+      const wmColorField = make("label", "lto-field");
+      wmColorField.appendChild(make("span", "lto-label", "Watermark colour"));
+      const wmColorInput = make("input", "lto-input");
+      wmColorInput.type = "color";
+      wmColorInput.setAttribute("aria-label", "Watermark colour");
+      wmColorField.appendChild(wmColorInput);
+
+      const wmFontSize = rangeControl("Text size", 1, 15, 0.5, "Watermark text size", "4%");
+      const wmOpacity = rangeControl("Opacity", 1, 100, 1, "Watermark opacity", "12%");
+      const wmAngle = rangeControl("Rotation angle", -90, 90, 1, "Watermark angle", "-30°");
+      const wmSpacingX = rangeControl("Horizontal spacing", 10, 100, 1, "Watermark horizontal spacing", "35%");
+      const wmSpacingY = rangeControl("Vertical spacing", 5, 60, 1, "Watermark vertical spacing", "18%");
+      const wmWeight = selectControl("Font weight", "Watermark font weight", [
+        ["normal", "Normal"], ["semibold", "Semi-bold"], ["bold", "Bold"]
+      ]);
+      const wmEffect = selectControl("Outline or shadow", "Watermark outline or shadow", [
+        ["none", "None"], ["shadow", "Soft shadow"], ["outline", "Outline"]
+      ]);
+      const wmOffsetX = rangeControl("Horizontal position", -50, 50, 1, "Watermark horizontal position", "0%");
+      const wmOffsetY = rangeControl("Vertical position", -50, 50, 1, "Watermark vertical position", "0%");
+      wmGrid.append(wmTextField, wmColorField, wmFontSize.field, wmOpacity.field, wmAngle.field,
+        wmSpacingX.field, wmSpacingY.field, wmWeight.field, wmEffect.field, wmOffsetX.field, wmOffsetY.field);
+
+      const wmPreview = make("div", "lto-watermark-preview");
+      wmPreview.hidden = true;
+      const wmPreviewLayer = make("div", "lto-watermark-preview-layer");
+      wmPreview.appendChild(wmPreviewLayer);
+
+      const wmState = make("div", "lto-confirmed", "Puppet watermark state has not been received yet.");
+      const wmActions = make("div", "lto-actions lto-wm-actions");
+      const wmPreviewButton = make("button", "lto-button lto-button-secondary lto-button-compact", "Preview");
+      wmPreviewButton.type = "button";
+      wmPreviewButton.title = "Show or hide a local preview of the watermark pattern";
+      const wmToggleButton = make("button", "lto-button lto-button-compact", "Activate on Puppet");
+      wmToggleButton.type = "button";
+      const wmRestoreButton = make("button", "lto-button lto-button-secondary lto-button-compact", "Restore defaults");
+      wmRestoreButton.type = "button";
+      wmRestoreButton.title = "Reset the local watermark settings to their defaults";
+      wmActions.append(wmPreviewButton, wmToggleButton, wmRestoreButton);
+      watermarkCard.append(wmGrid, wmPreview, wmState, wmActions);
+
       const status = make("p", "lto-status", "Choose an online Puppet to synchronise Text Overlay.");
-      shell.append(target, compose, savedCard, previewCard, liveRow, actions, confirmedLabel, status);
+      shell.append(target, compose, savedCard, previewCard, liveRow, actions, confirmedLabel, watermarkCard, status);
       workspace.append(style, shell);
 
       function loadLibrary() {
@@ -383,6 +451,146 @@
         previewText.style.left = coords.x + "%";
         previewText.style.top = coords.y + "%";
         previewText.style.transform = "translate(" + coords.tx + "," + coords.ty + ")";
+      }
+
+      function syncWatermarkForm() {
+        wmTextInput.value = watermarkDraft.text;
+        wmCounter.textContent = Array.from(watermarkDraft.text).length + " / " + SHARED.MAX_WATERMARK_TEXT_CHARS;
+        wmColorInput.value = watermarkDraft.color;
+        wmFontSize.input.value = String(watermarkDraft.fontSize);
+        wmFontSize.value.textContent = watermarkDraft.fontSize + "%";
+        wmOpacity.input.value = String(watermarkDraft.opacity);
+        wmOpacity.value.textContent = watermarkDraft.opacity + "%";
+        wmAngle.input.value = String(watermarkDraft.angle);
+        wmAngle.value.textContent = watermarkDraft.angle + "°";
+        wmSpacingX.input.value = String(watermarkDraft.spacingX);
+        wmSpacingX.value.textContent = watermarkDraft.spacingX + "%";
+        wmSpacingY.input.value = String(watermarkDraft.spacingY);
+        wmSpacingY.value.textContent = watermarkDraft.spacingY + "%";
+        wmWeight.input.value = watermarkDraft.weight;
+        wmEffect.input.value = watermarkDraft.effect;
+        wmOffsetX.input.value = String(watermarkDraft.offsetX);
+        wmOffsetX.value.textContent = watermarkDraft.offsetX + "%";
+        wmOffsetY.input.value = String(watermarkDraft.offsetY);
+        wmOffsetY.value.textContent = watermarkDraft.offsetY + "%";
+      }
+
+      function readWatermarkDraft() {
+        return {
+          enabled: confirmedWatermark.enabled,
+          text: wmTextInput.value,
+          color: wmColorInput.value,
+          fontSize: Number(wmFontSize.input.value),
+          opacity: Number(wmOpacity.input.value),
+          angle: Number(wmAngle.input.value),
+          spacingX: Number(wmSpacingX.input.value),
+          spacingY: Number(wmSpacingY.input.value),
+          weight: wmWeight.input.value,
+          effect: wmEffect.input.value,
+          offsetX: Number(wmOffsetX.input.value),
+          offsetY: Number(wmOffsetY.input.value)
+        };
+      }
+
+      function renderWatermarkPreview() {
+        if (!watermarkPreviewVisible) return;
+        const width = wmPreview.clientWidth || 320;
+        const height = wmPreview.clientHeight || 180;
+        Object.assign(wmPreviewLayer.style, SHARED.watermarkPreviewStyles(watermarkDraft, width, height));
+      }
+
+      function renderWatermarkButtons() {
+        const available = selectedBonded && !pending;
+        wmToggleButton.disabled = !available;
+        wmRestoreButton.disabled = !!pending;
+        wmPreviewButton.disabled = false;
+        wmPreviewButton.textContent = watermarkPreviewVisible ? "Hide preview" : "Preview";
+        wmToggleButton.textContent = confirmedWatermark.enabled ? "Deactivate on Puppet" : "Activate on Puppet";
+        wmToggleButton.title = confirmedWatermark.enabled
+          ? "Remove the repeating watermark from the selected Puppet's screen"
+          : "Show the repeating watermark on the selected Puppet's whole screen";
+        wmPreview.hidden = !watermarkPreviewVisible;
+      }
+
+      function renderWatermarkRemote() {
+        if (watermarkUnsupported) {
+          wmState.textContent = "This Puppet's client does not support the screen watermark yet. Update the Puppet's Puppet Client before activating it.";
+        } else if (!watermarkKnown) {
+          wmState.textContent = selectedId
+            ? "Puppet watermark state has not been received yet."
+            : "Select a verified Puppet to configure the watermark.";
+        } else {
+          wmState.textContent = confirmedWatermark.enabled
+            ? "Puppet confirmed: watermark ON · " + confirmedWatermark.opacity + "% opacity · " + confirmedWatermark.angle + "° angle."
+            : "Puppet confirmed: watermark OFF.";
+        }
+        renderWatermarkButtons();
+      }
+
+      function setWatermarkDraftFromForm() {
+        watermarkDraft = readWatermarkDraft();
+        renderWatermarkPreview();
+        renderWatermarkButtons();
+      }
+
+      function sendWatermark(next, action) {
+        const peer = context.getSelectedParticipant();
+        if (!peer?.bonded) {
+          status.textContent = "The Puppet tether is not verified. No watermark change was sent.";
+          return;
+        }
+        if (pending) {
+          status.textContent = "A Text Overlay change is already awaiting confirmation.";
+          return;
+        }
+        const payload = SHARED.normaliseWatermark(next);
+        if (!payload) {
+          status.textContent = next && next.enabled && !String(next.text || "").trim()
+            ? "Enter watermark text before activating the watermark."
+            : "Check the watermark text and settings before sending.";
+          return;
+        }
+        try {
+          const requestId = context.sendCommand("textOverlay.watermark.set", payload, peer.id);
+          pending = { requestId: String(requestId), action, peerId: String(peer.id), kind: "watermark" };
+          status.textContent = "Waiting for Puppet confirmation…";
+          renderButtons();
+        } catch (error) {
+          status.textContent = "The Puppet did not confirm the watermark: " +
+            (error && error.message ? error.message : "send failed");
+          renderButtons();
+        }
+      }
+
+      function requestWatermarkState(peer) {
+        if (!peer?.bonded || pending || watermarkSyncRequestedFor === String(peer.id)) return;
+        watermarkSyncRequestedFor = String(peer.id);
+        try {
+          const requestId = context.sendCommand("textOverlay.watermark.get", {}, peer.id);
+          pending = { requestId: String(requestId), action: "sync", peerId: String(peer.id), kind: "watermark" };
+          renderButtons();
+        } catch (error) {
+          watermarkUnsupported = true;
+          renderWatermarkRemote();
+        }
+      }
+
+      function watermarkToggle() {
+        const enable = !confirmedWatermark.enabled;
+        if (enable && !watermarkDraft.text.trim()) {
+          status.textContent = "Enter watermark text first.";
+          return;
+        }
+        const base = enable ? watermarkDraft : { ...confirmedWatermark, enabled: false };
+        sendWatermark({ ...base, enabled: enable }, enable ? "on" : "off");
+      }
+
+      function restoreWatermarkDefaults() {
+        watermarkDraft = SHARED.watermarkDefaults();
+        syncWatermarkForm();
+        renderWatermarkPreview();
+        renderWatermarkRemote();
+        status.textContent = "Watermark settings restored to defaults locally. Press Activate on Puppet to send them.";
       }
 
       function renderEditorChrome() {
@@ -572,7 +780,9 @@
 
       function formInputs() {
         return [nameInput, textInput, colorInput, fontInput, sizeInput, positionInput, horizontalInput, verticalInput,
-          opacity.input, weight.input, align.input, lineHeight.input, letterSpacing.input, maxWidth.input, effect.input, background.input];
+          opacity.input, weight.input, align.input, lineHeight.input, letterSpacing.input, maxWidth.input, effect.input, background.input,
+          wmTextInput, wmColorInput, wmFontSize.input, wmOpacity.input, wmAngle.input, wmSpacingX.input, wmSpacingY.input,
+          wmWeight.input, wmEffect.input, wmOffsetX.input, wmOffsetY.input];
       }
 
       function renderButtons() {
@@ -585,6 +795,7 @@
         for (const input of formInputs()) {
           input.disabled = !!pending;
         }
+        renderWatermarkButtons();
       }
 
       function updateAvailability(peer) {
@@ -597,6 +808,7 @@
           input.disabled = !!pending;
         }
         renderSavedList();
+        renderWatermarkRemote();
       }
 
       function readDraft() {
@@ -654,6 +866,14 @@
           renderPreview();
           renderConfirmed();
           renderSavedList();
+          watermarkKnown = false;
+          watermarkUnsupported = false;
+          watermarkSyncRequestedFor = null;
+          confirmedWatermark = SHARED.watermarkDefaults();
+          watermarkDraft = SHARED.watermarkDefaults();
+          syncWatermarkForm();
+          renderWatermarkPreview();
+          renderWatermarkRemote();
         }
         target.textContent = peer
           ? "Target Puppet: " + (peer.label || peer.id) + " · ID " + peer.id
@@ -747,15 +967,56 @@
             String(message.from) !== pending.peerId) return;
 
         const action = pending.action;
+        const kind = pending.kind || "overlay";
         pending = null;
 
         if (message.status !== "ok") {
+          if (kind === "watermark") {
+            watermarkUnsupported = message.status === "unsupported";
+            const errorText = message.error?.message || message.status || "unknown error";
+            status.textContent = message.status === "timeout"
+              ? "No confirmation from the Puppet (request timed out). The last confirmed watermark state is unchanged."
+              : message.status === "unsupported"
+                ? "This Puppet's client does not support the screen watermark. Update Puppet Client on the Puppet's account."
+                : "The Puppet could not update the watermark: " + errorText;
+            renderWatermarkRemote();
+            renderConfirmed();
+            renderSavedList();
+            updateAvailability(context.getSelectedParticipant());
+            return;
+          }
           status.textContent = message.status === "timeout"
             ? "No confirmation from the Puppet (request timed out). The last confirmed state is unchanged."
             : "The Puppet could not update Text Overlay: " +
               (message.error?.message || message.status || "unknown error");
           renderConfirmed();
           renderSavedList();
+          updateAvailability(context.getSelectedParticipant());
+          return;
+        }
+
+        if (kind === "watermark") {
+          if (!message.result || typeof message.result !== "object" ||
+              typeof message.result.enabled !== "boolean") {
+            status.textContent = "The Puppet replied, but its watermark state was invalid. The last confirmed state is unchanged.";
+            renderWatermarkRemote();
+            updateAvailability(context.getSelectedParticipant());
+            return;
+          }
+          confirmedWatermark = SHARED.sanitiseWatermark(message.result);
+          watermarkKnown = true;
+          watermarkUnsupported = false;
+          watermarkDraft = { ...confirmedWatermark };
+          syncWatermarkForm();
+          renderWatermarkPreview();
+          renderWatermarkRemote();
+          status.textContent = action === "on"
+            ? "Puppet confirmed: watermark turned on."
+            : action === "off"
+              ? "Puppet confirmed: watermark turned off."
+              : action === "sync"
+                ? "Received the Puppet's current watermark state."
+                : "Puppet confirmed: watermark updated.";
           updateAvailability(context.getSelectedParticipant());
           return;
         }
@@ -790,6 +1051,7 @@
                 ? "Received the Puppet's current Text Overlay state."
                 : "Puppet confirmed: Text Overlay changes applied.";
         updateAvailability(peer);
+        if (action === "sync") requestWatermarkState(peer);
       }
 
       textInput.addEventListener("input", () => {
@@ -806,6 +1068,22 @@
       clearButton.addEventListener("click", clearOverlay);
       saveOverlayButton.addEventListener("click", saveCurrentOverlay);
       newOverlayButton.addEventListener("click", startNewOverlay);
+      wmTextInput.addEventListener("input", () => {
+        wmCounter.textContent = Array.from(wmTextInput.value).length + " / " + SHARED.MAX_WATERMARK_TEXT_CHARS;
+        setWatermarkDraftFromForm();
+      });
+      for (const input of [wmColorInput, wmFontSize.input, wmOpacity.input, wmAngle.input,
+        wmSpacingX.input, wmSpacingY.input, wmWeight.input, wmEffect.input, wmOffsetX.input, wmOffsetY.input]) {
+        input.addEventListener("input", setWatermarkDraftFromForm);
+        input.addEventListener("change", setWatermarkDraftFromForm);
+      }
+      wmPreviewButton.addEventListener("click", () => {
+        watermarkPreviewVisible = !watermarkPreviewVisible;
+        renderWatermarkButtons();
+        if (watermarkPreviewVisible) renderWatermarkPreview();
+      });
+      wmToggleButton.addEventListener("click", watermarkToggle);
+      wmRestoreButton.addEventListener("click", restoreWatermarkDefaults);
 
       const offSelection = context.onSelectionChange(peer => setPeer(peer, true));
       const offStatus = context.onParticipantStatus(peer => {
@@ -821,11 +1099,15 @@
         previewFrame = requestAnimationFrame(() => {
           previewFrame = null;
           renderPreview();
+          renderWatermarkPreview();
         });
       }
       window.addEventListener("resize", schedulePreview);
       syncForm();
       renderPreview();
+      syncWatermarkForm();
+      renderWatermarkPreview();
+      renderWatermarkRemote();
       renderSavedList();
       setPeer(context.getSelectedParticipant(), true);
 

@@ -3,6 +3,7 @@
 /* Puppet Client centralized layer priorities.
  * One source of truth for stacking order:
  * - Text Overlay and full-screen task overlays sit above the Puppet Client menu.
+ * - The repeating screen watermark sits above game/Blindness/Words but below the Puppet Client menu.
  * - The Puppet Client menu sits above Blindness effects and Words presentation.
  * - Request popups and dialogs sit above the menu.
  * - Startup error badge stays highest.
@@ -14,6 +15,7 @@
     GAME: 0,
     BLINDNESS: 2147483000,
     WORDS: 2147483100,
+    WATERMARK: 2147483200,
     PANEL: 2147483300,
     TEXT_OVERLAY: 2147483360,
     POPUP: 2147483400,
