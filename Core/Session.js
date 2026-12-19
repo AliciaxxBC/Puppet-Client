@@ -78,6 +78,7 @@
       (value.domBlocked === undefined || value.domBlocked === null ||
         (!!value.domBlocked && typeof value.domBlocked === "object" &&
           !!memberNumber(value.domBlocked.by))) &&
+      (value.allowPuppeteerSafemode === undefined || typeof value.allowPuppeteerSafemode === "boolean") &&
       (value.safemode === undefined ||
         (value.safemode && typeof value.safemode === "object" &&
           !Array.isArray(value.safemode))) &&
@@ -161,6 +162,8 @@
         verifiedPeers: [...verifiedPeers],
         notice: lastNotice ? { ...lastNotice } : null,
         domBlocked: !!(record && record.domBlocked),
+        allowPuppeteerSafemode: !!(record && record.allowPuppeteerSafemode === true),
+        safemodePermissionLocked: !!(record && record.allowPuppeteerSafemode === true && record.domBlocked),
         requestsAllowed: !(record && record.allowRequests === false),
         safemode: world && Engine.getSafemode
           ? (() => {
@@ -563,6 +566,24 @@
           return { ok: false, message: "The request could not be sent in this room." };
         }
         return { ok: true, message: "Request sent. It creates no bond unless the target clicks Yes and then Confirm after the three-second confirmation delay." };
+      }
+
+      if (type === "allowSafemodePermission") {
+        if (typeof Engine.setAllowPuppeteerSafemode !== "function") return false;
+        result = Engine.setAllowPuppeteerSafemode(world, ownId, action.enabled === true, nowValue);
+        if (!result || !result.ok) {
+          return { ok: false, message: result?.message || result?.code || "The permission change was rejected." };
+        }
+        saveWorld(result.state);
+        const parentId = localRecord()?.parent && memberNumber(localRecord().parent.memberNumber);
+        if (parentId) sendToPeer({ kind: "bond-sync", record: localRecord() }, parentId, true);
+        return {
+          ok: true,
+          allowPuppeteerSafemode: result.allowPuppeteerSafemode === true,
+          message: result.allowPuppeteerSafemode
+            ? "Your Puppeteer can now turn your Safemode on and off."
+            : "Your Puppeteer can no longer change your Safemode."
+        };
       }
 
       if (type === "block") {

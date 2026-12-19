@@ -38,6 +38,7 @@
       sealedPuppets: [],
       blocked: false,
       domBlocked: null,
+      allowPuppeteerSafemode: false,
       safemode: { enabled: false, override: null, highWater: 0 },
       allowRequests: true,
       blockedMembers: [],
@@ -82,6 +83,8 @@
       Array.isArray(record.sealedPuppets) &&
       (record.blocked === undefined || typeof record.blocked === "boolean") &&
       validDomBlock(record.domBlocked) &&
+      (record.allowPuppeteerSafemode === undefined ||
+        typeof record.allowPuppeteerSafemode === "boolean") &&
       validSafemode(record.safemode) &&
       (record.allowRequests === undefined || typeof record.allowRequests === "boolean") &&
       Array.isArray(record.blockedMembers) &&
@@ -219,6 +222,10 @@
       data.relationship.domBlocked = null;
       migrationChanged = true;
     }
+    if (data.relationship.allowPuppeteerSafemode === undefined) {
+      data.relationship.allowPuppeteerSafemode = false;
+      migrationChanged = true;
+    }
     if (data.relationship.safemode === undefined) {
       data.relationship.safemode = { enabled: false, override: null, highWater: 0 };
       migrationChanged = true;
@@ -230,6 +237,10 @@
     for (const peer of Object.values(data.peers)) {
       if (peer && peer.domBlocked === undefined) {
         peer.domBlocked = null;
+        migrationChanged = true;
+      }
+      if (peer && peer.allowPuppeteerSafemode === undefined) {
+        peer.allowPuppeteerSafemode = false;
         migrationChanged = true;
       }
     }

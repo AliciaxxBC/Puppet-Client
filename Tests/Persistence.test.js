@@ -111,10 +111,11 @@ test("schema 1 account data migrates to schema 2 without losing relationships or
   assert.deepEqual(plain(snapshot.relationship.children), old.relationship.children);
   assert.deepEqual(plain(snapshot.relationship.blockedMembers), ["9"]);
   assert.equal(snapshot.relationship.domBlocked, null);
+  assert.equal(snapshot.relationship.allowPuppeteerSafemode, false);
   assert.deepEqual(plain(snapshot.relationship.safemode), { enabled: false, override: null, highWater: 0 });
   assert.equal(snapshot.lastControlledPeer, null);
   assert.deepEqual(plain(snapshot.peers), {
-    "2": { ...old.peers["2"], domBlocked: null }
+    "2": { ...old.peers["2"], domBlocked: null, allowPuppeteerSafemode: false }
   });
   assert.deepEqual(plain(snapshot.features), old.features);
   assert.deepEqual(plain(snapshot.controlSettings), old.controlSettings);
@@ -124,6 +125,18 @@ test("schema 1 account data migrates to schema 2 without losing relationships or
   // Re-opening migrated data is repeat-safe.
   const second = env.create();
   assert.equal(second.getSnapshot().schemaVersion, 2);
+});
+
+test("Safemode permission is stored on the Puppet account record and defaults off for existing data", () => {
+  const env = loadStorage("1");
+  const store = env.create();
+  const record = store.getRelationshipRecord();
+  assert.equal(record.allowPuppeteerSafemode, false);
+  record.allowPuppeteerSafemode = true;
+  store.saveRelationshipRecord(record);
+  // Reload from the same ExtensionSettings data keeps the permission.
+  const reloaded = env.create();
+  assert.equal(reloaded.getRelationshipRecord().allowPuppeteerSafemode, true);
 });
 
 test("durable relationship journal persists, is idempotent and acknowledges by id", () => {

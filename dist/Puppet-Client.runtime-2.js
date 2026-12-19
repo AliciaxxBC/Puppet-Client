@@ -80,6 +80,7 @@
       (value.domBlocked === undefined || value.domBlocked === null ||
         (!!value.domBlocked && typeof value.domBlocked === "object" &&
           !!memberNumber(value.domBlocked.by))) &&
+      (value.allowPuppeteerSafemode === undefined || typeof value.allowPuppeteerSafemode === "boolean") &&
       (value.safemode === undefined ||
         (value.safemode && typeof value.safemode === "object" &&
           !Array.isArray(value.safemode))) &&
@@ -163,6 +164,8 @@
         verifiedPeers: [...verifiedPeers],
         notice: lastNotice ? { ...lastNotice } : null,
         domBlocked: !!(record && record.domBlocked),
+        allowPuppeteerSafemode: !!(record && record.allowPuppeteerSafemode === true),
+        safemodePermissionLocked: !!(record && record.allowPuppeteerSafemode === true && record.domBlocked),
         requestsAllowed: !(record && record.allowRequests === false),
         safemode: world && Engine.getSafemode
           ? (() => {
@@ -565,6 +568,24 @@
           return { ok: false, message: "The request could not be sent in this room." };
         }
         return { ok: true, message: "Request sent. It creates no bond unless the target clicks Yes and then Confirm after the three-second confirmation delay." };
+      }
+
+      if (type === "allowSafemodePermission") {
+        if (typeof Engine.setAllowPuppeteerSafemode !== "function") return false;
+        result = Engine.setAllowPuppeteerSafemode(world, ownId, action.enabled === true, nowValue);
+        if (!result || !result.ok) {
+          return { ok: false, message: result?.message || result?.code || "The permission change was rejected." };
+        }
+        saveWorld(result.state);
+        const parentId = localRecord()?.parent && memberNumber(localRecord().parent.memberNumber);
+        if (parentId) sendToPeer({ kind: "bond-sync", record: localRecord() }, parentId, true);
+        return {
+          ok: true,
+          allowPuppeteerSafemode: result.allowPuppeteerSafemode === true,
+          message: result.allowPuppeteerSafemode
+            ? "Your Puppeteer can now turn your Safemode on and off."
+            : "Your Puppeteer can no longer change your Safemode."
+        };
       }
 
       if (type === "block") {
@@ -1716,8 +1737,6 @@
     let boundSession = null;
     const actionGates = new Map();
     let actionTickTimer = null;
-    let safemodeTimer = null;
-    let safemodeCountdownNode = null;
     const controlButtons = new Map();
     let selectionUnsubscribe = null;
 
@@ -1781,6 +1800,13 @@
       .pc-tether-countdown{font-size:11.5px;font-weight:600;color:var(--pc-warning);background:var(--pc-warning-bg);border:1px solid var(--pc-warning-border);border-radius:var(--pc-radius-sm);padding:7px 9px;margin:8px 0;line-height:1.4}
       .pc-tether-select{margin:4px 0 8px}
       .pc-tether-safety{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+      .pc-tether-perm{display:inline-flex;align-items:center;gap:7px;min-height:var(--pc-control-h);padding:0 10px;border:1px solid var(--pc-border-strong);border-radius:var(--pc-radius-sm);background:var(--pc-surface-2);color:var(--pc-text);font-size:11.5px;font-weight:600;line-height:1.3;cursor:pointer;user-select:none;transition:border-color var(--pc-ease),background var(--pc-ease),color var(--pc-ease)}
+      .pc-tether-perm:hover{border-color:var(--pc-border-accent)}
+      .pc-tether-perm.locked{border-color:var(--pc-warning-border);background:var(--pc-warning-bg);color:var(--pc-warning);cursor:not-allowed}
+      .pc-tether-perm input.pc-checkbox{width:15px;height:15px;margin:0;accent-color:var(--pc-accent);flex:0 0 auto;cursor:pointer}
+      .pc-tether-perm.locked input.pc-checkbox{cursor:not-allowed;opacity:.85}
+      .pc-tether-perm-lock{font-size:9.5px}
+      .pc-tether-perm-hint{color:var(--pc-warning)}
       .pc-tether-sub{margin-top:10px;padding:10px 11px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px}
       .pc-tether-sub h3{font-size:10px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--pc-text-3);margin:0 0 5px}
       .pc-tether-sub h3::before{display:none}
@@ -1900,10 +1926,6 @@
         clearInterval(actionTickTimer);
         actionTickTimer = null;
       }
-      if (safemodeTimer !== null) {
-        clearInterval(safemodeTimer);
-        safemodeTimer = null;
-      }
     }
 
     function prunePanelActionGates(record, pending) {
@@ -1980,53 +2002,6 @@
       return button;
     }
 
-    function safemodeCountdownText(expiresAt) {
-      const remaining = Math.max(0, expiresAt - Date.now());
-      if (remaining <= 0) return "Temporary Override expired. Safemode is restoring.";
-      const totalSeconds = Math.ceil(remaining / 1000);
-      const minutes = Math.floor(totalSeconds / 60);
-      const seconds = totalSeconds % 60;
-      return "Temporary Override remaining: " +
-        (minutes > 0 ? minutes + "m " : "") + seconds + "s";
-    }
-
-    function stopSafemodeTimer() {
-      if (safemodeTimer !== null) {
-        clearInterval(safemodeTimer);
-        safemodeTimer = null;
-      }
-    }
-
-    function ensureSafemodeTimer(sm) {
-      if (!sm || !sm.overridden || sm.mode !== "temporary" ||
-          !Number.isFinite(sm.expiresAt) || !safemodeCountdownNode) {
-        stopSafemodeTimer();
-        return;
-      }
-      safemodeCountdownNode.textContent = safemodeCountdownText(sm.expiresAt);
-      if (safemodeTimer !== null) return;
-      safemodeTimer = setInterval(() => {
-        if (stopped || !safemodeCountdownNode) return;
-        const current = readSnapshot()?.safemode;
-        if (!current || !current.overridden || current.mode !== "temporary" ||
-            !Number.isFinite(current.expiresAt)) {
-          stopSafemodeTimer();
-          return;
-        }
-        safemodeCountdownNode.textContent = safemodeCountdownText(current.expiresAt);
-        if (current.expiresAt <= Date.now()) stopSafemodeTimer();
-      }, 500);
-    }
-
-    function formatExpiry(ts) {
-      try {
-        if (Number.isFinite(ts) && typeof ROOT.Date === "function") {
-          return new ROOT.Date(ts).toLocaleTimeString();
-        }
-      } catch {}
-      return "";
-    }
-
     function section(title) {
       const node = make("section", "pc-tether-section");
       if (title) node.appendChild(make("h3", "", title));
@@ -2066,6 +2041,69 @@
       container.appendChild(row);
     }
 
+    function renderSafetySection(permissionOn, permissionLocked, hasParent) {
+      const safety = section("Safety");
+      safety.appendChild(make("p", "pc-tether-meta",
+        "Safeword is an emergency escape. It clears your tether and Dom Client block immediately, even if your Puppeteer is offline."));
+      const actions = make("div", "pc-tether-safety");
+      const safeword = make("button", "pc-button pc-button--danger", "Safeword");
+      safeword.type = "button";
+      safeword.disabled = !hasParent;
+      safeword.title = "Emergency release from your current Puppeteer tether";
+      safeword.addEventListener("click", () => {
+        act({ type: "safeword" }, {
+          title: "Safeword used",
+          message: "Your tether and Dom Client block were cleared locally. The other client will reconcile the release when it is online.",
+          isError: false
+        });
+      });
+      actions.appendChild(safeword);
+
+      const permWrap = make("label", "pc-tether-perm" + (permissionLocked ? " locked" : ""));
+      const checkbox = make("input", "pc-checkbox");
+      checkbox.type = "checkbox";
+      checkbox.id = "pc-tether-allow-safemode";
+      checkbox.checked = permissionOn === true;
+      checkbox.disabled = !hasParent || permissionLocked;
+      checkbox.title = permissionLocked
+        ? "Locked while your Safeword is blocked by your DOM."
+        : (hasParent
+          ? "Allow your Puppeteer to turn your Safemode on and off."
+          : "Available while you are tethered to a Puppeteer.");
+      checkbox.addEventListener("change", () => {
+        if (permissionLocked) {
+          checkbox.checked = true;
+          setFeedback("Permission locked", "Locked while your Safeword is blocked by your DOM.", true);
+          return;
+        }
+        if (!hasParent) {
+          checkbox.checked = false;
+          return;
+        }
+        const next = checkbox.checked === true;
+        act({ type: "allowSafemodePermission", enabled: next }, {
+          title: next ? "Safemode permission enabled" : "Safemode permission disabled",
+          message: next
+            ? "Your Puppeteer can now turn your Safemode on and off."
+            : "Your Puppeteer can no longer change your Safemode.",
+          isError: false
+        });
+      });
+      permWrap.append(checkbox, make("span", "pc-tether-perm-label", "Allow Puppeteer to turn off Safemode"));
+      if (permissionLocked) {
+        const lock = make("span", "pc-pill pc-pill--warn pc-tether-perm-lock", "Locked");
+        lock.title = "Locked while your Safeword is blocked by your DOM.";
+        permWrap.appendChild(lock);
+      }
+      actions.appendChild(permWrap);
+      safety.appendChild(actions);
+      if (permissionLocked) {
+        safety.appendChild(make("p", "pc-tether-meta pc-tether-perm-hint",
+          "Locked while your Safeword is blocked by your DOM."));
+      }
+      return safety;
+    }
+
     function renderMain() {
       const current = currentSession();
       const own = ownIdNow();
@@ -2073,6 +2111,8 @@
       const pending = currentPending(snapshot, own);
       const players = roomPlayers();
       const blocked = !!snapshot?.domBlocked || !!record?.domBlocked;
+      const permissionOn = snapshot?.allowPuppeteerSafemode === true || record?.allowPuppeteerSafemode === true;
+      const permissionLocked = !!(permissionOn && (blocked || snapshot?.safemodePermissionLocked === true));
       const ownName = String(ROOT.Player?.Nickname || ROOT.Player?.Name || "Player");
       mainView.replaceChildren();
       controlButtons.clear();
@@ -2149,24 +2189,7 @@
 
       if (blocked) {
         // Only Puppet-side status, Puppeteer information and emergency safety remain.
-        const safetyBlocked = section("Safety");
-        safetyBlocked.appendChild(make("p", "pc-tether-meta",
-          "Safeword is an emergency escape. It clears your tether and the Dom Client block immediately, even if your Puppeteer is offline."));
-        const actions = make("div", "pc-tether-safety");
-        const safeword = make("button", "pc-button pc-button--danger", "Safeword");
-        safeword.type = "button";
-        safeword.disabled = !record?.parent;
-        safeword.title = "Emergency release from your current Puppeteer tether";
-        safeword.addEventListener("click", () => {
-          act({ type: "safeword" }, {
-            title: "Safeword used",
-            message: "Your tether and Dom Client block were cleared locally. The other client will reconcile the release when it is online.",
-            isError: false
-          });
-        });
-        actions.appendChild(safeword);
-        safetyBlocked.appendChild(actions);
-        mainView.appendChild(safetyBlocked);
+        mainView.appendChild(renderSafetySection(permissionOn, permissionLocked, !!record?.parent));
         return;
       }
 
@@ -2402,128 +2425,14 @@
         mainView.appendChild(preferences);
       }
 
-      // Safemode: local self-protection that can be temporarily or permanently overridden.
-      const sm = snapshot?.safemode || {
-        enabled: false, protected: false, overridden: false,
-        mode: null, expiresAt: null, remainingMs: null
-      };
-      const safemodeSection = section("Safemode");
-      if (!sm.enabled) {
-        safemodeSection.appendChild(make("p", "pc-tether-meta",
-          "Safemode is off. When enabled, Safemode blocks new tether requests and accepts until you override it. Release and Safeword are never blocked."));
-        const actions = make("div", "pc-tether-actions");
-        const enable = make("button", "pc-button pc-button--primary", "Enable Safemode");
-        enable.type = "button";
-        enable.addEventListener("click", () => {
-          act({ type: "safemode", enabled: true }, {
-            title: "Safemode enabled",
-            message: "New tether requests and accepts are blocked until you choose a Temporary Override or Permanent Override.",
-            isError: false
-          });
-        });
-        actions.appendChild(enable);
-        safemodeSection.appendChild(actions);
-        stopSafemodeTimer();
-      } else if (sm.protected) {
-        safemodeSection.appendChild(make("p", "pc-tether-meta",
-          "Safemode is active. New tether requests and accepts are blocked. Release and Safeword keep working."));
-        const actions = make("div", "pc-tether-actions");
-        const duration = make("select", "pc-select pc-tether-select");
-        duration.setAttribute("aria-label", "Temporary Override duration");
-        for (const option of [
-          [60_000, "1 minute"],
-          [15 * 60_000, "15 minutes"],
-          [60 * 60_000, "1 hour"],
-          [8 * 60 * 60_000, "8 hours"],
-          [24 * 60 * 60_000, "24 hours"],
-          [7 * 24 * 60 * 60_000, "7 days"]
-        ]) {
-          const item = make("option", "", option[1]);
-          item.value = String(option[0]);
-          duration.appendChild(item);
-        }
-        duration.value = String(15 * 60_000);
-        const temporary = make("button", "pc-button", "Temporary Override");
-        temporary.type = "button";
-        temporary.addEventListener("click", () => {
-          const durationMs = Number(duration.value);
-          act({ type: "safemode-override", mode: "temporary", durationMs }, {
-            title: "Temporary Override started",
-            message: "Safemode turns off for the selected duration, then returns automatically.",
-            isError: false
-          });
-        });
-        const permanent = make("button", "pc-button", "Permanent Override");
-        permanent.type = "button";
-        permanent.title = "Turn Safemode off until you restore it manually.";
-        permanent.addEventListener("click", () => {
-          act({ type: "safemode-override", mode: "permanent" }, {
-            title: "Permanent Override active",
-            message: "Safemode is off until you choose Restore Safemode.",
-            isError: false
-          });
-        });
-        actions.append(duration, temporary, permanent);
-        safemodeSection.appendChild(actions);
-        stopSafemodeTimer();
-      } else {
-        const modeText = sm.mode === "permanent" ? "permanently" : "temporarily";
-        safemodeSection.appendChild(make("p", "pc-tether-meta",
-          "Safemode is overridden " + modeText + ". " +
-          (sm.mode === "permanent"
-            ? "It stays off until you choose Restore Safemode."
-            : "Safemode returns automatically when the temporary override expires.")));
-        if (Number.isFinite(sm.expiresAt)) {
-          const expiryTime = formatExpiry(sm.expiresAt);
-          safemodeSection.appendChild(make("p", "pc-tether-meta",
-            expiryTime ? "Temporary Override expires at " + expiryTime + "." : "Temporary Override has a saved absolute expiry."));
-        }
-        safemodeCountdownNode = make("p", "pc-tether-countdown", "");
-        safemodeCountdownNode.textContent = safemodeCountdownText(sm.expiresAt);
-        safemodeSection.appendChild(safemodeCountdownNode);
-        ensureSafemodeTimer(sm);
-        const actions = make("div", "pc-tether-actions");
-        const restore = make("button", "pc-button pc-button--primary", "Restore Safemode");
-        restore.type = "button";
-        restore.addEventListener("click", () => {
-          act({ type: "safemode-override", mode: "off" }, {
-            title: "Safemode restored",
-            message: "Safemode is active again and blocks new tether requests and accepts.",
-            isError: false
-          });
-        });
-        actions.appendChild(restore);
-        safemodeSection.appendChild(actions);
-      }
-      mainView.appendChild(safemodeSection);
-
       // Safety: always separate and always available while tethered.
-      const safety = section("Safety");
-      safety.appendChild(make("p", "pc-tether-meta",
-        "Safeword is an emergency escape from your current Puppeteer. It clears your tether and Dom Client block immediately, even if they are offline."));
-      const safetyActions = make("div", "pc-tether-safety");
-      const safeword = make("button", "pc-button pc-button--danger", "Safeword");
-      safeword.type = "button";
-      safeword.disabled = !record?.parent;
-      safeword.title = "Emergency release from your current Puppeteer tether";
-      safeword.addEventListener("click", () => {
-        act({ type: "safeword" }, {
-          title: "Safeword used",
-          message: "Your tether and Dom Client block were cleared locally. The other client will reconcile the release when it is online.",
-          isError: false
-        });
-      });
-      safetyActions.appendChild(safeword);
-      safety.appendChild(safetyActions);
-      mainView.appendChild(safety);
+      mainView.appendChild(renderSafetySection(permissionOn, permissionLocked, !!record?.parent));
       refreshControlButtons();
     }
 
     function render() {
       if (stopped) return;
       stopCountdown();
-      stopSafemodeTimer();
-      safemodeCountdownNode = null;
       snapshot = readSnapshot();
       const own = ownIdNow();
       const record = snapshot?.record || null;

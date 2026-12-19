@@ -879,6 +879,32 @@ test("Safemode blocks requests and accepts until a temporary or permanent overri
   assert.equal(Bond.getSafemode(state, "2", 200_001).protected, true);
 });
 
+test("Safemode permission defaults off, belongs to the Puppet and resets with the bond", () => {
+  let state = makeBond(createAccounts("1", "2", "3"), "1", "2", "perm-default", 0);
+  assert.equal(Bond.snapshot(state, "2").allowPuppeteerSafemode, false);
+  // An account without an active Puppeteer cannot enable the permission.
+  mustFail(Bond.setAllowPuppeteerSafemode(state, "3", true, 100_000), "NOT_BONDED");
+  state = must(Bond.setAllowPuppeteerSafemode(state, "2", true, 100_000));
+  assert.equal(Bond.snapshot(state, "2").allowPuppeteerSafemode, true);
+  state = must(Bond.setAllowPuppeteerSafemode(state, "2", false, 100_001));
+  assert.equal(Bond.snapshot(state, "2").allowPuppeteerSafemode, false);
+  // Release clears the permission and a new Puppeteer never inherits it.
+  state = must(Bond.setAllowPuppeteerSafemode(state, "2", true, 100_002));
+  state = must(Bond.releaseBond(state, "1", "2", 106_000, 103_000));
+  assert.equal(Bond.snapshot(state, "2").allowPuppeteerSafemode, false);
+  state = makeBond(state, "3", "2", "perm-rebond", 200_000);
+  assert.equal(Bond.snapshot(state, "2").allowPuppeteerSafemode, false);
+  // Missing values hydrate as disabled; invalid values are rejected.
+  const legacy = Bond.snapshot(state, "2");
+  delete legacy.allowPuppeteerSafemode;
+  const hydrated = Bond.hydrateWorld([legacy]);
+  assert.equal(hydrated.ok, true, hydrated.code);
+  assert.equal(hydrated.state.accounts["2"].allowPuppeteerSafemode, false);
+  const invalid = Bond.snapshot(state, "2");
+  invalid.allowPuppeteerSafemode = "yes";
+  assert.equal(Bond.hydrateWorld([invalid]).ok, false);
+});
+
 test("Safeword still works while Safemode is active and protects unrelated tethers", () => {
   let state = makeBond(createAccounts("1", "2", "3"), "1", "2", "safe-safeword", 0);
   state = makeBond(state, "1", "3", "safe-other", 100_000);

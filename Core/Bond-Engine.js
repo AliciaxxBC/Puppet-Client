@@ -54,6 +54,7 @@
       sealedPuppets: [],
       blocked: false,
       domBlocked: null,
+      allowPuppeteerSafemode: false,
       safemode: { enabled: false, override: null, highWater: 0 },
       allowRequests: true,
       blockedMembers: [],
@@ -695,6 +696,9 @@
     puppeteer.children = puppeteer.children.filter(item => item.memberNumber !== puppetId);
     const hadParent = puppet.parent && puppet.parent.memberNumber === puppeteerId;
     if (hadParent) puppet.parent = null;
+    // A permission belongs to one relationship only; a released/new Puppet
+    // must never inherit an old Puppeteer's Safemode permission.
+    if (hadParent) puppet.allowPuppeteerSafemode = false;
     const hadSeal = puppet.seal && puppet.seal.puppeteer === puppeteerId;
     if (hadSeal) puppet.seal = null;
     const hadDomBlock = puppet.domBlocked && puppet.domBlocked.by === puppeteerId;
@@ -709,6 +713,7 @@
       const puppet = state.accounts[tx.target];
       puppeteer.children.push({ memberNumber: tx.target, bondId: tx.bondId });
       puppet.parent = { memberNumber: tx.requester, bondId: tx.bondId };
+      puppet.allowPuppeteerSafemode = false;
       puppeteer.children.sort((a, b) => Number(a.memberNumber) - Number(b.memberNumber));
       puppeteer.revision += 1;
       puppet.revision += 1;
@@ -720,6 +725,7 @@
       const newPuppet = state.accounts[puppeteerId];
       newPuppeteer.children.push({ memberNumber: puppeteerId, bondId: tx.bondId });
       newPuppet.parent = { memberNumber: puppetId, bondId: tx.bondId };
+      newPuppet.allowPuppeteerSafemode = false;
       newPuppeteer.children.sort((a, b) => Number(a.memberNumber) - Number(b.memberNumber));
       newPuppeteer.revision += 1;
       newPuppet.revision += 1;
@@ -866,6 +872,26 @@
     record.allowRequests = enabledRaw;
     record.revision += 1;
     return success(state, { allowRequests: enabledRaw, cancelledTransactions });
+  }
+
+  function setAllowPuppeteerSafemode(world, actorRaw, enabledRaw, now) {
+    const actor = memberNumber(actorRaw);
+    if (!actor || typeof enabledRaw !== "boolean" || !validNow(now)) {
+      return failure(world, "INVALID_ARGUMENT", "A valid member number, boolean permission state and timestamp are required.");
+    }
+    const state = clone(world);
+    const record = ensureAccount(state, actor);
+    const current = record.allowPuppeteerSafemode === true;
+    if (current === enabledRaw) {
+      return success(state, { allowPuppeteerSafemode: current, changed: false });
+    }
+    const parentId = record.parent && memberNumber(record.parent.memberNumber);
+    if (enabledRaw && (!parentId || !activeBond(state, parentId, actor))) {
+      return failure(world, "NOT_BONDED", "Allow this only while you have an active Puppeteer.");
+    }
+    record.allowPuppeteerSafemode = enabledRaw;
+    record.revision += 1;
+    return success(state, { allowPuppeteerSafemode: enabledRaw, changed: true });
   }
 
   function getSafemode(world, actorRaw, now) {
@@ -1419,6 +1445,11 @@
           at: Number.isFinite(rawRecord.domBlocked.at) ? rawRecord.domBlocked.at : 0
         };
       }
+      if (rawRecord.allowPuppeteerSafemode === undefined) {
+        state.accounts[id].allowPuppeteerSafemode = false;
+      } else if (typeof rawRecord.allowPuppeteerSafemode !== "boolean") {
+        return failure(state, "ACCOUNT_RECORD_INVALID", "An account record has an invalid Allow Puppeteer to turn off Safemode value.");
+      }
       if (rawRecord.allowRequests === undefined) state.accounts[id].allowRequests = true;
       else if (typeof rawRecord.allowRequests !== "boolean") {
         return failure(state, "ACCOUNT_RECORD_INVALID", "An account record has an invalid Allow Tether Requests value.");
@@ -1508,6 +1539,7 @@
     expireTransactions,
     releaseBond,
     setAllowRequests,
+    setAllowPuppeteerSafemode,
     getSafemode,
     setSafemode,
     setSafemodeOverride,

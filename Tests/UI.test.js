@@ -595,6 +595,39 @@ test("direct Safemode controls are removed from Tethering while Safeword stays a
   mounted.unmount();
 });
 
+test("Allow Puppeteer to turn off Safemode checkbox sits beside Safeword and defaults off", () => {
+  const env = createHarness();
+  const session = createFakeSession({
+    snapshot: baseSnapshot({ parent: { memberNumber: "2", name: "Alice" } })
+  });
+  env.window.PuppetBondSession = session.api;
+  const mounted = env.mount();
+  const texts = env.allTexts();
+  assert.ok(texts.includes("Allow Puppeteer to turn off Safemode"), "exact label is shown");
+  const safety = collect(env.workspace).find(node =>
+    node.tagName === "SECTION" && collect(node).some(child => child.textContent === "Safety")
+  );
+  assert.ok(safety, "Safety section exists");
+  assert.ok(collect(safety).some(node => node.tagName === "BUTTON" && node.textContent === "Safeword"));
+  const checkbox = collect(safety).find(node => node.tagName === "INPUT" && node.type === "checkbox");
+  assert.ok(checkbox, "permission checkbox exists beside Safeword");
+  assert.equal(checkbox.checked, false, "permission defaults off");
+  assert.equal(checkbox.disabled, false, "unchecked permission is editable");
+  assert.ok(collect(safety).some(node => node.textContent === "Allow Puppeteer to turn off Safemode"));
+  checkbox.checked = true;
+  checkbox.dispatch("change");
+  assert.deepEqual(session.actions.at(-1), { type: "allowSafemodePermission", enabled: true });
+  session.api.emit(baseSnapshot({ parent: { memberNumber: "2", name: "Alice" }, allowPuppeteerSafemode: true }, {
+    allowPuppeteerSafemode: true
+  }));
+  const checked = collect(env.workspace).find(node => node.tagName === "INPUT" && node.type === "checkbox");
+  assert.equal(checked.checked, true, "enabled permission stays checked");
+  checked.checked = false;
+  checked.dispatch("change");
+  assert.deepEqual(session.actions.at(-1), { type: "allowSafemodePermission", enabled: false });
+  mounted.unmount();
+});
+
 test("journal health warning is shown without deleting events or exposing a manual button", () => {
   const env = createHarness();
   const session = createFakeSession({

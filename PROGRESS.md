@@ -339,3 +339,11 @@ Branch: `main` (latest `main` at `fb5593e`, v0.12.0).
 - `UI/Tethering-Panel.js`: removed the Safemode section (Enable Safemode, Temporary Override/Permanent Override, Restore Safemode, countdown), its exclusive timer state/functions and render calls. Safemode engine, storage, Session local actions `safemode`/`safemode-override`, and Safeword are unchanged.
 - `Tests/UI.test.js`: replaced the old Safemode UI test with a regression test that asserts no direct Safemode controls remain in Tethering and Safeword still works.
 - Tests: `node --check UI/Tethering-Panel.js` pass; `node --test Tests/UI.test.js` 8 pass, 0 fail.
+
+### Stage 2 — Permission field, checkbox and persistence
+
+- `Core/Bond-Engine.js`: added own-record `allowPuppeteerSafemode` (default `false`), `setAllowPuppeteerSafemode(world, actor, enabled, now)` (Puppet-owned; enabling requires an active Puppeteer bond; rejects with `NOT_BONDED` otherwise), hydrate validation/defaulting, and reset to `false` when a bond is removed, created or swapped so an old Puppeteer cannot inherit it.
+- `Core/Storage.js`: additive field in `emptyRelationship`, validation in `validRelationship`, migration default `false` for existing relationship and peer records.
+- `Core/Session.js`: snapshot exposes `allowPuppeteerSafemode` / `safemodePermissionLocked`; local action `allowSafemodePermission` calls the engine, saves, and sends `bond-sync` to the current Puppeteer so the peer snapshot updates.
+- `UI/Tethering-Panel.js`: added the checkbox beside Safeword inside the shared Safety section (also shown while Dom Client blocked), exact label `Allow Puppeteer to turn off Safemode`, default unchecked, compact `.pc-tether-perm` styling with ready locked-state styling. No Puppeteer-side permission grant exists.
+- Tests: new engine default/ownership/reset/hydrate test, storage persistence/default test, UI checkbox label/default/toggle test. `npm run build:bundles` pass (dist regenerated, covers Stage 1 UI cleanup); `npm test` = 115 pass, 0 fail.
