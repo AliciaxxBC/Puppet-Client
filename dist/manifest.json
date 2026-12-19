@@ -1,7 +1,7 @@
 {
   "manifestVersion": 1,
   "channel": "main",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "buildId": "64df3b5902f05be5",
   "minLoaderVersion": "0.10.1",
   "bundles": [
