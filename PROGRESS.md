@@ -206,3 +206,14 @@ Branch `main`.
 - Documentation: `AI_STATE.txt` (sections A–J updated, new section K for Task 5 architecture/rules/limitations), `Documentation/PROJECT_SPEC.md`, `Documentation/TETHERING_SPEC.md` (Open Control, watermark layering, verification), `Documentation/FILE_INVENTORY.md`, `README.md`.
 - Production checks: `npm run build:bundles`, `npm test` (111 pass, 0 fail), `node --check` on loader, changed sources and all four bundles, `git diff --exit-code -- dist`.
 - Remaining limitations: live Bondage Club verification NOT TESTED (real browser layout, SVG background rendering, live room/beep delivery, ExtensionSettings sync, real multi-account flows). Beep transport still has its pre-existing 900-character packet limit for cross-room commands; saved overlays accommodate typical text/config sizes.
+
+### Task 5 commit SHAs (all pushed to `main`)
+
+- Stage 1 — `9c26190` feat: select Puppet and open Control from Tethering in one step
+- Stage 2 — `213576c` feat: reusable saved Text Overlays with edit, apply and delete
+- Stage 3 — `10e7fc6` feat: advanced Text Overlay styling with shared validation and preview
+- Stage 4 — `782d29d` feat: full-screen repeating watermark overlay with remote control
+- Stage 5 — `da7f87c` polish: consistent target wording, live status and accessibility hints
+- Stage 6 — `b889f25` perf: reuse saved overlay rows instead of rebuilding on status changes
+- Stage 7 — `d393533` chore: release 0.11.0 with docs for Tethering workflow, Text Overlay and watermark
+- Hosted `main` verification after Stage 7: `dist/manifest.json`, bootstrap and runtime-1/2/3 matched the committed files byte-for-byte (SHA-256); hosted `Puppet-Client.user.js` reports `@version 0.11.0` and `LOADER_VERSION="0.11.0"`.
