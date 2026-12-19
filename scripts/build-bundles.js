@@ -34,6 +34,7 @@ const BUNDLES = {
   ],
   "dist/Puppet-Client.runtime-3.js": [
     "Features/Executors/Words.js",
+    "Features/Text-Overlay-Shared.js",
     "Features/Executors/Text-Overlay.js",
     "Features/Controls/Luck.js",
     "Features/Controls/Sedate.js",

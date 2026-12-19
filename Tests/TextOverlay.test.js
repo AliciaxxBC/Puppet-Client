@@ -9,6 +9,8 @@ const vm = require("node:vm");
 const root = path.resolve(__dirname, "..");
 const storageSource = fs.readFileSync(path.join(root, "Core/Storage.js"), "utf8");
 const controlSource = fs.readFileSync(path.join(root, "Features/Controls/Text-Overlay.js"), "utf8");
+const sharedSource = fs.readFileSync(path.join(root, "Features/Text-Overlay-Shared.js"), "utf8");
+const executorSource = fs.readFileSync(path.join(root, "Features/Executors/Text-Overlay.js"), "utf8");
 
 function plain(value) {
   return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
@@ -147,6 +149,7 @@ function createControlHarness(options = {}) {
     setStatus(message) { statuses.push(String(message)); }
   };
   const sandbox = vm.createContext({ window, document, console, requestAnimationFrame: window.requestAnimationFrame, cancelAnimationFrame: window.cancelAnimationFrame, Date, Math, setTimeout, clearTimeout });
+  vm.runInContext(sharedSource, sandbox, { filename: "Features/Text-Overlay-Shared.js" });
   vm.runInContext(controlSource, sandbox, { filename: "Features/Controls/Text-Overlay.js" });
   assert.ok(control, "Text Overlay control must register");
   const cleanup = control.mount(context, workspace);
@@ -173,6 +176,8 @@ function createControlHarness(options = {}) {
   return {
     window, workspace, document, sent, statuses, library, context, cells: { controlSettings },
     find, buttons, button, savedList, rows, row,
+    byLabel: label => find(node => node.getAttribute("aria-label") === label),
+    previewText: () => find(node => node.className === "lto-preview-text"),
     textInput: () => find(node => node.tagName === "TEXTAREA"),
     nameInput: () => find(node => node.tagName === "INPUT" && node.getAttribute("aria-label") === "Saved overlay name"),
     status: () => find(node => node.className === "lto-status"),
@@ -333,5 +338,289 @@ test("applying a saved overlay is refused when the Puppet tether is no longer ve
   env.button("Delete", env.row("One")).click();
   env.button("Confirm delete", env.row("One")).click();
   assert.equal(env.sent.length, 0, "no command is sent for an unverified tether");
+  env.unmount();
+});
+
+function createExecutorHarness(options = {}) {
+  const document = {
+    createElement(tag) { return new FakeElement(tag); },
+    documentElement: new FakeElement("html")
+  };
+  const featureState = new Map(Object.entries(options.stored || {}));
+  const accountStore = {
+    getFeatureState(id) { return featureState.has(id) ? plain(featureState.get(id)) : null; },
+    setFeatureState(id, value) { featureState.set(id, plain(value)); return true; }
+  };
+  const commands = new Map();
+  const listeners = {};
+  let presenceProvider = null;
+  const puppet = {
+    registerCommand(name, handler) {
+      commands.set(name, handler);
+      return () => commands.delete(name);
+    },
+    registerPresenceProvider(provider) {
+      presenceProvider = provider;
+      return () => { presenceProvider = null; };
+    }
+  };
+  let moduleDefinition = null;
+  const window = {
+    console,
+    document,
+    innerHeight: 900,
+    innerWidth: 1600,
+    PuppetClientLayers: { TEXT_OVERLAY: 1234 },
+    PuppetClientAccountStore: accountStore,
+    PuppetClientPuppetFeatures: {
+      registerModule(definition) { moduleDefinition = definition; return () => { moduleDefinition = null; }; }
+    },
+    addEventListener(type, handler) { (listeners[type] ||= []).push(handler); },
+    removeEventListener(type, handler) {
+      if (listeners[type]) listeners[type] = listeners[type].filter(item => item !== handler);
+    },
+    setTimeout,
+    clearTimeout
+  };
+  const sandbox = vm.createContext({ window, document, console, setTimeout, clearTimeout, Date, Math });
+  vm.runInContext(sharedSource, sandbox, { filename: "Features/Text-Overlay-Shared.js" });
+  vm.runInContext(executorSource, sandbox, { filename: "Features/Executors/Text-Overlay.js" });
+  assert.ok(moduleDefinition && moduleDefinition.id === "text-overlay", "executor must register its module");
+  const cleanup = moduleDefinition.register(puppet);
+  const layer = () => document.documentElement.children.find(node => node.id === "pc-text-overlay") || null;
+  const textNode = () => {
+    const host = layer();
+    return host ? host.children.find(node => node.id === "pc-text-overlay-text") || null : null;
+  };
+  return {
+    window, document, featureState, commands, puppet, cleanup, layer, textNode,
+    presence: () => (presenceProvider ? presenceProvider() : null),
+    set: payload => commands.get("textOverlay.set")(payload),
+    get: () => commands.get("textOverlay.get")(),
+    clear: () => commands.get("textOverlay.clear")(),
+    mountAgain() {
+      const next = moduleDefinition.register(puppet);
+      return next;
+    }
+  };
+}
+
+const CORE_PAYLOAD = {
+  enabled: true, text: "Hello", color: "#ffffff", font: "system",
+  fontSize: 4, position: "center", offsetX: 0, offsetY: 0
+};
+
+test("executor accepts legacy payloads with safe advanced defaults and renders text safely", () => {
+  const env = createExecutorHarness();
+  const result = env.set(CORE_PAYLOAD);
+  assert.equal(result.enabled, true);
+  assert.equal(result.opacity, 100);
+  assert.equal(result.weight, "semibold");
+  assert.equal(result.align, "auto");
+  assert.equal(result.lineHeight, 1.2);
+  assert.equal(result.letterSpacing, 0);
+  assert.equal(result.maxWidth, 90);
+  assert.equal(result.effect, "none");
+  assert.equal(result.bg, 0);
+
+  const host = env.layer();
+  const node = env.textNode();
+  assert.ok(host && node, "overlay layer and text node must be created");
+  assert.equal(host.style.position, "fixed");
+  assert.equal(host.style.pointerEvents, "none");
+  assert.equal(host.style.zIndex, "1234");
+  assert.equal(node.textContent, "Hello");
+  assert.equal(node.style.opacity, "1");
+  assert.equal(node.style.fontWeight, "600");
+  assert.equal(node.style.fontSize, "36px");
+  assert.equal(node.style.maxWidth, "90%");
+  assert.equal(node.style.textAlign, "center");
+  assert.equal(node.style.textShadow, "none");
+  assert.equal(node.style.backgroundColor, "transparent");
+
+  // Markup-like text is shown literally, never parsed as HTML.
+  env.set({ ...CORE_PAYLOAD, text: "<img src=x onerror=alert(1)>" });
+  assert.equal(env.textNode().textContent, "<img src=x onerror=alert(1)>");
+  assert.equal(env.textNode().innerHTML, undefined);
+  env.cleanup();
+});
+
+test("executor validates incoming settings and applies safe defaults for invalid advanced values", () => {
+  const env = createExecutorHarness();
+  env.set({
+    ...CORE_PAYLOAD,
+    text: "Styled",
+    opacity: 35, weight: "bold", align: "right", lineHeight: 1.6,
+    letterSpacing: 3, maxWidth: 60, effect: "outline", bg: 40
+  });
+  let node = env.textNode();
+  assert.equal(node.style.opacity, "0.35");
+  assert.equal(node.style.fontWeight, "800");
+  assert.equal(node.style.textAlign, "right");
+  assert.equal(node.style.lineHeight, "1.6");
+  assert.equal(node.style.letterSpacing, "3px");
+  assert.equal(node.style.maxWidth, "60%");
+  assert.ok(node.style.textShadow.includes("#000"), "outline effect is rendered as a safe shadow string");
+  assert.equal(node.style.backgroundColor, "rgba(0,0,0,0.4)");
+  assert.notEqual(node.style.padding, "0");
+
+  // Out-of-range or unknown advanced fields become defaults, never CSS/JS injection.
+  env.set({
+    ...CORE_PAYLOAD,
+    opacity: 999, weight: "url(javascript:alert(1))", align: "justify",
+    lineHeight: -4, letterSpacing: 999, maxWidth: 1, effect: "<script>", bg: -20
+  });
+  node = env.textNode();
+  assert.equal(node.style.opacity, "1");
+  assert.equal(node.style.fontWeight, "600");
+  assert.equal(node.style.textAlign, "center");
+  assert.equal(node.style.lineHeight, "1.2");
+  assert.equal(node.style.letterSpacing, "0px");
+  assert.equal(node.style.maxWidth, "90%");
+  assert.equal(node.style.textShadow, "none");
+  assert.equal(node.style.backgroundColor, "transparent");
+
+  // Invalid core settings are rejected and leave the last valid state in place.
+  for (const bad of [
+    null,
+    { ...CORE_PAYLOAD, enabled: "yes" },
+    { ...CORE_PAYLOAD, text: "" },
+    { ...CORE_PAYLOAD, text: "x".repeat(281) },
+    { ...CORE_PAYLOAD, color: "red" },
+    { ...CORE_PAYLOAD, font: "evil" },
+    { ...CORE_PAYLOAD, fontSize: 99 },
+    { ...CORE_PAYLOAD, position: "everywhere" },
+    { ...CORE_PAYLOAD, offsetX: 50 },
+    { ...CORE_PAYLOAD, offsetY: 1.5 }
+  ]) {
+    assert.throws(() => env.set(bad), /Text Overlay|Text |colour|font|Select|offset|size/i);
+  }
+  assert.equal(env.get().text, "Hello");
+  env.cleanup();
+});
+
+test("executor persists advanced state, restores it on remount, and cleans up layers and commands", () => {
+  const env = createExecutorHarness();
+  env.set({ ...CORE_PAYLOAD, text: "Persist", opacity: 55, weight: "normal", effect: "shadow", bg: 25 });
+  const stored = env.featureState.get("text-overlay");
+  assert.equal(stored.opacity, 55);
+  assert.equal(stored.weight, "normal");
+  assert.equal(stored.effect, "shadow");
+  assert.equal(stored.bg, 25);
+  assert.equal(stored.revision, 1);
+  assert.equal(env.presence().textOverlay.opacity, 55);
+  env.cleanup();
+  assert.equal(env.layer(), null, "cleanup removes the overlay layer");
+  assert.equal(env.commands.has("textOverlay.set"), false, "cleanup unregisters commands");
+  assert.equal(env.presence(), null);
+
+  // Remount with previously saved state: the overlay restores immediately.
+  const restored = createExecutorHarness({ stored: { "text-overlay": stored } });
+  assert.equal(restored.textNode().textContent, "Persist");
+  assert.equal(restored.textNode().style.opacity, "0.55");
+  assert.equal(restored.get().revision, 1);
+  restored.clear();
+  assert.equal(restored.layer(), null, "clear hides and removes the overlay");
+  assert.equal(restored.featureState.get("text-overlay").enabled, false);
+  restored.cleanup();
+});
+
+
+test("control advanced settings update live preview, saved overlays and the outgoing command", () => {
+  const env = createControlHarness();
+  env.textInput().value = "Styled";
+  env.textInput().dispatch("input");
+
+  const opacity = env.byLabel("Text opacity");
+  const weight = env.byLabel("Font weight");
+  const align = env.byLabel("Text alignment");
+  const lineHeight = env.byLabel("Line spacing");
+  const letterSpacing = env.byLabel("Letter spacing");
+  const maxWidth = env.byLabel("Maximum text width");
+  const effect = env.byLabel("Text outline or shadow");
+  const bg = env.byLabel("Background darkness");
+  for (const input of [opacity, weight, align, lineHeight, letterSpacing, maxWidth, effect, bg]) assert.ok(input);
+
+  opacity.value = "35";
+  opacity.dispatch("input");
+  weight.value = "bold";
+  weight.dispatch("change");
+  align.value = "right";
+  align.dispatch("change");
+  lineHeight.value = "1.6";
+  lineHeight.dispatch("input");
+  letterSpacing.value = "2";
+  letterSpacing.dispatch("input");
+  maxWidth.value = "60";
+  maxWidth.dispatch("input");
+  effect.value = "outline";
+  effect.dispatch("change");
+  bg.value = "40";
+  bg.dispatch("input");
+  // Flush the single pending animation-frame preview update.
+  for (const frame of env.window.__frames.splice(0)) frame();
+
+  const preview = env.previewText();
+  assert.equal(preview.style.opacity, "0.35");
+  assert.equal(preview.style.fontWeight, "800");
+  assert.equal(preview.style.textAlign, "right");
+  assert.equal(preview.style.lineHeight, "1.6");
+  assert.equal(preview.style.maxWidth, "60%");
+  assert.ok(preview.style.textShadow.includes("#000"));
+  assert.equal(preview.style.backgroundColor, "rgba(0,0,0,0.4)");
+
+  // Save and verify the settings are stored in the reusable overlay.
+  env.nameInput().value = "Styled";
+  env.button("Save new").click();
+  const savedConfig = env.library.value.items[0].config;
+  assert.equal(savedConfig.opacity, 35);
+  assert.equal(savedConfig.weight, "bold");
+  assert.equal(savedConfig.align, "right");
+  assert.equal(savedConfig.lineHeight, 1.6);
+  assert.equal(savedConfig.letterSpacing, 2);
+  assert.equal(savedConfig.maxWidth, 60);
+  assert.equal(savedConfig.effect, "outline");
+  assert.equal(savedConfig.bg, 40);
+
+  // Apply sends every advanced field to the Puppet.
+  env.button("Apply", env.row("Styled")).click();
+  assert.equal(env.sent.length, 1);
+  assert.equal(env.sent[0].command, "textOverlay.set");
+  assert.equal(env.sent[0].payload.enabled, true);
+  assert.equal(env.sent[0].payload.opacity, 35);
+  assert.equal(env.sent[0].payload.effect, "outline");
+  assert.equal(env.sent[0].payload.bg, 40);
+  env.unmount();
+});
+
+test("legacy saved overlay and legacy Puppet response load with default advanced values", () => {
+  const library = {
+    value: {
+      version: 1,
+      items: [{
+        id: "ov-legacy", name: "Old",
+        config: { enabled: false, text: "Old message", color: "#00ff00", font: "mono", fontSize: 3, position: "top-left", offsetX: 1, offsetY: -1 }
+      }]
+    }
+  };
+  const env = createControlHarness({ library });
+  env.button("Edit", env.row("Old")).click();
+  assert.equal(env.byLabel("Text opacity").value, "100");
+  assert.equal(env.byLabel("Font weight").value, "semibold");
+  assert.equal(env.byLabel("Text outline or shadow").value, "none");
+  env.button("Update").click();
+  const updated = env.library.value.items[0].config;
+  assert.equal(updated.opacity, 100);
+  assert.equal(updated.maxWidth, 90);
+  assert.equal(updated.text, "Old message");
+
+  // An older Puppet response without advanced fields still confirms successfully.
+  env.button("Apply", env.row("Old")).click();
+  env.response(env.sent[0].requestId, {
+    enabled: true, text: "Old message", color: "#00ff00", font: "mono", fontSize: 3,
+    position: "top-left", offsetX: 1, offsetY: -1
+  });
+  assert.ok(env.status().textContent.includes("Puppet confirmed"));
+  assert.equal(env.byLabel("Text opacity").value, "100");
   env.unmount();
 });

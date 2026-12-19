@@ -169,3 +169,11 @@ Branch `main`.
 - `Features/Controls/Text-Overlay.js`: compact **Saved overlays** list (up to 20 entries, name + Edit/Apply/Delete), optional overlay name field, **Save new** / **Update** / **New** editor states, two-click delete confirmation (never clears the remote screen), Apply reuses `textOverlay.set` with `enabled: true` through the existing permission checks. Saved templates store `enabled: false` so templates are not active overlays. Empty/oversized text rejected; Unicode preserved.
 - `Tests/TextOverlay.test.js` (new, wired into `npm test`): storage library persistence/validation; create/edit/apply/delete without duplicates; persistence across remount; 20-entry limit; unverified tether refuses Apply.
 - Tests: `npm run build:bundles`, `npm test` (101 pass). Live Bondage Club: NOT TESTED.
+
+### Stage 3 details — Advanced Text Overlay customisation
+
+- `Features/Text-Overlay-Shared.js` (new, runtime-3 before executor/control): single source for font/position tables, overlay defaults, lenient `sanitiseOverlay`, strict `normaliseOverlay`, `coordinates`, and `textStyles` (opacity, weight, alignment, line height, letter spacing, max width, outline/shadow, background darkness, safe wrapping). Loaded by both receiver and controller so rendering and validation match.
+- `Features/Executors/Text-Overlay.js`: validates core fields strictly, accepts legacy payloads, gives advanced fields safe defaults, renders only via `textContent` and whitelisted style values (no HTML/CSS/JS injection). Removes layer on off/cleanup.
+- `Features/Controls/Text-Overlay.js`: collapsed **Advanced appearance** group (opacity, weight, alignment, line spacing, letter spacing, max width, outline/shadow, background darkness); live preview mirrors all styles; saved overlays and Apply include every field; old saved configs and old Puppet responses load with defaults.
+- `scripts/build-bundles.js`: added shared module to runtime-3 (same four bundles/manifest format).
+- Tests: `Tests/TextOverlay.test.js` extended with executor validation/rendering/persistence/cleanup, control advanced preview/save/apply and legacy compatibility. `npm run build:bundles`, `npm test` (106 pass). Live Bondage Club: NOT TESTED.

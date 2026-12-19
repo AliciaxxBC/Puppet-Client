@@ -207,20 +207,15 @@
   console.info("[Puppet Client Words] Puppet executor registered.");
 })();
 
-/* ===== Puppet Client source: Features/Executors/Text-Overlay.js ===== */
-/* Puppet Client Text Overlay executor: per-account persistent, click-through text. */
+/* ===== Puppet Client source: Features/Text-Overlay-Shared.js ===== */
+/* Puppet Client Text Overlay shared schema and rendering maths.
+ * Loaded before the Text Overlay executor and control so both sides validate,
+ * default and render the same overlay configuration without duplicate logic.
+ */
 (() => {
   "use strict";
 
   const ROOT = window;
-  if (!ROOT.PuppetClientPuppetFeatures) {
-    console.error("[Puppet Client Text Overlay] Puppet composer is unavailable.");
-    return;
-  }
-
-  const LAYERS = ROOT.PuppetClientLayers || {};
-  const TEXT_OVERLAY_Z = Number(LAYERS.TEXT_OVERLAY) || 2147483360;
-  const MAX_TEXT_CHARS = 280;
   const FONTS = Object.freeze({
     system: "system-ui, -apple-system, Segoe UI, sans-serif",
     arial: "Arial, Helvetica, sans-serif",
@@ -239,6 +234,23 @@
     "bottom-center": [50, 93],
     "bottom-right": [93, 93]
   });
+  const WEIGHTS = Object.freeze({ normal: "400", semibold: "600", bold: "800" });
+  const ALIGNMENTS = Object.freeze(["auto", "left", "center", "right"]);
+  const EFFECTS = Object.freeze(["none", "shadow", "outline"]);
+  const MAX_TEXT_CHARS = 280;
+  const MAX_CONFIG_CHARS = 1600;
+  const RANGES = Object.freeze({
+    fontSize: [1, 10],
+    offsetX: [-20, 20],
+    offsetY: [-20, 20],
+    opacity: [10, 100],
+    lineHeight: [1, 2],
+    letterSpacing: [0, 12],
+    maxWidth: [30, 100],
+    bg: [0, 80]
+  });
+
+  const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 
   function defaults() {
     return {
@@ -249,47 +261,191 @@
       fontSize: 4,
       position: "center",
       offsetX: 0,
-      offsetY: 0
+      offsetY: 0,
+      opacity: 100,
+      weight: "semibold",
+      align: "auto",
+      lineHeight: 1.2,
+      letterSpacing: 0,
+      maxWidth: 90,
+      effect: "none",
+      bg: 0
     };
   }
 
-  function sanitiseStored(value) {
-    const fallback = defaults();
-    if (!value || typeof value !== "object" || Array.isArray(value)) return fallback;
+  function clampNumber(value, key, fallback, decimals) {
+    const range = RANGES[key];
+    if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+    const clamped = Math.max(range[0], Math.min(range[1], value));
+    const factor = Math.pow(10, decimals);
+    return Math.round(clamped * factor) / factor;
+  }
+
+  function pickEnum(value, allowed, fallback) {
+    return typeof value === "string" && allowed.includes(value) ? value : fallback;
+  }
+
+  // Advanced fields use the default when a value is missing or out of range.
+  function safeRange(value, key, fallback, decimals) {
+    const range = RANGES[key];
+    if (typeof value !== "number" || !Number.isFinite(value) ||
+        value < range[0] || value > range[1]) return fallback;
+    const factor = Math.pow(10, decimals);
+    return Math.round(value * factor) / factor;
+  }
+
+  // Lenient sanitising for stored state and incoming remote payloads.
+  // Every missing or invalid advanced value becomes a safe default.
+  function sanitiseOverlay(value) {
+    const base = defaults();
+    if (!value || typeof value !== "object" || Array.isArray(value)) return base;
 
     const text = typeof value.text === "string" && Array.from(value.text).length <= MAX_TEXT_CHARS
-      ? value.text
-      : "";
+      ? value.text : "";
     const color = typeof value.color === "string" && /^#[0-9a-f]{6}$/i.test(value.color)
-      ? value.color.toLowerCase()
-      : fallback.color;
-    const font = Object.prototype.hasOwnProperty.call(FONTS, value.font)
-      ? value.font
-      : fallback.font;
-    const fontSize = typeof value.fontSize === "number" && Number.isFinite(value.fontSize)
-      ? Math.max(1, Math.min(10, value.fontSize))
-      : fallback.fontSize;
-    const position = Object.prototype.hasOwnProperty.call(POSITIONS, value.position)
-      ? value.position
-      : fallback.position;
-    const offsetX = Number.isInteger(value.offsetX)
-      ? Math.max(-20, Math.min(20, value.offsetX))
-      : 0;
-    const offsetY = Number.isInteger(value.offsetY)
-      ? Math.max(-20, Math.min(20, value.offsetY))
-      : 0;
+      ? value.color.toLowerCase() : base.color;
+    const font = typeof value.font === "string" && own(FONTS, value.font) ? value.font : base.font;
+    const position = typeof value.position === "string" && own(POSITIONS, value.position)
+      ? value.position : base.position;
 
     return {
       enabled: value.enabled === true && text.trim().length > 0,
       text,
       color,
       font,
-      fontSize,
+      fontSize: clampNumber(value.fontSize, "fontSize", base.fontSize, 2),
       position,
-      offsetX,
-      offsetY
+      offsetX: Math.round(clampNumber(value.offsetX, "offsetX", base.offsetX, 0)),
+      offsetY: Math.round(clampNumber(value.offsetY, "offsetY", base.offsetY, 0)),
+      opacity: Math.round(safeRange(value.opacity, "opacity", base.opacity, 0)),
+      weight: pickEnum(value.weight, Object.keys(WEIGHTS), base.weight),
+      align: pickEnum(value.align, ALIGNMENTS, base.align),
+      lineHeight: safeRange(value.lineHeight, "lineHeight", base.lineHeight, 2),
+      letterSpacing: safeRange(value.letterSpacing, "letterSpacing", base.letterSpacing, 1),
+      maxWidth: Math.round(safeRange(value.maxWidth, "maxWidth", base.maxWidth, 0)),
+      effect: pickEnum(value.effect, EFFECTS, base.effect),
+      bg: Math.round(safeRange(value.bg, "bg", base.bg, 0))
     };
   }
+
+  // Strict normalising for outbound configurations. Core fields must be
+  // valid; advanced fields fall back to safe defaults when absent or invalid.
+  function normaliseOverlay(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    if (typeof value.enabled !== "boolean" || typeof value.text !== "string" ||
+        Array.from(value.text).length > MAX_TEXT_CHARS) return null;
+    if (value.enabled && !value.text.trim()) return null;
+    if (typeof value.color !== "string" || !/^#[0-9a-f]{6}$/i.test(value.color)) return null;
+    if (typeof value.font !== "string" || !own(FONTS, value.font)) return null;
+    if (typeof value.position !== "string" || !own(POSITIONS, value.position)) return null;
+    const strictNumber = (key) => {
+      const range = RANGES[key];
+      return typeof value[key] === "number" && Number.isFinite(value[key]) &&
+        value[key] >= range[0] && value[key] <= range[1];
+    };
+    if (!strictNumber("fontSize") || !Number.isInteger(value.offsetX) ||
+        value.offsetX < -20 || value.offsetX > 20 ||
+        !Number.isInteger(value.offsetY) ||
+        value.offsetY < -20 || value.offsetY > 20) return null;
+
+    const state = sanitiseOverlay(value);
+    state.enabled = value.enabled;
+    state.text = value.text;
+    state.color = value.color.toLowerCase();
+    state.font = value.font;
+    state.fontSize = value.fontSize;
+    state.position = value.position;
+    state.offsetX = value.offsetX;
+    state.offsetY = value.offsetY;
+    return JSON.stringify(state).length <= MAX_CONFIG_CHARS ? state : null;
+  }
+
+  function coordinates(state) {
+    const base = POSITIONS[state.position] || POSITIONS.center;
+    const horizontal = state.position.endsWith("left") ? "left"
+      : state.position.endsWith("right") ? "right" : "center";
+    const vertical = state.position.startsWith("top-") ? "top"
+      : state.position.startsWith("bottom-") ? "bottom" : "middle";
+    const derivedAlign = horizontal === "left" ? "left" : horizontal === "right" ? "right" : "center";
+    return {
+      x: Math.max(2, Math.min(98, base[0] + state.offsetX)),
+      y: Math.max(2, Math.min(98, base[1] + state.offsetY)),
+      tx: horizontal === "left" ? "0%" : horizontal === "right" ? "-100%" : "-50%",
+      ty: vertical === "top" ? "0%" : vertical === "bottom" ? "-100%" : "-50%",
+      align: state.align && state.align !== "auto" ? state.align : derivedAlign
+    };
+  }
+
+  function effectShadow(effect) {
+    if (effect === "outline") {
+      return "0 0 2px #000, 0 0 2px #000, 1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000";
+    }
+    if (effect === "shadow") return "0 2px 6px rgba(0,0,0,0.85)";
+    return "none";
+  }
+
+  // Plain style values shared by the remote renderer and the local preview.
+  function textStyles(state, viewportHeight, scale = 1) {
+    const coords = coordinates(state);
+    const height = Number.isFinite(viewportHeight) && viewportHeight > 0 ? viewportHeight : 900;
+    const factor = Number.isFinite(scale) && scale > 0 ? scale : 1;
+    const styles = {
+      color: state.color,
+      fontFamily: FONTS[state.font] || FONTS.system,
+      fontWeight: WEIGHTS[state.weight] || WEIGHTS.semibold,
+      fontSize: Math.max(1, height * state.fontSize / 100) + "px",
+      lineHeight: String(state.lineHeight),
+      letterSpacing: (state.letterSpacing * factor) + "px",
+      opacity: String(state.opacity / 100),
+      maxWidth: state.maxWidth + "%",
+      textAlign: coords.align,
+      textShadow: effectShadow(state.effect),
+      backgroundColor: state.bg > 0 ? "rgba(0,0,0," + (state.bg / 100) + ")" : "transparent",
+      padding: state.bg > 0 ? "0.12em 0.3em" : "0",
+      borderRadius: state.bg > 0 ? "0.15em" : "0",
+      whiteSpace: "pre-wrap",
+      overflowWrap: "anywhere",
+      pointerEvents: "none",
+      userSelect: "none"
+    };
+    return { styles, coords };
+  }
+
+  ROOT.PuppetClientTextOverlayShared = Object.freeze({
+    FONTS,
+    POSITIONS,
+    WEIGHTS,
+    ALIGNMENTS,
+    EFFECTS,
+    MAX_TEXT_CHARS,
+    MAX_CONFIG_CHARS,
+    defaults,
+    sanitiseOverlay,
+    normaliseOverlay,
+    coordinates,
+    textStyles
+  });
+})();
+
+/* ===== Puppet Client source: Features/Executors/Text-Overlay.js ===== */
+/* Puppet Client Text Overlay executor: per-account persistent, click-through text. */
+(() => {
+  "use strict";
+
+  const ROOT = window;
+  if (!ROOT.PuppetClientPuppetFeatures) {
+    console.error("[Puppet Client Text Overlay] Puppet composer is unavailable.");
+    return;
+  }
+  const SHARED = ROOT.PuppetClientTextOverlayShared;
+  if (!SHARED) {
+    console.error("[Puppet Client Text Overlay] Shared Text Overlay schema is unavailable.");
+    return;
+  }
+
+  const LAYERS = ROOT.PuppetClientLayers || {};
+  const TEXT_OVERLAY_Z = Number(LAYERS.TEXT_OVERLAY) || 2147483360;
+  const MAX_TEXT_CHARS = SHARED.MAX_TEXT_CHARS;
 
   function validateCommand(payload) {
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
@@ -310,14 +466,15 @@
     if (typeof payload.color !== "string" || !/^#[0-9a-f]{6}$/i.test(payload.color)) {
       throw new TypeError("Text colour must be a six-digit hexadecimal colour.");
     }
-    if (typeof payload.font !== "string" || !Object.prototype.hasOwnProperty.call(FONTS, payload.font)) {
+    if (typeof payload.font !== "string" || !Object.prototype.hasOwnProperty.call(SHARED.FONTS, payload.font)) {
       throw new TypeError("Select one of the supported Text Overlay fonts.");
     }
     if (typeof payload.fontSize !== "number" || !Number.isFinite(payload.fontSize) ||
         payload.fontSize < 1 || payload.fontSize > 10) {
       throw new RangeError("Text size must be from 1 to 10 percent of screen height.");
     }
-    if (typeof payload.position !== "string" || !Object.prototype.hasOwnProperty.call(POSITIONS, payload.position)) {
+    if (typeof payload.position !== "string" ||
+        !Object.prototype.hasOwnProperty.call(SHARED.POSITIONS, payload.position)) {
       throw new TypeError("Select a supported Text Overlay position.");
     }
     for (const key of ["offsetX", "offsetY"]) {
@@ -325,18 +482,9 @@
         throw new RangeError(key + " must be a whole number from -20 to +20.");
       }
     }
-
-    const next = {
-      enabled: payload.enabled,
-      text: payload.text,
-      color: payload.color.toLowerCase(),
-      font: payload.font,
-      fontSize: payload.fontSize,
-      position: payload.position,
-      offsetX: payload.offsetX,
-      offsetY: payload.offsetY
-    };
-    if (JSON.stringify(next).length > 1600) {
+    // Advanced fields are optional; missing or invalid values get safe defaults.
+    const next = SHARED.normaliseOverlay(payload);
+    if (!next) {
       throw new RangeError("Text Overlay settings exceed the safe message size.");
     }
     return next;
@@ -351,7 +499,7 @@
           typeof accountStore.setFeatureState !== "function") {
         throw new Error("Puppet Client account storage must be ready before Text Overlay installs.");
       }
-      let state = defaults();
+      let state = SHARED.defaults();
       let revision = 0;
       let closed = false;
       let layer = null;
@@ -360,7 +508,7 @@
       try {
         const stored = accountStore.getFeatureState("text-overlay");
         if (stored) {
-          state = sanitiseStored(stored);
+          state = SHARED.sanitiseOverlay(stored);
           if (Number.isSafeInteger(stored.revision) && stored.revision >= 0) revision = stored.revision;
         }
       } catch (error) {
@@ -378,21 +526,6 @@
           throw new Error("Could not save Text Overlay to this Puppet account: " +
             (error && error.message ? error.message : "account synchronisation is unavailable."));
         }
-      }
-
-      function getCoordinates(current) {
-        const base = POSITIONS[current.position];
-        const horizontal = current.position.endsWith("left") ? "left"
-          : current.position.endsWith("right") ? "right" : "center";
-        const vertical = current.position.startsWith("top-") ? "top"
-          : current.position.startsWith("bottom-") ? "bottom" : "middle";
-        return {
-          x: Math.max(2, Math.min(98, base[0] + current.offsetX)),
-          y: Math.max(2, Math.min(98, base[1] + current.offsetY)),
-          transformX: horizontal === "left" ? "0%" : horizontal === "right" ? "-100%" : "-50%",
-          transformY: vertical === "top" ? "0%" : vertical === "bottom" ? "-100%" : "-50%",
-          align: horizontal === "left" ? "left" : horizontal === "right" ? "right" : "center"
-        };
       }
 
       function render() {
@@ -415,29 +548,17 @@
 
           textNode = document.createElement("div");
           textNode.id = "pc-text-overlay-text";
-          Object.assign(textNode.style, {
-            position: "absolute",
-            maxWidth: "90vw",
-            whiteSpace: "pre-wrap",
-            overflowWrap: "anywhere",
-            lineHeight: "1.2",
-            fontWeight: "600",
-            pointerEvents: "none",
-            userSelect: "none"
-          });
+          textNode.style.position = "absolute";
           layer.appendChild(textNode);
           document.documentElement.appendChild(layer);
         }
 
-        const coords = getCoordinates(state);
+        const { styles, coords } = SHARED.textStyles(state, ROOT.innerHeight || 900, 1);
+        Object.assign(textNode.style, styles);
         textNode.textContent = state.text;
-        textNode.style.color = state.color;
-        textNode.style.fontFamily = FONTS[state.font];
-        textNode.style.fontSize = state.fontSize + "vh";
         textNode.style.left = coords.x + "%";
         textNode.style.top = coords.y + "%";
-        textNode.style.transform = "translate(" + coords.transformX + "," + coords.transformY + ")";
-        textNode.style.textAlign = coords.align;
+        textNode.style.transform = "translate(" + coords.tx + "," + coords.ty + ")";
       }
 
       function removeOverlay() {
@@ -462,7 +583,7 @@
 
       const unregisterClear = Puppet.registerCommand("textOverlay.clear", () => {
         if (closed) throw new Error("Text Overlay is unavailable.");
-        return apply(defaults());
+        return apply(SHARED.defaults());
       });
 
       const unregisterGet = Puppet.registerCommand("textOverlay.get", () => snapshot());
@@ -1499,83 +1620,17 @@
     console.error("[Puppet Client Text Overlay] Control panel is unavailable.");
     return;
   }
+  const SHARED = ROOT.PuppetClientTextOverlayShared;
+  if (!SHARED) {
+    console.error("[Puppet Client Text Overlay] Shared Text Overlay schema is unavailable.");
+    return;
+  }
 
-  const MAX_TEXT_CHARS = 280;
+  const MAX_TEXT_CHARS = SHARED.MAX_TEXT_CHARS;
   const MAX_SAVED_OVERLAYS = 20;
   const MAX_NAME_CHARS = 40;
-  const FONTS = {
-    system: "system-ui, -apple-system, Segoe UI, sans-serif",
-    arial: "Arial, Helvetica, sans-serif",
-    serif: 'Georgia, "Times New Roman", serif',
-    mono: '"Courier New", monospace',
-    rounded: '"Trebuchet MS", Arial, sans-serif'
-  };
-  const POSITIONS = {
-    "top-left": [7, 7],
-    "top-center": [50, 7],
-    "top-right": [93, 7],
-    "middle-left": [7, 50],
-    center: [50, 50],
-    "middle-right": [93, 50],
-    "bottom-left": [7, 93],
-    "bottom-center": [50, 93],
-    "bottom-right": [93, 93]
-  };
-
-  function defaults() {
-    return {
-      enabled: false,
-      text: "",
-      color: "#ffffff",
-      font: "system",
-      fontSize: 4,
-      position: "center",
-      offsetX: 0,
-      offsetY: 0
-    };
-  }
-
-  function normalise(value) {
-    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-    if (typeof value.enabled !== "boolean" ||
-        typeof value.text !== "string" ||
-        Array.from(value.text).length > MAX_TEXT_CHARS ||
-        typeof value.color !== "string" || !/^#[0-9a-f]{6}$/i.test(value.color) ||
-        typeof value.font !== "string" || !Object.prototype.hasOwnProperty.call(FONTS, value.font) ||
-        typeof value.fontSize !== "number" || !Number.isFinite(value.fontSize) ||
-        value.fontSize < 1 || value.fontSize > 10 ||
-        typeof value.position !== "string" || !Object.prototype.hasOwnProperty.call(POSITIONS, value.position) ||
-        !Number.isInteger(value.offsetX) || value.offsetX < -20 || value.offsetX > 20 ||
-        !Number.isInteger(value.offsetY) || value.offsetY < -20 || value.offsetY > 20 ||
-        (value.enabled && !value.text.trim())) return null;
-
-    const state = {
-      enabled: value.enabled,
-      text: value.text,
-      color: value.color.toLowerCase(),
-      font: value.font,
-      fontSize: value.fontSize,
-      position: value.position,
-      offsetX: value.offsetX,
-      offsetY: value.offsetY
-    };
-    return JSON.stringify(state).length <= 1600 ? state : null;
-  }
-
-  function coordinates(state) {
-    const base = POSITIONS[state.position];
-    const horizontal = state.position.endsWith("left") ? "left"
-      : state.position.endsWith("right") ? "right" : "center";
-    const vertical = state.position.startsWith("top-") ? "top"
-      : state.position.startsWith("bottom-") ? "bottom" : "middle";
-    return {
-      x: Math.max(2, Math.min(98, base[0] + state.offsetX)),
-      y: Math.max(2, Math.min(98, base[1] + state.offsetY)),
-      tx: horizontal === "left" ? "0%" : horizontal === "right" ? "-100%" : "-50%",
-      ty: vertical === "top" ? "0%" : vertical === "bottom" ? "-100%" : "-50%",
-      align: horizontal === "left" ? "left" : horizontal === "right" ? "right" : "center"
-    };
-  }
+  const defaults = SHARED.defaults;
+  const normalise = SHARED.normaliseOverlay;
 
   function derivedName(text) {
     const line = String(text || "").split(/\r?\n/).map(part => part.trim()).find(Boolean) || "Overlay";
@@ -1651,6 +1706,10 @@
         ".lto-mini:disabled{opacity:.42;cursor:not-allowed}",
         ".lto-saved-empty{font-size:10px;color:#a9909e;padding:2px 0}",
         ".lto-edit-hint{font-size:10px;color:#ffb5d8;margin:0}",
+        ".lto-advanced{border:1px solid #4b2a3e;border-radius:8px;padding:8px 10px;background:#130d15}",
+        ".lto-advanced-title{font-size:11px;font-weight:800;color:#eacddd;cursor:pointer;user-select:none}",
+        ".lto-advanced[open] .lto-advanced-title{margin-bottom:8px}",
+        ".lto-advanced-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}",
         "@media(max-width:420px){.lto-fields{grid-template-columns:1fr}.lto-actions{grid-template-columns:1fr 1fr}.lto-card{padding:10px}.lto-saved-row{flex-wrap:wrap}}"
       ].join("");
 
@@ -1757,7 +1816,62 @@
       verticalInput.step = "1";
       verticalField.append(verticalHead, verticalInput);
 
-      compose.append(nameField, textField, fields, sizeField, positionField, horizontalField, verticalField);
+      // Advanced appearance settings stay collapsed so the main form stays compact.
+      const advanced = make("details", "lto-advanced");
+      advanced.appendChild(make("summary", "lto-advanced-title", "Advanced appearance"));
+      advanced.appendChild(make("p", "lto-caption", "Opacity, weight, alignment, spacing, wrapping, outline and background. Defaults are applied when a field is missing."));
+      const advancedGrid = make("div", "lto-advanced-grid");
+
+      function rangeControl(labelText, min, max, step, ariaLabel, initialText) {
+        const field = make("label", "lto-field");
+        const head = make("div", "lto-value-row");
+        head.appendChild(make("span", "lto-label", labelText));
+        const value = make("span", "lto-value", initialText);
+        head.appendChild(value);
+        const input = make("input", "lto-range");
+        input.type = "range";
+        input.min = String(min);
+        input.max = String(max);
+        input.step = String(step);
+        input.setAttribute("aria-label", ariaLabel);
+        field.append(head, input);
+        return { field, input, value };
+      }
+
+      function selectControl(labelText, ariaLabel, options) {
+        const field = make("label", "lto-field");
+        field.appendChild(make("span", "lto-label", labelText));
+        const input = make("select", "lto-select");
+        input.setAttribute("aria-label", ariaLabel);
+        for (const [value, label] of options) {
+          const option = make("option", "", label);
+          option.value = value;
+          input.appendChild(option);
+        }
+        field.appendChild(input);
+        return { field, input };
+      }
+
+      const opacity = rangeControl("Opacity", 10, 100, 1, "Text opacity", "100%");
+      const weight = selectControl("Font weight", "Font weight", [
+        ["normal", "Normal"], ["semibold", "Semi-bold"], ["bold", "Bold"]
+      ]);
+      const align = selectControl("Text alignment", "Text alignment", [
+        ["auto", "Auto (follow placement)"], ["left", "Left"], ["center", "Centre"], ["right", "Right"]
+      ]);
+      const lineHeight = rangeControl("Line spacing", 1, 2, 0.05, "Line spacing", "1.20");
+      const letterSpacing = rangeControl("Letter spacing", 0, 12, 0.5, "Letter spacing", "0px");
+      const maxWidth = rangeControl("Maximum width", 30, 100, 1, "Maximum text width", "90%");
+      const effect = selectControl("Outline or shadow", "Text outline or shadow", [
+        ["none", "None"], ["shadow", "Soft shadow"], ["outline", "Outline"]
+      ]);
+      const background = rangeControl("Background darkness", 0, 80, 1, "Background darkness", "0%");
+
+      advancedGrid.append(opacity.field, weight.field, align.field, lineHeight.field,
+        letterSpacing.field, maxWidth.field, effect.field, background.field);
+      advanced.appendChild(advancedGrid);
+
+      compose.append(nameField, textField, fields, sizeField, positionField, horizontalField, verticalField, advanced);
 
       // Compact saved overlay list.
       const savedCard = make("section", "lto-card");
@@ -1858,19 +1972,30 @@
         horizontalValue.textContent = (draft.offsetX > 0 ? "+" : "") + draft.offsetX + "%";
         verticalInput.value = String(draft.offsetY);
         verticalValue.textContent = (draft.offsetY > 0 ? "+" : "") + draft.offsetY + "%";
+        opacity.input.value = String(draft.opacity);
+        opacity.value.textContent = draft.opacity + "%";
+        weight.input.value = draft.weight;
+        align.input.value = draft.align;
+        lineHeight.input.value = String(draft.lineHeight);
+        lineHeight.value.textContent = Number(draft.lineHeight).toFixed(2);
+        letterSpacing.input.value = String(draft.letterSpacing);
+        letterSpacing.value.textContent = draft.letterSpacing + "px";
+        maxWidth.input.value = String(draft.maxWidth);
+        maxWidth.value.textContent = draft.maxWidth + "%";
+        effect.input.value = draft.effect;
+        background.input.value = String(draft.bg);
+        background.value.textContent = draft.bg + "%";
       }
 
       function renderPreview() {
         previewText.textContent = draft.text;
-        const coords = coordinates(draft);
         const height = preview.clientHeight || 180;
-        previewText.style.color = draft.color;
-        previewText.style.fontFamily = FONTS[draft.font];
-        previewText.style.fontSize = Math.max(1, height * draft.fontSize / 100) + "px";
+        const scale = Math.max(0.3, height / 720);
+        const { styles, coords } = SHARED.textStyles(draft, height, scale);
+        Object.assign(previewText.style, styles);
         previewText.style.left = coords.x + "%";
         previewText.style.top = coords.y + "%";
         previewText.style.transform = "translate(" + coords.tx + "," + coords.ty + ")";
-        previewText.style.textAlign = coords.align;
       }
 
       function renderEditorChrome() {
@@ -2059,7 +2184,8 @@
       }
 
       function formInputs() {
-        return [nameInput, textInput, colorInput, fontInput, sizeInput, positionInput, horizontalInput, verticalInput];
+        return [nameInput, textInput, colorInput, fontInput, sizeInput, positionInput, horizontalInput, verticalInput,
+          opacity.input, weight.input, align.input, lineHeight.input, letterSpacing.input, maxWidth.input, effect.input, background.input];
       }
 
       function renderButtons() {
@@ -2095,7 +2221,15 @@
           fontSize: Number(sizeInput.value),
           position: positionInput.value,
           offsetX: Number(horizontalInput.value),
-          offsetY: Number(verticalInput.value)
+          offsetY: Number(verticalInput.value),
+          opacity: Number(opacity.input.value),
+          weight: weight.input.value,
+          align: align.input.value,
+          lineHeight: Number(lineHeight.input.value),
+          letterSpacing: Number(letterSpacing.input.value),
+          maxWidth: Number(maxWidth.input.value),
+          effect: effect.input.value,
+          bg: Number(background.input.value)
         };
       }
 
@@ -2275,7 +2409,8 @@
         counter.textContent = Array.from(textInput.value).length + " / " + MAX_TEXT_CHARS;
         setDraftFromForm();
       });
-      for (const input of [colorInput, fontInput, sizeInput, positionInput, horizontalInput, verticalInput]) {
+      for (const input of [colorInput, fontInput, sizeInput, positionInput, horizontalInput, verticalInput,
+        opacity.input, weight.input, align.input, lineHeight.input, letterSpacing.input, maxWidth.input, effect.input, background.input]) {
         input.addEventListener("input", setDraftFromForm);
         input.addEventListener("change", setDraftFromForm);
       }
