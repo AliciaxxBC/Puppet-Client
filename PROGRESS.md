@@ -315,3 +315,21 @@ Branch: `main` (latest baseline `682a597`). Workstreams are done as staged passe
 - Live Bondage Club verification: **NOT TESTED** (real in-game layout, fonts, CSP, GM storage sync, beep/room delivery and multi-account flows remain unverified in the live game).
 - Commit: `b07eeca` (Stage 8 release, v0.12.0); pushed to `main` (exit 0). Hosted `raw.githubusercontent.com/AliciaxxBC/Puppet-Client/main` manifest/bundles match local (loader matches git blob; working copy LF/CRLF differs only locally).
 - All Task 6 stages pushed to `main`: `fd3fa34` (0), `442c491` (1), `21cf652` (2), `137151f` (3), `af936e8` (4), `964409e` (5), `f05b581` (6), `a4710a7` (7), `b07eeca` (8).
+
+## Task 7 — Safemode menu cleanup, Puppeteer Safemode permission, Safeword-dependent lock and secure remote control (v0.13.0)
+
+Branch: `main` (latest `main` at `fb5593e`, v0.12.0).
+
+### Stage 0 — Safemode and Safeword audit
+
+- Safemode engine/state: `Core/Bond-Engine.js` owns `account.safemode = { enabled, override, highWater }`; `getSafemode`, `setSafemode`, `setSafemodeOverride`, `touchSafemode`; `Core/Storage.js` validates/migrates/persists it; `Core/Session.js` runs local actions `safemode` / `safemode-override`, expiry maintenance and exposes `safemode` in the UI snapshot. Safemode blocks new tether requests/accepts and is never able to block Release or Safeword.
+- Safemode UI: `UI/Tethering-Panel.js` renders a `Safemode` section with Enable Safemode, Temporary Override, Permanent Override, Restore Safemode and a countdown. This is the direct Safemode option to remove in Stage 1. No separate Puppeteer Safemode UI exists today.
+- Safeword: `Core/Bond-Engine.js` `emergencyRelease` plus `safeword` packet; Session local action `safeword`; Tethering `Safety` section button. Safeword immediately clears the local parent tether and any Dom Client block, cancels pending transactions and never removes unrelated relationships. It has no separate settings key and no separate block implementation.
+- Authoritative DOM block state: there is no separate "blocked Safeword" field in this codebase. The only DOM-imposed block is `relationship.domBlocked = { by, at }` ("Block Dom Client", set by the Puppeteer's `dom-block` packet / `setDomBlock`, cleared by `dom-unblock`, Release or Safeword, revalidated during reconciliation). Safeword itself always stays available and clears the block. For this task the permission lock uses this existing authoritative DOM block state (`domBlocked`) as the "Safeword blocked by DOM" condition. No second Safeword blocking mechanism is added.
+- Permission model: `Core/Bond-Engine.js` + `Core/Storage.js` are authoritative; own account record is written only by the account itself via Session local actions; peer records are sender-validated snapshots. Remote commands travel through `Core/Session.js` relationship packets with envelope-derived sender identity, and are validated again in the engine.
+- Contract for this task:
+  - New own-record boolean `allowPuppeteerSafemode` (default `false`; missing/invalid treated as `false`; reset to `false` when a bond is removed or newly created so an old Puppeteer cannot inherit it).
+  - Local action `allowSafemodePermission { enabled }` -> `setAllowPuppeteerSafemode`; rejects disabling with `PERMISSION_LOCKED` while the permission is ON and `domBlocked` is set.
+  - Remote packet `safemode-set { puppet, requestId, enabled }` from Puppeteer to Puppet -> `setPuppetSafemode` validates authenticated sender, active bond/authority, and current `allowPuppeteerSafemode === true`, then applies `setSafemode` on the Puppet; replies `safemode-result` and syncs the updated record.
+  - UI: remove the Tethering Safemode section; add checkbox beside Safeword labelled exactly `Allow Puppeteer to turn off Safemode`; show checked/locked state with a compact Locked pill and tooltip `Locked while your Safeword is blocked by your DOM.`; add Puppeteer-row Safemode On/Off controls.
+- Tests baseline: 112 pass, 0 fail.
