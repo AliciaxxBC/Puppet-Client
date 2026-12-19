@@ -4,6 +4,8 @@
   "version": "0.17.0",
   "buildId": "072b9bec6d5f5715",
   "minLoaderVersion": "0.10.1",
+  "runtimeContract": 1,
+  "protocolVersion": "PUPPET/1",
   "bundles": [
     {
       "order": 1,
