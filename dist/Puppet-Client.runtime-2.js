@@ -1711,6 +1711,20 @@
     let actionTickTimer = null;
     let safemodeTimer = null;
     let safemodeCountdownNode = null;
+    const controlButtons = new Map();
+    let selectionUnsubscribe = null;
+
+    function refreshControlButtons() {
+      if (!controlButtons.size) return;
+      const selected = ROOT.PuppetClientPuppeteer?.getSelectedParticipant?.();
+      const selectedId = selected && selected.id != null ? String(selected.id) : null;
+      for (const [peerId, button] of controlButtons) {
+        const active = selectedId === peerId;
+        const label = active ? "Open Control · Selected" : "Open Control";
+        if (button.textContent !== label) button.textContent = label;
+        button.setAttribute("aria-pressed", active ? "true" : "false");
+      }
+    }
 
     function bindSession() {
       const current = currentSession();
@@ -1731,6 +1745,9 @@
     }
 
     ensurePopup();
+    selectionUnsubscribe = ROOT.PuppetClientPuppeteer?.onSelectionChange?.(() => {
+      if (!stopped) refreshControlButtons();
+    });
 
     const style = make("style");
     style.id = STYLE_ID;
@@ -1757,7 +1774,9 @@
       .pc-tether-select{width:100%;box-sizing:border-box;background:#100c11;color:#ffe4f1;border:1px solid #68415a;border-radius:8px;padding:9px 10px;font:inherit;margin:4px 0 8px}
       .pc-tether-safety{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
       .pc-tether-safety .pc-button{background:#492b42;border-color:#9c638d}
-      .pc-tether-sub{margin-top:10px;padding-top:10px;border-top:1px solid #33202d}
+            .pc-tether-sub{margin-top:10px;padding-top:10px;border-top:1px solid #33202d}
+      .pc-tether-actions .pc-button[aria-pressed="true"]{border-color:#ff9bcc;background:#451b33;box-shadow:inset 0 0 0 1px #ff9bcc66}
+
       @media(max-width:460px){.pc-tether-row{grid-template-columns:1fr}}
     `;
 
@@ -2045,6 +2064,7 @@
       const blocked = !!snapshot?.domBlocked || !!record?.domBlocked;
       const ownName = String(ROOT.Player?.Nickname || ROOT.Player?.Name || "Player");
       mainView.replaceChildren();
+      controlButtons.clear();
 
       // Your relationship status.
       const status = section("Your Relationship Status");
@@ -2205,16 +2225,31 @@
         }
         const actions = make("div", "pc-tether-actions");
         const connected = meta.conn.text === "Connected";
-        const view = make("button", "pc-button", "View Controls");
+        const view = make("button", "pc-button", "Open Control");
         view.type = "button";
         const selectable = (ROOT.PuppetClientPuppeteer?.getParticipants?.() || [])
           .some(item => String(item.id) === puppetId && item.bonded);
         view.disabled = !connected || !selectable;
+        view.title = view.disabled
+          ? "Connect and verify this Puppet before opening Control."
+          : "Select " + playerLabel(name, puppetId) + " as the active Puppet and open the Control tab.";
         view.addEventListener("click", () => {
-          ROOT.PuppetClientPuppeteer?.selectParticipant?.(puppetId);
-          api.setStatus && api.setStatus("Selected " + playerLabel(name, puppetId) + " in the Control tab.");
-          setFeedback("Puppet selected", "Use the Control tab to manage " + playerLabel(name, puppetId) + ".", false);
+          const puppeteer = ROOT.PuppetClientPuppeteer;
+          if (!puppeteer || typeof puppeteer.selectParticipantAndOpen !== "function") {
+            setFeedback("Control unavailable", "The Control workspace is not ready. Reload Puppet Client and try again.", true);
+            return;
+          }
+          const opened = puppeteer.selectParticipantAndOpen(puppetId, "control");
+          if (!opened) {
+            api.setStatus && api.setStatus("Could not open Control for " + playerLabel(name, puppetId) + ".");
+            setFeedback("Player not eligible", playerLabel(name, puppetId) +
+              " is no longer connected, verified or eligible for control. Refresh and try again.", true);
+            return;
+          }
+          api.setStatus && api.setStatus("Selected " + playerLabel(name, puppetId) + " and opened the Control tab.");
+          setFeedback("Control opened", playerLabel(name, puppetId) + " is selected. Use the Control tab to manage them.", false);
         });
+        controlButtons.set(puppetId, view);
         actions.appendChild(view);
 
         const transfer = make("button", "pc-button", "Transfer Control");
@@ -2470,7 +2505,7 @@
       safetyActions.appendChild(safeword);
       safety.appendChild(safetyActions);
       mainView.appendChild(safety);
-
+      refreshControlButtons();
     }
 
     function render() {
@@ -2530,6 +2565,9 @@
         stopped = true;
         stopCountdown();
         clearPanelActionGates();
+        try { selectionUnsubscribe?.(); } catch {}
+        selectionUnsubscribe = null;
+        controlButtons.clear();
         if (roomTimer !== null) {
           clearInterval(roomTimer);
           roomTimer = null;

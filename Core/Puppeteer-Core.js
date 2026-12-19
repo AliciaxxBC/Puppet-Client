@@ -1448,6 +1448,28 @@
         return true;
       },
 
+      // Selects the exact eligible participant and opens the requested
+      // workspace in one synchronous operation, so the target is set before
+      // the Control view becomes visible.
+      selectParticipantAndOpen: (id, featureId = "control") => {
+        const key = String(id);
+        const item = participants.get(key);
+        const target = String(featureId || "control");
+
+        if (stopped || sealed || locallyBlocked || domBlocked) return false;
+        if (!item || !item.bonded || !participantIsAuthorized(key)) return false;
+        if (target !== "dashboard" && !features.has(target)) return false;
+
+        setSelected(key);
+        renderDashboard();
+        activateFeature(target);
+        if (minimized) setMinimized(false);
+
+        return true;
+      },
+
+      getActiveFeature: () => activeFeature,
+
       sendCommand: (command, payload, participantId) =>
         sendCommand(command, payload, participantId),
 

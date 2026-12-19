@@ -234,3 +234,61 @@ test("most recently controlled eligible participant is remembered and restored a
   assert.equal(reloaded.getSelectedParticipant(), null, "no fallback to a different eligible player");
   reloaded.stop();
 });
+
+test("selectParticipantAndOpen selects the exact eligible Puppet and opens Control atomically", () => {
+  const env = createHarness();
+  let last = null;
+  env.window.PuppetClientAccountStore = {
+    memberNumber: "1",
+    getLastControlledPeer: () => last,
+    setLastControlledPeer: value => { last = String(value); return true; }
+  };
+  const core = env.window.PuppetClientPuppeteerCore.create({ id: "1" });
+  core.registerFeature({ id: "tethering", title: "Tethering", mount() {} });
+  core.registerFeature({ id: "control", title: "Control", mount() {} });
+  core.setAuthorization(id => id === "2" || id === "3");
+  core.syncBondedParticipants([
+    { memberNumber: 2, name: "Alice" },
+    { memberNumber: 3, name: "Bob" }
+  ]);
+  const controlWorkspace = env.body.querySelector("#pc-workspace-control");
+  const tetherWorkspace = env.body.querySelector("#pc-workspace-tethering");
+  const selectionEvents = [];
+  core.onSelectionChange(participant => selectionEvents.push(participant ? participant.id : null));
+
+  // From Tethering, one call selects the Puppet and opens Control.
+  core.selectParticipant("2");
+  assert.equal(core.selectParticipantAndOpen("3", "control"), true);
+  assert.equal(core.getSelectedParticipant()?.id, "3");
+  assert.equal(core.getActiveFeature(), "control");
+  assert.equal(controlWorkspace.hidden, false, "Control opens immediately");
+  assert.equal(tetherWorkspace.hidden, true);
+  assert.deepEqual(selectionEvents, ["2", "3"], "selection changes only when the Control request is valid");
+  assert.equal(last, "3", "the chosen Puppet is remembered");
+
+  // Already selected, opening again is valid and does not change the target.
+  assert.equal(core.selectParticipantAndOpen("3"), true);
+  assert.equal(core.getSelectedParticipant()?.id, "3");
+
+  // Missing workspace or ineligible player does not switch selection.
+  assert.equal(core.selectParticipantAndOpen("3", "missing"), false);
+  assert.equal(core.getSelectedParticipant()?.id, "3");
+  assert.equal(core.selectParticipantAndOpen("99"), false);
+
+  // Revoked/unauthorised connection cannot be opened.
+  core.setAuthorization(id => id === "2");
+  assert.equal(core.selectParticipantAndOpen("3"), false);
+
+  // Dom Client blocked refuses navigation and selection.
+  core.setAuthorization(id => id === "2" || id === "3");
+  core.setDomBlocked(true);
+  assert.equal(core.selectParticipantAndOpen("3"), false);
+  assert.equal(core.getActiveFeature(), "tethering");
+  core.setDomBlocked(false);
+
+  // Disconnected Puppet cannot be selected.
+  core.syncBondedParticipants([{ memberNumber: 2, name: "Alice" }]);
+  assert.equal(core.selectParticipantAndOpen("3"), false);
+  assert.notEqual(core.getSelectedParticipant()?.id, "3");
+  core.stop();
+});

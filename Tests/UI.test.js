@@ -120,6 +120,9 @@ function createHarness() {
 
   let feature = null;
   const statuses = [];
+  const controlCalls = [];
+  let selectedParticipant = null;
+  let selectionHandler = null;
   const window = {
     console,
     document,
@@ -135,7 +138,20 @@ function createHarness() {
         feature = definition;
         return () => { feature = null; };
       },
-      selectParticipant() { return true; },
+      selectParticipant(id) { selectedParticipant = String(id); return true; },
+      selectParticipantAndOpen(id, featureId) {
+        controlCalls.push([String(id), featureId === undefined ? "control" : String(featureId)]);
+        selectedParticipant = String(id);
+        if (selectionHandler) selectionHandler({ id: selectedParticipant, bonded: true });
+        return true;
+      },
+      getSelectedParticipant() {
+        return selectedParticipant ? { id: selectedParticipant, bonded: true } : null;
+      },
+      onSelectionChange(handler) {
+        selectionHandler = handler;
+        return () => { if (selectionHandler === handler) selectionHandler = null; };
+      },
       getParticipants() {
         return [{ id: "2", bonded: true }, { id: "3", bonded: true }, { id: "4", bonded: true }];
       }
@@ -182,7 +198,12 @@ function createHarness() {
   }
   return {
     window, document, workspace, clock, advance, buttons, button, allTexts,
-    mount, statuses, popupRoot,
+    mount, statuses, popupRoot, controlCalls,
+    get selectedParticipant() { return selectedParticipant; },
+    setSelectedParticipant(id) {
+      selectedParticipant = id == null ? null : String(id);
+      if (selectionHandler) selectionHandler(selectedParticipant ? { id: selectedParticipant, bonded: true } : null);
+    },
     get feature() { return feature; },
     tethering: window.PuppetClientTethering
   };
@@ -253,6 +274,38 @@ function baseSnapshot(recordOverrides = {}, overrides = {}) {
     ...overrides
   };
 }
+
+test("Open Control selects the exact Puppet, opens the Control workspace and reflects the active selection", () => {
+  const env = createHarness();
+  const session = createFakeSession({
+    snapshot: baseSnapshot({
+      parent: { memberNumber: "2", name: "Alice" },
+      children: [
+        { memberNumber: "3", name: "Bob" },
+        { memberNumber: "4", name: "Cara" }
+      ]
+    }, { verifiedPeers: ["2", "3", "4"] }),
+    world: {
+      accounts: {
+        "3": { children: [], domBlocked: null },
+        "4": { children: [], domBlocked: null }
+      }
+    }
+  });
+  env.window.PuppetBondSession = session.api;
+  const mounted = env.mount();
+  const openButtons = env.buttons("Open Control");
+  assert.ok(openButtons.length >= 2, "each connected Puppet has an Open Control button");
+  openButtons[0].click();
+  assert.deepEqual(env.controlCalls[0], ["3", "control"], "the button targets its own Puppet");
+  assert.equal(env.selectedParticipant, "3", "selection is synchronised before navigation");
+  assert.ok(env.statuses.some(text => text.includes("Bob") && text.includes("Control")));
+  assert.ok(env.allTexts().some(text => text.includes("Control opened")));
+  const selectedButtons = env.buttons("Open Control · Selected");
+  assert.equal(selectedButtons.length, 1, "only the selected Puppet shows the selected state");
+  assert.equal(selectedButtons[0].getAttribute("aria-pressed"), "true");
+  mounted.unmount();
+});
 
 test("Tethering tab is simplified, has no manual reconcile, and wires release and management actions", () => {
   const env = createHarness();
@@ -479,7 +532,7 @@ test("Dom Client blocked state removes all Dom-side controls while keeping the P
   assert.ok(texts.some(text => text.includes("Alice")));
   for (const label of [
     "Transfer Control", "Request Tether", "Release", "Block Dom Client",
-    "Unblock Dom Client", "View Controls", "Disable Tether Requests", "Enable Tether Requests"
+    "Unblock Dom Client", "Open Control", "Disable Tether Requests", "Enable Tether Requests"
   ]) {
     assert.equal(env.buttons(label).length, 0, label + " must be removed while blocked");
   }

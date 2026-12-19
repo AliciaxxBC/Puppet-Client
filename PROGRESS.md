@@ -145,3 +145,19 @@ Branch `fix/loader-encoder-startup`, created from `main` at `74a8229`.
 - Main CI: workflow "Puppet Client core regression tests" run 50404437259 completed success for the merge commit.
 - Hosted raw verification: `dist/manifest.json` and `dist/Puppet-Client.bootstrap.js`, `runtime-1.js`, `runtime-2.js`, `runtime-3.js` matched the merge commit byte-for-byte; hosted `Puppet-Client.user.js` matched the committed blob (SHA-256 `b6640b2d97ba2faecb84a34917586ba576bba5c05ec0dec36fb174fa19e08d25`) and contains `getUtf8Encoder()` using `new Encoder()` with `LOADER_VERSION="0.10.1"`.
 - Deployment is live on `main`; live Bondage Club testing (G1) is still NOT TESTED.
+
+## Task 5 — Tethering workflow, saved/custom Text Overlay, watermark and polish (version 0.11.0)
+
+Branch `main`.
+
+| Stage | Status | Commit | Tests | Notes |
+|---|---|---|---|---|
+| 0 — Audit | Complete | base `940f8c0` | baseline `npm test`: 95 pass | Audited loader, tethering panel, Puppeteer core, storage, transport (900-char beep limit), Text Overlay control/executor, layers, build script and all 7 test files. |
+| 1 — Tethering to Control | Complete | see commit | `npm test`: 97 pass, 0 fail | `selectParticipantAndOpen` validates eligibility and atomically selects + activates Control; Tethering button is now **Open Control**, targets its own Puppet, shows selected state, and reports ineligible players. |
+
+### Stage 1 details
+
+- `Core/Puppeteer-Core.js`: added `selectParticipantAndOpen(id, featureId)` and `getActiveFeature()`. Rejects stopped/sealed/blocked, missing/unbonded/unauthorised players and missing workspaces before changing selection. Restores the panel when minimised.
+- `UI/Tethering-Panel.js`: replaced **View Controls** with **Open Control**; calls `selectParticipantAndOpen(puppetId, "control")`, shows feedback on failure, keeps a single selection listener to update the "Selected" state without rebuilding the panel.
+- `Tests/UI.test.js`, `Tests/Core-DomBlock.test.js`: new tests for button flow, selected state, missing workspace, revoked/blocked/disconnected players.
+- Tests: `npm run build:bundles`, `npm test` (97 pass). Live Bondage Club: NOT TESTED.
