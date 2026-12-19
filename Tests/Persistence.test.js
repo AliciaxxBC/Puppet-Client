@@ -78,7 +78,7 @@ function loadWorld(store) {
   return hydrated.state;
 }
 
-test("schema 1 account data migrates to schema 2 without losing relationships or feature settings", () => {
+test("schema 1 account data migrates to schema 3 without losing relationships or feature settings", () => {
   const old = {
     schemaVersion: 1,
     memberNumber: "1",
@@ -107,7 +107,10 @@ test("schema 1 account data migrates to schema 2 without losing relationships or
   const env = loadStorage("1", old);
   const store = env.create();
   const snapshot = store.getSnapshot();
-  assert.equal(snapshot.schemaVersion, 2);
+  assert.equal(snapshot.schemaVersion, 3);
+  assert.deepEqual(plain(snapshot.controls), {});
+  assert.deepEqual(plain(snapshot.controlRequests), {});
+  assert.deepEqual(plain(snapshot.controlHistory), []);
   assert.deepEqual(plain(snapshot.relationship.children), old.relationship.children);
   assert.deepEqual(plain(snapshot.relationship.blockedMembers), ["9"]);
   assert.equal(snapshot.relationship.domBlocked, null);
@@ -124,7 +127,7 @@ test("schema 1 account data migrates to schema 2 without losing relationships or
   assert.equal(env.syncCalls() >= 1, true);
   // Re-opening migrated data is repeat-safe.
   const second = env.create();
-  assert.equal(second.getSnapshot().schemaVersion, 2);
+  assert.equal(second.getSnapshot().schemaVersion, 3);
 });
 
 test("Safemode permission is stored on the Puppet account record and defaults off for existing data", () => {

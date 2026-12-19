@@ -6,9 +6,13 @@
   "use strict";
   const ROOT = window;
   const KEY = "PuppetClient";
-  const VERSION = 2;
+  const VERSION = 3;
   const RELATIONSHIP_SCHEMA = 1;
+  const CONTROL_SCHEMA = 1;
   const MAX_RECORD_CHARS = 200000;
+  const MAX_CONTROL_RECORDS = 512;
+  const MAX_CONTROL_HISTORY = 120;
+  const MAX_CONTROL_PAYLOAD_CHARS = 16000;
   const MAX_JOURNAL_ENTRIES = 80;
   // Hard safety bound: unacknowledged events are never truncated, but the
   // queue cannot grow without limit if the store is abused.
@@ -100,6 +104,110 @@
       Array.isArray(record.blockedMembers) &&
       isObject(record.cooldowns) &&
       isObject(record.settings);
+  }
+
+  function validControlId(value) {
+    return typeof value === "string" && /^[a-z0-9][a-z0-9._-]{0,63}$/i.test(value);
+  }
+
+  function validRelationshipId(value) {
+    return typeof value === "string" && /^[A-Za-z0-9._:-]{1,200}$/.test(value);
+  }
+
+  const CONTROL_STATUSES = [
+    "pending", "confirmed", "failed", "active", "disabled", "unapplied"
+  ];
+
+  function validControlRecord(record) {
+    if (!isObject(record) || record.schemaVersion !== CONTROL_SCHEMA) return false;
+    if (!validControlId(record.controlId) || typeof record.enabled !== "boolean") return false;
+    if (!validMember(record.puppetAccountId) || !validMember(record.puppeteerAccountId) ||
+        String(record.puppetAccountId) === String(record.puppeteerAccountId)) return false;
+    if (!validRelationshipId(record.relationshipId)) return false;
+    if (!Number.isSafeInteger(record.revision) || record.revision < 0) return false;
+    if (!Number.isFinite(record.updatedAt) || !validMember(record.updatedBy)) return false;
+    if (!["puppeteer", "restore", "migration"].includes(record.source)) return false;
+    if (!CONTROL_STATUSES.includes(record.status)) return false;
+    if (!isObject(record.payload)) return false;
+    try {
+      if (JSON.stringify(record.payload).length > MAX_CONTROL_PAYLOAD_CHARS) return false;
+    } catch { return false; }
+    if (record.applied !== undefined && typeof record.applied !== "boolean") return false;
+    if (record.appliedAt !== undefined && record.appliedAt !== null &&
+        !Number.isFinite(record.appliedAt)) return false;
+    if (record.lastError !== undefined && record.lastError !== null &&
+        typeof record.lastError !== "string") return false;
+    if (typeof record.lastError === "string" && record.lastError.length > 240) return false;
+    if (record.operationId !== undefined && record.operationId !== null &&
+        (typeof record.operationId !== "string" ||
+          !/^[A-Za-z0-9._:-]{1,200}$/.test(record.operationId))) return false;
+    try {
+      if (JSON.stringify(record).length > MAX_CONTROL_PAYLOAD_CHARS + 2048) return false;
+    } catch { return false; }
+    return true;
+  }
+
+  function validControlHistoryEntry(entry) {
+    if (!isObject(entry)) return false;
+    if (typeof entry.id !== "string" || !/^[A-Za-z0-9._:-]{1,200}$/.test(entry.id)) return false;
+    if (!Number.isFinite(entry.ts) || !validControlId(entry.controlId) ||
+        !validMember(entry.puppet) || !validMember(entry.puppeteer) ||
+        String(entry.puppet) === String(entry.puppeteer)) return false;
+    if (!validRelationshipId(entry.relationshipId) ||
+        !Number.isSafeInteger(entry.revision) || entry.revision < 0 ||
+        typeof entry.enabled !== "boolean" ||
+        !["set", "clear", "apply", "reset", "restore", "migration", "request"].includes(entry.action) ||
+        !CONTROL_STATUSES.includes(entry.status)) return false;
+    if (entry.operationId !== undefined && entry.operationId !== null &&
+        (typeof entry.operationId !== "string" ||
+          !/^[A-Za-z0-9._:-]{1,200}$/.test(entry.operationId))) return false;
+    return true;
+  }
+
+  // Keep every valid control record; malformed records are omitted with a
+  // warning rather than making relationships and journal data unreadable.
+  function cleanControlMap(raw, memberNumber, role) {
+    const result = {};
+    let dropped = 0;
+    let total = 0;
+    if (!isObject(raw)) return { result, dropped, total };
+    for (const [peerId, controls] of Object.entries(raw)) {
+      if (!validMember(peerId) || peerId === memberNumber || !isObject(controls)) {
+        dropped += 1;
+        continue;
+      }
+      const clean = {};
+      for (const [controlId, record] of Object.entries(controls)) {
+        const ownerPuppet = role === "imposed" ? memberNumber : peerId;
+        const ownerPuppeteer = role === "imposed" ? peerId : memberNumber;
+        if (!validControlRecord(record) || record.controlId !== controlId ||
+            String(record.puppetAccountId) !== ownerPuppet ||
+            String(record.puppeteerAccountId) !== ownerPuppeteer || total >= MAX_CONTROL_RECORDS) {
+          dropped += 1;
+          continue;
+        }
+        clean[controlId] = clone(record);
+        total += 1;
+      }
+      if (Object.keys(clean).length) result[peerId] = clean;
+    }
+    if (dropped) {
+      console.warn("[Puppet Client Storage] " + dropped + " invalid control record(s) were ignored; valid records were preserved.");
+    }
+    return { result, dropped, total };
+  }
+
+  function cleanControlHistory(raw) {
+    if (!Array.isArray(raw)) return [];
+    return raw.filter(validControlHistoryEntry).slice(-MAX_CONTROL_HISTORY).map(clone);
+  }
+
+  function controlCount(map) {
+    let count = 0;
+    for (const controls of Object.values(map || {})) {
+      if (isObject(controls)) count += Object.keys(controls).length;
+    }
+    return count;
   }
 
   function validJournalEntry(entry) {
@@ -226,6 +334,9 @@
         peers: {},
         features: {},
         controlSettings: {},
+        controls: {},
+        controlRequests: {},
+        controlHistory: [],
         libraries: {},
         lastControlledPeer: null,
         panelPositions: null,
@@ -236,7 +347,7 @@
       };
     } else {
       if (!isObject(existing) ||
-          (existing.schemaVersion !== 1 && existing.schemaVersion !== VERSION) ||
+          (existing.schemaVersion !== 1 && existing.schemaVersion !== 2 && existing.schemaVersion !== VERSION) ||
           existing.memberNumber !== memberNumber ||
           !validRelationship(existing.relationship, memberNumber) ||
           !isObject(existing.peers) || !isObject(existing.features) ||
@@ -247,6 +358,11 @@
       }
       data = clone(existing);
       data.controlSettings = isObject(data.controlSettings) ? data.controlSettings : {};
+      const cleanedImposed = cleanControlMap(data.controls, memberNumber, "imposed");
+      const cleanedRequests = cleanControlMap(data.controlRequests, memberNumber, "requested");
+      data.controls = cleanedImposed.result;
+      data.controlRequests = cleanedRequests.result;
+      data.controlHistory = cleanControlHistory(data.controlHistory);
       data.libraries = isObject(data.libraries) ? data.libraries : {};
       data.lastControlledPeer = data.lastControlledPeer ? validMember(data.lastControlledPeer) : null;
       data.panelPositions = cleanPositions(data.panelPositions);
@@ -263,13 +379,33 @@
     }
 
     let migrationChanged = false;
-    // Schema 1 -> 2 is additive: relationship records and all feature/control
-    // settings are kept; the durable journal starts empty.
+    // Schema 1 -> 2 was additive for relationship data. Schema 2 -> 3 adds
+    // control records/history without changing existing relationships, feature
+    // state, controlSettings, libraries, journal or activity log. Schema 1
+    // migrations keep their original empty-journal semantics.
     if (data.schemaVersion !== VERSION) {
+      if (data.schemaVersion === 1) {
+        data.journal = [];
+        data.journalAcked = [];
+      }
       data.schemaVersion = VERSION;
-      data.journal = [];
-      data.journalAcked = [];
       data.migrations.schema = VERSION;
+      migrationChanged = true;
+    }
+    if (!isObject(data.controls)) {
+      data.controls = {};
+      migrationChanged = true;
+    }
+    if (!isObject(data.controlRequests)) {
+      data.controlRequests = {};
+      migrationChanged = true;
+    }
+    if (!Array.isArray(data.controlHistory)) {
+      data.controlHistory = [];
+      migrationChanged = true;
+    }
+    if (data.migrations.controls === undefined) {
+      data.migrations.controls = false;
       migrationChanged = true;
     }
     if (!Array.isArray(data.journal)) data.journal = [];
@@ -503,6 +639,161 @@
         });
         return true;
       },
+      // ---- Authoritative imposed controls (this account is the Puppet) ----
+      getImposedControls(puppeteerRaw) {
+        const peer = puppeteerRaw == null ? null : validMember(puppeteerRaw);
+        if (puppeteerRaw != null && !peer) return {};
+        if (peer) return clone(data.controls?.[peer] || {});
+        return clone(data.controls || {});
+      },
+      getImposedControl(puppeteerRaw, controlIdRaw) {
+        const peer = validMember(puppeteerRaw);
+        const controlId = String(controlIdRaw || "");
+        if (!peer || !validControlId(controlId)) return null;
+        const record = data.controls?.[peer]?.[controlId];
+        return record ? clone(record) : null;
+      },
+      saveImposedControl(recordRaw) {
+        if (!validControlRecord(recordRaw)) {
+          throw new TypeError("Imposed control record has an invalid shape.");
+        }
+        const record = clone(recordRaw);
+        if (String(record.puppetAccountId) !== memberNumber) {
+          throw new TypeError("An imposed control must belong to the current Puppet account.");
+        }
+        const peer = String(record.puppeteerAccountId);
+        const existing = data.controls?.[peer]?.[record.controlId] || null;
+        if (!existing && controlCount(data.controls) >= MAX_CONTROL_RECORDS) {
+          throw new RangeError("The account control store is full; no existing control record was deleted.");
+        }
+        if (existing && existing.relationshipId === record.relationshipId) {
+          if (existing.revision > record.revision) {
+            const error = new Error("A stale control revision cannot replace a newer imposed control.");
+            error.code = "STALE_CONTROL_REVISION";
+            throw error;
+          }
+          if (existing.revision === record.revision &&
+              (existing.enabled !== record.enabled ||
+                JSON.stringify(existing.payload) !== JSON.stringify(record.payload))) {
+            const error = new Error("The same control revision cannot change payload or enabled state.");
+            error.code = "CONTROL_REVISION_CONFLICT";
+            throw error;
+          }
+        }
+        mutate(next => {
+          if (!isObject(next.controls)) next.controls = {};
+          if (!isObject(next.controls[peer])) next.controls[peer] = {};
+          next.controls[peer][record.controlId] = record;
+        });
+        return clone(data.controls[peer][record.controlId]);
+      },
+      removeImposedControl(puppeteerRaw, controlIdRaw) {
+        const peer = validMember(puppeteerRaw);
+        const controlId = String(controlIdRaw || "");
+        if (!peer || !data.controls?.[peer]?.[controlId]) return false;
+        mutate(next => {
+          delete next.controls[peer][controlId];
+          if (!Object.keys(next.controls[peer]).length) delete next.controls[peer];
+        });
+        return true;
+      },
+      clearImposedControls(puppeteerRaw) {
+        const peer = validMember(puppeteerRaw);
+        if (!peer || !data.controls?.[peer]) return [];
+        const removed = Object.values(data.controls[peer]).map(clone);
+        mutate(next => { delete next.controls[peer]; });
+        return removed;
+      },
+      // ---- Requested controls (this account is the Puppeteer) ----
+      getRequestedControls(puppetRaw) {
+        const peer = puppetRaw == null ? null : validMember(puppetRaw);
+        if (puppetRaw != null && !peer) return {};
+        if (peer) return clone(data.controlRequests?.[peer] || {});
+        return clone(data.controlRequests || {});
+      },
+      getRequestedControl(puppetRaw, controlIdRaw) {
+        const peer = validMember(puppetRaw);
+        const controlId = String(controlIdRaw || "");
+        if (!peer || !validControlId(controlId)) return null;
+        const record = data.controlRequests?.[peer]?.[controlId];
+        return record ? clone(record) : null;
+      },
+      saveRequestedControl(recordRaw) {
+        if (!validControlRecord(recordRaw)) {
+          throw new TypeError("Requested control record has an invalid shape.");
+        }
+        const record = clone(recordRaw);
+        if (String(record.puppeteerAccountId) !== memberNumber) {
+          throw new TypeError("A requested control must belong to the current Puppeteer account.");
+        }
+        const peer = String(record.puppetAccountId);
+        const existing = data.controlRequests?.[peer]?.[record.controlId] || null;
+        if (!existing && controlCount(data.controlRequests) >= MAX_CONTROL_RECORDS) {
+          throw new RangeError("The account control request store is full; no existing request was deleted.");
+        }
+        if (existing && existing.relationshipId === record.relationshipId) {
+          if (existing.revision > record.revision) {
+            const error = new Error("A stale control revision cannot replace a newer requested control.");
+            error.code = "STALE_CONTROL_REVISION";
+            throw error;
+          }
+          if (existing.revision === record.revision &&
+              (existing.enabled !== record.enabled ||
+                JSON.stringify(existing.payload) !== JSON.stringify(record.payload))) {
+            const error = new Error("The same control revision cannot change payload or enabled state.");
+            error.code = "CONTROL_REVISION_CONFLICT";
+            throw error;
+          }
+        }
+        mutate(next => {
+          if (!isObject(next.controlRequests)) next.controlRequests = {};
+          if (!isObject(next.controlRequests[peer])) next.controlRequests[peer] = {};
+          next.controlRequests[peer][record.controlId] = record;
+        });
+        return clone(data.controlRequests[peer][record.controlId]);
+      },
+      removeRequestedControl(puppetRaw, controlIdRaw) {
+        const peer = validMember(puppetRaw);
+        const controlId = String(controlIdRaw || "");
+        if (!peer || !data.controlRequests?.[peer]?.[controlId]) return false;
+        mutate(next => {
+          delete next.controlRequests[peer][controlId];
+          if (!Object.keys(next.controlRequests[peer]).length) delete next.controlRequests[peer];
+        });
+        return true;
+      },
+      clearRequestedControls(puppetRaw) {
+        const peer = validMember(puppetRaw);
+        if (!peer || !data.controlRequests?.[peer]) return [];
+        const removed = Object.values(data.controlRequests[peer]).map(clone);
+        mutate(next => { delete next.controlRequests[peer]; });
+        return removed;
+      },
+      // Remove every control record associated with one ended relationship.
+      clearControlsForPeer(peerRaw) {
+        const peer = validMember(peerRaw);
+        if (!peer) return { imposed: [], requested: [] };
+        const imposed = data.controls?.[peer] ? Object.values(data.controls[peer]).map(clone) : [];
+        const requested = data.controlRequests?.[peer]
+          ? Object.values(data.controlRequests[peer]).map(clone) : [];
+        if (!imposed.length && !requested.length) return { imposed: [], requested: [] };
+        mutate(next => {
+          delete next.controls?.[peer];
+          delete next.controlRequests?.[peer];
+        });
+        return { imposed, requested };
+      },
+      getControlHistory: () => clone(data.controlHistory || []),
+      appendControlHistory(entry) {
+        if (!validControlHistoryEntry(entry)) {
+          throw new TypeError("Control history entry has an invalid shape.");
+        }
+        if ((data.controlHistory || []).some(item => item.id === entry.id)) return true;
+        mutate(next => {
+          next.controlHistory = [...(next.controlHistory || []), clone(entry)].slice(-MAX_CONTROL_HISTORY);
+        });
+        return true;
+      },
       getActivityLog: () => clone(data.activityLog || []),
       appendActivityLog(entry) {
         if (!validActivityEntry(entry)) {
@@ -584,6 +875,12 @@
     return api;
   }
 
-  ROOT.PuppetClientStorage = Object.freeze({ create, key: KEY, version: VERSION });
+  ROOT.PuppetClientStorage = Object.freeze({
+    create,
+    key: KEY,
+    version: VERSION,
+    controlSchema: CONTROL_SCHEMA,
+    maxControlHistory: MAX_CONTROL_HISTORY
+  });
   console.info("[Puppet Client Storage] ExtensionSettings account store ready.");
 })();

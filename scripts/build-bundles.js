@@ -17,6 +17,7 @@ const BUNDLES = {
     "Core/Layers.js",
     "Core/Activity-Log.js",
     "Core/Branding.js",
+    "Core/Control-State.js",
     "Core/Storage.js",
     "Core/Puppeteer-Core.js",
     "Core/Puppet-Core.js",
