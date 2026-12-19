@@ -1277,6 +1277,11 @@
         const domOnlyHidden = domBlocked && feature.id !== "tethering";
         feature.workspace.hidden = domOnlyHidden || feature.id !== target;
       }
+      const active = features.get(target);
+      if (active && typeof active.activate === "function") {
+        try { active.activate(); }
+        catch (error) { console.error("[Puppet Client] Feature activation hook failed:", error); }
+      }
     }
 
     function registerFeature(definition) {
@@ -1325,7 +1330,8 @@
         title: definition.title || definition.id,
         workspace,
         nav,
-        unmount: null
+        unmount: null,
+        activate: typeof definition.activate === "function" ? definition.activate : null
       };
 
       features.set(definition.id, entry);
@@ -1516,6 +1522,16 @@
 
       if (!minimized) {
         panel.focus({ preventScroll: true });
+        // Opening the full panel is the first user need for the deferred UI
+        // bundle (branding image and control workspaces). It is never needed
+        // for core startup, health or Puppet-side execution.
+        try {
+          const load = ROOT.PuppetClientRuntime && ROOT.PuppetClientRuntime.loadOptionalBundles;
+          if (typeof load === "function") {
+            const pending = load();
+            if (pending && typeof pending.catch === "function") pending.catch(() => {});
+          }
+        } catch {}
       }
     }
 
@@ -1599,17 +1615,42 @@
       });
     }
 
-    function createLogoImage(alt) {
+    function brandingSource() {
       const branding = ROOT.PuppetClientBranding;
-      const src = branding && typeof branding.dataUri === "string" &&
+      return branding && typeof branding.dataUri === "string" &&
         branding.dataUri.startsWith("data:image/png;base64,")
         ? branding.dataUri : "";
-      if (!src) return null;
+    }
+
+    function applyBrandingImages() {
+      const src = brandingSource();
+      if (!src) return false;
+      const scope = document.body || document;
+      const images = scope && typeof scope.querySelectorAll === "function"
+        ? [...scope.querySelectorAll("img[data-pc-brand-logo]")] : [];
+      for (const img of images) {
+        if (img.src !== src) img.src = src;
+        img.hidden = false;
+        const parent = img.parentElement || img.parent;
+        const fallback = parent && typeof parent.querySelector === "function"
+          ? parent.querySelector(".pc-brand-fallback") : null;
+        if (fallback) fallback.hidden = true;
+      }
+      return images.length > 0;
+    }
+    ROOT.PuppetClientApplyBranding = applyBrandingImages;
+
+    function createLogoImage(alt) {
       const img = document.createElement("img");
-      img.src = src;
+      img.className = "pc-brand-logo";
       img.alt = String(alt || "Puppet Client logo");
       img.draggable = false;
       img.decoding = "async";
+      if (img.dataset) img.dataset.pcBrandLogo = "";
+      img.setAttribute?.("data-pc-brand-logo", "");
+      const src = brandingSource();
+      if (src) img.src = src;
+      else img.hidden = true;
       return img;
     }
 
@@ -1836,12 +1877,11 @@
       const brand = document.createElement("div");
       brand.className = "pc-brand-wrap";
 
-      const brandMark = text("span", "P", "pc-brand-mark");
+      const brandMark = text("span", "", "pc-brand-mark");
+      const brandFallback = text("span", "P", "pc-brand-fallback");
       const brandLogo = createLogoImage("Puppet Client logo");
-      if (brandLogo) {
-        brandMark.textContent = "";
-        brandMark.appendChild(brandLogo);
-      }
+      if (brandingSource()) brandFallback.hidden = true;
+      brandMark.append(brandFallback, brandLogo);
 
       brand.append(
         brandMark,
@@ -1957,11 +1997,10 @@
       bubble.type = "button";
       bubble.title = "Restore Puppet Client";
       bubble.setAttribute("aria-label", "Restore Puppet Client window");
-      const bubbleLogo = createLogoImage("Puppet Client logo");
-      if (bubbleLogo) {
-        bubble.textContent = "";
-        bubble.appendChild(bubbleLogo);
-      }
+      bubble.textContent = "";
+      const bubbleFallback = text("span", "P", "pc-brand-fallback");
+      if (brandingSource()) bubbleFallback.hidden = true;
+      bubble.append(bubbleFallback, createLogoImage("Puppet Client logo"));
       bubble.hidden = true;
 
       document.body.append(panel, bubble);

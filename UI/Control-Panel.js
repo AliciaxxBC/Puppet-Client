@@ -7,6 +7,22 @@
   const puppeteer=ROOT.PuppetClientPuppeteer;
   let unregisterFeature=null, activeControl=null, activeCleanup=null, api=null;
   let featureApi=null, indexView=null, detailView=null, grid=null, gridScroll=null, search=null;
+  let optionalLoading=false, optionalError="";
+  function loadOptionalControls(force=false){
+    if(optionalLoading||controls.size)return;
+    if(optionalError&&!force)return;
+    const runtime=ROOT.PuppetClientRuntime;
+    if(!runtime||typeof runtime.loadOptionalBundles!=="function")return;
+    optionalLoading=true;optionalError="";render();
+    let pending;
+    try{pending=runtime.loadOptionalBundles();}
+    catch(error){optionalLoading=false;optionalError=String(error?.message||error);render();return;}
+    Promise.resolve(pending).then(()=>{
+      optionalLoading=false;optionalError="";render();
+    }).catch(error=>{
+      optionalLoading=false;optionalError=String(error?.message||error);render();
+    });
+  }
   let targetNameEl=null, targetMetaEl=null, targetPillEl=null, detailBody=null, detailTitle=null, detailDescription=null;
   const make=(tag,cls,value)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(value!==undefined)n.textContent=String(value);return n;};
   function selected(){return featureApi?.getSelectedParticipant?.()||null;}
@@ -32,10 +48,25 @@
     grid.replaceChildren();
     if(!items.length){
       const empty=make("div","pc-empty pc-control-empty");
-      empty.append(
-        make("strong","",controls.size?"No controls match your search":"No controls available"),
-        make("span","",controls.size?"Try a different word, or press Escape to clear the search.":"Controls appear here after the feature modules load.")
-      );
+      if(optionalLoading){
+        empty.append(
+          make("strong","","Loading controls…"),
+          make("span","","Downloading and verifying the optional control bundle.")
+        );
+      }else if(optionalError){
+        empty.append(
+          make("strong","","Controls could not load"),
+          make("span","",optionalError)
+        );
+        const retry=make("button","pc-button pc-button--compact","Retry loading controls");
+        retry.type="button";retry.addEventListener("click",()=>loadOptionalControls(true));
+        empty.appendChild(retry);
+      }else{
+        empty.append(
+          make("strong","",controls.size?"No controls match your search":"No controls available"),
+          make("span","",controls.size?"Try a different word, or press Escape to clear the search.":"Controls appear here after the feature modules load.")
+        );
+      }
       grid.appendChild(empty);return;
     }
     for(const item of items){
@@ -191,6 +222,6 @@
   if(!puppeteer||typeof puppeteer.registerFeature!=="function"){console.error("[Puppet Client Control] Puppeteer core unavailable.");return;}
   api=Object.freeze({registerControl,unregisterControl,getControls:()=>[...controls.values()].map(({mount,...x})=>({...x})),stop});
   ROOT.PuppetClientControlPanel=api;
-  unregisterFeature=puppeteer.registerFeature({id:"control",title:"Control",mount});
+  unregisterFeature=puppeteer.registerFeature({id:"control",title:"Control",mount,activate:()=>loadOptionalControls()});
   console.info("[Puppet Client Control] Workspace ready.");
 })();

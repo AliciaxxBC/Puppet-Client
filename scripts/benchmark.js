@@ -26,22 +26,29 @@ function plain(value) {
   return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
 }
 
+const OPTIONAL_STARTUP_BUNDLES = ["dist/Puppet-Client.runtime-3.js"];
+
 function startupBenchmark() {
   const manifest = JSON.parse(fs.readFileSync(path.join(root, "dist/manifest.json"), "utf8"));
   const sources = new Map();
-  let initialBytes = 0;
   for (const entry of manifest.bundles) {
     const source = fs.readFileSync(path.join(root, entry.path), "utf8");
     sources.set(entry.path, source);
   }
-  for (const entry of manifest.bundles) {
-    if (!entry.optional) initialBytes += entry.bytes;
-  }
+  const isOptional = entry => entry.optional === true || OPTIONAL_STARTUP_BUNDLES.includes(entry.path);
+  const initialBytes = manifest.bundles.filter(entry => !isOptional(entry))
+    .reduce((sum, entry) => sum + entry.bytes, 0);
+  const required = manifest.bundles.filter(entry => !isOptional(entry));
   const parseRuns = [];
+  const parseRequiredRuns = [];
   for (let run = 0; run < 12; run += 1) {
     parseRuns.push(time(() => {
-      for (let index = 0; index < manifest.bundles.length; index += 1) {
-        const entry = manifest.bundles[index];
+      for (const entry of manifest.bundles) {
+        new vm.Script(sources.get(entry.path), { filename: entry.path });
+      }
+    }).ms);
+    parseRequiredRuns.push(time(() => {
+      for (const entry of required) {
         new vm.Script(sources.get(entry.path), { filename: entry.path });
       }
     }).ms);
@@ -49,7 +56,10 @@ function startupBenchmark() {
   return {
     bundleBytes: Object.fromEntries(manifest.bundles.map(entry => [entry.path, entry.bytes])),
     initialDownloadedBytes: initialBytes,
+    deferredBundleBytes: manifest.bundles.reduce((sum, entry) => sum + entry.bytes, 0) - initialBytes,
     totalBundleBytes: manifest.bundles.reduce((sum, entry) => sum + entry.bytes, 0),
+    parseRequiredBundlesMedianMs: Number(median(parseRequiredRuns).toFixed(2)),
+    parseRequiredBundlesWorstMs: Number(Math.max(...parseRequiredRuns).toFixed(2)),
     parseAllBundlesMedianMs: Number(median(parseRuns).toFixed(2)),
     parseAllBundlesWorstMs: Number(Math.max(...parseRuns).toFixed(2))
   };
