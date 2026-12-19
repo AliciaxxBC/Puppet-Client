@@ -201,7 +201,7 @@ function mockElement(tagName) {
   };
 }
 
-function createLoaderEnvironment({ manifestValue, bundles, rawFailures = 0, apiFailure = false }) {
+function createLoaderEnvironment({ manifestValue, bundles, rawFailures = 0, apiFailure = false, manifestText = null, scriptError = false }) {
   const requests = [];
   const executionOrder = [];
   const logs = [];
@@ -239,7 +239,7 @@ function createLoaderEnvironment({ manifestValue, bundles, rawFailures = 0, apiF
     }
     const bundlePath = resolveBundlePath(target);
     if (!bundlePath) return { ok: false, status: 404, text: async () => "Not found", json: async () => ({}) };
-    if (bundlePath === "dist/manifest.json") return respond(JSON.stringify(manifestValue));
+    if (bundlePath === "dist/manifest.json") return respond(manifestText !== null ? manifestText : JSON.stringify(manifestValue));
     if (Object.prototype.hasOwnProperty.call(bundles, bundlePath)) return respond(bundles[bundlePath]);
     return { ok: false, status: 404, text: async () => "Not found", json: async () => ({}) };
   }
@@ -250,6 +250,12 @@ function createLoaderEnvironment({ manifestValue, bundles, rawFailures = 0, apiF
       appendChild(script) {
         if (script.src) {
           const bundlePath = resolveBundlePath(script.src);
+          if (scriptError) {
+            queueMicrotask(() => {
+              if (typeof script.onerror === "function") script.onerror({ type: "error" });
+            });
+            return;
+          }
           if (bundlePath) executionOrder.push(bundlePath);
           queueMicrotask(() => {
             if (typeof script.onload === "function") script.onload();
@@ -498,6 +504,123 @@ test("a duplicate loader invocation on the same page does not start twice", asyn
     await new Promise(resolve => setTimeout(resolve, 30));
     assert.equal(env.requests.length, requestCount);
     assert.equal(state.executed, executed);
+  } finally {
+    stopRuntime(env.sandbox);
+  }
+});
+
+test("invalid JSON and HTML manifests fail closed before any bundle executes", async () => {
+  for (const manifestText of ["{not valid json", "<!doctype html><html><body>not a manifest</body></html>"]) {
+    const bundles = makeBundles("bad-manifest");
+    const env = createLoaderEnvironment({ manifestValue: null, bundles, manifestText });
+    try {
+      const state = await waitForLoader(env.sandbox);
+      assert.equal(state.status, "failed");
+      assert.equal(state.failureCategory, "manifest");
+      assert.equal(state.executed, 0);
+      assert.deepEqual(env.executionOrder, []);
+      assert.equal(env.requests.some(url => url.includes("dist/Puppet-Client.runtime-1.js")), false);
+    } finally {
+      stopRuntime(env.sandbox);
+    }
+  }
+});
+
+test("unsupported manifest format, loader, runtime contract and protocol are rejected with clear categories", async () => {
+  const cases = [
+    { mutate: value => { value.manifestVersion = 2; }, category: "manifest", pattern: /manifest version/i },
+    { mutate: value => { value.minLoaderVersion = "9.9.9"; }, category: "incompatible-loader", pattern: /minimum compatible loader/i },
+    { mutate: value => { value.runtimeContract = 99; }, category: "incompatible-runtime", pattern: /runtime contract/i },
+    { mutate: value => { value.protocolVersion = "PUPPET/2"; }, category: "protocol", pattern: /requires protocol/i },
+    { mutate: value => { value.unexpected = true; }, category: "manifest", pattern: /unexpected field/i }
+  ];
+  for (const item of cases) {
+    const bundles = makeBundles("incompatible");
+    const manifestValue = makeManifest("0.17.0", bundles, item.mutate);
+    const env = createLoaderEnvironment({ manifestValue, bundles });
+    try {
+      const state = await waitForLoader(env.sandbox);
+      assert.equal(state.status, "failed");
+      assert.equal(state.failureCategory, item.category, JSON.stringify(state));
+      assert.match(state.error, item.pattern);
+      assert.equal(state.executed, 0);
+      assert.deepEqual(env.executionOrder, []);
+    } finally {
+      stopRuntime(env.sandbox);
+    }
+  }
+});
+
+test("extra, duplicated and wrongly ordered bundle definitions never execute", async () => {
+  const mutations = [
+    value => { value.bundles.push({ ...value.bundles[0], order: 5, path: "dist/Puppet-Client.bootstrap.js" }); },
+    value => { value.bundles[1].path = value.bundles[0].path; },
+    value => { value.bundles[2].order = 1; },
+    value => { value.bundles[0].unexpected = true; }
+  ];
+  for (const mutate of mutations) {
+    const bundles = makeBundles("bad-bundles");
+    const manifestValue = makeManifest("0.17.0", bundles, mutate);
+    const env = createLoaderEnvironment({ manifestValue, bundles });
+    try {
+      const state = await waitForLoader(env.sandbox);
+      assert.equal(state.status, "failed");
+      assert.equal(state.failureCategory, "manifest");
+      assert.equal(state.executed, 0);
+      assert.deepEqual(env.executionOrder, []);
+    } finally {
+      stopRuntime(env.sandbox);
+    }
+  }
+});
+
+test("HTML returned instead of a JavaScript bundle is rejected before execution", async () => {
+  const bundles = makeBundles("html-bundle");
+  bundles[allowedPaths[2]] = "<!doctype html><html><body>proxy error" + PAD + "</body></html>";
+  const manifestValue = makeManifest("0.17.0", bundles);
+  const env = createLoaderEnvironment({ manifestValue, bundles });
+  try {
+    const state = await waitForLoader(env.sandbox);
+    assert.equal(state.status, "failed");
+    assert.equal(state.failureCategory, "integrity");
+    assert.match(state.error, /returned HTML instead of JavaScript/);
+    assert.equal(state.executed, 0);
+    assert.deepEqual(env.executionOrder, []);
+  } finally {
+    stopRuntime(env.sandbox);
+  }
+});
+
+test("retry exhaustion fails as a network error without executing partial downloads", async () => {
+  const bundles = makeBundles("retry-exhausted");
+  const manifestValue = makeManifest("0.17.0", bundles);
+  const env = createLoaderEnvironment({ manifestValue, bundles, rawFailures: 1000 });
+  try {
+    const state = await waitForLoader(env.sandbox, 6000);
+    assert.equal(state.status, "failed");
+    assert.equal(state.failureCategory, "network");
+    assert.match(state.error, /simulated temporary network failure/);
+    assert.equal(state.executed, 0);
+    assert.deepEqual(env.executionOrder, []);
+    assert.ok(env.requests.filter(url => url.includes("manifest.json")).length >= 3, "manifest retry is bounded but attempted");
+  } finally {
+    stopRuntime(env.sandbox);
+  }
+});
+
+test("script execution or CSP failure stops startup and does not claim ready", async () => {
+  const bundles = makeBundles("exec-failure");
+  const manifestValue = makeManifest("0.17.0", bundles);
+  const env = createLoaderEnvironment({ manifestValue, bundles, scriptError: true });
+  try {
+    const state = await waitForLoader(env.sandbox, 6000);
+    assert.equal(state.status, "failed");
+    assert.equal(state.failureCategory, "execution");
+    assert.match(state.error, /could not execute from its external URL/);
+    assert.equal(state.failedVersion, "0.17.0");
+    assert.equal(state.activeVersion, null);
+    assert.equal(state.executed, 0);
+    assert.deepEqual(env.executionOrder, []);
   } finally {
     stopRuntime(env.sandbox);
   }

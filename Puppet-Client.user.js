@@ -111,7 +111,10 @@
         if(!response.ok)throw loaderError("network",label+" returned HTTP "+response.status+".");
         return await read(response);
       }catch(error){
+        if(error&&typeof error==="object"&&!error.category)error.category="network";
         lastError=error;
+        const category=error&&error.category;
+        if(category==="manifest"||category==="incompatible-loader"||category==="incompatible-runtime"||category==="protocol")throw error;
         if(attempt<FETCH_ATTEMPTS){
           const delayMs=Math.min(RETRY_MAX_MS,RETRY_BASE_MS*Math.pow(2,attempt-1));
           warn(label+" failed (attempt "+attempt+"/"+FETCH_ATTEMPTS+"); retrying in "+delayMs+" ms.",error);
@@ -121,7 +124,8 @@
         if(timeout!==null)clearTimeout(timeout);
       }
     }
-    throw lastError instanceof Error?lastError:new Error(label+" failed.");
+    if(lastError&&typeof lastError==="object")throw lastError;
+    throw loaderError("network",label+" failed.");
   }
 
   async function resolveChannelCommit(){
