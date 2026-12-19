@@ -168,7 +168,7 @@
       const compose = make("section", "lto-card lto-editor");
       const composeHead = make("div", "lto-card-head");
       const composeTitle = make("div");
-      composeTitle.append(make("div", "Message editor", "lto-kicker"), make("div", "lto-heading", "Message"));
+      composeTitle.append(make("div", "lto-kicker", "Message editor"), make("div", "lto-heading", "Message"));
       composeHead.appendChild(composeTitle);
       compose.appendChild(composeHead);
       compose.appendChild(make("p", "lto-caption", "Write and design the text here. The preview is local; nothing is sent to the Puppet until you turn the overlay on or press Apply."));
@@ -323,18 +323,18 @@
       advanced.appendChild(advancedGrid);
 
       const contentGroup = make("div", "lto-group");
-      contentGroup.append(make("div", "Content", "lto-group-title"), nameField, textField);
+      contentGroup.append(make("div", "lto-group-title", "Content"), nameField, textField);
       const appearanceGroup = make("div", "lto-group");
-      appearanceGroup.append(make("div", "Appearance", "lto-group-title"), fields, sizeField);
+      appearanceGroup.append(make("div", "lto-group-title", "Appearance"), fields, sizeField);
       const layoutGroup = make("div", "lto-group");
-      layoutGroup.append(make("div", "Position & layout", "lto-group-title"), positionField, horizontalField, verticalField);
+      layoutGroup.append(make("div", "lto-group-title", "Position & layout"), positionField, horizontalField, verticalField);
       compose.append(contentGroup, appearanceGroup, layoutGroup, advanced);
 
       // Compact saved overlay list.
       const savedCard = make("section", "lto-card lto-saved");
       const savedHead = make("div", "lto-heading-row");
       const savedTitle = make("div");
-      savedTitle.append(make("div", "Library", "lto-kicker"), make("div", "lto-heading", "Saved overlays"));
+      savedTitle.append(make("div", "lto-kicker", "Library"), make("div", "lto-heading", "Saved overlays"));
       savedHead.appendChild(savedTitle);
       const savedHeadActions = make("span", "lto-saved-actions");
       const newOverlayButton = make("button", "pc-button pc-button--compact", "New");
@@ -354,7 +354,7 @@
       const previewCard = make("section", "lto-card");
       const previewHead = make("div", "lto-card-head");
       const previewTitle = make("div");
-      previewTitle.append(make("div", "Preview & activation", "lto-kicker"), make("div", "lto-heading", "Live preview"));
+      previewTitle.append(make("div", "lto-kicker", "Preview & activation"), make("div", "lto-heading", "Live preview"));
       previewHead.appendChild(previewTitle);
       previewCard.appendChild(previewHead);
       const preview = make("div", "lto-preview");
@@ -389,7 +389,7 @@
       const watermarkCard = make("section", "lto-card lto-watermark");
       const watermarkHead = make("div", "lto-card-head");
       const watermarkTitle = make("div");
-      watermarkTitle.append(make("div", "Screen pattern", "lto-kicker"), make("div", "lto-heading", "Screen watermark"));
+      watermarkTitle.append(make("div", "lto-kicker", "Screen pattern"), make("div", "lto-heading", "Screen watermark"));
       watermarkHead.appendChild(watermarkTitle);
       watermarkCard.append(
         watermarkHead,
@@ -430,7 +430,7 @@
         const group = make("div", "lto-watermark-sub");
         const grid = make("div", "lto-fields");
         grid.append(...fields);
-        group.append(make("div", title, "lto-group-title"), grid);
+        group.append(make("div", "lto-group-title", title), grid);
         return group;
       }
       wmGrid.append(

@@ -33,7 +33,7 @@
       .lt-field{display:grid;gap:5px;min-width:0}
       .lt-field-label{font-size:11px;font-weight:600;color:var(--pc-text-2)}
       .lt-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
-      .lt-number{width:100px;flex:0 0 auto}
+      #pc-puppeteer .lt-number{width:100px;flex:0 0 100px}
       .lt-hint{font-size:10px;color:var(--pc-text-3);line-height:1.45}
       .lt-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 11px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px;cursor:pointer}
       .lt-toggle-copy{display:grid;gap:3px;min-width:0}
@@ -41,7 +41,7 @@
       .lt-toggle-description{font-size:10.5px;color:var(--pc-text-3);line-height:1.45}
       .lt-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
       .lt-actions .pc-button{min-height:34px}
-      @media(max-width:420px){.lt-actions{grid-template-columns:1fr}.lt-number{width:88px}}
+      @media(max-width:420px){.lt-actions{grid-template-columns:1fr}#pc-puppeteer .lt-number{width:88px;flex-basis:88px}}
       `;
 
       const shell = make("div", "pc-feature pc-type");
@@ -49,9 +49,9 @@
       const compose = make("section", "pc-feature-card lt-card");
       const composeHead = make("div", "pc-feature-head");
       composeHead.append(
-        make("div", "On-screen task", "pc-feature-kicker"),
-        make("h2", "Typing task", "pc-feature-title"),
-        make("p", "Enter the sentence exactly as you want it displayed. Completion is detected automatically as the Puppet types; the sentence is never sent to game chat.", "pc-feature-desc")
+        make("div", "pc-feature-kicker", "On-screen task"),
+        make("h2", "pc-feature-title", "Typing task"),
+        make("p", "pc-feature-desc", "Enter the sentence exactly as you want it displayed. Completion is detected automatically as the Puppet types; the sentence is never sent to game chat.")
       );
       compose.append(composeHead);
 

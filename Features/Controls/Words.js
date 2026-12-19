@@ -51,9 +51,9 @@
       const compose = make("section", "pc-feature-card lw-card");
       const composeHead = make("div", "pc-feature-head");
       composeHead.append(
-        make("div", "Chat limit", "pc-feature-kicker"),
-        make("h2", "Word allowance", "pc-feature-title"),
-        make("p", "Set how many words the Puppet may send in chat. Regular messages, whispers, and spoken /me, /action or /do text are counted once. When the allowance reaches zero, Puppet Client automatically activates Sedate's existing Block outgoing communication restriction.", "pc-feature-desc")
+        make("div", "pc-feature-kicker", "Chat limit"),
+        make("h2", "pc-feature-title", "Word allowance"),
+        make("p", "pc-feature-desc", "Set how many words the Puppet may send in chat. Regular messages, whispers, and spoken /me, /action or /do text are counted once. When the allowance reaches zero, Puppet Client automatically activates Sedate's existing Block outgoing communication restriction.")
       );
       compose.append(composeHead);
 

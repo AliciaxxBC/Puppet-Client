@@ -932,14 +932,14 @@
       const card=make("section","pc-feature-card");
       const head=make("div","pc-feature-head");
       head.append(
-        make("div","Dice weighting","pc-feature-kicker"),
-        make("h2","Luck","pc-feature-title"),
-        make("p","Adjust the selected Puppet's outgoing dice-roll weighting.","pc-feature-desc")
+        make("div","pc-feature-kicker","Dice weighting"),
+        make("h2","pc-feature-title","Luck"),
+        make("p","pc-feature-desc","Adjust the selected Puppet's outgoing dice-roll weighting.")
       );
       const enableLabel=make("label","pc-control-toggle");
       enableLabel.append(toggle,make("span","","Enable luck control"));
       const valueField=make("div","pc-control-field");
-      const label=make("label","","Luck setting");label.append("Luck setting · ",valueLabel);
+      const label=make("label","");label.append("Luck setting · ",valueLabel);
       valueField.append(label,number);
       const scale=make("div","pc-control-scale");scale.append(make("span","","-99"),make("span","","0 = Fair"),make("span","","+10,000"));
       valueField.append(scale);
@@ -1295,7 +1295,7 @@
         .lb-value-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
         .lb-coverage{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
         .lb-coverage .pc-button{width:100%}
-        .lb-number{width:78px;flex:0 0 auto;text-align:right}
+        #pc-puppeteer .lb-number{width:78px;flex:0 0 78px;text-align:right}
         .lb-caption{font-size:10.5px;line-height:1.5;color:var(--pc-text-3);margin:0}
         .lb-preview-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
         .lb-preview-card{position:relative;min-width:0;aspect-ratio:1.42;overflow:hidden;border:1px solid var(--pc-border-strong);border-radius:8px;background:#0c0b10}
@@ -1330,10 +1330,10 @@
         wrap.append(head,range);return wrap;
       }
       const blur=el("section","pc-feature-card lb-card");
-      const blurHead=el("div","pc-feature-head");blurHead.append(el("div","Visual overlay","pc-feature-kicker"),el("h2","Blur","pc-feature-title"));
+      const blurHead=el("div","pc-feature-head");blurHead.append(el("div","pc-feature-kicker","Visual overlay"),el("h2","pc-feature-title","Blur"));
       blur.append(blurHead,makeToggle("blurEnabled","Enable blur","Applies a backdrop blur to the selected area."),field("Coverage",makeCoverage("blurCoverage")),makePercent("blurStrength","Blur strength"));
       const previewSection=el("section","pc-feature-card lb-card lb-preview-section");
-      const previewHead=el("div","pc-feature-head");previewHead.append(el("div","Preview","pc-feature-kicker"),el("h2","What the Puppet sees","pc-feature-title"));
+      const previewHead=el("div","pc-feature-head");previewHead.append(el("div","pc-feature-kicker","Preview"),el("h2","pc-feature-title","What the Puppet sees"));
       previewSection.append(previewHead);
       const previewGrid=el("div","lb-preview-grid");
       for(const [area,label,file] of [["room","ROOM","pc-blindness-room.webp"],["chat","CHAT","pc-blindness-chat.webp"]]){
@@ -1352,7 +1352,7 @@
       }
       previewSection.append(previewGrid,el("div","lb-caption","These previews mirror the selected Puppet's Room and Chat blur and blackout settings."));
       const blackout=el("section","pc-feature-card lb-card");
-      const blackoutHead=el("div","pc-feature-head");blackoutHead.append(el("div","Visual overlay","pc-feature-kicker"),el("h2","Blackout","pc-feature-title"));
+      const blackoutHead=el("div","pc-feature-head");blackoutHead.append(el("div","pc-feature-kicker","Visual overlay"),el("h2","pc-feature-title","Blackout"));
       blackout.append(blackoutHead,makeToggle("blackoutEnabled","Enable blackout","Adds a black overlay; percentage controls its opacity."),field("Coverage",makeCoverage("blackoutCoverage")),makePercent("blackoutOpacity","Blackout opacity"));
       root.append(target,blur,previewSection,blackout,status,el("p","pc-feature-note lb-caption","Effects remain active on the Puppet until changed or disabled by the Puppeteer. Overlays are click-through. Room/chat bounds use a fixed 50/50 screen split."));
       workspace.append(style,root);
@@ -1427,7 +1427,7 @@
       .lt-field{display:grid;gap:5px;min-width:0}
       .lt-field-label{font-size:11px;font-weight:600;color:var(--pc-text-2)}
       .lt-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
-      .lt-number{width:100px;flex:0 0 auto}
+      #pc-puppeteer .lt-number{width:100px;flex:0 0 100px}
       .lt-hint{font-size:10px;color:var(--pc-text-3);line-height:1.45}
       .lt-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 11px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px;cursor:pointer}
       .lt-toggle-copy{display:grid;gap:3px;min-width:0}
@@ -1435,7 +1435,7 @@
       .lt-toggle-description{font-size:10.5px;color:var(--pc-text-3);line-height:1.45}
       .lt-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
       .lt-actions .pc-button{min-height:34px}
-      @media(max-width:420px){.lt-actions{grid-template-columns:1fr}.lt-number{width:88px}}
+      @media(max-width:420px){.lt-actions{grid-template-columns:1fr}#pc-puppeteer .lt-number{width:88px;flex-basis:88px}}
       `;
 
       const shell = make("div", "pc-feature pc-type");
@@ -1443,9 +1443,9 @@
       const compose = make("section", "pc-feature-card lt-card");
       const composeHead = make("div", "pc-feature-head");
       composeHead.append(
-        make("div", "On-screen task", "pc-feature-kicker"),
-        make("h2", "Typing task", "pc-feature-title"),
-        make("p", "Enter the sentence exactly as you want it displayed. Completion is detected automatically as the Puppet types; the sentence is never sent to game chat.", "pc-feature-desc")
+        make("div", "pc-feature-kicker", "On-screen task"),
+        make("h2", "pc-feature-title", "Typing task"),
+        make("p", "pc-feature-desc", "Enter the sentence exactly as you want it displayed. Completion is detected automatically as the Puppet types; the sentence is never sent to game chat.")
       );
       compose.append(composeHead);
 
@@ -1703,9 +1703,9 @@
       const compose = make("section", "pc-feature-card lw-card");
       const composeHead = make("div", "pc-feature-head");
       composeHead.append(
-        make("div", "Chat limit", "pc-feature-kicker"),
-        make("h2", "Word allowance", "pc-feature-title"),
-        make("p", "Set how many words the Puppet may send in chat. Regular messages, whispers, and spoken /me, /action or /do text are counted once. When the allowance reaches zero, Puppet Client automatically activates Sedate's existing Block outgoing communication restriction.", "pc-feature-desc")
+        make("div", "pc-feature-kicker", "Chat limit"),
+        make("h2", "pc-feature-title", "Word allowance"),
+        make("p", "pc-feature-desc", "Set how many words the Puppet may send in chat. Regular messages, whispers, and spoken /me, /action or /do text are counted once. When the allowance reaches zero, Puppet Client automatically activates Sedate's existing Block outgoing communication restriction.")
       );
       compose.append(composeHead);
 
@@ -2085,7 +2085,7 @@
       const compose = make("section", "lto-card lto-editor");
       const composeHead = make("div", "lto-card-head");
       const composeTitle = make("div");
-      composeTitle.append(make("div", "Message editor", "lto-kicker"), make("div", "lto-heading", "Message"));
+      composeTitle.append(make("div", "lto-kicker", "Message editor"), make("div", "lto-heading", "Message"));
       composeHead.appendChild(composeTitle);
       compose.appendChild(composeHead);
       compose.appendChild(make("p", "lto-caption", "Write and design the text here. The preview is local; nothing is sent to the Puppet until you turn the overlay on or press Apply."));
@@ -2240,18 +2240,18 @@
       advanced.appendChild(advancedGrid);
 
       const contentGroup = make("div", "lto-group");
-      contentGroup.append(make("div", "Content", "lto-group-title"), nameField, textField);
+      contentGroup.append(make("div", "lto-group-title", "Content"), nameField, textField);
       const appearanceGroup = make("div", "lto-group");
-      appearanceGroup.append(make("div", "Appearance", "lto-group-title"), fields, sizeField);
+      appearanceGroup.append(make("div", "lto-group-title", "Appearance"), fields, sizeField);
       const layoutGroup = make("div", "lto-group");
-      layoutGroup.append(make("div", "Position & layout", "lto-group-title"), positionField, horizontalField, verticalField);
+      layoutGroup.append(make("div", "lto-group-title", "Position & layout"), positionField, horizontalField, verticalField);
       compose.append(contentGroup, appearanceGroup, layoutGroup, advanced);
 
       // Compact saved overlay list.
       const savedCard = make("section", "lto-card lto-saved");
       const savedHead = make("div", "lto-heading-row");
       const savedTitle = make("div");
-      savedTitle.append(make("div", "Library", "lto-kicker"), make("div", "lto-heading", "Saved overlays"));
+      savedTitle.append(make("div", "lto-kicker", "Library"), make("div", "lto-heading", "Saved overlays"));
       savedHead.appendChild(savedTitle);
       const savedHeadActions = make("span", "lto-saved-actions");
       const newOverlayButton = make("button", "pc-button pc-button--compact", "New");
@@ -2271,7 +2271,7 @@
       const previewCard = make("section", "lto-card");
       const previewHead = make("div", "lto-card-head");
       const previewTitle = make("div");
-      previewTitle.append(make("div", "Preview & activation", "lto-kicker"), make("div", "lto-heading", "Live preview"));
+      previewTitle.append(make("div", "lto-kicker", "Preview & activation"), make("div", "lto-heading", "Live preview"));
       previewHead.appendChild(previewTitle);
       previewCard.appendChild(previewHead);
       const preview = make("div", "lto-preview");
@@ -2306,7 +2306,7 @@
       const watermarkCard = make("section", "lto-card lto-watermark");
       const watermarkHead = make("div", "lto-card-head");
       const watermarkTitle = make("div");
-      watermarkTitle.append(make("div", "Screen pattern", "lto-kicker"), make("div", "lto-heading", "Screen watermark"));
+      watermarkTitle.append(make("div", "lto-kicker", "Screen pattern"), make("div", "lto-heading", "Screen watermark"));
       watermarkHead.appendChild(watermarkTitle);
       watermarkCard.append(
         watermarkHead,
@@ -2347,7 +2347,7 @@
         const group = make("div", "lto-watermark-sub");
         const grid = make("div", "lto-fields");
         grid.append(...fields);
-        group.append(make("div", title, "lto-group-title"), grid);
+        group.append(make("div", "lto-group-title", title), grid);
         return group;
       }
       wmGrid.append(

@@ -44,7 +44,7 @@
         .lb-value-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
         .lb-coverage{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
         .lb-coverage .pc-button{width:100%}
-        .lb-number{width:78px;flex:0 0 auto;text-align:right}
+        #pc-puppeteer .lb-number{width:78px;flex:0 0 78px;text-align:right}
         .lb-caption{font-size:10.5px;line-height:1.5;color:var(--pc-text-3);margin:0}
         .lb-preview-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
         .lb-preview-card{position:relative;min-width:0;aspect-ratio:1.42;overflow:hidden;border:1px solid var(--pc-border-strong);border-radius:8px;background:#0c0b10}
@@ -79,10 +79,10 @@
         wrap.append(head,range);return wrap;
       }
       const blur=el("section","pc-feature-card lb-card");
-      const blurHead=el("div","pc-feature-head");blurHead.append(el("div","Visual overlay","pc-feature-kicker"),el("h2","Blur","pc-feature-title"));
+      const blurHead=el("div","pc-feature-head");blurHead.append(el("div","pc-feature-kicker","Visual overlay"),el("h2","pc-feature-title","Blur"));
       blur.append(blurHead,makeToggle("blurEnabled","Enable blur","Applies a backdrop blur to the selected area."),field("Coverage",makeCoverage("blurCoverage")),makePercent("blurStrength","Blur strength"));
       const previewSection=el("section","pc-feature-card lb-card lb-preview-section");
-      const previewHead=el("div","pc-feature-head");previewHead.append(el("div","Preview","pc-feature-kicker"),el("h2","What the Puppet sees","pc-feature-title"));
+      const previewHead=el("div","pc-feature-head");previewHead.append(el("div","pc-feature-kicker","Preview"),el("h2","pc-feature-title","What the Puppet sees"));
       previewSection.append(previewHead);
       const previewGrid=el("div","lb-preview-grid");
       for(const [area,label,file] of [["room","ROOM","pc-blindness-room.webp"],["chat","CHAT","pc-blindness-chat.webp"]]){
@@ -101,7 +101,7 @@
       }
       previewSection.append(previewGrid,el("div","lb-caption","These previews mirror the selected Puppet's Room and Chat blur and blackout settings."));
       const blackout=el("section","pc-feature-card lb-card");
-      const blackoutHead=el("div","pc-feature-head");blackoutHead.append(el("div","Visual overlay","pc-feature-kicker"),el("h2","Blackout","pc-feature-title"));
+      const blackoutHead=el("div","pc-feature-head");blackoutHead.append(el("div","pc-feature-kicker","Visual overlay"),el("h2","pc-feature-title","Blackout"));
       blackout.append(blackoutHead,makeToggle("blackoutEnabled","Enable blackout","Adds a black overlay; percentage controls its opacity."),field("Coverage",makeCoverage("blackoutCoverage")),makePercent("blackoutOpacity","Blackout opacity"));
       root.append(target,blur,previewSection,blackout,status,el("p","pc-feature-note lb-caption","Effects remain active on the Puppet until changed or disabled by the Puppeteer. Overlays are click-through. Room/chat bounds use a fixed 50/50 screen split."));
       workspace.append(style,root);

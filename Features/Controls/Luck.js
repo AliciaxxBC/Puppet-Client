@@ -22,14 +22,14 @@
       const card=make("section","pc-feature-card");
       const head=make("div","pc-feature-head");
       head.append(
-        make("div","Dice weighting","pc-feature-kicker"),
-        make("h2","Luck","pc-feature-title"),
-        make("p","Adjust the selected Puppet's outgoing dice-roll weighting.","pc-feature-desc")
+        make("div","pc-feature-kicker","Dice weighting"),
+        make("h2","pc-feature-title","Luck"),
+        make("p","pc-feature-desc","Adjust the selected Puppet's outgoing dice-roll weighting.")
       );
       const enableLabel=make("label","pc-control-toggle");
       enableLabel.append(toggle,make("span","","Enable luck control"));
       const valueField=make("div","pc-control-field");
-      const label=make("label","","Luck setting");label.append("Luck setting · ",valueLabel);
+      const label=make("label","");label.append("Luck setting · ",valueLabel);
       valueField.append(label,number);
       const scale=make("div","pc-control-scale");scale.append(make("span","","-99"),make("span","","0 = Fair"),make("span","","+10,000"));
       valueField.append(scale);

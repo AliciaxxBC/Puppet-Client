@@ -8,6 +8,7 @@ const vm = require("node:vm");
 
 const root = path.resolve(__dirname, "..");
 const coreSource = fs.readFileSync(path.join(root, "Core/Puppeteer-Core.js"), "utf8");
+const controlPanelSource = fs.readFileSync(path.join(root, "UI/Control-Panel.js"), "utf8");
 
 function plain(value) {
   return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
@@ -133,7 +134,7 @@ function createHarness() {
     innerWidth: 1200, innerHeight: 800
   });
   vm.runInContext(coreSource, context, { filename: "Core/Puppeteer-Core.js" });
-  return { window, document, body };
+  return { window, document, body, context };
 }
 
 test("Dom Client block immediately hides Dom navigation/views and blocks stale commands", () => {
@@ -290,5 +291,45 @@ test("selectParticipantAndOpen selects the exact eligible Puppet and opens Contr
   core.syncBondedParticipants([{ memberNumber: 2, name: "Alice" }]);
   assert.equal(core.selectParticipantAndOpen("3"), false);
   assert.notEqual(core.getSelectedParticipant()?.id, "3");
+  core.stop();
+});
+
+test("control workspaces read and write their own saved library and migrate the 0.11 control-key library", () => {
+  const env = createHarness();
+  const core = env.window.PuppetClientPuppeteerCore.create({ id: "1" });
+  env.window.PuppetClientPuppeteer = core;
+  const libraries = {
+    control: { version: 1, items: [{ id: "legacy-1", name: "Legacy overlay", config: { enabled: false, text: "Legacy", color: "#ffffff", font: "system", fontSize: 4, position: "center", offsetX: 0, offsetY: 0 } }] }
+  };
+  const writes = [];
+  env.window.PuppetClientAccountStore = {
+    memberNumber: "1",
+    getControlLibrary: key => libraries[key] || null,
+    setControlLibrary: (key, value) => { writes.push([key, value]); libraries[key] = value; }
+  };
+  vm.runInContext(controlPanelSource, env.context, { filename: "UI/Control-Panel.js" });
+  const controls = env.window.PuppetClientControlPanel;
+  assert.ok(controls, "Control panel must register");
+  let seenLegacy = null;
+  let seenOwn = null;
+  controls.registerControl({
+    id: "text-overlay",
+    title: "Text Overlay",
+    description: "Saved messages",
+    mount(context) {
+      seenLegacy = context.getLibrary();
+      context.setLibrary({ version: 1, items: [{ id: "ov-new", name: "New", config: { enabled: false, text: "New" } }] });
+      seenOwn = context.getLibrary();
+      return () => {};
+    }
+  });
+  const button = () => env.body.querySelectorAll("button").find(node => node.dataset && node.dataset.control === "text-overlay");
+  assert.ok(button(), "control card must exist");
+  button().click();
+  assert.equal(seenLegacy?.items?.[0]?.name, "Legacy overlay", "old control-key library is still readable");
+  assert.equal(libraries["text-overlay"]?.items?.[0]?.id, "ov-new", "new writes go to the control's own library key");
+  assert.equal(seenOwn?.items?.[0]?.id, "ov-new", "the control reads the library it just wrote");
+  assert.ok(writes.some(([key]) => key === "text-overlay"), "writes target text-overlay, not control");
+  controls.stop();
   core.stop();
 });

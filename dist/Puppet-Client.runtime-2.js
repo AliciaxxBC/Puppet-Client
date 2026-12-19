@@ -1534,7 +1534,7 @@
       refs = { key: lastKey, yes: null, no: null, confirm: null, cancel: null, countdown: null, error: null };
       root.replaceChildren();
       if (view.type === "request") {
-        root.appendChild(make("div", "Incoming request", "pc-kicker"));
+        root.appendChild(make("div", "pc-kicker", "Incoming request"));
         root.appendChild(make("h2", "", tx.kind === "swap" ? "Incoming Transfer Control Request" : "Incoming Tether Request"));
         root.appendChild(make("div", "pc-tether-name", playerLabel(requesterName, requesterId)));
         root.appendChild(make("p", "",
@@ -1574,7 +1574,7 @@
         root.appendChild(make("div", "pc-tether-error", ""));
         refs.error = root.children[root.children.length - 1];
       } else {
-        root.appendChild(make("div", "Confirmation", "pc-kicker"));
+        root.appendChild(make("div", "pc-kicker", "Confirmation"));
         root.appendChild(make("h2", "", "Confirm Tether"));
         root.appendChild(make("p", "",
           requesterName + " (" + requesterId + ") will become your sole Puppeteer."));
@@ -1792,7 +1792,7 @@
     const root = make("div", "pc-tether");
     const header = make("div", "pc-tether-head");
     header.append(
-      make("div", "Relationships", "pc-kicker"),
+      make("div", "pc-kicker", "Relationships"),
       make("h1", "pc-tether-heading", "Tethering"),
       make("p", "pc-tether-intro",
         "Your tether status, Puppets, Puppeteer, consent requests and safety controls. All actions are checked by the relationship engine.")
@@ -2957,8 +2957,21 @@
       onParticipantStatus:fn=>featureApi.onParticipantStatus(fn),
       getSetting:(key,fallback,id)=>featureApi.getSetting(key,fallback,id),
       setSetting:(key,value,id)=>featureApi.setSetting(key,value,id),
-      getLibrary:()=>featureApi.getLibrary(),
-      setLibrary:value=>featureApi.setLibrary(value),
+      getLibrary:()=>{
+        const own=featureApi.getLibrary(item.id);
+        if(own&&Array.isArray(own.items)&&own.items.length)return own;
+        // Compatibility: early 0.11 builds stored the Text Overlay library under
+        // the Control feature key. Read it once and move it to the control's key.
+        if(item.id!=="control"){
+          const legacy=featureApi.getLibrary("control");
+          if(legacy&&Array.isArray(legacy.items)&&legacy.items.length){
+            try{featureApi.setLibrary(legacy,item.id);}catch{}
+            return legacy;
+          }
+        }
+        return own;
+      },
+      setLibrary:value=>featureApi.setLibrary(value,item.id),
       setStatus:message=>featureApi.setStatus(message)
     });
     try{const result=item.mount(context,mountPoint);if(typeof result==="function")activeCleanup=result;else if(result?.unmount)activeCleanup=()=>result.unmount();}
@@ -3019,10 +3032,10 @@
     document.head.appendChild(style);
     indexView=make("section","pc-control-index");
     const head=make("div","pc-page-head");
-    head.append(make("div","Control","pc-kicker"),make("h1","pc-control-heading","Control"),make("p","pc-control-intro","Search and open controls for your selected Puppet."));
+    head.append(make("div","pc-kicker","Control"),make("h1","pc-control-heading","Control"),make("p","pc-control-intro","Search and open controls for your selected Puppet."));
     const targetPanel=make("section","pc-card pc-card--accent pc-control-target-panel");
     const targetTop=make("div","pc-control-target-top");
-    targetTop.append(make("span","Current target","pc-kicker"));
+    targetTop.append(make("span","pc-kicker","Current target"));
     targetPillEl=make("span","No target","pc-pill pc-pill--muted");
     targetPillEl.dataset.targetState="";
     targetTop.appendChild(targetPillEl);
