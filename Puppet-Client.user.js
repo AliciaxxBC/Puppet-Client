@@ -28,17 +28,20 @@
   const LOADER_VERSION="0.15.0";
   const MANIFEST_PATH="dist/manifest.json";
   const MANIFEST_VERSION=1;
+  const RUNTIME_CONTRACT_VERSION=1;
+  const PROTOCOL_VERSION="PUPPET/1";
   const ALLOWED_BUNDLES=["dist/Puppet-Client.bootstrap.js","dist/Puppet-Client.runtime-1.js","dist/Puppet-Client.runtime-2.js","dist/Puppet-Client.runtime-3.js"];
   const MIN_SOURCE_LENGTH=500;
   const FETCH_ATTEMPTS=3;
   const RETRY_BASE_MS=500;
   const RETRY_MAX_MS=4000;
+  const FETCH_TIMEOUT_MS=15000;
   const START_ATTEMPTS=3;
   if(ROOT[BOOTSTRAP_KEY]){
     console.info(PREFIX,"Loader already started on this page; skipping duplicate execution.");
     return;
   }
-  const state={status:"downloading",commit:null,executed:0,startedAt:Date.now()};
+  const state={status:"downloading",commit:null,executed:0,startedAt:Date.now(),failureCategory:null,activeVersion:null,failedVersion:null,health:null};
   ROOT[BOOTSTRAP_KEY]=state;
   const log=(...args)=>console.info(PREFIX,...args);
   const warn=(...args)=>console.warn(PREFIX,...args);
@@ -87,12 +90,25 @@
     return new Promise(resolve=>setTimeout(resolve,ms));
   }
 
+  function loaderError(category,message){
+    const error=new Error(message);
+    error.category=category;
+    return error;
+  }
+
   async function fetchWithRetry(url,read,label){
     let lastError=null;
     for(let attempt=1;attempt<=FETCH_ATTEMPTS;attempt+=1){
+      let timeout=null;
       try{
-        const response=await fetch(url,{method:"GET",cache:"no-store",credentials:"omit",mode:"cors"});
-        if(!response.ok)throw new Error(label+" returned HTTP "+response.status+".");
+        const options={method:"GET",cache:"no-store",credentials:"omit",mode:"cors"};
+        if(typeof ROOT.AbortController==="function"){
+          const controller=new ROOT.AbortController();
+          options.signal=controller.signal;
+          timeout=setTimeout(()=>{try{controller.abort();}catch{}},FETCH_TIMEOUT_MS);
+        }
+        const response=await fetch(url,options);
+        if(!response.ok)throw loaderError("network",label+" returned HTTP "+response.status+".");
         return await read(response);
       }catch(error){
         lastError=error;
@@ -101,6 +117,8 @@
           warn(label+" failed (attempt "+attempt+"/"+FETCH_ATTEMPTS+"); retrying in "+delayMs+" ms.",error);
           await sleep(delayMs);
         }
+      }finally{
+        if(timeout!==null)clearTimeout(timeout);
       }
     }
     throw lastError instanceof Error?lastError:new Error(label+" failed.");
@@ -111,7 +129,7 @@
       return await fetchWithRetry(API_URL+"?puppetFresh="+Date.now(),async response=>{
         const data=await response.json();
         const sha=data&&data.object&&data.object.sha;
-        if(typeof sha!=="string"||!/^[0-9a-f]{40}$/i.test(sha))throw new Error("GitHub main ref response did not contain a commit SHA.");
+        if(typeof sha!=="string"||!/^[0-9a-f]{40}$/i.test(sha))throw loaderError("network","GitHub main ref response did not contain a commit SHA.");
         log("Resolved "+CHANNEL+" to",sha+".");
         return sha;
       },"GitHub ref lookup");
@@ -136,22 +154,35 @@
   }
 
   function validateManifest(value){
-    if(!value||typeof value!=="object"||Array.isArray(value))throw new Error("Build manifest is not a JSON object.");
-    if(value.manifestVersion!==MANIFEST_VERSION)throw new Error("Build manifest version "+String(value.manifestVersion)+" is incompatible with loader v"+LOADER_VERSION+".");
-    if(value.channel!==CHANNEL)throw new Error("Build manifest channel is not "+CHANNEL+".");
-    if(typeof value.version!=="string"||parseVersion(value.version)===null)throw new Error("Build manifest has no valid application version.");
-    if(typeof value.buildId!=="string"||!/^[0-9a-f]{8,64}$/i.test(value.buildId))throw new Error("Build manifest has no valid build identifier.");
+    if(!value||typeof value!=="object"||Array.isArray(value))throw loaderError("manifest","Build manifest is not a JSON object.");
+    const allowedKeys=["manifestVersion","channel","version","buildId","minLoaderVersion","runtimeContract","protocolVersion","bundles"];
+    for(const key of Object.keys(value)){
+      if(!allowedKeys.includes(key))throw loaderError("manifest","Build manifest contains an unexpected field: "+key+".");
+    }
+    if(value.manifestVersion!==MANIFEST_VERSION)throw loaderError("manifest","Build manifest version "+String(value.manifestVersion)+" is incompatible with loader v"+LOADER_VERSION+".");
+    if(value.channel!==CHANNEL)throw loaderError("manifest","Build manifest channel is not "+CHANNEL+".");
+    if(typeof value.version!=="string"||parseVersion(value.version)===null)throw loaderError("manifest","Build manifest has no valid application version.");
+    if(typeof value.buildId!=="string"||!/^[0-9a-f]{8,64}$/i.test(value.buildId))throw loaderError("manifest","Build manifest has no valid build identifier.");
     const minimum=parseVersion(value.minLoaderVersion);
-    if(!minimum)throw new Error("Build manifest has no valid minimum loader version.");
+    if(!minimum)throw loaderError("manifest","Build manifest has no valid minimum loader version.");
     const current=parseVersion(LOADER_VERSION);
-    if(compareVersions(current,minimum)<0)throw new Error("This installed Puppet Client loader v"+LOADER_VERSION+" is older than the minimum compatible loader v"+value.minLoaderVersion+". Update the one-time userscript.");
-    if(!Array.isArray(value.bundles)||value.bundles.length!==ALLOWED_BUNDLES.length)throw new Error("Build manifest does not list the required Puppet Client bundles.");
+    if(compareVersions(current,minimum)<0)throw loaderError("incompatible-loader","This installed Puppet Client loader v"+LOADER_VERSION+" is older than the minimum compatible loader v"+value.minLoaderVersion+". Update the one-time userscript.");
+    if(value.runtimeContract!==undefined&&value.runtimeContract!==RUNTIME_CONTRACT_VERSION)throw loaderError("incompatible-runtime","Build manifest requires runtime contract "+String(value.runtimeContract)+", but loader v"+LOADER_VERSION+" supports contract "+RUNTIME_CONTRACT_VERSION+".");
+    if(value.protocolVersion!==undefined&&value.protocolVersion!==PROTOCOL_VERSION)throw loaderError("protocol","Build manifest requires protocol "+String(value.protocolVersion)+", but loader v"+LOADER_VERSION+" supports "+PROTOCOL_VERSION+".");
+    if(!Array.isArray(value.bundles)||value.bundles.length!==ALLOWED_BUNDLES.length)throw loaderError("manifest","Build manifest does not list the required Puppet Client bundles.");
+    const seen=new Set();
     value.bundles.forEach((entry,index)=>{
-      if(!entry||typeof entry!=="object")throw new Error("Build manifest contains an invalid bundle entry.");
-      if(entry.path!==ALLOWED_BUNDLES[index])throw new Error("Build manifest bundle "+String(entry.path)+" is not allowed at position "+(index+1)+".");
-      if(entry.order!==index+1)throw new Error("Build manifest bundle order is invalid for "+entry.path+".");
-      if(!Number.isInteger(entry.bytes)||entry.bytes<=0)throw new Error("Build manifest has an invalid size for "+entry.path+".");
-      if(typeof entry.sha256!=="string"||!/^[0-9a-f]{64}$/i.test(entry.sha256))throw new Error("Build manifest has no valid SHA-256 for "+entry.path+".");
+      if(!entry||typeof entry!=="object"||Array.isArray(entry))throw loaderError("manifest","Build manifest contains an invalid bundle entry.");
+      const allowedBundleKeys=["order","path","bytes","sha256"];
+      for(const key of Object.keys(entry)){
+        if(!allowedBundleKeys.includes(key))throw loaderError("manifest","Build manifest bundle "+String(entry.path)+" contains an unexpected field: "+key+".");
+      }
+      if(entry.path!==ALLOWED_BUNDLES[index])throw loaderError("manifest","Build manifest bundle "+String(entry.path)+" is not allowed at position "+(index+1)+".");
+      if(seen.has(entry.path))throw loaderError("manifest","Build manifest lists bundle "+entry.path+" more than once.");
+      seen.add(entry.path);
+      if(entry.order!==index+1)throw loaderError("manifest","Build manifest bundle order is invalid for "+entry.path+".");
+      if(!Number.isInteger(entry.bytes)||entry.bytes<=0)throw loaderError("manifest","Build manifest has an invalid size for "+entry.path+".");
+      if(typeof entry.sha256!=="string"||!/^[0-9a-f]{64}$/i.test(entry.sha256))throw loaderError("manifest","Build manifest has no valid SHA-256 for "+entry.path+".");
     });
     return value;
   }
@@ -162,9 +193,9 @@
     const parsed=await fetchWithRetry(url,async response=>{
       const text=await response.text();
       const trimmed=text.trimStart().toLowerCase();
-      if(trimmed.startsWith("<!doctype html")||trimmed.startsWith("<html"))throw new Error("Build manifest returned HTML instead of JSON.");
+      if(trimmed.startsWith("<!doctype html")||trimmed.startsWith("<html"))throw loaderError("manifest","Build manifest returned HTML instead of JSON.");
       try{return JSON.parse(text);}
-      catch(error){throw new Error("Build manifest is not valid JSON: "+String(error&&error.message||error));}
+      catch(error){throw loaderError("manifest","Build manifest is not valid JSON: "+String(error&&error.message||error));}
     },"Build manifest");
     return validateManifest(parsed);
   }
@@ -199,12 +230,12 @@
       const encoder=getUtf8Encoder();
       if(!encoder)throw new Error("UTF-8 encoding is unavailable in this browser context; cannot verify "+entry.path+" size.");
       const byteLength=encoder.encode(source).length;
-      if(byteLength!==entry.bytes)throw new Error(entry.path+" size "+byteLength+" does not match manifest size "+entry.bytes+".");
-      if(source.length<MIN_SOURCE_LENGTH)throw new Error(entry.path+" is unexpectedly small ("+source.length+" characters).");
-      if(trimmed.startsWith("<!doctype html")||trimmed.startsWith("<html"))throw new Error(entry.path+" returned HTML instead of JavaScript.");
-      if(!source.includes("(() =>"))throw new Error(entry.path+" did not contain the expected IIFE module wrapper.");
+      if(byteLength!==entry.bytes)throw loaderError("integrity",entry.path+" size "+byteLength+" does not match manifest size "+entry.bytes+".");
+      if(source.length<MIN_SOURCE_LENGTH)throw loaderError("integrity",entry.path+" is unexpectedly small ("+source.length+" characters).");
+      if(trimmed.startsWith("<!doctype html")||trimmed.startsWith("<html"))throw loaderError("integrity",entry.path+" returned HTML instead of JavaScript.");
+      if(!source.includes("(() =>"))throw loaderError("integrity",entry.path+" did not contain the expected IIFE module wrapper.");
       const actualHash=await sha256Hex(source);
-      if(actualHash.toLowerCase()!==entry.sha256.toLowerCase())throw new Error(entry.path+" failed SHA-256 integrity verification.");
+      if(actualHash.toLowerCase()!==entry.sha256.toLowerCase())throw loaderError("integrity",entry.path+" failed SHA-256 integrity verification.");
       return {path:entry.path,url,source};
     },entry.path);
   }
@@ -253,7 +284,7 @@
     document.removeEventListener("securitypolicyviolation",onViolation,true);
     ROOT.removeEventListener("error",onError,true);
     if(blocked)return false;
-    if(runtimeError)throw new Error(file.path+" failed during inline execution: "+runtimeError);
+    if(runtimeError)throw loaderError("execution",file.path+" failed during inline execution: "+runtimeError);
     return true;
   }
 
@@ -272,7 +303,7 @@
         ROOT.removeEventListener("error",onError,true);
         script.remove();
         ROOT.URL.revokeObjectURL(blobUrl);
-        if(runtimeError)reject(new Error(file.path+" failed during Blob execution: "+runtimeError));
+        if(runtimeError)reject(loaderError("execution",file.path+" failed during Blob execution: "+runtimeError));
         else resolve(true);
       };
       script.onerror=()=>{
@@ -303,13 +334,13 @@
       script.onload=()=>{
         ROOT.removeEventListener("error",onError,true);
         script.remove();
-        if(runtimeError)reject(new Error(file.path+" failed during external execution: "+runtimeError));
+        if(runtimeError)reject(loaderError("execution",file.path+" failed during external execution: "+runtimeError));
         else resolve(true);
       };
       script.onerror=event=>{
         ROOT.removeEventListener("error",onError,true);
         script.remove();
-        reject(new Error(file.path+" could not execute from its external URL. The page CSP may block raw.githubusercontent.com; inspect script-src. "+String(event&&event.type||"script error")));
+        reject(loaderError("execution",file.path+" could not execute from its external URL. The page CSP may block raw.githubusercontent.com; inspect script-src. "+String(event&&event.type||"script error")));
       };
       try{(document.head||document.documentElement).appendChild(script);}
       catch(error){
@@ -641,15 +672,15 @@
     await executeSource(bootstrap,nonce);
     state.executed+=1;
     log("Loaded SDK bootstrap bundle",bootstrap.path,"("+state.executed+"/"+files.length+").");
-    if(!ROOT.bcModSdk||typeof ROOT.bcModSdk.registerMod!=="function"){
-      throw new Error("Mod SDK v1.2.0 did not expose window.bcModSdk.registerMod.");
+          if(!ROOT.bcModSdk||typeof ROOT.bcModSdk.registerMod!=="function"){
+      throw loaderError("execution","Mod SDK v1.2.0 did not expose window.bcModSdk.registerMod.");
     }
     const registration=ROOT.PuppetClientModSDK;
     if(!registration?.api||typeof registration.api.hookFunction!=="function"){
-      throw new Error("Puppet Client did not register a usable Mod SDK identity. Check for an existing duplicate PuppetClient registration.");
+      throw loaderError("execution","Puppet Client did not register a usable Mod SDK identity. Check for an existing duplicate PuppetClient registration.");
     }
     const registered=ROOT.bcModSdk.getModsInfo?.().some(mod=>mod&&mod.name==="PuppetClient");
-    if(!registered)throw new Error("Puppet Client registration is missing from bcModSdk.getModsInfo().");
+    if(!registered)throw loaderError("execution","Puppet Client registration is missing from bcModSdk.getModsInfo().");
     log("Mod SDK registered before login:",registration.identity.fullName,"v"+registration.identity.version);
 
     state.status="executing";
@@ -659,16 +690,28 @@
       log("Loaded runtime bundle",file.path,"("+state.executed+"/"+files.length+").");
     }
     if(!ROOT.PuppetClientTethering){
-      throw new Error("Tethering tab did not register inside the Puppet Client panel.");
+      throw loaderError("initialisation","Tethering tab did not register inside the Puppet Client panel.");
     }
     if(!ROOT.PuppetClientPuppeteer){
-      throw new Error("Puppeteer panel module did not create its runtime.");
+      throw loaderError("initialisation","Puppeteer panel module did not create its runtime.");
     }
     if(!ROOT.PuppetClientLayers){
-      throw new Error("Centralized layer priorities did not load.");
+      throw loaderError("initialisation","Centralized layer priorities did not load.");
+    }
+    const health=ROOT.PuppetClientHealth;
+    if(health&&typeof health.report==="function"){
+      const report=health.report();
+      state.health=report&&report.summary?report.summary:report;
+      if(report&&report.ready===false){
+        const missing=Array.isArray(report.failed)?report.failed.join(", "):"required component health check failed";
+        throw loaderError("initialisation","Application health check failed: "+missing+".");
+      }
     }
     startRuntime();
     state.status="ready";
+    state.failureCategory=null;
+    state.activeVersion=manifest.version;
+    state.failedVersion=null;
     log("Module loading complete for build"+(manifest.buildId?" "+manifest.buildId:"")+"; account runtime monitor started.");
   }
 
@@ -691,6 +734,9 @@
       }
     }
     state.status="failed";
+    state.failureCategory=(lastError&&lastError.category)||"initialisation";
+    state.failedVersion=state.version||null;
+    state.activeVersion=null;
     state.error=String(lastError&&lastError.message||lastError||"Unknown startup error");
     fail("Startup stopped; no further source files or runtime bootstrap will execute.",lastError);
     showErrorBadge(state.error);
