@@ -1958,6 +1958,26 @@
       .pc-feature-status{font-size:11px;line-height:1.5;color:var(--pc-text-2);min-height:17px;margin:0}
       .pc-feature-note{font-size:10px;line-height:1.55;color:var(--pc-text-3);margin:0}
 
+      /* Narrow windows: move navigation to a horizontal strip so the workspace keeps its width. */
+      @media (max-width:560px){
+        #pc-puppeteer{top:6vh;width:96vw;height:min(780px,88vh)}
+        #pc-head{padding:9px 12px}
+        #pc-subtitle{display:none}
+        #pc-main{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+        #pc-nav{flex-direction:row;align-items:center;gap:4px;padding:7px 10px;border-right:0;border-bottom:1px solid var(--pc-border);overflow-x:auto;overflow-y:hidden}
+        .pc-nav-label{display:none}
+        .pc-nav-button{width:auto;flex:0 0 auto;white-space:nowrap;padding:7px 10px}
+        .pc-nav-button.active{box-shadow:inset 0 -2px 0 var(--pc-accent)}
+        #pc-stage{padding:13px 12px 16px}
+        #pc-footer{padding:6px 12px}
+        .pc-page-head{margin-bottom:12px}
+        .pc-target-name,.pc-control-target-name{font-size:20px}
+      }
+      @media (max-width:380px){
+        .pc-title,.pc-control-heading,.pc-control-detail-title,.pc-tether-heading{font-size:18px}
+        .pc-peer-actions .pc-button,.pc-tether-actions .pc-button{flex:1 1 auto}
+      }
+
       @media (prefers-reduced-motion:reduce){
         :is(#pc-puppeteer,.pc-tether-popup) *,#pc-bubble{transition-duration:.001ms!important;animation-duration:.001ms!important}
       }
