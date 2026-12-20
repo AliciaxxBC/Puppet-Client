@@ -15,7 +15,7 @@ function plain(value) {
   return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
 }
 
-function createHarness() {
+function createHarness(options = {}) {
   function matchesSelector(node, selector) {
     if (selector === "button[data-feature]") {
       return node.tagName === "BUTTON" && node.dataset && node.dataset.feature !== undefined;
@@ -23,6 +23,10 @@ function createHarness() {
     if (selector.startsWith("[aria-label=")) {
       const expected = selector.slice("[aria-label='".length, -2);
       return node.attributes && node.attributes["aria-label"] === expected;
+    }
+    const attributeMatch = selector.match(/^([a-z0-9]+)\[([a-z0-9-]+)\]$/i);
+    if (attributeMatch) {
+      return node.tagName === attributeMatch[1].toUpperCase() && node.getAttribute(attributeMatch[2]) !== undefined;
     }
     if (selector.startsWith("[data-")) {
       const key = selector.slice(1, -1).replace(/^data-/, "");
@@ -134,7 +138,7 @@ function createHarness() {
     window, document, console, setTimeout, clearTimeout, Date, Math,
     innerWidth: 1200, innerHeight: 800
   });
-  vm.runInContext(brandingSource, context, { filename: "Core/Branding.js" });
+  if (!options.deferBranding) vm.runInContext(brandingSource, context, { filename: "Core/Branding.js" });
   vm.runInContext(coreSource, context, { filename: "Core/Puppeteer-Core.js" });
   return { window, document, body, context };
 }
@@ -156,6 +160,22 @@ test("panel header and restore bubble use the supplied Puppet Client logo PNG in
   const bubble = env.body.querySelector("#pc-bubble");
   assert.ok(bubble && bubble.children.some(child => child.tagName === "IMG"), "restore bubble contains the logo image");
   assert.equal(bubble.textContent, "", "restore bubble has no placeholder P text");
+});
+
+test("deferred branding shows placeholder P marks and applies the verified logo after lazy load", () => {
+  const env = createHarness({ deferBranding: true });
+  env.window.PuppetClientPuppeteerCore.create({ id: "1" });
+  const allImages = () => env.body.querySelectorAll("img").filter(img => img.getAttribute("data-pc-brand-logo") === "");
+  const before = allImages();
+  assert.ok(before.length >= 2, "logo placeholders are present before the deferred bundle");
+  assert.ok(before.every(img => img.hidden), "deferred logo images stay hidden until branding is available");
+  const fallbacks = env.body.querySelectorAll(".pc-brand-fallback");
+  assert.ok(fallbacks.length >= 2 && fallbacks.every(node => !node.hidden), "P placeholders stay visible while branding is deferred");
+  vm.runInContext(brandingSource, env.context, { filename: "Core/Branding.js" });
+  const expected = "data:image/png;base64," + fs.readFileSync(path.join(root, "puppetlogo.png")).toString("base64");
+  const after = allImages();
+  assert.ok(after.every(img => !img.hidden && img.src === expected), "lazy Branding fills the existing placeholders once");
+  assert.ok(fallbacks.every(node => node.hidden), "fallback P is hidden once the logo is available");
 });
 
 test("Dom Client block immediately hides Dom navigation/views and blocks stale commands", () => {
@@ -351,6 +371,49 @@ test("control workspaces read and write their own saved library and migrate the 
   assert.equal(libraries["text-overlay"]?.items?.[0]?.id, "ov-new", "new writes go to the control's own library key");
   assert.equal(seenOwn?.items?.[0]?.id, "ov-new", "the control reads the library it just wrote");
   assert.ok(writes.some(([key]) => key === "text-overlay"), "writes target text-overlay, not control");
+  controls.stop();
+  core.stop();
+});
+
+test("opening Control activates the deferred UI bundle once and shows a loading state", async () => {
+  const env = createHarness();
+  const core = env.window.PuppetClientPuppeteerCore.create({ id: "1" });
+  env.window.PuppetClientPuppeteer = core;
+  let calls = 0;
+  let operations = 0;
+  let shared = null;
+  env.window.PuppetClientRuntime = {
+    loadOptionalBundles() {
+      calls += 1;
+      if (!shared) {
+        operations += 1;
+        shared = {};
+        shared.promise = new Promise((resolve, reject) => { shared.resolve = resolve; shared.reject = reject; });
+      }
+      return shared.promise;
+    }
+  };
+  vm.runInContext(controlPanelSource, env.context, { filename: "UI/Control-Panel.js" });
+  const controls = env.window.PuppetClientControlPanel;
+  core.setAuthorization(id => id === "2");
+  core.syncBondedParticipants([{ memberNumber: 2, name: "Alice" }]);
+  assert.equal(core.selectParticipantAndOpen("2", "control"), true);
+  assert.equal(operations, 1, "opening Control requests the deferred bundle once");
+  assert.ok(calls >= 1);
+  const callsBeforeReopen = calls;
+  assert.equal(core.selectParticipantAndOpen("2", "control"), true);
+  assert.equal(operations, 1, "reopening while loading shares the same operation");
+  assert.equal(calls, callsBeforeReopen, "Control panel does not issue another request while loading");
+  const workspace = env.body.querySelector("#pc-workspace-control");
+  const workspaceTexts = [];
+  const scan = node => { workspaceTexts.push(node.textContent || ""); for (const child of node.children || []) scan(child); };
+  scan(workspace);
+  assert.ok(workspaceTexts.some(text => text.includes("Loading controls")), "loading state is visible while pending");
+  shared.resolve({ loaded: true });
+  await new Promise(resolve => setImmediate(resolve));
+  controls.registerControl({ id: "demo", title: "Demo", description: "Deferred control", mount() { return () => {}; } });
+  const card = env.body.querySelectorAll("button").find(node => node.dataset && node.dataset.control === "demo");
+  assert.ok(card, "deferred control appears after loading finishes");
   controls.stop();
   core.stop();
 });

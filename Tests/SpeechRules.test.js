@@ -194,6 +194,59 @@ test("word counting and character limits follow the documented rules", () => {
     "Sub tried to use a word forbidden by their Puppeteer.");
 });
 
+test("indexed matching handles large similar rule sets, fuzzy prefixes, replacements and bounded per-engine cache", () => {
+  const blockedWords = ["ass", "forbidden", "bad word"];
+  const replacements = [{ from: "hate", to: "like" }, { from: "bad", to: "good" }, { from: "bad word", to: "nice" }];
+  for (let index = 0; index < 80; index += 1) {
+    blockedWords.push("blockedword" + String.fromCharCode(97 + (index % 26)) + "x" + index);
+    replacements.push({ from: "sourceword" + index, to: "replacement" + index });
+  }
+  const engine = RULES.createEngine(configWith({ blockedWords, replacements }));
+  const blockedMatches = RULES.findMatches("Blockedwordax0 is present", RULES.compileRules(blockedWords));
+  assert.ok(blockedMatches.some(match => match.rule.raw === "blockedwordax0"),
+    "indexed exact/normalised match includes the exact blocked entry");
+  assert.ok(blockedMatches.some(match => match.rule.raw === "blockedwordax0" && match.start === 0));
+  const bestBlocked = engine.findBlocked("Blockedwordax0 is present");
+  assert.ok(bestBlocked && bestBlocked.rule.raw.startsWith("blockedword"), "fuzzy family match is still blocked");
+  assert.equal(engine.findBlocked("class and grass and pass"), null, "short ass rule never matches substrings");
+  assert.equal(engine.findBlocked("That is a bad, word!")?.rule?.raw, "bad word");
+  assert.equal(engine.findBlocked("ForBiDdEn")?.rule?.raw, "forbidden");
+  assert.equal(engine.findBlocked("f o r b i d d e n")?.rule?.raw, "forbidden");
+  const replaceEngine = RULES.createEngine(configWith({
+    replacements: [
+      { from: "hate", to: "like" }, { from: "bad", to: "good" },
+      { from: "bad word", to: "nice" }, { from: "sourceword42", to: "replacement42" }
+    ]
+  }));
+  assert.equal(replaceEngine.applyReplacements("I HATE this bad word").text, "I LIKE this nice");
+  assert.equal(replaceEngine.applyReplacements("sourceword42 and SOURCEWORD42").text,
+    "replacement42 and REPLACEMENT42");
+  assert.equal(replaceEngine.applyReplacements("bad word").text, "nice", "longer replacement wins");
+  assert.equal(engine.applyReplacements("I HATE this bad word").text, "I LIKE this nice");
+
+  const tricky = [
+    "A normal message with class and ass.",
+    "Blockedwordax0 should be blocked.",
+    "Please replace sourceword42 with replacement42.",
+    "F-o-r-b-i-d-d-e-n and f o r b i d d e n.",
+    "Unicode café and emoji 😀 stay readable."
+  ];
+  // Exercise more messages than the bounded cache and repeated lookups.
+  for (let index = 0; index < 24; index += 1) {
+    const message = tricky[index % tricky.length] + " unique" + index;
+    const first = engine.evaluate(message);
+    const second = engine.evaluate(message);
+    assert.deepEqual(plain(first), plain(second), "repeated text is deterministic");
+    assert.equal(typeof first.output, "string");
+    assert.equal(typeof first.ok, "boolean");
+  }
+  const changed = RULES.createEngine(configWith({ blockedWords: ["beta"] }));
+  assert.equal(changed.findBlocked("alpha"), null);
+  assert.equal(changed.findBlocked("beta")?.rule?.raw, "beta");
+  assert.equal(engine.findBlocked("alpha"), null);
+  assert.equal(engine.findBlocked("beta"), null, "different engine configs do not share cached matching state");
+});
+
 test("forced speech validation accepts plain chat and rejects commands, syntax and oversized text", () => {
   assert.deepEqual(plain(RULES.validateForcedMessage("  Hello   room  ", 2500)),
     { ok: true, text: "Hello room" });

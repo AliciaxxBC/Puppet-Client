@@ -18,6 +18,8 @@ const allowedPaths = [
   "dist/Puppet-Client.runtime-2.js",
   "dist/Puppet-Client.runtime-3.js"
 ];
+const optionalPaths = ["dist/Puppet-Client.runtime-3.js"];
+const requiredPaths = allowedPaths.filter(item => !optionalPaths.includes(item));
 
 function sha256(buffer) {
   return crypto.createHash("sha256").update(buffer).digest("hex");
@@ -201,7 +203,7 @@ function mockElement(tagName) {
   };
 }
 
-function createLoaderEnvironment({ manifestValue, bundles, rawFailures = 0, apiFailure = false, manifestText = null, scriptError = false }) {
+function createLoaderEnvironment({ manifestValue, bundles, rawFailures = 0, apiFailure = false, manifestText = null, scriptError = false, scriptErrorPath = null }) {
   const requests = [];
   const executionOrder = [];
   const logs = [];
@@ -250,7 +252,7 @@ function createLoaderEnvironment({ manifestValue, bundles, rawFailures = 0, apiF
       appendChild(script) {
         if (script.src) {
           const bundlePath = resolveBundlePath(script.src);
-          if (scriptError) {
+          if (scriptError || (scriptErrorPath && bundlePath === scriptErrorPath)) {
             queueMicrotask(() => {
               if (typeof script.onerror === "function") script.onerror({ type: "error" });
             });
@@ -349,9 +351,10 @@ test("loader downloads, verifies with a real UTF-8 encoder and executes bundles 
     const state = await waitForLoader(env.sandbox);
     assert.equal(state.status, "ready", "loader must reach ready: " + state.error);
     assert.equal(state.error, undefined);
-    assert.equal(state.executed, 4);
+    assert.equal(state.executed, 3);
     assert.equal(state.commit, REF);
-    assert.deepEqual(env.executionOrder, allowedPaths);
+    assert.deepEqual(env.executionOrder, requiredPaths);
+    assert.equal(env.requests.some(url => url.includes(optionalPaths[0])), false, "optional UI bundle must not download during startup");
     assert.equal(env.requests.some(url => url.includes("puppetFresh=")), true, "downloads must be cache-busted");
     assert.equal(env.logs.some(args => args.join(" ").includes("encoder.encode")), false);
   } finally {
@@ -367,7 +370,7 @@ test("loader verifies accented and Unicode bundle bytes as UTF-8, not string len
   try {
     const state = await waitForLoader(env.sandbox);
     assert.equal(state.status, "ready", "Unicode bundles must pass UTF-8 size and SHA-256 checks: " + state.error);
-    assert.equal(state.executed, 4);
+    assert.equal(state.executed, 3);
   } finally {
     stopRuntime(env.sandbox);
   }
@@ -411,7 +414,7 @@ test("loader rejects an incomplete bundle download without executing anything", 
   const bundles = makeBundles("missing");
   const manifestValue = makeManifest("0.10.1", bundles);
   const served = { ...bundles };
-  delete served[allowedPaths[3]];
+  delete served[requiredPaths[2]];
   const env = createLoaderEnvironment({ manifestValue, bundles: served });
   try {
     const state = await waitForLoader(env.sandbox, 8000);
@@ -419,8 +422,8 @@ test("loader rejects an incomplete bundle download without executing anything", 
     assert.match(state.error, /HTTP 404/);
     assert.equal(state.executed, 0);
     assert.deepEqual(env.executionOrder, []);
-    const missingRequests = env.requests.filter(url => url.includes(allowedPaths[3]));
-    assert.ok(missingRequests.length >= 3, "missing bundle must be retried");
+    const missingRequests = env.requests.filter(url => url.includes(requiredPaths[2]));
+    assert.ok(missingRequests.length >= 3, "missing required bundle must be retried");
   } finally {
     stopRuntime(env.sandbox);
   }
@@ -433,7 +436,7 @@ test("loader retries a temporary network failure and still starts", async () => 
   try {
     const state = await waitForLoader(env.sandbox);
     assert.equal(state.status, "ready", "temporary failure should recover: " + state.error);
-    assert.equal(state.executed, 4);
+    assert.equal(state.executed, 3);
   } finally {
     stopRuntime(env.sandbox);
   }
@@ -447,7 +450,7 @@ test("loader falls back to cache-busted main URLs when GitHub ref lookup fails",
     const state = await waitForLoader(env.sandbox, 8000);
     assert.equal(state.status, "ready", "fallback build must start: " + state.error);
     assert.equal(state.commit, "main");
-    assert.equal(state.executed, 4);
+    assert.equal(state.executed, 3);
   } finally {
     stopRuntime(env.sandbox);
   }
@@ -481,7 +484,7 @@ test("an unchanged installed loader starts a newer published build without reins
     assert.equal(secondState.status, "ready", "existing loader must start the newer build: " + secondState.error);
     assert.equal(secondState.version, "0.10.2");
     assert.equal(secondState.buildId, secondManifest.buildId);
-    assert.equal(secondState.executed, 4);
+    assert.equal(secondState.executed, 3);
   } finally {
     stopRuntime(secondEnv.sandbox);
   }
@@ -621,6 +624,99 @@ test("script execution or CSP failure stops startup and does not claim ready", a
     assert.equal(state.activeVersion, null);
     assert.equal(state.executed, 0);
     assert.deepEqual(env.executionOrder, []);
+  } finally {
+    stopRuntime(env.sandbox);
+  }
+});
+
+test("optional UI bundle is deferred, shared across concurrent requests, verified and executed once", async () => {
+  const bundles = makeBundles("deferred");
+  const manifestValue = makeManifest("0.19.0", bundles);
+  const env = createLoaderEnvironment({ manifestValue, bundles });
+  try {
+    const state = await waitForLoader(env.sandbox);
+    assert.equal(state.status, "ready", state.error);
+    assert.equal(state.executed, 3);
+    assert.deepEqual(env.executionOrder, requiredPaths);
+    assert.equal(env.requests.some(url => url.includes(optionalPaths[0])), false);
+    const first = env.sandbox.PuppetClientRuntime.loadOptionalBundles();
+    const second = env.sandbox.PuppetClientRuntime.loadOptionalBundles();
+    const [a, b] = await Promise.all([first, second]);
+    assert.equal(a.loaded, true);
+    assert.equal(b.loaded, true);
+    assert.equal(state.executed, 4);
+    assert.deepEqual(env.executionOrder, allowedPaths);
+    const optionalRequests = env.requests.filter(url => url.includes(optionalPaths[0]));
+    assert.equal(optionalRequests.length, 1, "concurrent requests share one download");
+    const before = env.requests.length;
+    const third = await env.sandbox.PuppetClientRuntime.loadOptionalBundles();
+    assert.equal(third.loaded, true);
+    assert.equal(env.requests.length, before, "already loaded bundle is not requested again");
+    assert.equal(state.executed, 4);
+  } finally {
+    stopRuntime(env.sandbox);
+  }
+});
+
+test("optional UI bundle integrity failure leaves core ready and fails closed", async () => {
+  const bundles = makeBundles("optional-hash");
+  const manifestValue = makeManifest("0.19.0", bundles);
+  manifestValue.bundles[3].sha256 = "0".repeat(64);
+  const env = createLoaderEnvironment({ manifestValue, bundles });
+  try {
+    const state = await waitForLoader(env.sandbox);
+    assert.equal(state.status, "ready", state.error);
+    assert.equal(state.executed, 3);
+    await assert.rejects(env.sandbox.PuppetClientRuntime.loadOptionalBundles, /SHA-256 integrity verification/);
+    assert.equal(state.optionalStatus, "failed");
+    assert.match(state.optionalError, /SHA-256/);
+    assert.equal(state.executed, 3);
+    const requestsAfterFailure = env.requests.length;
+    await assert.rejects(env.sandbox.PuppetClientRuntime.loadOptionalBundles, /Reload the page to retry safely/);
+    assert.equal(env.requests.length, requestsAfterFailure, "failed integrity check is not retried into duplicate requests");
+    assert.deepEqual(env.executionOrder, requiredPaths);
+  } finally {
+    stopRuntime(env.sandbox);
+  }
+});
+
+test("missing optional UI bundle does not block startup and can be retried", async () => {
+  const bundles = makeBundles("optional-missing");
+  const manifestValue = makeManifest("0.19.0", bundles);
+  const served = { ...bundles };
+  delete served[optionalPaths[0]];
+  const env = createLoaderEnvironment({ manifestValue, bundles: served });
+  try {
+    const state = await waitForLoader(env.sandbox, 8000);
+    assert.equal(state.status, "ready", state.error);
+    assert.equal(state.executed, 3);
+    await assert.rejects(env.sandbox.PuppetClientRuntime.loadOptionalBundles, /HTTP 404/);
+    assert.equal(state.executed, 3);
+    served[optionalPaths[0]] = bundles[optionalPaths[0]];
+    const retried = await env.sandbox.PuppetClientRuntime.loadOptionalBundles();
+    assert.equal(retried.loaded, true);
+    assert.equal(state.executed, 4);
+    assert.deepEqual(env.executionOrder, allowedPaths);
+  } finally {
+    stopRuntime(env.sandbox);
+  }
+});
+
+test("optional UI execution failure does not claim loaded or execute twice", async () => {
+  const bundles = makeBundles("optional-exec");
+  const manifestValue = makeManifest("0.19.0", bundles);
+  const env = createLoaderEnvironment({ manifestValue, bundles, scriptErrorPath: optionalPaths[0] });
+  try {
+    const state = await waitForLoader(env.sandbox);
+    assert.equal(state.status, "ready", state.error);
+    assert.equal(state.executed, 3);
+    await assert.rejects(env.sandbox.PuppetClientRuntime.loadOptionalBundles, /could not execute/);
+    assert.equal(state.optionalStatus, "failed");
+    assert.equal(state.executed, 3);
+    const requestsAfterFailure = env.requests.length;
+    await assert.rejects(env.sandbox.PuppetClientRuntime.loadOptionalBundles, /Reload the page to retry safely/);
+    assert.equal(env.requests.length, requestsAfterFailure, "failed execution is not retried into duplicate modules");
+    assert.equal(state.executed, 3);
   } finally {
     stopRuntime(env.sandbox);
   }

@@ -389,32 +389,56 @@
   }
 
   function levenshteinWithin(a, b, maxDistance) {
+    if (a === b) return 0;
     const left = Array.from(a);
     const right = Array.from(b);
     if (Math.abs(left.length - right.length) > maxDistance) return maxDistance + 1;
     if (!left.length) return right.length;
     if (!right.length) return left.length;
-    let previous = new Array(right.length + 1);
-    let current = new Array(right.length + 1);
-    for (let j = 0; j <= right.length; j += 1) previous[j] = j;
-    for (let i = 1; i <= left.length; i += 1) {
-      current[0] = i;
+    // Common prefix/suffix removal does not change edit distance. It makes
+    // same-family entries (for example blockedwordax0 vs blockedwordbx1)
+    // compare only their short differing middle with a banded DP.
+    let prefix = 0;
+    const shortest = Math.min(left.length, right.length);
+    while (prefix < shortest && left[prefix] === right[prefix]) prefix += 1;
+    if (prefix === left.length || prefix === right.length) {
+      return Math.abs(left.length - right.length);
+    }
+    let leftEnd = left.length;
+    let rightEnd = right.length;
+    while (leftEnd > prefix && rightEnd > prefix &&
+           left[leftEnd - 1] === right[rightEnd - 1]) {
+      leftEnd -= 1;
+      rightEnd -= 1;
+    }
+    const leftLength = leftEnd - prefix;
+    const rightLength = rightEnd - prefix;
+    if (Math.abs(leftLength - rightLength) > maxDistance) return maxDistance + 1;
+    if (!leftLength) return rightLength;
+    if (!rightLength) return leftLength;
+    const unreachable = maxDistance + 1;
+    let previous = new Array(rightLength + 1).fill(unreachable);
+    for (let j = 0; j <= Math.min(rightLength, maxDistance); j += 1) previous[j] = j;
+    for (let i = 1; i <= leftLength; i += 1) {
+      const current = new Array(rightLength + 1).fill(unreachable);
+      if (i <= maxDistance) current[0] = i;
       let rowMin = current[0];
-      for (let j = 1; j <= right.length; j += 1) {
-        const cost = left[i - 1] === right[j - 1] ? 0 : 1;
-        current[j] = Math.min(
-          previous[j] + 1,
-          current[j - 1] + 1,
-          previous[j - 1] + cost
-        );
-        if (current[j] < rowMin) rowMin = current[j];
+      const startJ = Math.max(1, i - maxDistance);
+      const endJ = Math.min(rightLength, i + maxDistance);
+      const leftChar = left[prefix + i - 1];
+      for (let j = startJ; j <= endJ; j += 1) {
+        const cost = leftChar === right[prefix + j - 1] ? 0 : 1;
+        const deletion = previous[j] + 1;
+        const insertion = current[j - 1] + 1;
+        const substitution = previous[j - 1] + cost;
+        const value = Math.min(deletion, insertion, substitution);
+        current[j] = value;
+        if (value < rowMin) rowMin = value;
       }
       if (rowMin > maxDistance) return maxDistance + 1;
-      const swap = previous;
       previous = current;
-      current = swap;
     }
-    return previous[right.length];
+    return previous[rightLength];
   }
 
   // Conservative tolerance: exact, repeated-character collapse for words of
@@ -470,16 +494,84 @@
     return compiled;
   }
 
-  function findMatches(text, rules) {
-    if (!rules || !rules.length) return [];
+  function pushIndex(map, key, index) {
+    let list = map.get(key);
+    if (!list) map.set(key, list = []);
+    list.push(index);
+  }
+
+  function buildCandidateIndex(items) {
+    const exact = new Map();
+    const collapsed = new Map();
+    const fuzzy = new Map();
+    for (let index = 0; index < items.length; index += 1) {
+      const item = items[index];
+      const norm = item && item.norm || "";
+      if (!norm) continue;
+      pushIndex(exact, norm, index);
+      const collapsedNorm = item.collapsed || "";
+      if (collapsedNorm) {
+        pushIndex(collapsed, collapsedNorm, index);
+        // Fuzzy matching is only attempted for long entries that share the
+        // same first letter; adjacent lengths only can be within 1-2 edits.
+        pushIndex(fuzzy, collapsedNorm.charAt(0) + "|" + collapsedNorm.length, index);
+      }
+    }
+    return { exact, collapsed, fuzzy };
+  }
+
+  function prepareText(text) {
     const { source, tokens } = tokenize(text);
-    if (!tokens.length) return [];
-    const segments = buildSegments(source, tokens);
+    const segments = tokens.length ? buildSegments(source, tokens) : [];
+    return {
+      source,
+      tokens,
+      segments,
+      tokenIndex: buildCandidateIndex(tokens),
+      segmentIndex: buildCandidateIndex(segments)
+    };
+  }
+
+  function addIndexedCandidate(candidates, map, key) {
+    const list = map.get(key);
+    if (!list) return;
+    for (const index of list) candidates.add(index);
+  }
+
+  // Every candidate that matchesNormalised could possibly accept is returned
+  // here in ascending position order. matchesNormalised still performs the
+  // exact final check, so tolerances and false-positive protection are intact.
+  function candidateIndicesForPart(part, index) {
+    const candidates = new Set();
+    addIndexedCandidate(candidates, index.exact, part.norm);
+    const collapsedNorm = part.collapsed || "";
+    if (collapsedNorm.length >= 4) {
+      addIndexedCandidate(candidates, index.collapsed, collapsedNorm);
+    }
+    if (collapsedNorm.length >= 6 &&
+        part.norm.charAt(0) === collapsedNorm.charAt(0)) {
+      const maxDistance = collapsedNorm.length >= 12 ? 2 : 1;
+      const first = collapsedNorm.charAt(0);
+      for (let length = Math.max(1, collapsedNorm.length - maxDistance);
+           length <= collapsedNorm.length + maxDistance; length += 1) {
+        addIndexedCandidate(candidates, index.fuzzy, first + "|" + length);
+      }
+    }
+    if (candidates.size <= 1) return [...candidates];
+    return [...candidates].sort((a, b) => a - b);
+  }
+
+  function findMatchesPrepared(prepared, rules) {
+    if (!rules || !rules.length || !prepared.tokens.length) return [];
+    const { tokens, segments, tokenIndex, segmentIndex } = prepared;
     const matches = [];
     for (const rule of rules) {
       if (rule.tokenCount === 1) {
-        for (const segment of segments) {
-          if (matchesNormalised(segment, rule.parts[0])) {
+        const part = rule.parts[0];
+        const candidates = candidateIndicesForPart(part, segmentIndex);
+        for (const index of candidates) {
+          const segment = segments[index];
+          if (matchesNormalised(segment, part)) {
             matches.push({
               rule,
               start: segment.start,
@@ -490,9 +582,12 @@
           }
         }
       } else {
-        for (let i = 0; i + rule.tokenCount <= tokens.length; i += 1) {
+        const firstPart = rule.parts[0];
+        const candidates = candidateIndicesForPart(firstPart, tokenIndex);
+        for (const i of candidates) {
+          if (i + rule.tokenCount > tokens.length) continue;
           let all = true;
-          for (let k = 0; k < rule.tokenCount; k += 1) {
+          for (let k = 1; k < rule.tokenCount; k += 1) {
             if (!matchesNormalised(tokens[i + k], rule.parts[k])) { all = false; break; }
           }
           if (all) {
@@ -517,11 +612,21 @@
     });
   }
 
-  function findBlockedRule(text, compiledBlocked) {
-    const matches = findMatches(text, compiledBlocked);
+  function findMatches(text, rules) {
+    if (!rules || !rules.length) return [];
+    return findMatchesPrepared(prepareText(text), rules);
+  }
+
+  function findBlockedRulePrepared(prepared, compiledBlocked) {
+    const matches = findMatchesPrepared(prepared, compiledBlocked);
     if (!matches.length) return null;
     matches.sort((a, b) => a.start - b.start || (b.rule.norm.length - a.rule.norm.length));
     return matches[0];
+  }
+
+  function findBlockedRule(text, compiledBlocked) {
+    if (!compiledBlocked || !compiledBlocked.length) return null;
+    return findBlockedRulePrepared(prepareText(text), compiledBlocked);
   }
 
   // ---- Case-preserving replacement ----------------------------------------
@@ -540,9 +645,9 @@
     return replacement;
   }
 
-  function replaceWithRules(text, compiledReplacements) {
-    const source = String(text == null ? "" : text);
-    const matches = findMatches(source, compiledReplacements);
+  function replaceWithRulesPrepared(prepared, compiledReplacements) {
+    const source = prepared.source;
+    const matches = findMatchesPrepared(prepared, compiledReplacements);
     if (!matches.length) {
       return { text: source, changes: [], conflicts: [] };
     }
@@ -589,6 +694,14 @@
       });
     }
     return { text: output, changes: applied, conflicts };
+  }
+
+  function replaceWithRules(text, compiledReplacements) {
+    if (!compiledReplacements || !compiledReplacements.length) {
+      const source = String(text == null ? "" : text);
+      return { text: source, changes: [], conflicts: [] };
+    }
+    return replaceWithRulesPrepared(prepareText(text), compiledReplacements);
   }
 
   // ---- Word and character counting ----------------------------------------
@@ -752,17 +865,41 @@
     const config = sanitiseConfig(rawConfig);
     const blocked = compileRules(config.blockedWords);
     const replacements = compileReplacements(config.replacements);
+    // Bounded per-engine cache of tokenised/segmented message input. A new
+    // engine is created whenever settings change, so stale rules can never be
+    // reused across configs or accounts.
+    const PREPARED_CACHE_LIMIT = 16;
+    const preparedCache = new Map();
+
+    function getPrepared(text) {
+      if (typeof text !== "string") return prepareText(text);
+      const cached = preparedCache.get(text);
+      if (cached) {
+        preparedCache.delete(text);
+        preparedCache.set(text, cached);
+        return cached;
+      }
+      const prepared = prepareText(text);
+      if (preparedCache.size >= PREPARED_CACHE_LIMIT) {
+        preparedCache.delete(preparedCache.keys().next().value);
+      }
+      preparedCache.set(text, prepared);
+      return prepared;
+    }
 
     function applyReplacements(text) {
-      return replaceWithRules(text, replacements);
+      return replaceWithRulesPrepared(getPrepared(text), replacements);
     }
 
     function findBlocked(text) {
-      return findBlockedRule(text, blocked);
+      if (!blocked.length) return null;
+      return findBlockedRulePrepared(getPrepared(text), blocked);
     }
 
     function evaluate(text) {
-      const replaced = applyReplacements(text);
+      const source = String(text == null ? "" : text);
+      const prepared = getPrepared(source);
+      const replaced = replaceWithRulesPrepared(prepared, replacements);
       const transformed = replaced.text;
       const counts = {
         words: countWords(transformed),
@@ -774,7 +911,8 @@
         conflicts: replaced.conflicts,
         counts
       };
-      const blockedMatch = findBlocked(transformed);
+      const blockedMatch = blocked.length
+        ? findBlockedRulePrepared(getPrepared(transformed), blocked) : null;
       if (blockedMatch) {
         return {
           ...base, ok: false, reason: "blocked-word",

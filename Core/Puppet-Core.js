@@ -44,15 +44,22 @@
       return { code, message };
     }
 
-    function controlContext(command, feature, count = "restore") {
+    function controlContext(command, feature, count = "restore", options = {}) {
+      const payload = options.payload === undefined ? null : options.payload;
       return Object.freeze({
-        puppeteerId: null,
+        puppeteerId: options.puppeteerId ? String(options.puppeteerId) : null,
         puppetId,
         feature: feature || "",
         command: command || "",
-        requestId: String(count),
+        requestId: String(options.requestId || count),
         metadata: {},
         isRestore: true,
+        controlId: options.controlId || null,
+        controlRevision: options.controlRevision === undefined ? null : options.controlRevision,
+        relationshipId: options.relationshipId || null,
+        controlPayload: payload,
+        markControlInactive: typeof options.markInactive === "function"
+          ? options.markInactive : () => {},
         respond: () => false
       });
     }
@@ -89,7 +96,15 @@
       if (previousRecord && previousRecord.enabled === true) {
         const set = commandForControl(controlId, "set");
         if (set) {
-          await set.handler(clonePayload(previousRecord.payload), controlContext(set.name));
+          const replayPayload = clonePayload(previousRecord.payload);
+          await set.handler(replayPayload, controlContext(set.name, "", "rollback-" + previousRecord.revision, {
+            puppeteerId: previousRecord.puppeteerAccountId,
+            requestId: "rollback-" + previousRecord.revision,
+            controlId: previousRecord.controlId,
+            controlRevision: previousRecord.revision,
+            relationshipId: previousRecord.relationshipId,
+            payload: replayPayload
+          }));
           return true;
         }
       }
@@ -358,6 +373,7 @@
         };
       }
 
+      const inputPayload = controlPlan ? controlPlan.payload : (packet.payload ?? {});
       const context = Object.freeze({
         puppeteerId: sender,
         puppetId,
@@ -365,17 +381,23 @@
         command,
         requestId,
         metadata: { ...puppeteer.metadata },
+        isRestore: false,
         controlId: controlPlan ? controlPlan.spec.controlId : (spec ? spec.controlId : null),
         controlRevision: controlPlan ? controlPlan.revision : null,
         relationshipId: controlPlan ? controlPlan.relation.relationshipId : null,
+        controlPayload: controlPlan ? controlPlan.payload : null,
+        markControlInactive: reason => {
+          if (controlPlan) controlPlan.markedInactive = String(reason || "inactive");
+        },
         respond
       });
 
       let rollbackNeeded = false;
       try {
-        const value = await handler(packet.payload ?? {}, context);
+        const value = await handler(inputPayload, context);
 
         if (controlPlan) {
+          if (controlPlan.markedInactive) controlPlan.enabled = false;
           rollbackNeeded = true;
           const nowMs = Date.now();
           const payload = controlPlan.spec.action === "clear" ? {} : controlPlan.payload;
@@ -703,17 +725,45 @@
             };
           } else {
             try {
-              await setEntry.handler(clonePayload(record.payload), controlContext(setEntry.name));
-              appliedControls.add(record.controlId);
-              restored.push(record.controlId);
-              if (record.status !== "active" || record.applied !== true || record.lastError) {
+              const restorePayload = clonePayload(record.payload);
+              let restoreInactive = null;
+              const restoreContext = controlContext(setEntry.name, "", "restore-" + record.revision, {
+                puppeteerId,
+                requestId: "restore-" + record.revision + "-" + String(puppeteerId),
+                controlId: record.controlId,
+                controlRevision: record.revision,
+                relationshipId: record.relationshipId,
+                payload: restorePayload,
+                markInactive: reason => { restoreInactive = String(reason || "inactive"); }
+              });
+              await setEntry.handler(restorePayload, restoreContext);
+              const payloadChanged = JSON.stringify(restorePayload) !== JSON.stringify(record.payload);
+              if (restoreInactive) {
+                appliedControls.delete(record.controlId);
                 next = {
                   ...record,
-                  status: "active",
-                  applied: true,
-                  appliedAt: nowMs,
-                  lastError: null
+                  revision: record.revision + 1,
+                  enabled: false,
+                  status: "disabled",
+                  applied: false,
+                  appliedAt: null,
+                  lastError: null,
+                  operationId: "runtime-end-" + String(record.operationId || "control").slice(0, 180),
+                  payload: restorePayload
                 };
+              } else {
+                appliedControls.add(record.controlId);
+                restored.push(record.controlId);
+                if (record.status !== "active" || record.applied !== true || record.lastError || payloadChanged) {
+                  next = {
+                    ...record,
+                    status: "active",
+                    applied: true,
+                    appliedAt: nowMs,
+                    lastError: null,
+                    payload: restorePayload
+                  };
+                }
               }
             } catch (error) {
               console.warn("[Puppet Client] Could not restore control '" + record.controlId + "'.", error);
@@ -727,7 +777,7 @@
           }
           if (next && JSON.stringify(next) !== JSON.stringify(record)) {
             try {
-              store.saveImposedControl(next);
+              store.saveImposedControl(next, { allowRestoreState: true });
               store.appendControlHistory({
                 id: "restore-" + record.controlId + "-" + record.revision + "-" + String(puppeteerId),
                 ts: nowMs,
@@ -735,8 +785,8 @@
                 puppet: own,
                 puppeteer: String(puppeteerId),
                 relationshipId: record.relationshipId,
-                revision: record.revision,
-                enabled: record.enabled,
+                revision: next.revision,
+                enabled: next.enabled,
                 action: "restore",
                 status: next.status,
                 operationId: record.operationId
@@ -802,6 +852,13 @@
       getPresence: presenceSnapshot,
       getCommands: () => [...commands.keys()],
       getControlStatus: () => [...appliedControls],
+      setControlApplied: (controlId, applied) => {
+        const id = String(controlId || "");
+        if (!id) return false;
+        if (applied === true) appliedControls.add(id);
+        else appliedControls.delete(id);
+        return appliedControls.has(id);
+      },
       resetPuppetControls,
       getPuppeteers: () =>
         [...puppeteers.values()].map(item => ({

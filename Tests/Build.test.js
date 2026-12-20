@@ -26,6 +26,12 @@ test("loader allow-list and build configuration cannot drift", () => {
   const arrayEnd = loaderSource.indexOf("];", arrayStart);
   const loaderAllowed = JSON.parse(loaderSource.slice(arrayStart, arrayEnd + 1));
   assert.deepEqual(loaderAllowed, [...config.ALLOWED_BUNDLES]);
+  const optionalStart = loaderSource.indexOf("const OPTIONAL_BUNDLES=");
+  assert.notEqual(optionalStart, -1, "loader optional bundle list must exist");
+  const optionalArrayStart = loaderSource.indexOf("[", optionalStart);
+  const optionalArrayEnd = loaderSource.indexOf("];", optionalArrayStart);
+  const loaderOptional = JSON.parse(loaderSource.slice(optionalArrayStart, optionalArrayEnd + 1));
+  assert.deepEqual(loaderOptional, [...config.OPTIONAL_BUNDLES]);
   assert.deepEqual(Object.keys(config.BUNDLES), [...config.ALLOWED_BUNDLES]);
   assert.match(loaderSource, new RegExp("const RUNTIME_CONTRACT_VERSION=" + config.RUNTIME_CONTRACT_VERSION + ";"));
   assert.match(loaderSource, new RegExp("const PROTOCOL_VERSION=\\\"" + config.PROTOCOL_VERSION.replace("/", "\\/") + "\\\";"));

@@ -110,15 +110,45 @@ function createSessionHarness(options = {}) {
     close() {}
   };
 
+  const windowListeners = new Map();
+  const documentListeners = new Map();
+  function addListener(map, type, fn) {
+    const list = map.get(type) || [];
+    list.push(fn);
+    map.set(type, list);
+  }
+  function removeListener(map, type, fn) {
+    const list = map.get(type);
+    if (list) map.set(type, list.filter(item => item !== fn));
+  }
+  function emitListeners(map, type) {
+    for (const fn of [...(map.get(type) || [])]) fn({ type });
+  }
+  const document = {
+    hidden: options.hidden === true,
+    addEventListener(type, fn) { addListener(documentListeners, type, fn); },
+    removeEventListener(type, fn) { removeListener(documentListeners, type, fn); }
+  };
+  let roomCharacters = [];
+  let roomReads = 0;
   const window = {
     console,
     Player: { MemberNumber: 1 },
-    ChatRoomCharacter: [],
     PuppetBondEngine: Bond,
     PuppetClientStorage: {},
     PuppetClientTransport: {},
-    PuppetClientPuppeteer: {}
+    PuppetClientPuppeteer: {},
+    document,
+    addEventListener(type, fn) { addListener(windowListeners, type, fn); },
+    removeEventListener(type, fn) { removeListener(windowListeners, type, fn); }
   };
+  Object.defineProperty(window, "ChatRoomCharacter", {
+    enumerable: true,
+    configurable: true,
+    get() { roomReads += 1; return roomCharacters; },
+    set(value) { roomCharacters = value; }
+  });
+  if (typeof options.roomHook === "function") window.ChatRoomCharacterUpdate = options.roomHook;
   const context = vm.createContext({
     window,
     console,
@@ -142,7 +172,10 @@ function createSessionHarness(options = {}) {
     session, window, store, sent, clock, advance,
     handler: () => handler,
     journal: () => journal,
-    records
+    records,
+    roomReads: () => roomReads,
+    emitWindow: type => emitListeners(windowListeners, type),
+    emitDocument: type => emitListeners(documentListeners, type)
   };
 }
 
@@ -377,5 +410,70 @@ test("known peers reconcile automatically when they enter the room, avoid duplic
   assert.ok(env.journal().some(entry => entry.kind === "release" && entry.peer === "2"),
     "release is stored in the durable journal");
 
+  env.session.stop();
+});
+
+test("optional game room hook forwards calls, debounces duplicate events, reconciles promptly, and restores on stop", () => {
+  let world = Bond.createWorld(["1", "2"]);
+  world = makeBond(world, "1", "2", "hook-room", 0);
+  const own = Bond.snapshot(world, "1");
+  const peer = Bond.snapshot(world, "2");
+  let originalCalls = 0;
+  const original = function (value) { originalCalls += 1; return value * 2; };
+  const env = createSessionHarness({ records: [own, peer], start: 1_000_000, roomHook: original });
+  const wrapped = env.window.ChatRoomCharacterUpdate;
+  assert.equal(typeof wrapped, "function");
+  assert.notEqual(wrapped, original, "session wraps the optional game room hook");
+  env.window.ChatRoomCharacter = [{ MemberNumber: 2, Name: "Alice", Nickname: "Alice" }];
+  const before = env.sent.length;
+  assert.equal(wrapped(4), 8, "hook forwards arguments and return value");
+  assert.equal(originalCalls, 1);
+  // Bursts of duplicate game notifications share one debounced scan.
+  wrapped(1); wrapped(2); wrapped(3);
+  assert.equal(originalCalls, 4);
+  env.advance(29);
+  assert.equal(env.sent.slice(before).filter(item => item.packet.kind === "record-request" && item.target === "2").length, 0);
+  env.advance(1);
+  const requests = env.sent.slice(before).filter(item => item.packet.kind === "record-request" && item.target === "2");
+  assert.equal(requests.length, 1, "one prompt handshake starts after the debounced game event");
+  env.handler()({
+    sender: "2",
+    packet: { protocol: "PUPPET/1", version: Bond.VERSION, kind: "record-response", record: peer }
+  });
+  assert.equal(env.session.getVerifiedPeers().includes("2"), true);
+  const sentBeforeStop = env.sent.length;
+  env.session.stop();
+  assert.equal(env.window.ChatRoomCharacterUpdate, original, "stop restores the original game hook");
+  env.window.ChatRoomCharacter = [{ MemberNumber: 2, Name: "Alice", Nickname: "Alice" }];
+  wrapped(5);
+  env.advance(10000);
+  assert.equal(env.sent.length, sentBeforeStop, "stopped sessions never scan or send after cleanup");
+});
+
+test("hidden tab throttles room polling to a bounded fallback", () => {
+  const world = Bond.createWorld(["1", "2"]);
+  const own = Bond.snapshot(world, "1");
+  const env = createSessionHarness({ records: [own], start: 1_000_000, hidden: true });
+  const readsAfterStartup = env.roomReads();
+  env.advance(14999);
+  assert.equal(env.roomReads(), readsAfterStartup, "hidden tab skips normal 2-second room scans");
+  env.advance(1);
+  assert.ok(env.roomReads() > readsAfterStartup, "hidden tab keeps a bounded 15-second fallback scan");
+  env.session.stop();
+});
+
+test("visible return reconciles room presence immediately without waiting for a timer", () => {
+  let world = Bond.createWorld(["1", "2"]);
+  world = makeBond(world, "1", "2", "hidden-room", 0);
+  const own = Bond.snapshot(world, "1");
+  const peer = Bond.snapshot(world, "2");
+  const env = createSessionHarness({ records: [own, peer], start: 1_000_000, hidden: true });
+  // A peer arrives while hidden; returning to the tab must verify immediately.
+  env.window.ChatRoomCharacter = [{ MemberNumber: 2, Name: "Alice", Nickname: "Alice" }];
+  env.window.document.hidden = false;
+  const before = env.sent.length;
+  env.emitDocument("visibilitychange");
+  const requests = env.sent.slice(before).filter(item => item.packet.kind === "record-request" && item.target === "2");
+  assert.ok(requests.length >= 1, "visible return scans and reconciles without waiting for a timer");
   env.session.stop();
 });

@@ -1,0 +1,36 @@
+{
+  "generatedAt": "2026-12-19T23:12:04.664Z",
+  "node": "v26.15.1",
+  "platform": "win32 x64",
+  "startup": {
+    "bundleBytes": {
+      "dist/Puppet-Client.bootstrap.js": 10984,
+      "dist/Puppet-Client.runtime-1.js": 1566686,
+      "dist/Puppet-Client.runtime-2.js": 231946,
+      "dist/Puppet-Client.runtime-3.js": 238733
+    },
+    "initialDownloadedBytes": 2048349,
+    "totalBundleBytes": 2048349,
+    "parseAllBundlesMedianMs": 0.02,
+    "parseAllBundlesWorstMs": 29.74
+  },
+  "session": {
+    "idleScanReadsPer120s": 434,
+    "detectionLatencyMedianMs": 800,
+    "detectionLatencyWorstMs": 1760
+  },
+  "storage": {
+    "writesPer100RapidSettings": 100,
+    "workloadMedianMs": 13.33
+  },
+  "speech": {
+    "rules": {
+      "blocked": 100,
+      "replacements": 100
+    },
+    "messagesPerRun": 120,
+    "medianMs": 3138.86,
+    "worstMs": 3158.76,
+    "resultHash": "c57f65ac4462340058f0a81744bb3b50edb82dbfecade4f5b04a16f5a9de2330"
+  }
+}

@@ -15,6 +15,10 @@ const ALLOWED_BUNDLES = Object.freeze([
   "dist/Puppet-Client.runtime-3.js"
 ]);
 
+// Optional bundles are still listed and hash-verified in the manifest. New
+// loaders defer them until the UI needs them; older loaders safely load all.
+const OPTIONAL_BUNDLES = Object.freeze(["dist/Puppet-Client.runtime-3.js"]);
+
 const BUNDLES = Object.freeze({
   "dist/Puppet-Client.bootstrap.js": Object.freeze([
     "Core/Vendor-Mod-SDK.js",
@@ -26,7 +30,6 @@ const BUNDLES = Object.freeze({
     "Core/Contracts.js",
     "Core/Health.js",
     "Core/Activity-Log.js",
-    "Core/Branding.js",
     "Core/Control-State.js",
     "Core/Storage.js",
     "Core/Puppeteer-Core.js",
@@ -41,18 +44,20 @@ const BUNDLES = Object.freeze({
     "UI/Control-Panel.js",
     "UI/Logs-Panel.js",
     "Core/Puppet-Features.js",
+    "Features/Speech-Rules.js",
+    "Features/Text-Overlay-Shared.js",
+    "Features/Blindness-Timer.js",
+    "Features/Executors/Speech-Controls.js",
+    "Features/Executors/Words.js",
+    "Features/Executors/Text-Overlay.js",
     "Features/Executors/Luck.js",
     "Features/Executors/Sedate.js",
     "Features/Executors/Blindness.js",
     "Features/Executors/Type.js"
   ]),
   "dist/Puppet-Client.runtime-3.js": Object.freeze([
-    "Features/Speech-Rules.js",
-    "Features/Executors/Speech-Controls.js",
+    "Core/Branding.js",
     "Features/Controls/Speech-Controls.js",
-    "Features/Executors/Words.js",
-    "Features/Text-Overlay-Shared.js",
-    "Features/Executors/Text-Overlay.js",
     "Features/Controls/Luck.js",
     "Features/Controls/Sedate.js",
     "Features/Controls/Blindness.js",
@@ -81,6 +86,7 @@ function validateBuildConfig(config = {}) {
   const errors = [];
   const bundles = config.bundles || BUNDLES;
   const allowed = config.allowedBundles || ALLOWED_BUNDLES;
+  const optional = config.optionalBundles || OPTIONAL_BUNDLES;
   const bundlePaths = Object.keys(bundles);
 
   if (!Array.isArray(allowed) || !allowed.length) {
@@ -91,6 +97,13 @@ function validateBuildConfig(config = {}) {
     }
     for (const bundlePath of allowed) {
       if (!bundles[bundlePath]) errors.push("Denied bundle is missing from the build: " + bundlePath);
+    }
+    if (new Set(optional).size !== optional.length) {
+      errors.push("The optional bundle list contains duplicates.");
+    }
+    for (const bundlePath of optional) {
+      if (!allowed.includes(bundlePath)) errors.push("Optional bundle is not allowed: " + bundlePath);
+      if (!bundles[bundlePath]) errors.push("Optional bundle is missing from the build: " + bundlePath);
     }
   }
   for (const bundlePath of bundlePaths) {
@@ -164,6 +177,7 @@ module.exports = Object.freeze({
   RUNTIME_CONTRACT_VERSION,
   PROTOCOL_VERSION,
   ALLOWED_BUNDLES,
+  OPTIONAL_BUNDLES,
   BUNDLES,
   validateSourcePath,
   validateBuildConfig,

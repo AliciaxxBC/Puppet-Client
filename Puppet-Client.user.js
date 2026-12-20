@@ -2,7 +2,7 @@
 // @name         Puppet Client
 // @namespace    https://github.com/AliciaxxBC/Puppet-Client
 // @description  One shared Bondage Club client for Puppeteer/Puppet features.
-// @version      0.18.0
+// @version      0.19.0
 // @include      /^https:\/\/(?:[a-z0-9-]+\.)*(?:bondageprojects\.elementfx\.com|bondage-europe\.com|bondageeurope\.com|bondageprojects\.com|bondage-asia\.com)(?:\/.*)?$/
 // @exclude      *://*/changelog.html*
 // @run-at       document-end
@@ -25,12 +25,13 @@
   const API_URL="https://api.github.com/repos/"+REPOSITORY+"/git/ref/heads/"+CHANNEL;
   const RAW_BASE="https://raw.githubusercontent.com/"+REPOSITORY;
   const BOOTSTRAP_KEY="__PUPPET_CLIENT_REMOTE_LOADER__";
-  const LOADER_VERSION="0.16.0";
+  const LOADER_VERSION="0.17.0";
   const MANIFEST_PATH="dist/manifest.json";
   const MANIFEST_VERSION=1;
   const RUNTIME_CONTRACT_VERSION=1;
   const PROTOCOL_VERSION="PUPPET/1";
   const ALLOWED_BUNDLES=["dist/Puppet-Client.bootstrap.js","dist/Puppet-Client.runtime-1.js","dist/Puppet-Client.runtime-2.js","dist/Puppet-Client.runtime-3.js"];
+  const OPTIONAL_BUNDLES=["dist/Puppet-Client.runtime-3.js"];
   const MIN_SOURCE_LENGTH=500;
   const FETCH_ATTEMPTS=3;
   const RETRY_BASE_MS=500;
@@ -41,7 +42,7 @@
     console.info(PREFIX,"Loader already started on this page; skipping duplicate execution.");
     return;
   }
-  const state={status:"downloading",commit:null,executed:0,startedAt:Date.now(),loaderVersion:LOADER_VERSION,failureCategory:null,activeVersion:null,failedVersion:null,health:null};
+  const state={status:"downloading",commit:null,executed:0,startedAt:Date.now(),loaderVersion:LOADER_VERSION,failureCategory:null,activeVersion:null,failedVersion:null,health:null,optionalStatus:"deferred",optionalError:null};
   ROOT[BOOTSTRAP_KEY]=state;
   const log=(...args)=>console.info(PREFIX,...args);
   const warn=(...args)=>console.warn(PREFIX,...args);
@@ -244,12 +245,61 @@
     },entry.path);
   }
 
+  const deferred={manifest:null,ref:null,stamp:null,nonce:"",promise:null,status:"idle",error:null,permanentFailure:false,loadedPaths:[]};
+
   async function downloadBundles(manifest,ref,stamp){
     // Validate every required bundle before executing any application code.
-    const files=await Promise.all(manifest.bundles.map(entry=>downloadBundle(entry,ref,stamp)));
-    if(files.length!==ALLOWED_BUNDLES.length)throw new Error("Not all Puppet Client bundles were downloaded.");
+    // Optional UI bundles are still listed in the manifest and verified by the
+    // same downloadBundle checks when they are requested.
+    const required=manifest.bundles.filter(entry=>!OPTIONAL_BUNDLES.includes(entry.path));
+    const files=await Promise.all(required.map(entry=>downloadBundle(entry,ref,stamp)));
+    if(files.length!==ALLOWED_BUNDLES.length-OPTIONAL_BUNDLES.length)throw new Error("Not all required Puppet Client bundles were downloaded.");
     return files;
   }
+
+  async function loadOptionalBundles(){
+    if(!deferred.manifest)throw loaderError("initialisation","Deferred UI bundles are not available until the application has started.");
+    if(deferred.status==="loaded")return {loaded:true,paths:[...deferred.loadedPaths]};
+    if(deferred.permanentFailure)throw loaderError("execution","A deferred UI bundle failed during execution. Reload the page to retry safely.");
+    if(deferred.promise)return deferred.promise;
+    deferred.status="loading";
+    state.optionalStatus="loading";
+    deferred.promise=(async()=>{
+      try{
+        const entries=OPTIONAL_BUNDLES.map(path=>{
+          const entry=deferred.manifest.bundles.find(item=>item.path===path);
+          if(!entry)throw loaderError("manifest","Deferred bundle is missing from the manifest: "+path+".");
+          return entry;
+        });
+        const files=await Promise.all(entries.map(entry=>downloadBundle(entry,deferred.ref,deferred.stamp)));
+        for(const file of files){
+          await executeSource(file,deferred.nonce);
+          deferred.loadedPaths.push(file.path);
+          state.executed+=1;
+          log("Loaded deferred UI bundle",file.path,"("+state.executed+"/"+ALLOWED_BUNDLES.length+").");
+        }
+        deferred.status="loaded";deferred.error=null;deferred.promise=null;state.optionalStatus="loaded";state.optionalError=null;
+        return {loaded:true,paths:[...deferred.loadedPaths]};
+      }catch(error){
+        deferred.promise=null;
+        deferred.error=error;
+        state.optionalError=String(error&&error.message||error);
+        if(error&&["execution","integrity","manifest","compatibility"].includes(error.category)){
+          deferred.status="failed";deferred.permanentFailure=true;state.optionalStatus="failed";
+        }else{
+          deferred.status="idle";state.optionalStatus="deferred";
+        }
+        warn("Deferred UI bundle could not load; core features remain active.",error);
+        throw error;
+      }
+    })();
+    return deferred.promise;
+  }
+
+  ROOT.PuppetClientRuntime=Object.freeze({
+    loadOptionalBundles,
+    getOptionalState:()=>({status:deferred.status,loadedPaths:[...deferred.loadedPaths],error:deferred.error?String(deferred.error.message||deferred.error):null})
+  });
 
   function findNonce(){
     const candidate=document.querySelector("script[nonce]");
@@ -669,13 +719,14 @@
     else log("No page CSP nonce found; using Blob or cache-busted external-script execution.");
 
     const manifest=await fetchManifest(ref,stamp);
+    deferred.manifest=manifest;deferred.ref=ref;deferred.stamp=stamp;deferred.nonce=nonce;
     state.buildId=manifest.buildId;
     state.version=manifest.version;
     log("Validated build manifest for version",manifest.version,"build",manifest.buildId,"on",ref+".");
 
     state.status="downloading";
     const files=await downloadBundles(manifest,ref,stamp);
-    log("Downloaded and validated",files.length,"application bundles from",ref+".");
+    log("Downloaded and validated",files.length,"required application bundles from",ref+";",OPTIONAL_BUNDLES.length,"optional UI bundle(s) deferred.");
     const bootstrap=files[0];
 
     state.status="registering";
