@@ -28,15 +28,20 @@
   ROOT.PuppetClientControlPanel.registerControl({
     id: "text-overlay",
     title: "Text Overlay",
-    description: "Design a message, save reusable overlays and display one on the selected Puppet's screen.",
+    description: "Design messages, save reusable overlays and display several independent overlays on the selected Puppet's screen.",
     keywords: ["text", "overlay", "screen", "message", "font", "colour", "color", "position", "saved", "preset", "template"],
 
     mount(context, workspace) {
       let selectedId = null;
       let selectedBonded = false;
-      let confirmed = defaults();
+      let confirmed = SHARED.buildOverlayState([]);
       let draft = defaults();
       let dirty = false;
+      let editingInstanceId = null;
+      let instanceCounter = 0;
+      let activeRows = [];
+      const activePreviewNodes = new Map();
+      let activePreviewWarned = false;
       let pending = null;
       const pendingBlocked = () => !!pending && !pending.timedOut && !pending.queued;
       let syncRequestedFor = null;
@@ -53,6 +58,9 @@
       let watermarkUnsupported = false;
       let watermarkSyncRequestedFor = null;
       let watermarkPreviewVisible = false;
+      let watermarkDraftDirty = false;
+      let watermarkPendingDraft = null;
+      let previewObserver = null;
       const make = (tag, className, value) => {
         const node = document.createElement(tag);
         if (className) node.className = className;
@@ -123,6 +131,18 @@
       .lto-watermark-preview{position:relative;width:100%;max-width:420px;aspect-ratio:16/9;margin-inline:auto;overflow:hidden;background:#000;border:1px solid var(--pc-border-strong);border-radius:8px}
       .lto-watermark-preview[hidden]{display:none}
       .lto-watermark-preview-layer{will-change:transform}
+      .lto-active-list{display:grid;gap:5px;min-width:0}
+      .lto-active-row{display:flex;align-items:center;gap:7px;min-width:0;flex-wrap:wrap;padding:7px 8px;border:1px solid var(--pc-border);border-radius:8px;background:var(--pc-surface-2)}
+      .lto-active-row[data-editing="true"]{border-color:var(--pc-border-accent);background:var(--pc-surface-active)}
+      .lto-active-copy{flex:1 1 140px;min-width:0;display:grid;gap:2px}
+      .lto-active-text{font-size:12px;font-weight:600;color:var(--pc-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .lto-active-meta{font-size:10px;color:var(--pc-text-3);overflow-wrap:anywhere}
+      .lto-active-row-actions{display:flex;align-items:center;gap:5px;flex:0 0 auto}
+      .lto-active-row-actions .pc-toggle{width:16px;height:16px;min-height:16px}
+      .lto-active-preview{position:relative;width:100%;max-width:420px;aspect-ratio:16/9;margin-inline:auto;overflow:hidden;background:#000;border:1px solid var(--pc-border-strong);border-radius:8px}
+      .lto-active-preview-item{position:absolute;white-space:pre-wrap;overflow-wrap:anywhere;pointer-events:none;user-select:none}
+      .lto-overlap-warning{margin:0;padding:7px 9px;border:1px solid var(--pc-warning-border,var(--pc-border-strong));border-radius:7px;background:var(--pc-warning-bg,var(--pc-surface-2));color:var(--pc-warning,var(--pc-text-2));font-size:10.5px;line-height:1.45}
+      .lto-overlap-warning[hidden]{display:none}
       @media(max-width:420px){.lto-fields,.lto-advanced-grid{grid-template-columns:1fr}.lto-actions,.lto-wm-actions{grid-template-columns:1fr 1fr}.lto-card{padding:11px}.lto-saved-row{flex-wrap:wrap}.lto-saved-actions{margin-left:6px}}
       `;
 
@@ -331,6 +351,33 @@
       layoutGroup.append(make("div", "lto-group-title", "Position & layout"), positionField, horizontalField, verticalField);
       compose.append(contentGroup, appearanceGroup, layoutGroup, advanced);
 
+      // Active messages: independent overlay instances on the Puppet's screen.
+      const activeCard = make("section", "lto-card lto-active-card");
+      const activeHead = make("div", "lto-heading-row");
+      const activeTitle = make("div");
+      activeTitle.append(make("div", "lto-kicker", "On the screen"), make("div", "lto-heading", "Active messages"));
+      const activeCount = make("span", "lto-caption", "0 messages");
+      activeHead.append(activeTitle, activeCount);
+      const activeHint = make("p", "lto-caption", "Each message has its own text, placement and style. Adding a message keeps the others. Edit or remove one message without affecting the rest.");
+      const activeListEl = make("div", "lto-active-list");
+      const overlapWarning = make("p", "lto-overlap-warning", "");
+      overlapWarning.hidden = true;
+      const activePreview = make("div", "lto-active-preview");
+      activePreview.setAttribute("aria-label", "Combined preview of active text messages");
+      const activeActions = make("div", "lto-actions");
+      const addMessageButton = make("button", "pc-button pc-button--primary pc-button--compact", "Add message");
+      addMessageButton.type = "button";
+      addMessageButton.title = "Add the editor text as a new active message without replacing other messages";
+      const updateMessageButton = make("button", "pc-button pc-button--compact", "Update message");
+      updateMessageButton.type = "button";
+      updateMessageButton.title = "Update the active message that is being edited";
+      updateMessageButton.hidden = true;
+      const cancelEditButton = make("button", "pc-button pc-button--ghost pc-button--compact", "Cancel edit");
+      cancelEditButton.type = "button";
+      cancelEditButton.hidden = true;
+      activeActions.append(addMessageButton, updateMessageButton, cancelEditButton);
+      activeCard.append(activeHead, activeHint, activeListEl, overlapWarning, activePreview, activeActions);
+
       // Compact saved overlay list.
       const savedCard = make("section", "lto-card lto-saved");
       const savedHead = make("div", "lto-heading-row");
@@ -350,7 +397,7 @@
       editHint.hidden = true;
       const savedList = make("div", "lto-saved-list");
       savedCard.append(savedHead, editHint, savedList,
-        make("p", "lto-caption", "Click a name to load it, Edit to change it, or Apply to send it to the selected Puppet."));
+        make("p", "lto-caption", "Click a name to load it, Edit to change it, or Apply to add it as another active message."));
 
       const previewCard = make("section", "lto-card");
       const previewHead = make("div", "lto-card-head");
@@ -463,7 +510,7 @@
 
       const status = make("p", "lto-status", "Choose an online Puppet to synchronise Text Overlay.");
       status.setAttribute("aria-live", "polite");
-      messagesPanel.append(savedCard, compose, previewCard);
+      messagesPanel.append(activeCard, compose, savedCard, previewCard);
       watermarkPanel.appendChild(watermarkCard);
       const statusBar = make("div", "lto-statusbar");
       statusBar.appendChild(status);
@@ -504,6 +551,288 @@
       function newOverlayId() {
         savedCounter += 1;
         return "ov-" + Date.now().toString(36) + "-" + savedCounter.toString(36);
+      }
+
+      function newInstanceId() {
+        const used = new Set((confirmed.overlays || []).map(item => item.id));
+        let id = "";
+        do {
+          instanceCounter += 1;
+          id = "msg-" + Date.now().toString(36) + "-" + instanceCounter.toString(36);
+        } while (used.has(id));
+        return id;
+      }
+
+      const OVERLAY_FIELDS = Object.keys(defaults());
+      function configFromState(state) {
+        const config = {};
+        for (const key of OVERLAY_FIELDS) config[key] = state && state[key] !== undefined ? state[key] : defaults()[key];
+        config.enabled = !!(state && state.enabled === true);
+        return config;
+      }
+
+      function stateFromResult(result) {
+        if (!result || typeof result !== "object" || Array.isArray(result)) return null;
+        if (Array.isArray(result.overlays)) {
+          const state = SHARED.sanitiseOverlayState(result);
+          return state && Array.isArray(state.overlays) ? state : null;
+        }
+        const single = normalise(result);
+        if (!single) return null;
+        if (!single.enabled && !single.text.trim()) return SHARED.buildOverlayState([]);
+        const id = SHARED.validInstanceId(result.id) ? result.id : "primary";
+        return SHARED.buildOverlayState([{ id, ...single }]);
+      }
+
+      function collectionPayload(list) {
+        const clean = [];
+        const seen = new Set();
+        for (const item of list || []) {
+          if (!item || !SHARED.validInstanceId(item.id) || seen.has(item.id)) return null;
+          const config = normalise({ ...item, enabled: item.enabled === true });
+          if (!config || !config.text.trim()) return null;
+          seen.add(item.id);
+          clean.push({ id: item.id, ...config });
+        }
+        return SHARED.buildOverlayState(clean);
+      }
+
+      function overlapsExisting(overlays, candidate) {
+        return overlays.some(item => item && item.enabled === true && SHARED.overlaysOverlap(item, candidate));
+      }
+
+      function placeWithoutOverlap(overlays, config) {
+        const active = overlays.filter(item => item && item.enabled === true);
+        if (!overlapsExisting(active, config)) return { config, moved: false };
+        const positions = Object.keys(SHARED.POSITIONS);
+        const used = new Set(active.map(item => item.position));
+        for (const position of positions) {
+          if (used.has(position)) continue;
+          const candidate = normalise({ ...config, position, offsetX: 0, offsetY: 0, enabled: true });
+          if (candidate && !overlapsExisting(active, candidate)) {
+            return { config: candidate, moved: true, position };
+          }
+        }
+        for (const position of positions) {
+          for (const offsetX of [0, -18, 18]) {
+            for (const offsetY of [0, -18, 18]) {
+              if (offsetX === 0 && offsetY === 0) continue;
+              const candidate = normalise({ ...config, position, offsetX, offsetY, enabled: true });
+              if (candidate && !overlapsExisting(active, candidate)) {
+                return { config: candidate, moved: true, position };
+              }
+            }
+          }
+        }
+        return { config, moved: false };
+      }
+
+      function shortText(value) {
+        const line = String(value || "").split(/\r?\n/).map(part => part.trim()).find(Boolean) || "message";
+        const chars = Array.from(line);
+        return chars.length > 20 ? chars.slice(0, 20).join("") + "…" : line;
+      }
+
+      function renderActivePreview() {
+        const active = (confirmed.overlays || []).filter(item => item.enabled === true && String(item.text || "").trim());
+        const display = active.map(item =>
+          editingInstanceId === item.id ? { ...configFromState(item), ...draft, enabled: true, id: item.id } : item);
+        const ids = new Set(display.map(item => item.id));
+        for (const [id, node] of [...activePreviewNodes]) {
+          if (!ids.has(id)) {
+            try { node.remove?.(); } catch {}
+            activePreviewNodes.delete(id);
+          }
+        }
+        const height = activePreview.clientHeight || 180;
+        const scale = Math.max(0.3, height / 720);
+        for (const item of display) {
+          let node = activePreviewNodes.get(item.id);
+          if (!node) {
+            node = make("div", "lto-active-preview-item");
+            node.setAttribute("data-overlay-id", item.id);
+            activePreview.appendChild(node);
+            activePreviewNodes.set(item.id, node);
+          }
+          const config = SHARED.sanitiseOverlay(item);
+          const { styles, coords } = SHARED.textStyles(config, height, scale);
+          Object.assign(node.style, styles);
+          node.textContent = item.text;
+          node.style.left = coords.x + "%";
+          node.style.top = coords.y + "%";
+          node.style.transform = "translate(" + coords.tx + "," + coords.ty + ")";
+        }
+      }
+
+      function renderActiveEditorButtons() {
+        const editing = !!editingInstanceId && (confirmed.overlays || []).some(item => item.id === editingInstanceId);
+        if (!editing && editingInstanceId) editingInstanceId = null;
+        updateMessageButton.hidden = !editing;
+        cancelEditButton.hidden = !editing;
+        addMessageButton.disabled = pendingBlocked() || !selectedBonded || !draft.text.trim();
+        updateMessageButton.disabled = pendingBlocked() || !selectedBonded || !draft.text.trim();
+        cancelEditButton.disabled = pendingBlocked();
+      }
+
+      function renderActiveList() {
+        const overlays = Array.isArray(confirmed.overlays) ? confirmed.overlays : [];
+        activeRows = [];
+        activeListEl.replaceChildren();
+        if (!overlays.length) {
+          activeListEl.appendChild(make("p", "lto-saved-empty", "No active messages yet. Write text below and press Add message."));
+        } else {
+          for (const item of overlays) {
+            const row = make("div", "lto-active-row");
+            row.setAttribute("data-overlay-id", item.id);
+            if (editingInstanceId === item.id) row.setAttribute("data-editing", "true");
+            const copy = make("div", "lto-active-copy");
+            copy.append(
+              make("div", "lto-active-text", shortText(item.text)),
+              make("div", "lto-active-meta", item.position + " · " + item.fontSize + "% · " + item.opacity + "% opacity · " + (item.enabled ? "On" : "Off"))
+            );
+            const rowActions = make("span", "lto-active-row-actions");
+            const toggle = make("input", "pc-toggle");
+            toggle.type = "checkbox";
+            toggle.checked = item.enabled === true;
+            toggle.setAttribute("aria-label", "Turn message on or off");
+            toggle.title = item.enabled ? "Turn this message off without removing it" : "Turn this message on";
+            toggle.addEventListener("change", () => toggleActiveInstance(item.id, toggle.checked === true));
+            const edit = make("button", "pc-button pc-button--ghost pc-button--compact lto-mini", "Edit");
+            edit.type = "button";
+            edit.title = "Edit this active message without changing the others";
+            edit.addEventListener("click", () => editActiveInstance(item));
+            const remove = make("button", "pc-button pc-button--danger pc-button--compact lto-mini", "Remove");
+            remove.type = "button";
+            remove.title = "Remove this message without changing the others";
+            remove.addEventListener("click", () => removeActiveInstance(item.id));
+            rowActions.append(toggle, edit, remove);
+            row.append(copy, rowActions);
+            activeListEl.appendChild(row);
+            activeRows.push({ id: item.id, toggle, edit, remove });
+          }
+        }
+        activeCount.textContent = overlays.length + (overlays.length === 1 ? " message" : " messages");
+        const active = overlays.filter(item => item.enabled === true && String(item.text || "").trim());
+        const pairs = [];
+        for (let left = 0; left < active.length; left += 1) {
+          for (let right = left + 1; right < active.length; right += 1) {
+            if (SHARED.overlaysOverlap(active[left], active[right])) pairs.push([active[left], active[right]]);
+          }
+        }
+        if (pairs.length) {
+          overlapWarning.hidden = false;
+          overlapWarning.textContent = "Some messages overlap: " + pairs.map(([a, b]) =>
+            "\"" + shortText(a.text) + "\" and \"" + shortText(b.text) + "\"").join(", ") +
+            ". Change their placement or offsets if this is not intended.";
+        } else {
+          overlapWarning.hidden = true;
+          overlapWarning.textContent = "";
+        }
+        renderActivePreview();
+        renderActiveEditorButtons();
+      }
+
+      function refreshActiveButtons() {
+        for (const item of activeRows) {
+          item.toggle.disabled = pendingBlocked() || !selectedBonded;
+          item.edit.disabled = pendingBlocked() || !selectedBonded;
+          item.remove.disabled = pendingBlocked() || !selectedBonded;
+        }
+        renderActiveEditorButtons();
+      }
+
+      function sendCollection(list, action, note) {
+        const payload = collectionPayload(list);
+        if (!payload) {
+          status.textContent = "Check the message text and settings before sending.";
+          return;
+        }
+        send("textOverlay.set", payload, action, note);
+      }
+
+      function addActiveFromConfig(config, action, note) {
+        const peer = context.getSelectedParticipant();
+        if (!peer?.bonded) {
+          status.textContent = "The Puppet tether is not verified. No change was sent.";
+          return;
+        }
+        if (pendingBlocked()) {
+          status.textContent = "A Text Overlay change is already awaiting confirmation.";
+          return;
+        }
+        const single = normalise({ ...config, enabled: true });
+        if (!single || !String(single.text || "").trim()) {
+          status.textContent = "Write some text before adding a message.";
+          return;
+        }
+        const existing = (confirmed.overlays || []).slice();
+        const placed = placeWithoutOverlap(existing, single);
+        const instance = { id: newInstanceId(), ...placed.config, enabled: true };
+        if (placed.moved) {
+          draft = { ...placed.config, enabled: confirmed.enabled };
+          syncForm();
+          renderPreview();
+        }
+        const suffix = placed.moved ? " Placed at " + placed.position + " to avoid overlap." : (note || "");
+        sendCollection([...existing, instance], action || "add", suffix);
+      }
+
+      function toggleActiveInstance(id, enabled) {
+        const next = (confirmed.overlays || []).map(item =>
+          item.id === id ? { ...item, enabled: enabled === true } : { ...item });
+        sendCollection(next, enabled ? "enable-message" : "disable-message");
+      }
+
+      function removeActiveInstance(id) {
+        const existing = confirmed.overlays || [];
+        const next = existing.filter(item => item.id !== id);
+        if (next.length === existing.length) return;
+        if (editingInstanceId === id) editingInstanceId = null;
+        sendCollection(next, "remove-message");
+      }
+
+      function editActiveInstance(instance) {
+        if (pendingBlocked()) {
+          status.textContent = "Wait for the current Text Overlay change to finish before editing a message.";
+          return;
+        }
+        const config = normalise({ ...instance, enabled: true });
+        if (!config) return;
+        editingInstanceId = instance.id;
+        draft = { ...config, enabled: confirmed.enabled };
+        dirty = true;
+        syncForm();
+        renderPreview();
+        renderActiveList();
+        status.textContent = "Editing active message. Change the text or settings, then press Update message.";
+      }
+
+      function updateEditingInstance() {
+        const peer = context.getSelectedParticipant();
+        if (!peer?.bonded) {
+          status.textContent = "The Puppet tether is not verified. No change was sent.";
+          return;
+        }
+        if (pendingBlocked()) {
+          status.textContent = "A Text Overlay change is already awaiting confirmation.";
+          return;
+        }
+        const targetId = editingInstanceId;
+        if (!targetId) return;
+        const config = normalise({ ...readDraft(), enabled: true });
+        if (!config || !config.text.trim()) {
+          status.textContent = "Write some text before updating a message.";
+          return;
+        }
+        const existing = confirmed.overlays || [];
+        if (!existing.some(item => item.id === targetId)) {
+          editingInstanceId = null;
+          renderActiveList();
+          status.textContent = "That message was removed. Add a new message instead.";
+          return;
+        }
+        const next = existing.map(item => item.id === targetId ? { id: targetId, ...config } : item);
+        sendCollection(next, "update-message");
       }
 
       function clearDeleteTimer() {
@@ -551,26 +880,30 @@
         previewText.style.transform = "translate(" + coords.tx + "," + coords.ty + ")";
       }
 
+      function syncWatermarkLabels() {
+        wmFontSize.value.textContent = watermarkDraft.fontSize + "%";
+        wmOpacity.value.textContent = watermarkDraft.opacity + "%";
+        wmAngle.value.textContent = watermarkDraft.angle + "°";
+        wmSpacingX.value.textContent = watermarkDraft.spacingX + "%";
+        wmSpacingY.value.textContent = watermarkDraft.spacingY + "%";
+        wmOffsetX.value.textContent = watermarkDraft.offsetX + "%";
+        wmOffsetY.value.textContent = watermarkDraft.offsetY + "%";
+      }
+
       function syncWatermarkForm() {
         wmTextInput.value = watermarkDraft.text;
         wmCounter.textContent = Array.from(watermarkDraft.text).length + " / " + SHARED.MAX_WATERMARK_TEXT_CHARS;
         wmColorInput.value = watermarkDraft.color;
         wmFontSize.input.value = String(watermarkDraft.fontSize);
-        wmFontSize.value.textContent = watermarkDraft.fontSize + "%";
         wmOpacity.input.value = String(watermarkDraft.opacity);
-        wmOpacity.value.textContent = watermarkDraft.opacity + "%";
         wmAngle.input.value = String(watermarkDraft.angle);
-        wmAngle.value.textContent = watermarkDraft.angle + "°";
         wmSpacingX.input.value = String(watermarkDraft.spacingX);
-        wmSpacingX.value.textContent = watermarkDraft.spacingX + "%";
         wmSpacingY.input.value = String(watermarkDraft.spacingY);
-        wmSpacingY.value.textContent = watermarkDraft.spacingY + "%";
         wmWeight.input.value = watermarkDraft.weight;
         wmEffect.input.value = watermarkDraft.effect;
         wmOffsetX.input.value = String(watermarkDraft.offsetX);
-        wmOffsetX.value.textContent = watermarkDraft.offsetX + "%";
         wmOffsetY.input.value = String(watermarkDraft.offsetY);
-        wmOffsetY.value.textContent = watermarkDraft.offsetY + "%";
+        syncWatermarkLabels();
       }
 
       function readWatermarkDraft() {
@@ -627,6 +960,8 @@
 
       function setWatermarkDraftFromForm() {
         watermarkDraft = readWatermarkDraft();
+        watermarkDraftDirty = true;
+        syncWatermarkLabels();
         renderWatermarkPreview();
         renderWatermarkButtons();
       }
@@ -648,6 +983,7 @@
             : "Check the watermark text and settings before sending.";
           return;
         }
+        watermarkPendingDraft = SHARED.normaliseWatermark(payload);
         try {
           const requestId = context.sendCommand("textOverlay.watermark.set", payload, peer.id);
           pending = { requestId: String(requestId), action, peerId: String(peer.id), kind: "watermark" };
@@ -675,7 +1011,11 @@
 
       function watermarkToggle() {
         const enable = !confirmedWatermark.enabled;
-        if (enable && !watermarkDraft.text.trim()) {
+        watermarkDraft = readWatermarkDraft();
+        watermarkDraftDirty = true;
+        syncWatermarkLabels();
+        renderWatermarkPreview();
+        if (enable && !String(watermarkDraft.text || "").trim()) {
           status.textContent = "Enter watermark text first.";
           return;
         }
@@ -685,6 +1025,8 @@
 
       function restoreWatermarkDefaults() {
         watermarkDraft = SHARED.watermarkDefaults();
+        watermarkDraftDirty = false;
+        watermarkPendingDraft = null;
         syncWatermarkForm();
         renderWatermarkPreview();
         renderWatermarkRemote();
@@ -734,7 +1076,7 @@
           apply.type = "button";
           apply.disabled = pendingBlocked() || !selectedBonded;
           apply.title = selectedBonded
-            ? "Send this saved overlay to the selected Puppet"
+            ? "Add this saved overlay as a new active message on the selected Puppet"
             : "Select a verified Puppet before applying a saved overlay.";
           apply.addEventListener("click", () => applySaved(entry));
           actionsHost.appendChild(apply);
@@ -793,23 +1135,27 @@
           return;
         }
         editingId = entry.id;
+        editingInstanceId = null;
         nameInput.value = entry.name;
         draft = { ...entry.config, enabled: confirmed.enabled };
         dirty = true;
         syncForm();
         renderPreview();
         renderSavedList();
+        renderActiveList();
         status.textContent = "Editing saved overlay \"" + entry.name + "\". Press Update to save the changes.";
       }
 
       function startNewOverlay() {
         editingId = null;
+        editingInstanceId = null;
         nameInput.value = "";
         draft = defaults();
         dirty = false;
         syncForm();
         renderPreview();
         renderSavedList();
+        renderActiveList();
         status.textContent = "New overlay. Write text and press Save new to keep it in the list.";
       }
 
@@ -855,6 +1201,7 @@
           status.textContent = "This saved overlay has no text to send.";
           return;
         }
+        editingInstanceId = null;
         draft = { ...entry.config, enabled: confirmed.enabled };
         syncForm();
         renderPreview();
@@ -863,18 +1210,22 @@
           renderButtons();
           return;
         }
-        send("textOverlay.set", next, "apply-saved");
+        addActiveFromConfig(next, "apply-saved");
       }
 
       function renderConfirmed() {
+        const active = (confirmed.overlays || []).filter(item => item.enabled === true && String(item.text || "").trim());
         if (!remoteKnown) {
           confirmedLabel.textContent = "Puppet state has not been received yet.";
+        } else if (confirmed.enabled) {
+          confirmedLabel.textContent = active.length > 1
+            ? "Puppet confirmed: " + active.length + " overlays ON."
+            : "Puppet confirmed: overlay ON · " + Array.from((active[0] || confirmed).text || "").length + " characters.";
         } else {
-          confirmedLabel.textContent = confirmed.enabled
-            ? "Puppet confirmed: overlay ON · " + Array.from(confirmed.text).length + " characters."
-            : "Puppet confirmed: overlay OFF.";
+          confirmedLabel.textContent = "Puppet confirmed: overlay OFF.";
         }
         liveToggle.checked = confirmed.enabled;
+        renderActiveList();
         renderButtons();
       }
 
@@ -896,6 +1247,7 @@
           input.disabled = pendingBlocked();
         }
         refreshSavedButtons();
+        refreshActiveButtons();
         renderWatermarkButtons();
       }
 
@@ -947,6 +1299,7 @@
         draft = readDraft();
         dirty = true;
         renderPreview();
+        if (editingInstanceId) renderActivePreview();
         renderButtons();
       }
 
@@ -968,9 +1321,10 @@
           dirty = false;
           pending = null;
           editingId = null;
+          editingInstanceId = null;
           deleteArmedId = null;
           clearDeleteTimer();
-          confirmed = defaults();
+          confirmed = SHARED.buildOverlayState([]);
           draft = defaults();
           nameInput.value = "";
           syncForm();
@@ -980,6 +1334,8 @@
           watermarkKnown = false;
           watermarkUnsupported = false;
           watermarkSyncRequestedFor = null;
+          watermarkDraftDirty = false;
+          watermarkPendingDraft = null;
           confirmedWatermark = SHARED.watermarkDefaults();
           watermarkDraft = SHARED.watermarkDefaults();
           syncWatermarkForm();
@@ -1003,7 +1359,7 @@
         }
       }
 
-      function send(command, payload, action) {
+      function send(command, payload, action, note) {
         const peer = context.getSelectedParticipant();
         if (!peer?.bonded) {
           status.textContent = "The Puppet tether is not verified. No change was sent.";
@@ -1014,7 +1370,11 @@
           return;
         }
 
-        const nextPayload = command === "textOverlay.clear" ? {} : normalise(payload);
+        const nextPayload = command === "textOverlay.clear"
+          ? {}
+          : (payload && Array.isArray(payload.overlays)
+            ? SHARED.normaliseOverlayPayload(payload)
+            : normalise(payload));
         if (command !== "textOverlay.clear" && !nextPayload) {
           status.textContent = "Check the text and settings before sending.";
           return;
@@ -1023,7 +1383,7 @@
         try {
           const requestId = context.sendCommand(command, nextPayload, peer.id);
           pending = { requestId: String(requestId), action, peerId: String(peer.id) };
-          status.textContent = "Waiting for Puppet confirmation…";
+          status.textContent = "Waiting for Puppet confirmation…" + (note || "");
           renderButtons();
         } catch (error) {
           status.textContent = "The Puppet did not confirm the change: " +
@@ -1047,23 +1407,53 @@
 
       function sendToggle() {
         const enabled = !confirmed.enabled;
-        // Turning on applies the local draft. Turning off changes only the
-        // last Puppet-confirmed state; un-applied edits require the Apply button.
-        const next = enabled
-          ? { ...draft, enabled: true }
-          : { ...confirmed, enabled: false };
-        if (enabled && !next.text.trim()) {
-          liveToggle.checked = confirmed.enabled;
-          status.textContent = "Write your text first, then turn the overlay on.";
-          return;
+        const existing = (confirmed.overlays || []).slice();
+        if (enabled) {
+          if (!existing.length) {
+            const next = normalise({ ...readDraft(), enabled: true });
+            if (!next || !String(next.text || "").trim()) {
+              liveToggle.checked = confirmed.enabled;
+              status.textContent = "Write your text first, then turn the overlay on.";
+              return;
+            }
+            draft = { ...next, enabled: confirmed.enabled };
+            syncForm();
+            renderPreview();
+            addActiveFromConfig(next, "on");
+            liveToggle.checked = confirmed.enabled;
+            return;
+          }
+          const next = existing.map(item => ({ ...item, enabled: true }));
+          sendCollection(next, "on");
+        } else {
+          if (existing.length) {
+            sendCollection(existing.map(item => ({ ...item, enabled: false })), "off");
+          } else {
+            send("textOverlay.set", { ...confirmed, enabled: false }, "off");
+          }
         }
-        send("textOverlay.set", next, enabled ? "on" : "off");
         liveToggle.checked = confirmed.enabled;
       }
 
       function applyChanges() {
-        const next = { ...draft, enabled: true };
-        send("textOverlay.set", next, "apply");
+        if (editingInstanceId) {
+          updateEditingInstance();
+          return;
+        }
+        const existing = confirmed.overlays || [];
+        if (existing.length === 1) {
+          const config = normalise({ ...readDraft(), enabled: true });
+          if (!config || !config.text.trim()) {
+            status.textContent = "Write some text before applying a message.";
+            return;
+          }
+          sendCollection([{ id: existing[0].id, ...config }], "apply");
+          return;
+        }
+        if (!existing.length) {
+          liveToggle.checked = confirmed.enabled;
+        }
+        addActiveFromConfig(readDraft(), "apply");
       }
 
       function clearOverlay() {
@@ -1103,6 +1493,7 @@
         if (message.status !== "ok") {
           if (kind === "watermark") {
             watermarkUnsupported = message.status === "unsupported";
+            watermarkPendingDraft = null;
             const errorText = message.error?.message || message.status || "unknown error";
             status.textContent = message.status === "unsupported"
               ? "This Puppet's client does not support the screen watermark. Update Puppet Client on the Puppet's account."
@@ -1127,11 +1518,18 @@
             updateAvailability(context.getSelectedParticipant());
             return;
           }
+          const sentKey = watermarkPendingDraft ? JSON.stringify(SHARED.sanitiseWatermark(watermarkPendingDraft)) : null;
+          const currentKey = JSON.stringify(SHARED.sanitiseWatermark(watermarkDraft));
+          const keepEdits = watermarkDraftDirty && (action === "sync" || (sentKey !== null && currentKey !== sentKey));
           confirmedWatermark = SHARED.sanitiseWatermark(message.result);
           watermarkKnown = true;
           watermarkUnsupported = false;
-          watermarkDraft = { ...confirmedWatermark };
-          syncWatermarkForm();
+          watermarkPendingDraft = null;
+          if (!keepEdits) {
+            watermarkDraft = { ...confirmedWatermark };
+            watermarkDraftDirty = false;
+            syncWatermarkForm();
+          }
           renderWatermarkPreview();
           renderWatermarkRemote();
           status.textContent = action === "on"
@@ -1145,7 +1543,7 @@
           return;
         }
 
-        const next = normalise(message.result);
+        const next = stateFromResult(message.result);
         if (!next) {
           status.textContent = "The Puppet replied, but its Text Overlay state was invalid. The last confirmed state is unchanged.";
           renderConfirmed();
@@ -1156,7 +1554,8 @@
         confirmed = next;
         remoteKnown = true;
         dirty = false;
-        draft = { ...next };
+        editingInstanceId = null;
+        draft = configFromState(confirmed);
         const peer = context.getSelectedParticipant();
         if (peer && String(peer.id) === selectedId) {
           try { context.setSetting("confirmedState", next, peer.id); } catch {}
@@ -1207,6 +1606,16 @@
       });
       wmToggleButton.addEventListener("click", watermarkToggle);
       wmRestoreButton.addEventListener("click", restoreWatermarkDefaults);
+      addMessageButton.addEventListener("click", () => addActiveFromConfig(readDraft(), "add"));
+      updateMessageButton.addEventListener("click", updateEditingInstance);
+      cancelEditButton.addEventListener("click", () => {
+        editingInstanceId = null;
+        draft = configFromState(confirmed);
+        syncForm();
+        renderPreview();
+        renderActiveList();
+        status.textContent = "Stopped editing the active message.";
+      });
 
       const offSelection = context.onSelectionChange(peer => setPeer(peer, true));
       const offStatus = context.onParticipantStatus(peer => {
@@ -1226,6 +1635,14 @@
         });
       }
       window.addEventListener("resize", schedulePreview);
+      if (typeof ROOT.ResizeObserver === "function") {
+        try {
+          previewObserver = new ROOT.ResizeObserver(() => schedulePreview());
+          previewObserver.observe(preview);
+          previewObserver.observe(activePreview);
+          previewObserver.observe(wmPreview);
+        } catch { previewObserver = null; }
+      }
       syncForm();
       renderPreview();
       syncWatermarkForm();
@@ -1243,7 +1660,10 @@
           cancelAnimationFrame(previewFrame);
           previewFrame = null;
         }
+        try { previewObserver?.disconnect?.(); } catch {}
+        previewObserver = null;
         window.removeEventListener("resize", schedulePreview);
+        activePreviewNodes.clear();
         style.remove();
       };
     }

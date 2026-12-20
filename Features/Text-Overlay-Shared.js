@@ -29,6 +29,9 @@
   const EFFECTS = Object.freeze(["none", "shadow", "outline"]);
   const MAX_TEXT_CHARS = 280;
   const MAX_CONFIG_CHARS = 1600;
+  const MAX_OVERLAYS = 20;
+  const MAX_COLLECTION_CHARS = 12000;
+  const INSTANCE_ID_PATTERN = /^[A-Za-z0-9_-]{1,40}$/;
   const MAX_WATERMARK_TEXT_CHARS = 120;
   const MAX_WATERMARK_CONFIG_CHARS = 800;
   const RANGES = Object.freeze({
@@ -159,6 +162,118 @@
     state.offsetX = value.offsetX;
     state.offsetY = value.offsetY;
     return JSON.stringify(state).length <= MAX_CONFIG_CHARS ? state : null;
+  }
+
+  // ---- Multiple overlay instances ---------------------------------------
+
+  function clone(value) {
+    return value == null ? value : JSON.parse(JSON.stringify(value));
+  }
+
+  function validInstanceId(value) {
+    return typeof value === "string" && INSTANCE_ID_PATTERN.test(value);
+  }
+
+  function configWithoutId(instance) {
+    const config = { ...instance };
+    delete config.id;
+    return config;
+  }
+
+  // Canonical state keeps the legacy top-level fields (mirroring the first
+  // instance) so old readers and saved overlays stay compatible while
+  // `overlays` is the authoritative list of independent instances.
+  function buildOverlayState(instances) {
+    const list = (instances || []).map(item => ({ id: item.id, ...configWithoutId(item) }));
+    const base = defaults();
+    const first = list.length ? configWithoutId(list[0]) : base;
+    return {
+      ...base,
+      ...first,
+      enabled: list.some(item => item.enabled === true),
+      overlays: list
+    };
+  }
+
+  function sanitiseOverlays(list) {
+    if (!Array.isArray(list)) return [];
+    const seen = new Set();
+    const clean = [];
+    for (const item of list) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      if (!validInstanceId(item.id) || seen.has(item.id)) continue;
+      const config = sanitiseOverlay(item);
+      if (!config.text.trim()) continue;
+      seen.add(item.id);
+      clean.push({ id: item.id, ...config, enabled: item.enabled === true && config.text.trim().length > 0 });
+      if (clean.length >= MAX_OVERLAYS) break;
+    }
+    return clean;
+  }
+
+  // Strict validation for outbound instance lists. An empty list is valid and
+  // means no overlay is active.
+  function normaliseOverlays(list) {
+    if (!Array.isArray(list) || list.length > MAX_OVERLAYS) return null;
+    const seen = new Set();
+    const clean = [];
+    for (const item of list) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+      if (!validInstanceId(item.id) || seen.has(item.id)) return null;
+      const config = normaliseOverlay(item);
+      if (!config) return null;
+      seen.add(item.id);
+      clean.push({ id: item.id, ...config });
+    }
+    return JSON.stringify(clean).length <= MAX_COLLECTION_CHARS ? clean : null;
+  }
+
+  // Strict normalising for an outbound textOverlay.set payload. Legacy single
+  // overlays are wrapped as the stable "primary" instance; multi payloads use
+  // an `overlays` array of instances.
+  function normaliseOverlayPayload(payload) {
+    if (Array.isArray(payload)) {
+      const list = normaliseOverlays(payload);
+      if (!list) return null;
+      const state = buildOverlayState(list);
+      return JSON.stringify(state).length <= MAX_COLLECTION_CHARS + MAX_CONFIG_CHARS ? state : null;
+    }
+    if (!payload || typeof payload !== "object") return null;
+    if (own(payload, "overlays")) {
+      if (!Array.isArray(payload.overlays)) return null;
+      const list = normaliseOverlays(payload.overlays);
+      if (!list) return null;
+      const state = buildOverlayState(list);
+      return JSON.stringify(state).length <= MAX_COLLECTION_CHARS + MAX_CONFIG_CHARS ? state : null;
+    }
+    const single = normaliseOverlay(payload);
+    if (!single) return null;
+    const id = validInstanceId(payload.id) ? payload.id : "primary";
+    return buildOverlayState([{ id, ...single }]);
+  }
+
+  // Lenient state conversion for stored state and remote replies. Supports
+  // both the new `overlays` list and the legacy single-overlay object.
+  function sanitiseOverlayState(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return buildOverlayState([]);
+    if (Array.isArray(value.overlays)) {
+      return buildOverlayState(sanitiseOverlays(value.overlays));
+    }
+    const config = sanitiseOverlay(value);
+    if (config.enabled || config.text.trim()) {
+      const id = validInstanceId(value.id) ? value.id : "primary";
+      return buildOverlayState([{ id, ...config, enabled: config.enabled && config.text.trim().length > 0 }]);
+    }
+    return buildOverlayState([]);
+  }
+
+  // Two enabled overlays collide when their anchor coordinates are effectively
+  // the same. Deliberate overlap is still allowed by editing positions later.
+  function overlaysOverlap(a, b) {
+    if (!a || !b || a.enabled === false || b.enabled === false) return false;
+    const left = coordinates(a);
+    const right = coordinates(b);
+    return Math.abs(left.x - right.x) < 12 && Math.abs(left.y - right.y) < 8;
   }
 
   function coordinates(state) {
@@ -339,18 +454,18 @@
     }, watermarkBackground(state, width, height));
   }
 
+  // Preview uses the exact same rendering maths as the applied watermark;
+  // only the positioning context and layer size are adapted to the preview.
   function watermarkPreviewStyles(state, width, height) {
-    return Object.assign({
+    return Object.assign(watermarkStyles(state, width, height, 0), {
       position: "absolute",
       left: "50%",
       top: "50%",
       width: "200%",
       height: "200%",
       transform: "translate(-50%,-50%) rotate(" + state.angle + "deg)",
-      opacity: String(state.opacity / 100),
-      pointerEvents: "none",
-      overflow: "hidden"
-    }, watermarkBackground(state, width, height));
+      zIndex: "auto"
+    });
   }
 
   ROOT.PuppetClientTextOverlayShared = Object.freeze({
@@ -361,11 +476,21 @@
     EFFECTS,
     MAX_TEXT_CHARS,
     MAX_CONFIG_CHARS,
+    MAX_OVERLAYS,
+    MAX_COLLECTION_CHARS,
+    INSTANCE_ID_PATTERN,
     MAX_WATERMARK_TEXT_CHARS,
     MAX_WATERMARK_CONFIG_CHARS,
     defaults,
+    validInstanceId,
     sanitiseOverlay,
     normaliseOverlay,
+    sanitiseOverlays,
+    normaliseOverlays,
+    normaliseOverlayPayload,
+    sanitiseOverlayState,
+    buildOverlayState,
+    overlaysOverlap,
     coordinates,
     textStyles,
     watermarkDefaults,

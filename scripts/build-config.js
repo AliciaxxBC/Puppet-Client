@@ -53,7 +53,10 @@ const BUNDLES = Object.freeze({
     "Features/Executors/Text-Overlay.js",
     "Features/Executors/Luck.js",
     "Features/Executors/Blindness.js",
-    "Features/Executors/Type.js"
+    "Features/Executors/Type.js",
+    "Features/Orgasm-Controller-Shared.js",
+    "Features/Executors/Orgasm-Controller.js",
+    "Features/Orgasm-Request-Popup.js"
   ]),
   "dist/Puppet-Client.runtime-3.js": Object.freeze([
     "Core/Branding.js",
@@ -63,7 +66,8 @@ const BUNDLES = Object.freeze({
     "Features/Controls/Blindness.js",
     "Features/Controls/Type.js",
     "Features/Controls/Words.js",
-    "Features/Controls/Text-Overlay.js"
+    "Features/Controls/Text-Overlay.js",
+    "Features/Controls/Orgasm-Controller.js"
   ])
 });
 

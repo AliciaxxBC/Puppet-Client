@@ -103,7 +103,11 @@
         .pc-speech-error{font-size:11px;line-height:1.45;color:var(--pc-danger);margin:0;min-height:0}
         .pc-speech-error:empty{display:none}
         .pc-speech-list{list-style:none;margin:0;padding:0;display:grid;gap:6px;max-height:220px;overflow-y:auto;scrollbar-width:thin}
-        .pc-speech-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:7px;min-width:0}
+        .pc-speech-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:7px;min-width:0;flex-wrap:wrap}
+        .pc-speech-edit-options{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:1 1 100%;min-width:0}
+        .pc-speech-inline-range{width:110px;flex:0 1 110px;min-width:60px}
+        .pc-speech-inline-number{width:64px;flex:0 0 64px;text-align:right}
+        .pc-speech-pill-row[hidden]{display:none}
         .pc-speech-item-text{font-size:11.5px;color:var(--pc-text);overflow-wrap:anywhere;min-width:0;flex:1 1 auto}
         .pc-speech-item-actions{display:flex;gap:5px;flex:0 0 auto}
         .pc-speech-item > .pc-input{flex:1 1 90px;min-width:0;width:auto}
@@ -219,13 +223,60 @@
       const replaceAdd = make("button", "pc-button pc-button--primary pc-button--compact", "Add");
       replaceAdd.type = "button";
       replaceInputRow.append(replaceInput, replaceAdd);
+      const replaceOptions = make("div", "pc-speech-limit-body");
+      const replaceModeSelect = make("select", "pc-input");
+      replaceModeSelect.setAttribute("aria-label", "Replacement mode");
+      for (const [value, label] of [["chance", "Chance"], ["every", "Every Nth occurrence"]]) {
+        const option = make("option", "", label);
+        option.value = value;
+        replaceModeSelect.appendChild(option);
+      }
+      replaceModeSelect.value = "chance";
+      const replaceChanceGroup = make("span", "pc-speech-pill-row");
+      const replaceChanceRange = make("input", "pc-range pc-speech-inline-range");
+      replaceChanceRange.type = "range";
+      replaceChanceRange.min = String(RULES.LIMITS.REPLACEMENT_CHANCE_MIN);
+      replaceChanceRange.max = String(RULES.LIMITS.REPLACEMENT_CHANCE_MAX);
+      replaceChanceRange.step = "1";
+      replaceChanceRange.value = String(RULES.LIMITS.DEFAULT_REPLACEMENT_CHANCE);
+      replaceChanceRange.setAttribute("aria-label", "Replacement chance percentage");
+      const replaceChanceValue = make("span", "pc-control-value", RULES.LIMITS.DEFAULT_REPLACEMENT_CHANCE + "%");
+      replaceChanceGroup.append(make("span", "pc-speech-label", "Chance"), replaceChanceRange, replaceChanceValue);
+      const replaceEveryGroup = make("span", "pc-speech-pill-row");
+      const replaceEveryInput = make("input", "pc-input pc-speech-inline-number");
+      replaceEveryInput.type = "number";
+      replaceEveryInput.min = String(RULES.LIMITS.REPLACEMENT_EVERY_N_MIN);
+      replaceEveryInput.max = String(RULES.LIMITS.REPLACEMENT_EVERY_N_MAX);
+      replaceEveryInput.step = "1";
+      replaceEveryInput.value = String(RULES.LIMITS.DEFAULT_REPLACEMENT_EVERY_N);
+      replaceEveryInput.setAttribute("aria-label", "Replace every Nth eligible occurrence");
+      replaceEveryGroup.append(make("span", "pc-speech-label", "Every"), replaceEveryInput,
+        make("span", "pc-speech-label", "eligible occurrence(s)"));
+      replaceOptions.append(make("span", "pc-speech-label", "Mode"), replaceModeSelect,
+        replaceChanceGroup, replaceEveryGroup);
+      function refreshReplacementInputMode() {
+        const every = replaceModeSelect.value === "every";
+        replaceChanceGroup.hidden = every;
+        replaceEveryGroup.hidden = !every;
+      }
+      replaceModeSelect.addEventListener("change", refreshReplacementInputMode);
+      replaceChanceRange.addEventListener("input", () => {
+        replaceChanceValue.textContent = Number(replaceChanceRange.value) + "%";
+      });
+      refreshReplacementInputMode();
+      function replacementModeText(entry) {
+        if (entry.mode === "every") {
+          return "Every " + entry.everyN + " occurrence" + (entry.everyN === 1 ? "" : "s");
+        }
+        return entry.chance + "% chance";
+      }
       const replaceError = make("p", "pc-speech-error", "");
       const replaceCount = make("span", "pc-speech-count", "0 / " + RULES.LIMITS.MAX_REPLACEMENTS);
       const replaceHead = make("div", "pc-speech-row");
       replaceHead.append(make("span", "pc-speech-label", "Saved replacements"), replaceCount);
       const replaceList = make("ul", "pc-speech-list");
       const replaceEmpty = make("div", "pc-empty", "No replacements yet. Add an entry using word:replacementword.");
-      replacementSection.append(replaceInputRow, replaceError, replaceHead, replaceList, replaceEmpty);
+      replacementSection.append(replaceInputRow, replaceOptions, replaceError, replaceHead, replaceList, replaceEmpty);
 
       const replaceTest = make("div", "pc-speech-limit");
       replaceTest.append(make("span", "pc-speech-label", "Preview a message"));
@@ -529,6 +580,47 @@
             toInput.placeholder = "replacementword";
             toInput.maxLength = RULES.LIMITS.MAX_ENTRY_CHARS;
             toInput.setAttribute("aria-label", "Replacement destination word");
+            const editOptions = make("div", "pc-speech-edit-options");
+            const editMode = make("select", "pc-input");
+            editMode.setAttribute("aria-label", "Edit replacement mode");
+            for (const [value, label] of [["chance", "Chance"], ["every", "Every Nth occurrence"]]) {
+              const option = make("option", "", label);
+              option.value = value;
+              editMode.appendChild(option);
+            }
+            editMode.value = entry.mode === "every" ? "every" : "chance";
+            const editChanceGroup = make("span", "pc-speech-pill-row");
+            const editChanceInput = make("input", "pc-range pc-speech-inline-range");
+            editChanceInput.type = "range";
+            editChanceInput.min = String(RULES.LIMITS.REPLACEMENT_CHANCE_MIN);
+            editChanceInput.max = String(RULES.LIMITS.REPLACEMENT_CHANCE_MAX);
+            editChanceInput.step = "1";
+            editChanceInput.value = String(entry.chance);
+            editChanceInput.setAttribute("aria-label", "Edit replacement chance percentage");
+            const editChanceValue = make("span", "pc-control-value", entry.chance + "%");
+            editChanceGroup.append(make("span", "pc-speech-label", "Chance"), editChanceInput, editChanceValue);
+            const editEveryGroup = make("span", "pc-speech-pill-row");
+            const editEveryInput = make("input", "pc-input pc-speech-inline-number");
+            editEveryInput.type = "number";
+            editEveryInput.min = String(RULES.LIMITS.REPLACEMENT_EVERY_N_MIN);
+            editEveryInput.max = String(RULES.LIMITS.REPLACEMENT_EVERY_N_MAX);
+            editEveryInput.step = "1";
+            editEveryInput.value = String(entry.everyN);
+            editEveryInput.setAttribute("aria-label", "Edit replace every Nth eligible occurrence");
+            editEveryGroup.append(make("span", "pc-speech-label", "Every"), editEveryInput,
+              make("span", "pc-speech-label", "eligible occurrence(s)"));
+            const syncEditMode = () => {
+              const every = editMode.value === "every";
+              editChanceGroup.hidden = every;
+              editEveryGroup.hidden = !every;
+            };
+            editMode.addEventListener("change", syncEditMode);
+            editChanceInput.addEventListener("input", () => {
+              editChanceValue.textContent = Number(editChanceInput.value) + "%";
+            });
+            syncEditMode();
+            editOptions.append(make("span", "pc-speech-label", "Mode"), editMode,
+              editChanceGroup, editEveryGroup);
             const actions = make("div", "pc-speech-item-actions");
             const save = make("button", "pc-button pc-button--primary pc-button--compact", "Save");
             save.type = "button";
@@ -536,7 +628,13 @@
             cancel.type = "button";
             save.addEventListener("click", () => {
               const updated = config.replacements.slice();
-              updated[index] = { from: fromInput.value, to: toInput.value };
+              updated[index] = {
+                from: fromInput.value, to: toInput.value,
+                mode: editMode.value, chance: Number(editChanceInput.value),
+                everyN: editMode.value === "every"
+                  ? Number(editEveryInput.value)
+                  : RULES.LIMITS.DEFAULT_REPLACEMENT_EVERY_N
+              };
               const test = RULES.validateConfig({ ...config, replacements: updated });
               if (!test.ok) {
                 replaceError.textContent = test.errors.join(" ");
@@ -554,7 +652,7 @@
               rebuildReplacementList();
             });
             actions.append(save, cancel);
-            item.append(fromInput, toInput, actions);
+            item.append(fromInput, toInput, editOptions, actions);
           } else {
             const edit = make("button", "pc-button pc-button--compact", "Edit");
             edit.type = "button";
@@ -574,7 +672,8 @@
             });
             const actions = make("div", "pc-speech-item-actions");
             actions.append(edit, del);
-            item.append(make("span", "pc-speech-item-text", entry.from + ":" + entry.to), actions);
+            item.append(make("span", "pc-speech-item-text",
+              entry.from + ":" + entry.to + " · " + replacementModeText(entry)), actions);
           }
           replaceList.appendChild(item);
         });
@@ -598,7 +697,20 @@
 
       function addReplacement() {
         const value = replaceInput.value;
-        const candidate = config.replacements.concat([value]);
+        let nextEntry = value;
+        const splitAt = value.indexOf(":");
+        if (splitAt >= 0) {
+          nextEntry = {
+            from: value.slice(0, splitAt),
+            to: value.slice(splitAt + 1),
+            mode: replaceModeSelect.value,
+            chance: Number(replaceChanceRange.value),
+            everyN: replaceModeSelect.value === "every"
+              ? Number(replaceEveryInput.value)
+              : RULES.LIMITS.DEFAULT_REPLACEMENT_EVERY_N
+          };
+        }
+        const candidate = config.replacements.concat([nextEntry]);
         const test = RULES.validateConfig({ ...config, replacements: candidate });
         if (!test.ok) {
           replaceError.textContent = test.errors[0];
@@ -607,6 +719,11 @@
         replaceError.textContent = "";
         config.replacements = test.config.replacements;
         replaceInput.value = "";
+        replaceModeSelect.value = "chance";
+        replaceChanceRange.value = String(RULES.LIMITS.DEFAULT_REPLACEMENT_CHANCE);
+        replaceChanceValue.textContent = RULES.LIMITS.DEFAULT_REPLACEMENT_CHANCE + "%";
+        replaceEveryInput.value = String(RULES.LIMITS.DEFAULT_REPLACEMENT_EVERY_N);
+        refreshReplacementInputMode();
         editingReplacement = -1;
         rebuildReplacementList();
         markChanged();
@@ -1239,52 +1356,68 @@
 })();
 
 /* ===== Puppet Client source: Features/Controls/Blindness.js ===== */
-/* Puppet Client Blindness control: persistent overlay settings plus optional Timed Blindness. */
+/* Puppet Client Blindness control: persistent overlay settings plus optional
+ * Puppet-authoritative Timed Blindness with confirmed countdown and adjustments.
+ */
 (() => {
   "use strict";
-  const ROOT=window;
-  if(!ROOT.PuppetClientControlPanel){console.error("[Puppet Client Blindness] Control panel unavailable.");return;}
+  const ROOT = window;
+  if (!ROOT.PuppetClientControlPanel) {
+    console.error("[Puppet Client Blindness] Control panel unavailable.");
+    return;
+  }
   ROOT.PuppetClientControlPanel.registerControl({
-    id:"blindness",title:"Blindness",
-    description:"Apply persistent blur and blackout overlays to the Puppet's room and/or chat, with an optional countdown timer.",
-    keywords:["blindness","blur","blackout","overlay","opacity","obscure","screen","timer","countdown","timed"],
-    mount(context,workspace){
-      const TIMER=ROOT.PuppetClientBlindnessTimer;
-      if(!TIMER){console.error("[Puppet Client Blindness] Shared timer model unavailable.");return()=>{};}
-      const state={blurEnabled:false,blackoutEnabled:false,blurCoverage:"room",blackoutCoverage:"room",blurStrength:50,blackoutOpacity:100};
-      const draft={enabled:false,durationMs:TIMER.LIMITS.DEFAULT_DURATION_MS,preset:"classic",style:TIMER.presetStyle("classic"),savedPresets:[],savedPresetName:null};
-      let selectedId=null,lastBonded=false,attachedTimer=null,remoteTimerState=null,pendingTimerId=null,pendingTimerCancel=false,pendingTimerStatus=null,lastTimerError=null,statusTicker=null;
-      const el=(tag,cls,txt)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=txt;return n;};
-      const clone=value=>value==null?value:JSON.parse(JSON.stringify(value));
-      const root=el("div","pc-feature pc-blindness"),target=el("div","pc-control-target","No Puppet selected."),status=el("p","pc-feature-status pc-control-state","Choose a Puppet.");
-      const controls={};
-      const previews={};
-      const coverageGroups={};
-      const percentControls={};
-      const timerInputs=[];
-      const previewBase="https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/reform/Features/Controls/assets/";
-      const positionLabels={"top-left":"Top left","top-center":"Top centre","top-right":"Top right","middle-left":"Middle left","center":"Centre","middle-right":"Middle right","bottom-left":"Bottom left","bottom-center":"Bottom centre","bottom-right":"Bottom right"};
-      function refreshPreviews(){
-        const subBlurPx=(state.blurStrength/100)*(state.blurStrength/100)*30;
-        for(const area of ["room","chat"]){
-          const preview=previews[area];
-          if(!preview)continue;
-          const blurApplies=state.blurEnabled&&state.blurStrength>0&&(state.blurCoverage==="both"||state.blurCoverage===area);
-          const darkenApplies=state.blackoutEnabled&&state.blackoutOpacity>0&&(state.blackoutCoverage==="both"||state.blackoutCoverage===area);
-          const width=preview.card.clientWidth;
-          const height=preview.card.clientHeight;
-          const imageWidth=preview.image.naturalWidth;
-          const imageHeight=preview.image.naturalHeight;
-          const coverScale=width>0&&height>0&&imageWidth>0&&imageHeight>0
-            ?Math.max(width/imageWidth,height/imageHeight):0;
-          const previewBlurPx=subBlurPx*coverScale;
-          preview.blur.style.backdropFilter=blurApplies&&previewBlurPx>0?"blur("+previewBlurPx+"px)":"none";
-          preview.blur.style.webkitBackdropFilter=blurApplies&&previewBlurPx>0?"blur("+previewBlurPx+"px)":"none";
-          preview.darken.style.opacity=darkenApplies?String(state.blackoutOpacity/100):"0";
+    id: "blindness", title: "Blindness",
+    description: "Apply persistent blur and blackout overlays to the Puppet's room and/or chat, with an optional countdown timer.",
+    keywords: ["blindness", "blur", "blackout", "overlay", "opacity", "obscure", "screen", "timer", "countdown", "timed"],
+    mount(context, workspace) {
+      const TIMER = ROOT.PuppetClientBlindnessTimer;
+      if (!TIMER) {
+        console.error("[Puppet Client Blindness] Shared timer model unavailable.");
+        return () => {};
+      }
+      const state = { blurEnabled: false, blackoutEnabled: false, blurCoverage: "room", blackoutCoverage: "room", blurStrength: 50, blackoutOpacity: 100 };
+      const draft = { enabled: false, durationMs: TIMER.LIMITS.DEFAULT_DURATION_MS, preset: "classic", style: TIMER.presetStyle("classic"), savedPresets: [], savedPresetName: null };
+      let selectedId = null, lastBonded = false, attachedTimer = null, remoteTimerState = null, remoteReceivedAt = 0;
+      let pendingTimerId = null, pendingTimerCancel = false, pendingTimerAdjust = false, pendingTimerStatus = null, lastTimerError = null;
+      let pendingGetRequestId = null, pendingSetRequestId = null, lastExpiryProbeFor = null, statusTicker = null;
+      const el = (tag, cls, txt) => {
+        const n = document.createElement(tag);
+        if (cls) n.className = cls;
+        if (txt !== undefined) n.textContent = txt;
+        return n;
+      };
+      const clone = value => value == null ? value : JSON.parse(JSON.stringify(value));
+      const root = el("div", "pc-feature pc-blindness");
+      const target = el("div", "pc-control-target", "No Puppet selected.");
+      const status = el("p", "pc-feature-status pc-control-state", "Choose a Puppet.");
+      const controls = {};
+      const previews = {};
+      const coverageGroups = {};
+      const percentControls = {};
+      const timerInputs = [];
+      const previewBase = "https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/reform/Features/Controls/assets/";
+      const positionLabels = { "top-left": "Top left", "top-center": "Top centre", "top-right": "Top right", "middle-left": "Middle left", "center": "Centre", "middle-right": "Middle right", "bottom-left": "Bottom left", "bottom-center": "Bottom centre", "bottom-right": "Bottom right" };
+
+      function refreshPreviews() {
+        const subBlurPx = (state.blurStrength / 100) * (state.blurStrength / 100) * 30;
+        for (const area of ["room", "chat"]) {
+          const preview = previews[area];
+          if (!preview) continue;
+          const blurApplies = state.blurEnabled && state.blurStrength > 0 && (state.blurCoverage === "both" || state.blurCoverage === area);
+          const darkenApplies = state.blackoutEnabled && state.blackoutOpacity > 0 && (state.blackoutCoverage === "both" || state.blackoutCoverage === area);
+          const width = preview.card.clientWidth, height = preview.card.clientHeight;
+          const imageWidth = preview.image.naturalWidth, imageHeight = preview.image.naturalHeight;
+          const coverScale = width > 0 && height > 0 && imageWidth > 0 && imageHeight > 0 ? Math.max(width / imageWidth, height / imageHeight) : 0;
+          const previewBlurPx = subBlurPx * coverScale;
+          preview.blur.style.backdropFilter = blurApplies && previewBlurPx > 0 ? "blur(" + previewBlurPx + "px)" : "none";
+          preview.blur.style.webkitBackdropFilter = blurApplies && previewBlurPx > 0 ? "blur(" + previewBlurPx + "px)" : "none";
+          preview.darken.style.opacity = darkenApplies ? String(state.blackoutOpacity / 100) : "0";
         }
       }
-      const style=el("style");
-      style.textContent=`
+
+      const style = el("style");
+      style.textContent = `
         .pc-blindness{display:grid;gap:10px;min-width:0}
         .lb-card{display:grid;gap:10px;min-width:0}
         .lb-heading{font-size:11.5px;font-weight:700;color:var(--pc-text)}
@@ -1322,534 +1455,890 @@
         .tb-size input[type=number]{width:58px;text-align:right}
         .tb-actions{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px}
         .tb-actions .pc-button{width:100%}
+        .tb-adjust{display:grid;gap:7px;padding:9px 10px;border:1px solid var(--pc-border);border-radius:8px;background:var(--pc-bg-sidebar)}
+        .tb-adjust-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+        .tb-adjust-grid .pc-button{width:100%;padding:6px 4px;font-size:10px}
+        .tb-custom-adjust{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+        .tb-custom-adjust input{width:88px;text-align:right}
+        .tb-custom-adjust .pc-button{flex:1 1 auto}
         .tb-status{font-size:10.5px;line-height:1.45;color:var(--pc-text-2);margin:0;min-height:1.4em}
         .tb-status[data-timer-state="failed"]{color:#ff9c9c}
         .tb-status[data-timer-state="expired"]{color:#ffd28a}
+        .tb-status[data-timer-state="updating"]{color:#ffd28a}
         .tb-error{font-size:10px;line-height:1.4;color:#ff9c9c;margin:0;min-height:0}
-        @media(max-width:360px){.lb-preview-grid{gap:6px}.lb-preview-label{left:5px;top:5px;padding:2px 5px;font-size:9px}.tb-duration-grid{gap:3px}.tb-duration-grid .pc-button{font-size:9px;padding:5px 2px}}
+        @media(max-width:360px){.lb-preview-grid{gap:6px}.lb-preview-label{left:5px;top:5px;padding:2px 5px;font-size:9px}.tb-duration-grid{gap:3px}.tb-duration-grid .pc-button{font-size:9px;padding:5px 2px}.tb-adjust-grid{gap:3px}.tb-adjust-grid .pc-button{font-size:9px;padding:5px 2px}}
       `;
-      function field(label,control){const wrap=el("div","");const l=el("div","lb-value-row");l.append(el("span","lb-heading",label),control);wrap.append(l);return wrap;}
-      function markTimerInput(node){timerInputs.push(node);return node;}
-      function visualActive(){return state.blurEnabled===true||state.blackoutEnabled===true;}
-      function savePrefs(){
-        const p=context.getSelectedParticipant();if(!p)return;
-        const duration=TIMER.validateDuration(draft.durationMs);
-        context.setSetting("timerPrefs",{
-          enabled:draft.enabled===true,
-          durationMs:duration.ok?duration.durationMs:TIMER.LIMITS.DEFAULT_DURATION_MS,
-          preset:TIMER.PRESET_NAMES.includes(draft.preset)?draft.preset:"classic",
-          style:clone(draft.style),
-          savedPresets:clone(draft.savedPresets),
-          savedPresetName:draft.savedPresetName
-        },p.id);
+
+      function field(label, control) {
+        const wrap = el("div", "");
+        const l = el("div", "lb-value-row");
+        l.append(el("span", "lb-heading", label), control);
+        wrap.append(l);
+        return wrap;
       }
-      function loadPrefs(p){
-        draft.enabled=false;draft.durationMs=TIMER.LIMITS.DEFAULT_DURATION_MS;draft.preset="classic";
-        draft.style=TIMER.presetStyle("classic");draft.savedPresets=[];draft.savedPresetName=null;
-        const saved=p?context.getSetting("timerPrefs",null,p.id):null;
-        if(!saved||typeof saved!=="object")return;
-        draft.enabled=saved.enabled===true;
-        const duration=TIMER.validateDuration(saved.durationMs);
-        if(duration.ok)draft.durationMs=duration.durationMs;
-        if(Array.isArray(saved.savedPresets)){
-          const seen=new Set();
-          for(const item of saved.savedPresets){
-            if(draft.savedPresets.length>=TIMER.LIMITS.MAX_SAVED_PRESETS)break;
-            if(!item||typeof item!=="object")continue;
-            const name=typeof item.name==="string"?item.name.trim().slice(0,TIMER.LIMITS.MAX_PRESET_NAME_CHARS):"";
-            if(!name||seen.has(name.toLowerCase()))continue;
-            const checked=TIMER.validateStyle(item.style,TIMER.PRESETS.custom.style);
-            if(!checked.ok)continue;
-            seen.add(name.toLowerCase());draft.savedPresets.push({name,style:checked.style});
+      function markTimerInput(node) { timerInputs.push(node); return node; }
+      function visualActive() { return state.blurEnabled === true || state.blackoutEnabled === true; }
+
+      function savePrefs() {
+        const p = context.getSelectedParticipant();
+        if (!p) return;
+        const duration = TIMER.validateDuration(draft.durationMs);
+        context.setSetting("timerPrefs", {
+          enabled: draft.enabled === true,
+          durationMs: duration.ok ? duration.durationMs : TIMER.LIMITS.DEFAULT_DURATION_MS,
+          preset: TIMER.PRESET_NAMES.includes(draft.preset) ? draft.preset : "classic",
+          style: clone(draft.style),
+          savedPresets: clone(draft.savedPresets),
+          savedPresetName: draft.savedPresetName
+        }, p.id);
+      }
+
+      function loadPrefs(p) {
+        draft.enabled = false; draft.durationMs = TIMER.LIMITS.DEFAULT_DURATION_MS; draft.preset = "classic";
+        draft.style = TIMER.presetStyle("classic"); draft.savedPresets = []; draft.savedPresetName = null;
+        const saved = p ? context.getSetting("timerPrefs", null, p.id) : null;
+        if (!saved || typeof saved !== "object") return;
+        draft.enabled = saved.enabled === true;
+        const duration = TIMER.validateDuration(saved.durationMs);
+        if (duration.ok) draft.durationMs = duration.durationMs;
+        if (Array.isArray(saved.savedPresets)) {
+          const seen = new Set();
+          for (const item of saved.savedPresets) {
+            if (draft.savedPresets.length >= TIMER.LIMITS.MAX_SAVED_PRESETS) break;
+            if (!item || typeof item !== "object") continue;
+            const name = typeof item.name === "string" ? item.name.trim().slice(0, TIMER.LIMITS.MAX_PRESET_NAME_CHARS) : "";
+            if (!name || seen.has(name.toLowerCase())) continue;
+            const checked = TIMER.validateStyle(item.style, TIMER.PRESETS.custom.style);
+            if (!checked.ok) continue;
+            seen.add(name.toLowerCase());
+            draft.savedPresets.push({ name, style: checked.style });
           }
         }
-        const presetName=TIMER.PRESET_NAMES.includes(saved.preset)?saved.preset:"classic";
-        if(presetName==="custom"){
-          const checked=TIMER.validateStyle(saved.style,TIMER.PRESETS.custom.style);
-          draft.style=checked.ok?checked.style:TIMER.presetStyle("custom");
-          draft.preset="custom";
-          const match=draft.savedPresets.find(item=>item.name===saved.savedPresetName);
-          draft.savedPresetName=match?match.name:null;
-        }else{
-          draft.preset=presetName;draft.style=TIMER.presetStyle(presetName);
+        const presetName = TIMER.PRESET_NAMES.includes(saved.preset) ? saved.preset : "classic";
+        if (presetName === "custom") {
+          const checked = TIMER.validateStyle(saved.style, TIMER.PRESETS.custom.style);
+          draft.style = checked.ok ? checked.style : TIMER.presetStyle("custom");
+          draft.preset = "custom";
+          const match = draft.savedPresets.find(item => item.name === saved.savedPresetName);
+          draft.savedPresetName = match ? match.name : null;
+        } else {
+          draft.preset = presetName; draft.style = TIMER.presetStyle(presetName);
         }
       }
-      function makeToggle(key,label,desc,onChange){
-        const row=el("label","lb-toggle-row"),copy=el("div","");copy.append(el("div","lb-heading",label),el("div","lb-caption",desc));
-        const input=el("input","pc-toggle lb-toggle");input.type="checkbox";input.checked=state[key];
-        input.addEventListener("change",()=>{state[key]=input.checked;if(onChange)onChange();refreshPreviews();send(true);});controls[key]=input;
-        row.append(copy,input);
+
+      function makeToggle(key, label, desc, onChange) {
+        const row = el("label", "lb-toggle-row"), copy = el("div", "");
+        copy.append(el("div", "lb-heading", label), el("div", "lb-caption", desc));
+        const input = el("input", "pc-toggle lb-toggle");
+        input.type = "checkbox";
+        input.checked = state[key];
+        input.addEventListener("change", () => {
+          state[key] = input.checked;
+          if (onChange) onChange();
+          refreshPreviews();
+          send(true);
+        });
+        controls[key] = input;
+        row.append(copy, input);
         return row;
       }
-      function makeCoverage(key){
-        const wrap=el("div","lb-coverage");coverageGroups[key]=wrap;
-        for(const [value,label] of [["room","Room"],["chat","Chat"],["both","Both"]]){
-          const b=el("button","pc-button pc-button--compact lb-choice",label);b.type="button";b.setAttribute("aria-pressed",String(state[key]===value));
-          b.addEventListener("click",()=>{state[key]=value;for(const x of wrap.children)x.setAttribute("aria-pressed",String(x===b));refreshPreviews();send(true);});wrap.append(b);
-        }return wrap;
+      function makeCoverage(key) {
+        const wrap = el("div", "lb-coverage");
+        coverageGroups[key] = wrap;
+        for (const [value, label] of [["room", "Room"], ["chat", "Chat"], ["both", "Both"]]) {
+          const b = el("button", "pc-button pc-button--compact lb-choice", label);
+          b.type = "button";
+          b.setAttribute("aria-pressed", String(state[key] === value));
+          b.addEventListener("click", () => {
+            state[key] = value;
+            for (const x of wrap.children) x.setAttribute("aria-pressed", String(x === b));
+            refreshPreviews(); send(true);
+          });
+          wrap.append(b);
+        }
+        return wrap;
       }
-      function makePercent(key,label,max=100){
-        const wrap=el("div","pc-control-field");const head=el("div","lb-value-row");head.append(el("span","lb-heading",label));
-        const number=el("input","pc-input lb-number");number.type="number";number.min="0";number.max=String(max);number.step="1";number.value=String(state[key]);number.setAttribute("aria-label",label+" percentage");head.append(number);
-        const range=el("input","pc-range lb-range");range.type="range";range.min="0";range.max=String(max);range.step="1";range.value=String(state[key]);range.setAttribute("aria-label",label);
-        const set=v=>{const n=Math.max(0,Math.min(max,Math.round(Number(v)||0)));state[key]=n;range.value=String(n);number.value=String(n);refreshPreviews();};
-        range.addEventListener("input",()=>{set(range.value);});range.addEventListener("change",()=>send(true));
-        number.addEventListener("input",()=>{if(number.value!=="")set(number.value);});
-        number.addEventListener("change",()=>{set(number.value);send(true);});
-        wrap.append(head,range);percentControls[key]={range,number};return wrap;
+      function makePercent(key, label, max = 100) {
+        const wrap = el("div", "pc-control-field");
+        const head = el("div", "lb-value-row");
+        head.append(el("span", "lb-heading", label));
+        const number = el("input", "pc-input lb-number");
+        number.type = "number"; number.min = "0"; number.max = String(max); number.step = "1";
+        number.value = String(state[key]); number.setAttribute("aria-label", label + " percentage");
+        head.append(number);
+        const range = el("input", "pc-range lb-range");
+        range.type = "range"; range.min = "0"; range.max = String(max); range.step = "1";
+        range.value = String(state[key]); range.setAttribute("aria-label", label);
+        const set = v => {
+          const n = Math.max(0, Math.min(max, Math.round(Number(v) || 0)));
+          state[key] = n; range.value = String(n); number.value = String(n); refreshPreviews();
+        };
+        range.addEventListener("input", () => { set(range.value); });
+        range.addEventListener("change", () => send(true));
+        number.addEventListener("input", () => { if (number.value !== "") set(number.value); });
+        number.addEventListener("change", () => { set(number.value); send(true); });
+        wrap.append(head, range);
+        percentControls[key] = { range, number };
+        return wrap;
       }
-      const blur=el("section","pc-feature-card lb-card");
-      const blurHead=el("div","pc-feature-head");blurHead.append(el("div","pc-feature-kicker","Visual overlay"),el("h2","pc-feature-title","Blur"));
-      blur.append(blurHead,makeToggle("blurEnabled","Enable blur","Applies a backdrop blur to the selected area."),field("Coverage",makeCoverage("blurCoverage")),makePercent("blurStrength","Blur strength"));
-      const previewSection=el("section","pc-feature-card lb-card lb-preview-section");
-      const previewHead=el("div","pc-feature-head");previewHead.append(el("div","pc-feature-kicker","Preview"),el("h2","pc-feature-title","What the Puppet sees"));
+
+      const blur = el("section", "pc-feature-card lb-card");
+      const blurHead = el("div", "pc-feature-head");
+      blurHead.append(el("div", "pc-feature-kicker", "Visual overlay"), el("h2", "pc-feature-title", "Blur"));
+      blur.append(blurHead, makeToggle("blurEnabled", "Enable blur", "Applies a backdrop blur to the selected area."), field("Coverage", makeCoverage("blurCoverage")), makePercent("blurStrength", "Blur strength"));
+
+      const previewSection = el("section", "pc-feature-card lb-card lb-preview-section");
+      const previewHead = el("div", "pc-feature-head");
+      previewHead.append(el("div", "pc-feature-kicker", "Preview"), el("h2", "pc-feature-title", "What the Puppet sees"));
       previewSection.append(previewHead);
-      const previewGrid=el("div","lb-preview-grid");
-      for(const [area,label,file] of [["room","ROOM","pc-blindness-room.webp"],["chat","CHAT","pc-blindness-chat.webp"]]){
-        const card=el("div","lb-preview-card");
-        const image=el("img","lb-preview-image");
-        image.src=previewBase+file;
-        image.alt=area==="room"?"Room view preview":"Chat view preview";
-        image.loading="lazy";
-        const blur=el("div","lb-preview-blur");
-        const darken=el("div","lb-preview-darken");
-        const tag=el("div","lb-preview-label",label);
-        card.append(image,blur,darken,tag);
-        image.addEventListener("load",refreshPreviews,{once:true});
+      const previewGrid = el("div", "lb-preview-grid");
+      for (const [area, label, file] of [["room", "ROOM", "pc-blindness-room.webp"], ["chat", "CHAT", "pc-blindness-chat.webp"]]) {
+        const card = el("div", "lb-preview-card");
+        const image = el("img", "lb-preview-image");
+        image.src = previewBase + file;
+        image.alt = area === "room" ? "Room view preview" : "Chat view preview";
+        image.loading = "lazy";
+        const blurNode = el("div", "lb-preview-blur");
+        const darken = el("div", "lb-preview-darken");
+        const tag = el("div", "lb-preview-label", label);
+        card.append(image, blurNode, darken, tag);
+        image.addEventListener("load", refreshPreviews, { once: true });
         previewGrid.append(card);
-        previews[area]={card,image,blur,darken};
+        previews[area] = { card, image, blur: blurNode, darken };
       }
-      previewSection.append(previewGrid,el("div","lb-caption","These previews mirror the selected Puppet's Room and Chat blur and blackout settings."));
-      const blackout=el("section","pc-feature-card lb-card");
-      const blackoutHead=el("div","pc-feature-head");blackoutHead.append(el("div","pc-feature-kicker","Visual overlay"),el("h2","pc-feature-title","Blackout"));
-      blackout.append(blackoutHead,makeToggle("blackoutEnabled","Enable blackout","Adds a black overlay; percentage controls its opacity."),field("Coverage",makeCoverage("blackoutCoverage")),makePercent("blackoutOpacity","Blackout opacity"));
+      previewSection.append(previewGrid, el("div", "lb-caption", "These previews mirror the selected Puppet's Room and Chat blur and blackout settings."));
+
+      const blackout = el("section", "pc-feature-card lb-card");
+      const blackoutHead = el("div", "pc-feature-head");
+      blackoutHead.append(el("div", "pc-feature-kicker", "Visual overlay"), el("h2", "pc-feature-title", "Blackout"));
+      blackout.append(blackoutHead, makeToggle("blackoutEnabled", "Enable blackout", "Adds a black overlay; percentage controls its opacity."), field("Coverage", makeCoverage("blackoutCoverage")), makePercent("blackoutOpacity", "Blackout opacity"));
 
       // Optional Timed Blindness section. Draft changes never send commands or
-      // start a timer; only Apply/Update Timer sends a new timer operation.
-      const timerSection=el("section","pc-feature-card lb-card tb-section");
-      const timerHead=el("div","pc-feature-head");timerHead.append(el("div","pc-feature-kicker","Optional countdown"),el("h2","pc-feature-title","Timed Blindness"));
+      // start a timer; only Apply/Adjust sends a validated timer operation.
+      const timerSection = el("section", "pc-feature-card lb-card tb-section");
+      const timerHead = el("div", "pc-feature-head");
+      timerHead.append(el("div", "pc-feature-kicker", "Optional countdown"), el("h2", "pc-feature-title", "Timed Blindness"));
       timerSection.append(timerHead);
 
-      const timerToggleCopy=el("div","");timerToggleCopy.append(el("div","lb-heading","Enable timer"),el("div","lb-caption","Adds a readable countdown over Black or Blur. The Puppet enforces expiry; blindness remains indefinite without a timer."));
-      const timerToggle=markTimerInput(el("input","pc-toggle lb-toggle"));timerToggle.type="checkbox";timerToggle.setAttribute("aria-label","Enable Timed Blindness timer");
-      const timerToggleRow=el("label","lb-toggle-row");timerToggleRow.append(timerToggleCopy,timerToggle);
+      const timerToggleCopy = el("div", "");
+      timerToggleCopy.append(el("div", "lb-heading", "Enable timer"), el("div", "lb-caption", "One switch turns Timed Blindness on or off. The Puppet enforces expiry; blindness remains indefinite without a timer."));
+      const timerToggle = markTimerInput(el("input", "pc-toggle lb-toggle"));
+      timerToggle.type = "checkbox";
+      timerToggle.setAttribute("aria-label", "Enable Timed Blindness timer");
+      const timerToggleRow = el("label", "lb-toggle-row");
+      timerToggleRow.append(timerToggleCopy, timerToggle);
       timerSection.append(timerToggleRow);
 
-      const durationButtons=[];
-      const durationPresets=[[30000,"30s"],[60000,"1m"],[300000,"5m"],[600000,"10m"],[1800000,"30m"]];
-      const durationGrid=el("div","tb-duration-grid");
-      for(const [ms,label] of durationPresets){
-        const b=markTimerInput(el("button","pc-button pc-button--compact",label));b.type="button";b.setAttribute("aria-pressed","false");
-        b.addEventListener("click",()=>{draft.durationMs=ms;timerError.textContent="";customDuration.value=String(Math.round(ms/1000));refreshTimerControls();refreshTimerPreview();savePrefs();});
-        durationButtons.push({ms,button:b});durationGrid.append(b);
+      const durationButtons = [];
+      const durationPresets = [[30000, "30s"], [60000, "1m"], [300000, "5m"], [600000, "10m"], [1800000, "30m"]];
+      const durationGrid = el("div", "tb-duration-grid");
+      for (const [ms, label] of durationPresets) {
+        const b = markTimerInput(el("button", "pc-button pc-button--compact", label));
+        b.type = "button";
+        b.setAttribute("aria-pressed", "false");
+        b.addEventListener("click", () => {
+          draft.durationMs = ms;
+          timerError.textContent = "";
+          customDuration.value = String(Math.round(ms / 1000));
+          refreshTimerControls(); refreshTimerPreview(); savePrefs();
+        });
+        durationButtons.push({ ms, button: b });
+        durationGrid.append(b);
       }
       timerSection.append(durationGrid);
-      const customDuration=markTimerInput(el("input","pc-input"));customDuration.type="number";customDuration.min="1";customDuration.max="86400";customDuration.step="1";customDuration.value=String(Math.round(draft.durationMs/1000));customDuration.setAttribute("aria-label","Custom timer duration in seconds");
-      const customDurationRow=el("div","tb-row");const customWrap=el("div","tb-custom-duration");customWrap.append(el("span","lb-caption","Custom (seconds)"),customDuration);
-      const durationLabel=el("span","lb-caption","5 minutes");customDurationRow.append(customWrap,durationLabel);
-      customDuration.addEventListener("input",()=>{
-        const seconds=Number(customDuration.value);
-        draft.durationMs=Number.isFinite(seconds)&&seconds>0?Math.round(seconds*1000):null;
-        timerError.textContent="";refreshTimerControls();refreshTimerPreview();if(TIMER.validateDuration(draft.durationMs).ok)savePrefs();
+
+      const customDuration = markTimerInput(el("input", "pc-input"));
+      customDuration.type = "number"; customDuration.min = "1"; customDuration.max = "86400"; customDuration.step = "1";
+      customDuration.value = String(Math.round(draft.durationMs / 1000));
+      customDuration.setAttribute("aria-label", "Custom timer duration in seconds");
+      const customDurationRow = el("div", "tb-row");
+      const customWrap = el("div", "tb-custom-duration");
+      customWrap.append(el("span", "lb-caption", "Custom (seconds)"), customDuration);
+      const durationLabel = el("span", "lb-caption", "5 minutes");
+      customDurationRow.append(customWrap, durationLabel);
+      customDuration.addEventListener("input", () => {
+        const seconds = Number(customDuration.value);
+        draft.durationMs = Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : null;
+        timerError.textContent = "";
+        refreshTimerControls(); refreshTimerPreview();
+        if (TIMER.validateDuration(draft.durationMs).ok) savePrefs();
       });
       timerSection.append(customDurationRow);
 
-      const appearanceSelect=markTimerInput(el("select","pc-input tb-select"));appearanceSelect.setAttribute("aria-label","Timer appearance preset");
-      const appearanceRow=el("div","tb-row");appearanceRow.append(el("span","lb-heading","Appearance"),appearanceSelect);
+      const appearanceSelect = markTimerInput(el("select", "pc-input tb-select"));
+      appearanceSelect.setAttribute("aria-label", "Timer appearance preset");
+      const appearanceRow = el("div", "tb-row");
+      appearanceRow.append(el("span", "lb-heading", "Appearance"), appearanceSelect);
       timerSection.append(appearanceRow);
 
-      const timerPreview=el("div","tb-preview");
-      const timerPreviewText=el("div","tb-preview-timer","04:59");
-      timerPreview.append(timerPreviewText,el("div","tb-preview-caption","Live preview · not active"));
+      const timerPreview = el("div", "tb-preview");
+      const timerPreviewText = el("div", "tb-preview-timer", "04:59");
+      timerPreview.append(timerPreviewText, el("div", "tb-preview-caption", "Live preview · not active"));
       timerSection.append(timerPreview);
 
-      const customDetails=el("details","tb-details"),customSummary=el("summary","","Custom appearance");
+      const customDetails = el("details", "tb-details"), customSummary = el("summary", "", "Custom appearance");
       customDetails.append(customSummary);
-      const customGrid=el("div","tb-details-grid");
-      const colorInput=markTimerInput(el("input","tb-color"));colorInput.type="color";colorInput.value=draft.style.color;colorInput.setAttribute("aria-label","Timer text colour");
-      const sizeRange=markTimerInput(el("input"));sizeRange.type="range";sizeRange.min=String(TIMER.LIMITS.MIN_FONT_SIZE);sizeRange.max=String(TIMER.LIMITS.MAX_FONT_SIZE);sizeRange.step="1";sizeRange.value=String(draft.style.fontSize);sizeRange.setAttribute("aria-label","Timer text size");
-      const sizeNumber=markTimerInput(el("input","pc-input"));sizeNumber.type="number";sizeNumber.min=String(TIMER.LIMITS.MIN_FONT_SIZE);sizeNumber.max=String(TIMER.LIMITS.MAX_FONT_SIZE);sizeNumber.step="1";sizeNumber.value=String(draft.style.fontSize);sizeNumber.setAttribute("aria-label","Timer text size number");
-      const sizeWrap=el("div","tb-size");sizeWrap.append(sizeRange,sizeNumber);
-      const placementSelect=markTimerInput(el("select","pc-input"));placementSelect.setAttribute("aria-label","Timer placement");
-      for(const position of TIMER.POSITIONS){const option=el("option","",positionLabels[position]);option.value=position;placementSelect.append(option);}
-      const backgroundInput=markTimerInput(el("input"));backgroundInput.type="checkbox";backgroundInput.checked=draft.style.background!==false;backgroundInput.setAttribute("aria-label","Timer backing");
-      const outlineInput=markTimerInput(el("input"));outlineInput.type="checkbox";outlineInput.checked=draft.style.outline!==false;outlineInput.setAttribute("aria-label","Timer outline");
-      const saveNameInput=markTimerInput(el("input","pc-input"));saveNameInput.type="text";saveNameInput.maxLength=TIMER.LIMITS.MAX_PRESET_NAME_CHARS;saveNameInput.placeholder="Preset name";saveNameInput.setAttribute("aria-label","Saved preset name");
-      const savePresetButton=markTimerInput(el("button","pc-button pc-button--compact","Save preset"));savePresetButton.type="button";
-      const saveWrap=el("div","tb-row");saveWrap.append(saveNameInput,savePresetButton);
-      customGrid.append(field("Text colour",colorInput),field("Text size",sizeWrap),field("Placement",placementSelect),field("Backing",backgroundInput),field("Outline / shadow",outlineInput),saveWrap);
+      const customGrid = el("div", "tb-details-grid");
+      const colorInput = markTimerInput(el("input", "tb-color"));
+      colorInput.type = "color"; colorInput.value = draft.style.color; colorInput.setAttribute("aria-label", "Timer text colour");
+      const sizeRange = markTimerInput(el("input"));
+      sizeRange.type = "range"; sizeRange.min = String(TIMER.LIMITS.MIN_FONT_SIZE); sizeRange.max = String(TIMER.LIMITS.MAX_FONT_SIZE); sizeRange.step = "1";
+      sizeRange.value = String(draft.style.fontSize); sizeRange.setAttribute("aria-label", "Timer text size");
+      const sizeNumber = markTimerInput(el("input", "pc-input"));
+      sizeNumber.type = "number"; sizeNumber.min = String(TIMER.LIMITS.MIN_FONT_SIZE); sizeNumber.max = String(TIMER.LIMITS.MAX_FONT_SIZE); sizeNumber.step = "1";
+      sizeNumber.value = String(draft.style.fontSize); sizeNumber.setAttribute("aria-label", "Timer text size number");
+      const sizeWrap = el("div", "tb-size");
+      sizeWrap.append(sizeRange, sizeNumber);
+      const placementSelect = markTimerInput(el("select", "pc-input"));
+      placementSelect.setAttribute("aria-label", "Timer placement");
+      for (const position of TIMER.POSITIONS) {
+        const option = el("option", "", positionLabels[position]);
+        option.value = position; placementSelect.append(option);
+      }
+      const backgroundInput = markTimerInput(el("input"));
+      backgroundInput.type = "checkbox"; backgroundInput.checked = draft.style.background !== false; backgroundInput.setAttribute("aria-label", "Timer backing");
+      const outlineInput = markTimerInput(el("input"));
+      outlineInput.type = "checkbox"; outlineInput.checked = draft.style.outline !== false; outlineInput.setAttribute("aria-label", "Timer outline");
+      const saveNameInput = markTimerInput(el("input", "pc-input"));
+      saveNameInput.type = "text"; saveNameInput.maxLength = TIMER.LIMITS.MAX_PRESET_NAME_CHARS; saveNameInput.placeholder = "Preset name";
+      saveNameInput.setAttribute("aria-label", "Saved preset name");
+      const savePresetButton = markTimerInput(el("button", "pc-button pc-button--compact", "Save preset"));
+      savePresetButton.type = "button";
+      const saveWrap = el("div", "tb-row");
+      saveWrap.append(saveNameInput, savePresetButton);
+      customGrid.append(field("Text colour", colorInput), field("Text size", sizeWrap), field("Placement", placementSelect), field("Backing", backgroundInput), field("Outline / shadow", outlineInput), saveWrap);
       customDetails.append(customGrid);
-      const timerError=el("p","tb-error","");customDetails.append(timerError);
+      const timerError = el("p", "tb-error", "");
+      customDetails.append(timerError);
       timerSection.append(customDetails);
 
-      function currentPlacementStyle(position){
-        const map={
-          "top-left":["10px","left","10px","0"],
-          "top-center":["10px","left","50%","translateX(-50%)"],
-          "top-right":["10px","right","10px","0"],
-          "middle-left":["50%","left","10px","translateY(-50%)"],
-          "center":["50%","left","50%","translate(-50%,-50%)"],
-          "middle-right":["50%","right","10px","translateY(-50%)"],
-          "bottom-left":["auto","left","10px","0"],
-          "bottom-center":["auto","left","50%","translateX(-50%)"],
-          "bottom-right":["auto","right","10px","0"]
+      function currentPlacementStyle(position) {
+        const map = {
+          "top-left": ["10px", "left", "10px", "0"],
+          "top-center": ["10px", "left", "50%", "translateX(-50%)"],
+          "top-right": ["10px", "right", "10px", "0"],
+          "middle-left": ["50%", "left", "10px", "translateY(-50%)"],
+          "center": ["50%", "left", "50%", "translate(-50%,-50%)"],
+          "middle-right": ["50%", "right", "10px", "translateY(-50%)"],
+          "bottom-left": ["auto", "left", "10px", "0"],
+          "bottom-center": ["auto", "left", "50%", "translateX(-50%)"],
+          "bottom-right": ["auto", "right", "10px", "0"]
         };
-        const entry=map[position]||map["top-center"];
-        return entry;
+        return map[position] || map["top-center"];
       }
-      function refreshTimerPreview(){
-        const checked=TIMER.validateStyle(draft.style,TIMER.PRESETS.custom.style);
-        const previewStyle=checked.ok?checked.style:TIMER.PRESETS.classic.style;
-        const validDuration=Number.isFinite(draft.durationMs)&&draft.durationMs>0;
-        const sample=validDuration?Math.max(0,draft.durationMs-1000):0;
-        timerPreviewText.textContent=validDuration?TIMER.formatCountdown(sample):"--:--";
-        timerPreviewText.style.color=previewStyle.color;
-        timerPreviewText.style.fontSize=Math.max(12,Math.round(previewStyle.fontSize*0.55))+"px";
-        timerPreviewText.style.background=previewStyle.background?"rgba(8,7,12,.72)":"transparent";
-        timerPreviewText.style.textShadow=previewStyle.outline?"0 1px 3px #000, 0 0 6px rgba(0,0,0,.95)":"none";
-        timerPreviewText.style.border=previewStyle.background?"1px solid rgba(255,255,255,.14)":"1px solid transparent";
-        const placement=currentPlacementStyle(previewStyle.position);
-        timerPreviewText.style.top=placement[0];
-        timerPreviewText.style.right=placement[1]==="right"?placement[2]:"auto";
-        timerPreviewText.style.left=placement[1]==="left"?placement[2]:"auto";
-        if(previewStyle.position==="top-center"||previewStyle.position==="bottom-center"||previewStyle.position==="center"){
-          timerPreviewText.style.left="50%";
+      function refreshTimerPreview() {
+        const checked = TIMER.validateStyle(draft.style, TIMER.PRESETS.custom.style);
+        const previewStyle = checked.ok ? checked.style : TIMER.PRESETS.classic.style;
+        const validDuration = Number.isFinite(draft.durationMs) && draft.durationMs > 0;
+        const sample = validDuration ? Math.max(0, draft.durationMs - 1000) : 0;
+        timerPreviewText.textContent = validDuration ? TIMER.formatCountdown(sample) : "--:--";
+        timerPreviewText.style.color = previewStyle.color;
+        timerPreviewText.style.fontSize = Math.max(12, Math.round(previewStyle.fontSize * 0.55)) + "px";
+        timerPreviewText.style.background = previewStyle.background ? "rgba(8,7,12,.72)" : "transparent";
+        timerPreviewText.style.textShadow = previewStyle.outline ? "0 1px 3px #000, 0 0 6px rgba(0,0,0,.95)" : "none";
+        timerPreviewText.style.border = previewStyle.background ? "1px solid rgba(255,255,255,.14)" : "1px solid transparent";
+        const placement = currentPlacementStyle(previewStyle.position);
+        timerPreviewText.style.top = placement[0];
+        timerPreviewText.style.right = placement[1] === "right" ? placement[2] : "auto";
+        timerPreviewText.style.left = placement[1] === "left" ? placement[2] : "auto";
+        if (previewStyle.position === "top-center" || previewStyle.position === "bottom-center" || previewStyle.position === "center") {
+          timerPreviewText.style.left = "50%";
         }
-        timerPreviewText.style.transform=placement[3];
-        if(previewStyle.position==="bottom-left"||previewStyle.position==="bottom-right"||previewStyle.position==="bottom-center"){
-          timerPreviewText.style.bottom="10px";
-        }else{
-          timerPreviewText.style.bottom="auto";
-        }
-        if(previewStyle.position==="top-left"||previewStyle.position==="top-center"||previewStyle.position==="top-right"){
-          timerPreviewText.style.top="10px";
-        }else if(previewStyle.position==="center"||previewStyle.position==="middle-left"||previewStyle.position==="middle-right"){
-          timerPreviewText.style.top="50%";
-        }else{
-          timerPreviewText.style.top="auto";
-        }
+        timerPreviewText.style.transform = placement[3];
+        if (previewStyle.position === "bottom-left" || previewStyle.position === "bottom-right" || previewStyle.position === "bottom-center") timerPreviewText.style.bottom = "10px";
+        else timerPreviewText.style.bottom = "auto";
+        if (previewStyle.position === "top-left" || previewStyle.position === "top-center" || previewStyle.position === "top-right") timerPreviewText.style.top = "10px";
+        else if (previewStyle.position === "center" || previewStyle.position === "middle-left" || previewStyle.position === "middle-right") timerPreviewText.style.top = "50%";
+        else timerPreviewText.style.top = "auto";
       }
-      function syncCustomInputs(){
-        colorInput.value=/^#[0-9a-f]{6}$/i.test(draft.style.color)?draft.style.color:"#ffffff";
-        sizeRange.value=String(draft.style.fontSize);sizeNumber.value=String(draft.style.fontSize);
-        placementSelect.value=draft.style.position;
-        backgroundInput.checked=draft.style.background===true;outlineInput.checked=draft.style.outline===true;
+      function syncCustomInputs() {
+        colorInput.value = /^#[0-9a-f]{6}$/i.test(draft.style.color) ? draft.style.color : "#ffffff";
+        sizeRange.value = String(draft.style.fontSize); sizeNumber.value = String(draft.style.fontSize);
+        placementSelect.value = draft.style.position;
+        backgroundInput.checked = draft.style.background === true; outlineInput.checked = draft.style.outline === true;
       }
-      function refreshAppearanceOptions(){
-        while(appearanceSelect.firstChild)appearanceSelect.removeChild(appearanceSelect.firstChild);
-        for(const name of TIMER.PRESET_NAMES){
-          const option=el("option","",TIMER.PRESETS[name].label);option.value="preset:"+name;appearanceSelect.append(option);
+      function refreshAppearanceOptions() {
+        while (appearanceSelect.firstChild) appearanceSelect.removeChild(appearanceSelect.firstChild);
+        for (const name of TIMER.PRESET_NAMES) {
+          const option = el("option", "", TIMER.PRESETS[name].label);
+          option.value = "preset:" + name; appearanceSelect.append(option);
         }
-        for(const saved of draft.savedPresets){
-          const option=el("option","","Saved · "+saved.name);option.value="saved:"+saved.name;appearanceSelect.append(option);
+        for (const saved of draft.savedPresets) {
+          const option = el("option", "", "Saved · " + saved.name);
+          option.value = "saved:" + saved.name; appearanceSelect.append(option);
         }
-        if(draft.preset==="custom"&&draft.savedPresetName&&draft.savedPresets.some(item=>item.name===draft.savedPresetName)){
-          appearanceSelect.value="saved:"+draft.savedPresetName;
-        }else{
-          appearanceSelect.value="preset:"+draft.preset;
+        if (draft.preset === "custom" && draft.savedPresetName && draft.savedPresets.some(item => item.name === draft.savedPresetName)) {
+          appearanceSelect.value = "saved:" + draft.savedPresetName;
+        } else {
+          appearanceSelect.value = "preset:" + draft.preset;
         }
       }
-      function setCustomStyle(patch){
-        const next={...draft.style,...patch};
-        const checked=TIMER.validateStyle(next,TIMER.PRESETS.custom.style);
-        if(!checked.ok){
-          timerError.textContent=checked.errors[0]||"Timer appearance is invalid.";
+      function setCustomStyle(patch) {
+        const next = { ...draft.style, ...patch };
+        const checked = TIMER.validateStyle(next, TIMER.PRESETS.custom.style);
+        if (!checked.ok) {
+          timerError.textContent = checked.errors[0] || "Timer appearance is invalid.";
           syncCustomInputs();
           return false;
         }
-        timerError.textContent="";
-        draft.style=checked.style;draft.preset="custom";draft.savedPresetName=null;
-        syncCustomInputs();refreshAppearanceOptions();refreshTimerPreview();savePrefs();
+        timerError.textContent = "";
+        draft.style = checked.style; draft.preset = "custom"; draft.savedPresetName = null;
+        syncCustomInputs(); refreshAppearanceOptions(); refreshTimerPreview(); savePrefs();
         return true;
       }
-      appearanceSelect.addEventListener("change",()=>{
-        const value=appearanceSelect.value;
-        if(value.startsWith("saved:")){
-          const name=value.slice(6),saved=draft.savedPresets.find(item=>item.name===name);
-          if(saved){draft.style=clone(saved.style);draft.preset="custom";draft.savedPresetName=name;}
-        }else if(value.startsWith("preset:")){
-          const name=value.slice(7);
-          if(TIMER.PRESET_NAMES.includes(name)){
-            draft.preset=name;
-            draft.savedPresetName=null;
-            if(name!=="custom")draft.style=TIMER.presetStyle(name);
-            else if(!draft.style)draft.style=TIMER.presetStyle("custom");
+      appearanceSelect.addEventListener("change", () => {
+        const value = appearanceSelect.value;
+        if (value.startsWith("saved:")) {
+          const name = value.slice(6), saved = draft.savedPresets.find(item => item.name === name);
+          if (saved) { draft.style = clone(saved.style); draft.preset = "custom"; draft.savedPresetName = name; }
+        } else if (value.startsWith("preset:")) {
+          const name = value.slice(7);
+          if (TIMER.PRESET_NAMES.includes(name)) {
+            draft.preset = name; draft.savedPresetName = null;
+            if (name !== "custom") draft.style = TIMER.presetStyle(name);
+            else if (!draft.style) draft.style = TIMER.presetStyle("custom");
           }
         }
-        timerError.textContent="";syncCustomInputs();refreshTimerPreview();savePrefs();
+        timerError.textContent = "";
+        syncCustomInputs(); refreshTimerPreview(); savePrefs();
       });
-      colorInput.addEventListener("change",()=>setCustomStyle({color:colorInput.value}));
-      sizeRange.addEventListener("input",()=>{sizeNumber.value=sizeRange.value;setCustomStyle({fontSize:Number(sizeRange.value)});});
-      sizeNumber.addEventListener("change",()=>{sizeRange.value=sizeNumber.value;setCustomStyle({fontSize:Number(sizeNumber.value)});});
-      placementSelect.addEventListener("change",()=>setCustomStyle({position:placementSelect.value}));
-      backgroundInput.addEventListener("change",()=>setCustomStyle({background:backgroundInput.checked}));
-      outlineInput.addEventListener("change",()=>setCustomStyle({outline:outlineInput.checked}));
-      savePresetButton.addEventListener("click",()=>{
-        const name=saveNameInput.value.trim();
-        if(!name){timerError.textContent="Enter a preset name to save.";return;}
-        if(name.length>TIMER.LIMITS.MAX_PRESET_NAME_CHARS){timerError.textContent="Preset names can be up to "+TIMER.LIMITS.MAX_PRESET_NAME_CHARS+" characters.";return;}
-        const checked=TIMER.validateStyle(draft.style,TIMER.PRESETS.custom.style);
-        if(!checked.ok){timerError.textContent=checked.errors[0]||"Timer appearance is invalid.";return;}
-        const existingIndex=draft.savedPresets.findIndex(item=>item.name.toLowerCase()===name.toLowerCase());
-        if(existingIndex>=0){draft.savedPresets[existingIndex]={name,style:checked.style};}
-        else{
-          if(draft.savedPresets.length>=TIMER.LIMITS.MAX_SAVED_PRESETS){timerError.textContent="You can save up to "+TIMER.LIMITS.MAX_SAVED_PRESETS+" presets.";return;}
-          draft.savedPresets.push({name,style:checked.style});
+      colorInput.addEventListener("change", () => setCustomStyle({ color: colorInput.value }));
+      sizeRange.addEventListener("input", () => { sizeNumber.value = sizeRange.value; setCustomStyle({ fontSize: Number(sizeRange.value) }); });
+      sizeNumber.addEventListener("change", () => { sizeRange.value = sizeNumber.value; setCustomStyle({ fontSize: Number(sizeNumber.value) }); });
+      placementSelect.addEventListener("change", () => setCustomStyle({ position: placementSelect.value }));
+      backgroundInput.addEventListener("change", () => setCustomStyle({ background: backgroundInput.checked }));
+      outlineInput.addEventListener("change", () => setCustomStyle({ outline: outlineInput.checked }));
+      savePresetButton.addEventListener("click", () => {
+        const name = saveNameInput.value.trim();
+        if (!name) { timerError.textContent = "Enter a preset name to save."; return; }
+        if (name.length > TIMER.LIMITS.MAX_PRESET_NAME_CHARS) {
+          timerError.textContent = "Preset names can be up to " + TIMER.LIMITS.MAX_PRESET_NAME_CHARS + " characters.";
+          return;
         }
-        draft.preset="custom";draft.savedPresetName=name;timerError.textContent="Saved preset “"+name+"”.";saveNameInput.value="";
-        refreshAppearanceOptions();savePrefs();
+        const checked = TIMER.validateStyle(draft.style, TIMER.PRESETS.custom.style);
+        if (!checked.ok) { timerError.textContent = checked.errors[0] || "Timer appearance is invalid."; return; }
+        const existingIndex = draft.savedPresets.findIndex(item => item.name.toLowerCase() === name.toLowerCase());
+        if (existingIndex >= 0) draft.savedPresets[existingIndex] = { name, style: checked.style };
+        else {
+          if (draft.savedPresets.length >= TIMER.LIMITS.MAX_SAVED_PRESETS) {
+            timerError.textContent = "You can save up to " + TIMER.LIMITS.MAX_SAVED_PRESETS + " presets.";
+            return;
+          }
+          draft.savedPresets.push({ name, style: checked.style });
+        }
+        draft.preset = "custom"; draft.savedPresetName = name;
+        timerError.textContent = "Saved preset “" + name + "”."; saveNameInput.value = "";
+        refreshAppearanceOptions(); savePrefs();
       });
 
-      const timerStatus=el("p","tb-status","Timer optional — configure it here, then apply Black or Blur and press Apply Timer.");
-      timerStatus.setAttribute("role","status");timerStatus.dataset.timerState="configuring";
-      const applyTimerButton=markTimerInput(el("button","pc-button pc-button--primary","Apply Timer"));applyTimerButton.type="button";
-      const cancelTimerButton=markTimerInput(el("button","pc-button pc-button--compact","Remove Timer"));cancelTimerButton.type="button";
-      const timerActions=el("div","tb-actions");timerActions.append(applyTimerButton,cancelTimerButton);
-      timerSection.append(timerActions,timerStatus,el("p","lb-caption","Applying a timer starts the countdown only after the Puppet accepts it. Removing a timer leaves active blindness in place. Manual removal, Safeword or release clears both."));
+      const timerStatus = el("p", "tb-status", "Timer optional — configure it here, then apply Black or Blur and press Apply Timer.");
+      timerStatus.setAttribute("role", "status");
+      timerStatus.dataset.timerState = "configuring";
+      const applyTimerButton = markTimerInput(el("button", "pc-button pc-button--primary", "Apply Timer"));
+      applyTimerButton.type = "button";
+      const cancelTimerButton = markTimerInput(el("button", "pc-button pc-button--compact", "Remove Timer"));
+      cancelTimerButton.type = "button";
+      const timerActions = el("div", "tb-actions");
+      timerActions.append(applyTimerButton, cancelTimerButton);
+      timerSection.append(timerActions);
 
-      root.append(target,blur,previewSection,blackout,timerSection,status,el("p","pc-feature-note lb-caption","Effects remain active on the Puppet until changed or disabled by the Puppeteer. Overlays are click-through. Room/chat bounds use a fixed 50/50 screen split."));
-      workspace.append(style,root);
+      // Immediate acknowledged adjustments: the Puppet adds the delta to its
+      // own remaining time and replies with the new confirmed timer state.
+      const adjustBox = el("div", "tb-adjust");
+      adjustBox.append(el("div", "lb-heading", "Adjust active timer"),
+        el("p", "lb-caption", "Changes the remaining time on the Puppet immediately. Blindness stays active."));
+      const adjustGrid = el("div", "tb-adjust-grid");
+      const adjustButtons = [];
+      for (const preset of TIMER.ADJUSTMENT_PRESETS) {
+        const button = markTimerInput(el("button", "pc-button pc-button--compact", preset.label));
+        button.type = "button";
+        button.title = "Change the active timer by " + preset.adjustMs / 1000 + " seconds without removing blindness";
+        button.addEventListener("click", () => adjustTimer(preset.adjustMs));
+        adjustButtons.push(button);
+        adjustGrid.append(button);
+      }
+      adjustBox.append(adjustGrid);
+      const customAdjustRow = el("div", "tb-custom-adjust");
+      const customAdjustInput = markTimerInput(el("input", "pc-input"));
+      customAdjustInput.type = "number"; customAdjustInput.step = "1";
+      customAdjustInput.placeholder = "e.g. -15 or 120";
+      customAdjustInput.setAttribute("aria-label", "Custom timer adjustment in seconds");
+      const customAdjustButton = markTimerInput(el("button", "pc-button pc-button--compact", "Apply adjustment"));
+      customAdjustButton.type = "button";
+      customAdjustButton.title = "Add or subtract the entered number of seconds from the active timer";
+      customAdjustButton.addEventListener("click", () => {
+        const seconds = Number(customAdjustInput.value);
+        if (!Number.isFinite(seconds) || !Number.isInteger(seconds) || seconds === 0) {
+          timerError.textContent = "Enter a non-zero whole number of seconds for the adjustment.";
+          return;
+        }
+        if (!adjustTimer(seconds * 1000)) return;
+        customAdjustInput.value = "";
+      });
+      customAdjustRow.append(el("span", "lb-caption", "Custom adjustment (seconds)"), customAdjustInput, customAdjustButton);
+      adjustBox.append(customAdjustRow);
+      timerSection.append(adjustBox);
+
+      timerSection.append(timerStatus, el("p", "lb-caption", "Apply Timer starts the configured duration. Set new duration replaces an active timer. +30s, +1m, -30s and custom adjustments change remaining time immediately without removing blindness. Manual removal, Safeword or release clears both."));
+
+      root.append(target, blur, previewSection, blackout, timerSection, status, el("p", "pc-feature-note lb-caption", "Effects remain active on the Puppet until changed or disabled by the Puppeteer. Overlays are click-through. Room/chat bounds use a fixed 50/50 screen split."));
+      workspace.append(style, root);
       refreshPreviews();
       refreshAppearanceOptions();
       syncCustomInputs();
       refreshTimerPreview();
 
-      function resetTicker(){
-        if(statusTicker!==null&&ROOT.clearInterval){ROOT.clearInterval(statusTicker);statusTicker=null;}
+      function resetTicker() {
+        if (statusTicker !== null && ROOT.clearInterval) { ROOT.clearInterval(statusTicker); statusTicker = null; }
       }
-      function ensureTicker(){
-        const active=remoteTimerState&&remoteTimerState.status==="active"&&Number.isFinite(remoteTimerState.deadlineAt);
-        if(!active){resetTicker();return;}
-        if(statusTicker!==null||!ROOT.setInterval)return;
-        statusTicker=ROOT.setInterval(()=>refreshTimerStatus(true),1000);
+      function setRemoteTimerState(next) {
+        remoteTimerState = next && typeof next === "object" ? clone(next) : null;
+        remoteReceivedAt = Date.now();
+        // Re-arm the one-shot expiry probe when the Puppet reports a positive
+        // remaining time, or when the timer is no longer active.
+        if (!remoteTimerState || remoteTimerState.status !== "active" || Number(remoteTimerState.remainingMs) > 0) {
+          lastExpiryProbeFor = null;
+        }
       }
-      function setTimerStatus(label,detail,tone){
-        const stateName=String(tone||label||"configuring").toLowerCase().replace(/[^a-z]+/g,"-");
-        timerStatus.dataset.timerState=stateName;
-        timerStatus.textContent=detail||label;
+      function confirmedRemainingMs() {
+        if (!remoteTimerState || remoteTimerState.status !== "active") return null;
+        const reported = Number(remoteTimerState.remainingMs);
+        if (Number.isFinite(reported)) {
+          const elapsed = Math.max(0, Date.now() - remoteReceivedAt);
+          return Math.max(0, reported - elapsed);
+        }
+        const deadline = Number(remoteTimerState.deadlineAt);
+        return Number.isFinite(deadline) ? Math.max(0, deadline - Date.now()) : null;
       }
-      function refreshTimerStatus(tickOnly){
-        const p=context.getSelectedParticipant();
-        const info=p?context.getControlStatus?.("blindness",p.id):null;
-        if(!p){setTimerStatus("No Puppet","Choose a Puppet to configure a timer.","configuring");return;}
-        if(!p.bonded){setTimerStatus("Puppet disconnected","Puppet disconnected — timer settings are saved; the Puppet enforces any existing timer when it reconnects.","disconnected");return;}
-        if(lastTimerError){
-          setTimerStatus("Failed","Timer failed: "+lastTimerError,"failed");return;
+      function ensureTicker() {
+        const active = remoteTimerState && remoteTimerState.status === "active" &&
+          (Number.isFinite(Number(remoteTimerState.remainingMs)) || Number.isFinite(Number(remoteTimerState.deadlineAt)));
+        if (!active) { resetTicker(); return; }
+        if (statusTicker !== null || !ROOT.setInterval) return;
+        statusTicker = ROOT.setInterval(() => refreshTimerStatus(true), 1000);
+      }
+      function setTimerStatus(label, detail, tone) {
+        const stateName = String(tone || label || "configuring").toLowerCase().replace(/[^a-z]+/g, "-");
+        timerStatus.dataset.timerState = stateName;
+        timerStatus.textContent = detail || label;
+      }
+      function probeExpiry(timerId) {
+        if (!timerId || lastExpiryProbeFor === timerId || pendingGetRequestId !== null) return;
+        const p = context.getSelectedParticipant();
+        if (!p || !p.bonded) return;
+        lastExpiryProbeFor = timerId;
+        try {
+          const rid = context.sendCommand("blindness.get", {}, p.id);
+          pendingGetRequestId = rid == null ? "pending" : String(rid);
+        } catch (error) {
+          lastExpiryProbeFor = null;
         }
-        if(pendingTimerStatus){
-          setTimerStatus(pendingTimerStatus.label,pendingTimerStatus.detail,pendingTimerStatus.tone);return;
-        }
-        if(pendingTimerId){
-          setTimerStatus("Awaiting confirmation","Sending timer — awaiting confirmation from the Puppet.","awaiting-confirmation");return;
-        }
-        if(remoteTimerState){
-          if(remoteTimerState.status==="active"){
-            const deadline=Number(remoteTimerState.deadlineAt);
-            const remaining=Number.isFinite(deadline)?Math.max(0,deadline-Date.now()):null;
-            const timerStyle=attachedTimer&&attachedTimer.preset?TIMER.PRESETS[attachedTimer.preset]?.label:"";
-            const remainingText=remaining===null?"Active timer":remaining>0?"~"+TIMER.formatCountdown(remaining)+" remaining":"Finishing on Puppet…";
-            setTimerStatus("Active","Timer active on Puppet · "+remainingText+(timerStyle?" · "+timerStyle:"")+".",remaining===0?"active":"active");
-            ensureTicker();return;
+      }
+      function refreshTimerStatus(tickOnly) {
+        const p = context.getSelectedParticipant();
+        if (!p) { setTimerStatus("No Puppet", "Choose a Puppet to configure a timer.", "configuring"); resetTicker(); return; }
+        const info = context.getControlStatus?.("blindness", p.id);
+        if (!p.bonded) { setTimerStatus("Puppet disconnected", "Puppet disconnected — timer settings are saved; the Puppet enforces any existing timer when it reconnects.", "disconnected"); resetTicker(); return; }
+        if (lastTimerError) { setTimerStatus("Failed", "Timer failed: " + lastTimerError, "failed"); return; }
+        if (pendingTimerStatus) { setTimerStatus(pendingTimerStatus.label, pendingTimerStatus.detail, pendingTimerStatus.tone); return; }
+        if (pendingTimerId) {
+          if (pendingTimerAdjust) {
+            setTimerStatus("Updating timer", "Updating the active timer — awaiting confirmation from the Puppet.", "updating");
+          } else {
+            setTimerStatus("Awaiting confirmation", "Sending timer — awaiting confirmation from the Puppet.", "awaiting-confirmation");
           }
-          if(remoteTimerState.status==="expired"){setTimerStatus("Expired","Timer expired — the Puppet removed the associated blindness.","expired");return;}
-          if(remoteTimerState.status==="cancelled"){setTimerStatus("Cancelled","Timer cancelled — blindness remains active and indefinite.","cancelled");return;}
+          return;
         }
-        if(attachedTimer){
-          if(info?.status==="pending"){setTimerStatus("Awaiting confirmation","Timer sent — waiting for the Puppet to confirm activation.","awaiting-confirmation");return;}
-          if(info?.status==="failed"){setTimerStatus("Failed","Timer rejected by the Puppet: "+(info.error||"not applied")+".","failed");return;}
-          if(info?.status==="confirmed"&&info.enabled){setTimerStatus("Active","Timer confirmed on Puppet; waiting for its next status update.","active");return;}
-          setTimerStatus("Awaiting confirmation","Timer pending Puppet confirmation.","awaiting-confirmation");return;
+        if (remoteTimerState) {
+          if (remoteTimerState.status === "active") {
+            const remaining = confirmedRemainingMs();
+            const timerStyle = attachedTimer && attachedTimer.preset ? TIMER.PRESETS[attachedTimer.preset]?.label : "";
+            if (remaining === null) {
+              setTimerStatus("Active", "Timer active on Puppet; waiting for its next status update.", "active");
+              ensureTicker();
+              return;
+            }
+            if (remaining > 0) {
+              setTimerStatus("Active", "Timer active on Puppet · " + TIMER.formatCountdown(remaining) + " remaining" + (timerStyle ? " · " + timerStyle : "") + ".", "active");
+              ensureTicker();
+              return;
+            }
+            // The anchored Puppet-confirmed countdown reached zero. Ask the
+            // Puppet once for its authoritative state instead of guessing.
+            setTimerStatus("Finishing", "Timer reached zero — waiting for the Puppet to confirm expiry.", "finishing");
+            probeExpiry(remoteTimerState.timerId);
+            ensureTicker();
+            return;
+          }
+          if (remoteTimerState.status === "expired") { setTimerStatus("Expired", "Timer expired — the Puppet removed the associated blindness.", "expired"); resetTicker(); return; }
+          if (remoteTimerState.status === "cancelled") { setTimerStatus("Cancelled", "Timer cancelled — blindness remains active and indefinite.", "cancelled"); resetTicker(); return; }
         }
-        if(info?.status==="failed"&&!tickOnly){setTimerStatus("Failed","Last Blindness change failed: "+(info.error||"not applied")+".","failed");return;}
-        if(!draft.enabled){setTimerStatus("Configuring","Timer disabled — blindness remains indefinite, exactly as before.","configuring");return;}
-        setTimerStatus("Configuring",visualActive()?"Timer configured. Press Apply Timer to attach it to the active blindness.":"Timer configured. Apply Black or Blur blindness first, then press Apply Timer.","configuring");
-      }
-      function refreshTimerControls(){
-        timerToggle.checked=draft.enabled===true;
-        const valid=Number.isFinite(draft.durationMs)&&draft.durationMs>0;
-        const duration=TIMER.validateDuration(draft.durationMs);
-        durationLabel.textContent=valid?(duration.ok?TIMER.formatDurationLabel(draft.durationMs):duration.error):"Enter a duration";
-        for(const entry of durationButtons)entry.button.setAttribute("aria-pressed",String(draft.durationMs===entry.ms));
-        if(document.activeElement!==customDuration){
-          const seconds=valid?Math.round(draft.durationMs/1000):"";
-          if(customDuration.value!==String(seconds))customDuration.value=String(seconds);
+        if (attachedTimer) {
+          if (info?.status === "pending") { setTimerStatus("Awaiting confirmation", "Timer sent — waiting for the Puppet to confirm activation.", "awaiting-confirmation"); return; }
+          if (info?.status === "failed") { setTimerStatus("Failed", "Timer rejected by the Puppet: " + (info.error || "not applied") + ".", "failed"); return; }
+          if (info?.status === "confirmed" && info.enabled) { setTimerStatus("Active", "Timer confirmed on Puppet; waiting for its next status update.", "active"); return; }
+          setTimerStatus("Awaiting confirmation", "Timer pending Puppet confirmation.", "awaiting-confirmation"); return;
         }
-        applyTimerButton.textContent=attachedTimer?"Update Timer":"Apply Timer";
-        cancelTimerButton.disabled=!attachedTimer;
+        if (info?.status === "failed" && !tickOnly) { setTimerStatus("Failed", "Last Blindness change failed: " + (info.error || "not applied") + ".", "failed"); return; }
+        if (!draft.enabled) { setTimerStatus("Configuring", "Timer disabled — blindness remains indefinite, exactly as before.", "configuring"); return; }
+        setTimerStatus("Configuring", visualActive() ? "Timer configured. Press Apply Timer to attach it to the active blindness." : "Timer configured. Apply Black or Blur blindness first, then press Apply Timer.", "configuring");
       }
-      function update(){
-        const p=context.getSelectedParticipant();target.textContent=p?"Controlling: "+(p.label||p.id)+" · ID "+p.id:"No Puppet selected. Choose one on Dashboard or press Open Control in Tethering.";
-        const disabled=!p||!p.bonded;
-        for(const c of Object.values(controls))c.disabled=disabled;
-        for(const c of timerInputs)c.disabled=disabled;
-        if(disabled)cancelTimerButton.disabled=true;
+      function refreshTimerControls() {
+        timerToggle.checked = draft.enabled === true;
+        const valid = Number.isFinite(draft.durationMs) && draft.durationMs > 0;
+        const duration = TIMER.validateDuration(draft.durationMs);
+        durationLabel.textContent = valid ? (duration.ok ? TIMER.formatDurationLabel(draft.durationMs) : duration.error) : "Enter a duration";
+        for (const entry of durationButtons) entry.button.setAttribute("aria-pressed", String(draft.durationMs === entry.ms));
+        if (document.activeElement !== customDuration) {
+          const seconds = valid ? Math.round(draft.durationMs / 1000) : "";
+          if (customDuration.value !== String(seconds)) customDuration.value = String(seconds);
+        }
+        applyTimerButton.textContent = attachedTimer ? "Set new duration" : "Apply Timer";
+        applyTimerButton.title = attachedTimer
+          ? "Replace the active timer with the selected duration; blindness remains active"
+          : "Start the configured timer on the Puppet";
+        cancelTimerButton.disabled = !attachedTimer;
+        const p = context.getSelectedParticipant();
+        const canAdjust = !!(p && p.bonded && attachedTimer && remoteTimerState && remoteTimerState.status === "active" && !pendingTimerId);
+        for (const button of adjustButtons) button.disabled = !canAdjust;
+        customAdjustInput.disabled = !canAdjust;
+        customAdjustButton.disabled = !canAdjust;
       }
-      function payload(){
-        const body={...state,timer:attachedTimer&&visualActive()?clone(attachedTimer):null};
-        return body;
-      }
-      function send(save,options={}){
-        const p=context.getSelectedParticipant();if(!p||!p.bonded){status.textContent="Select a verified Puppet tether first.";refreshTimerStatus();return false;}
-        if(save)context.setSetting("state",{...state},p.id);
-        status.textContent=options.status||"Sending Blindness settings…";
+      function update() {
+        const p = context.getSelectedParticipant();
+        target.textContent = p ? "Controlling: " + (p.label || p.id) + " · ID " + p.id : "No Puppet selected. Choose one on Dashboard or press Open Control in Tethering.";
+        const disabled = !p || !p.bonded;
+        for (const c of Object.values(controls)) c.disabled = disabled;
+        for (const c of timerInputs) c.disabled = disabled;
+        if (disabled) cancelTimerButton.disabled = true;
         refreshTimerControls();
-        try{
-          context.sendCommand("blindness.set",payload(),p.id);
+        const stillDisabled = !p || !p.bonded;
+        if (stillDisabled) {
+          for (const c of Object.values(controls)) c.disabled = true;
+          for (const c of timerInputs) c.disabled = true;
+          cancelTimerButton.disabled = true;
+        }
+      }
+      function payload(timerOverride) {
+        const timer = timerOverride !== undefined
+          ? timerOverride
+          : (attachedTimer && visualActive() ? clone(attachedTimer) : null);
+        return { ...state, timer: timer && typeof timer === "object" ? clone(timer) : timer };
+      }
+      function send(save, options = {}, timerOverride) {
+        const p = context.getSelectedParticipant();
+        if (!p || !p.bonded) {
+          status.textContent = "Select a verified Puppet tether first.";
+          refreshTimerStatus();
+          return false;
+        }
+        if (save) context.setSetting("state", { ...state }, p.id);
+        status.textContent = options.status || "Sending Blindness settings…";
+        refreshTimerControls();
+        try {
+          const requestId = context.sendCommand("blindness.set", payload(timerOverride), p.id);
+          pendingSetRequestId = requestId == null ? null : String(requestId);
           refreshTimerStatus();
           return true;
-        }catch(e){
-          status.textContent="Could not send settings: "+(e.message||e);
-          if(options.timerAction){pendingTimerId=null;lastTimerError=e.message||String(e);refreshTimerStatus();}
-          else if(pendingTimerCancel){pendingTimerCancel=false;pendingTimerStatus=null;lastTimerError=e.message||String(e);refreshTimerStatus();}
+        } catch (e) {
+          status.textContent = "Could not send settings: " + (e.message || e);
+          if (options.timerAction) {
+            pendingTimerId = null; pendingTimerAdjust = false;
+            lastTimerError = e.message || String(e);
+            refreshTimerStatus();
+          } else if (pendingTimerCancel) {
+            pendingTimerCancel = false; pendingTimerStatus = null;
+            lastTimerError = e.message || String(e);
+            refreshTimerStatus();
+          }
+          refreshTimerControls();
           return false;
         }
       }
-      function applyTimer(){
-        const p=context.getSelectedParticipant();if(!p||!p.bonded){setTimerStatus("Puppet disconnected","Select a verified Puppet tether first. Timer settings are saved locally.","disconnected");return;}
-        savePrefs();lastTimerError=null;
-        if(!draft.enabled){
-          if(attachedTimer){cancelTimer();return;}
-          setTimerStatus("Configuring","Timer is off. Enable the timer to configure a countdown.","configuring");return;
+      function applyTimer() {
+        const p = context.getSelectedParticipant();
+        if (!p || !p.bonded) { setTimerStatus("Puppet disconnected", "Select a verified Puppet tether first. Timer settings are saved locally.", "disconnected"); return; }
+        savePrefs(); lastTimerError = null;
+        if (!draft.enabled) {
+          if (attachedTimer) { cancelTimer(); return; }
+          setTimerStatus("Configuring", "Timer is off. Enable the timer to configure a countdown.", "configuring");
+          return;
         }
-        const duration=TIMER.validateDuration(draft.durationMs);
-        if(!duration.ok){timerError.textContent=duration.error;setTimerStatus("Failed",duration.error,"failed");return;}
-        const checked=TIMER.validateStyle(draft.style,TIMER.PRESETS.custom.style);
-        if(!checked.ok){timerError.textContent=checked.errors[0]||"Timer appearance is invalid.";setTimerStatus("Failed",checked.errors[0]||"Timer appearance is invalid.","failed");return;}
-        if(!visualActive()){setTimerStatus("Configuring","Apply Black or Blur blindness first, then apply the timer.","configuring");return;}
-        const timer={enabled:true,id:TIMER.createTimerId(),durationMs:duration.durationMs,preset:draft.preset==="custom"?"custom":draft.preset,style:checked.style};
-        attachedTimer=timer;pendingTimerId=timer.id;lastTimerError=null;timerError.textContent="";
-        setTimerStatus("Awaiting confirmation","Sending timer — awaiting confirmation from the Puppet.","awaiting-confirmation");
+        const duration = TIMER.validateDuration(draft.durationMs);
+        if (!duration.ok) { timerError.textContent = duration.error; setTimerStatus("Failed", duration.error, "failed"); return; }
+        const checked = TIMER.validateStyle(draft.style, TIMER.PRESETS.custom.style);
+        if (!checked.ok) { timerError.textContent = checked.errors[0] || "Timer appearance is invalid."; setTimerStatus("Failed", checked.errors[0] || "Timer appearance is invalid.", "failed"); return; }
+        if (!visualActive()) { setTimerStatus("Configuring", "Apply Black or Blur blindness first, then apply the timer.", "configuring"); return; }
+        const timer = { enabled: true, id: TIMER.createTimerId(), durationMs: duration.durationMs, preset: draft.preset === "custom" ? "custom" : draft.preset, style: checked.style };
+        attachedTimer = timer; pendingTimerId = timer.id; pendingTimerAdjust = false; lastTimerError = null; timerError.textContent = "";
+        setTimerStatus("Awaiting confirmation", "Sending timer — awaiting confirmation from the Puppet.", "awaiting-confirmation");
         refreshTimerControls();
-        send(true,{status:"Sending timed blindness settings…",timerAction:true});
+        send(true, { status: "Sending timed blindness settings…", timerAction: true });
       }
-      function cancelTimer(){
-        const p=context.getSelectedParticipant();if(!p||!p.bonded){setTimerStatus("Puppet disconnected","Select a verified Puppet tether first.","disconnected");return;}
-        if(!attachedTimer){setTimerStatus("Cancelled","No timer is attached to this blindness session.","cancelled");return;}
-        attachedTimer=null;pendingTimerId=null;pendingTimerCancel=true;lastTimerError=null;remoteTimerState=null;
-        pendingTimerStatus={label:"Cancelled",detail:"Removing timer — blindness remains active.",tone:"cancelled"};
+      function adjustTimer(adjustMs) {
+        const checkedAdjust = TIMER.validateAdjustment(adjustMs);
+        if (!checkedAdjust.ok) { timerError.textContent = checkedAdjust.error; return false; }
+        const p = context.getSelectedParticipant();
+        if (!p || !p.bonded) { setTimerStatus("Puppet disconnected", "Select a verified Puppet tether first. Timer settings are saved locally.", "disconnected"); return false; }
+        if (!attachedTimer || !remoteTimerState || remoteTimerState.status !== "active") {
+          setTimerStatus("No active timer", "Start a confirmed timer before adjusting it.", "configuring");
+          return false;
+        }
+        if (pendingTimerId) {
+          setTimerStatus("Awaiting confirmation", "Wait for the current timer change to finish before adjusting.", "awaiting-confirmation");
+          return false;
+        }
+        lastTimerError = null; timerError.textContent = "";
+        const base = attachedTimer;
+        const adjustmentTimer = {
+          enabled: true, id: TIMER.createTimerId(), durationMs: base.durationMs,
+          preset: base.preset, style: clone(base.style || TIMER.presetStyle(base.preset)),
+          adjustMs: checkedAdjust.adjustMs
+        };
+        pendingTimerId = adjustmentTimer.id; pendingTimerAdjust = true; pendingTimerCancel = false; pendingTimerStatus = null;
+        setTimerStatus("Updating timer", "Sending timer adjustment — awaiting confirmation from the Puppet.", "updating");
         refreshTimerControls();
-        send(true,{status:"Removing timer; blindness remains active…",timerAction:false});
+        return send(true, { status: "Adjusting timed blindness…", timerAction: true }, adjustmentTimer);
       }
-      timerToggle.addEventListener("change",()=>{
-        draft.enabled=timerToggle.checked;
+      function cancelTimer() {
+        const p = context.getSelectedParticipant();
+        if (!p || !p.bonded) { setTimerStatus("Puppet disconnected", "Select a verified Puppet tether first. Timer settings are saved locally.", "disconnected"); return; }
+        if (!attachedTimer) { setTimerStatus("Cancelled", "No timer is attached to this blindness session.", "cancelled"); return; }
+        attachedTimer = null; pendingTimerId = null; pendingTimerAdjust = false; pendingTimerCancel = true; lastTimerError = null; setRemoteTimerState(null);
+        pendingTimerStatus = { label: "Cancelled", detail: "Removing timer — blindness remains active.", tone: "cancelled" };
+        refreshTimerControls();
+        send(true, { status: "Removing timer; blindness remains active…", timerAction: false });
+      }
+      timerToggle.addEventListener("change", () => {
+        draft.enabled = timerToggle.checked;
         savePrefs();
-        if(!draft.enabled&&attachedTimer){
-          cancelTimer();
-        }else{
-          refreshTimerControls();refreshTimerStatus();
-        }
+        if (!draft.enabled && attachedTimer) cancelTimer();
+        else { refreshTimerControls(); refreshTimerStatus(); }
       });
-      applyTimerButton.addEventListener("click",applyTimer);
-      cancelTimerButton.addEventListener("click",cancelTimer);
+      applyTimerButton.addEventListener("click", applyTimer);
+      cancelTimerButton.addEventListener("click", cancelTimer);
 
-      function rememberRemoteTimer(p){
-        const record=p?context.getControlState?.("blindness",p.id):null;
-        const fromRecord=record&&record.payload&&record.payload.timerState;
-        if(fromRecord&&typeof fromRecord==="object")remoteTimerState=clone(fromRecord);
-        else remoteTimerState=null;
+      function rememberRemoteTimer(p) {
+        const record = p ? context.getControlState?.("blindness", p.id) : null;
+        const fromRecord = record && record.payload && record.payload.timerState;
+        if (fromRecord && typeof fromRecord === "object") setRemoteTimerState(fromRecord);
+        else setRemoteTimerState(null);
         return record;
       }
-      function load(p){
-        selectedId=p?.id||null;lastBonded=!!p?.bonded;
+      function clearPending() {
+        pendingTimerId = null; pendingTimerCancel = false; pendingTimerAdjust = false;
+        pendingTimerStatus = null; pendingGetRequestId = null; pendingSetRequestId = null; lastTimerError = null;
+      }
+      function load(p) {
+        selectedId = p?.id || null; lastBonded = !!p?.bonded;
         resetTicker();
-        const saved=p?context.getSetting("state",null,p.id):null;
-        Object.assign(state,{blurEnabled:false,blackoutEnabled:false,blurCoverage:"room",blackoutCoverage:"room",blurStrength:50,blackoutOpacity:100});
-        if(saved){Object.assign(state,{blurEnabled:saved.blurEnabled===true,blackoutEnabled:saved.blackoutEnabled===true,blurCoverage:["room","chat","both"].includes(saved.blurCoverage)?saved.blurCoverage:"room",blackoutCoverage:["room","chat","both"].includes(saved.blackoutCoverage)?saved.blackoutCoverage:"room",blurStrength:Math.max(0,Math.min(100,Number(saved.blurStrength)||0)),blackoutOpacity:Math.max(0,Math.min(100,Number(saved.blackoutOpacity)||0))});}
+        const saved = p ? context.getSetting("state", null, p.id) : null;
+        Object.assign(state, { blurEnabled: false, blackoutEnabled: false, blurCoverage: "room", blackoutCoverage: "room", blurStrength: 50, blackoutOpacity: 100 });
+        if (saved) {
+          Object.assign(state, {
+            blurEnabled: saved.blurEnabled === true, blackoutEnabled: saved.blackoutEnabled === true,
+            blurCoverage: ["room", "chat", "both"].includes(saved.blurCoverage) ? saved.blurCoverage : "room",
+            blackoutCoverage: ["room", "chat", "both"].includes(saved.blackoutCoverage) ? saved.blackoutCoverage : "room",
+            blurStrength: Math.max(0, Math.min(100, Number(saved.blurStrength) || 0)),
+            blackoutOpacity: Math.max(0, Math.min(100, Number(saved.blackoutOpacity) || 0))
+          });
+        }
         loadPrefs(p);
-        lastTimerError=null;pendingTimerId=null;pendingTimerCancel=false;pendingTimerStatus=null;
-        const record=rememberRemoteTimer(p);
-        attachedTimer=null;
-        const expiredOrCancelled=remoteTimerState&&(remoteTimerState.status==="expired"||remoteTimerState.status==="cancelled");
-        if(record&&record.enabled===true&&record.payload){
-          const savedTimer=TIMER.sanitiseTimer(record.payload.timer);
-          if(savedTimer&&!expiredOrCancelled)attachedTimer=savedTimer;
+        clearPending();
+        const record = rememberRemoteTimer(p);
+        attachedTimer = null;
+        const expiredOrCancelled = remoteTimerState && (remoteTimerState.status === "expired" || remoteTimerState.status === "cancelled");
+        if (record && record.enabled === true && record.payload) {
+          const savedTimer = TIMER.sanitiseTimer(record.payload.timer);
+          if (savedTimer && !expiredOrCancelled) attachedTimer = savedTimer;
         }
-        if(expiredOrCancelled)attachedTimer=null;
-        if(record&&record.enabled===true&&record.payload&&record.payload.timer&&!expiredOrCancelled){
-          draft.enabled=true;
-          const savedTimer=TIMER.sanitiseTimer(record.payload.timer);
-          if(savedTimer){
-            draft.durationMs=savedTimer.durationMs;draft.preset=savedTimer.preset;draft.style=clone(savedTimer.style);
-            customDuration.value=String(Math.round(savedTimer.durationMs/1000));
+        if (expiredOrCancelled) attachedTimer = null;
+        if (record && record.enabled === true && record.payload && record.payload.timer && !expiredOrCancelled) {
+          draft.enabled = true;
+          const savedTimer = TIMER.sanitiseTimer(record.payload.timer);
+          if (savedTimer) {
+            draft.durationMs = savedTimer.durationMs; draft.preset = savedTimer.preset; draft.style = clone(savedTimer.style);
+            customDuration.value = String(Math.round(savedTimer.durationMs / 1000));
           }
-        }else if(expiredOrCancelled){
-          draft.enabled=false;
+        } else if (expiredOrCancelled) {
+          draft.enabled = false;
         }
-        for(const k of Object.keys(controls))controls[k].checked=state[k];
-        if(percentControls.blurStrength){percentControls.blurStrength.range.value=String(state.blurStrength);percentControls.blurStrength.number.value=String(state.blurStrength);}
-        if(percentControls.blackoutOpacity){percentControls.blackoutOpacity.range.value=String(state.blackoutOpacity);percentControls.blackoutOpacity.number.value=String(state.blackoutOpacity);}
-        for(const key of ["blurCoverage","blackoutCoverage"]){
-          const group=coverageGroups[key];if(!group)continue;
-          for(const b of group.children)b.setAttribute("aria-pressed",String(b.textContent.toLowerCase()===state[key]));
+        for (const k of Object.keys(controls)) controls[k].checked = state[k];
+        if (percentControls.blurStrength) { percentControls.blurStrength.range.value = String(state.blurStrength); percentControls.blurStrength.number.value = String(state.blurStrength); }
+        if (percentControls.blackoutOpacity) { percentControls.blackoutOpacity.range.value = String(state.blackoutOpacity); percentControls.blackoutOpacity.number.value = String(state.blackoutOpacity); }
+        for (const key of ["blurCoverage", "blackoutCoverage"]) {
+          const group = coverageGroups[key];
+          if (!group) continue;
+          for (const b of group.children) b.setAttribute("aria-pressed", String(b.textContent.toLowerCase() === state[key]));
         }
-        refreshAppearanceOptions();syncCustomInputs();refreshTimerPreview();refreshTimerControls();
+        refreshAppearanceOptions(); syncCustomInputs(); refreshTimerPreview();
         update();
         refreshPreviews();
         refreshTimerStatus();
-        if(!p)status.textContent="Choose a Puppet.";
-        else if(!p.bonded)status.textContent="Puppet tether not verified. Settings will apply when connected.";
+        if (!p) status.textContent = "Choose a Puppet.";
+        else if (!p.bonded) status.textContent = "Puppet tether not verified. Settings will apply when connected.";
         else {
-          const info=context.getControlStatus?.("blindness",p.id);
-          status.textContent=!info||info.status==="none"?"No saved Blindness state on this Puppet yet.":
-            info.status==="pending"?"Saved locally — pending delivery to the Puppet.":
-            info.status==="failed"?"Last Blindness change failed: "+(info.error||"not applied")+".":
-            info.label+" · revision "+info.revision+".";
+          const info = context.getControlStatus?.("blindness", p.id);
+          status.textContent = !info || info.status === "none" ? "No saved Blindness state on this Puppet yet." :
+            info.status === "pending" ? "Saved locally — pending delivery to the Puppet." :
+            info.status === "failed" ? "Last Blindness change failed: " + (info.error || "not applied") + "." :
+            info.label + " · revision " + info.revision + ".";
         }
       }
-      const off=context.onSelectionChange(load),offResponse=context.onResponse(m=>{
-        if(m.command!=="blindness.set"||String(m.from)!==String(selectedId))return;
-        if(m.status==="ok"){
-          status.textContent="Blindness settings saved and confirmed on Puppet.";
-          const result=m.result||{};
-          pendingTimerCancel=false;pendingTimerStatus=null;
-          if(Object.prototype.hasOwnProperty.call(result,"timerState")){
-            pendingTimerId=null;lastTimerError=null;
-            remoteTimerState=result.timerState&&typeof result.timerState==="object"?clone(result.timerState):null;
-            if(remoteTimerState&&(remoteTimerState.status==="expired"||remoteTimerState.status==="cancelled"))attachedTimer=null;
-          }else if(pendingTimerId){
-            pendingTimerId=null;remoteTimerState={status:"active",timerId:attachedTimer?.id||null,deadlineAt:null};
+
+      function handleGetResponse(m) {
+        if (pendingGetRequestId !== null && m.requestId != null && String(m.requestId) !== pendingGetRequestId) return;
+        pendingGetRequestId = null;
+        if (m.status !== "ok" || !m.result || typeof m.result !== "object") {
+          refreshTimerStatus();
+          return;
+        }
+        if (m.result.timerState && typeof m.result.timerState === "object") {
+          setRemoteTimerState(m.result.timerState);
+          if (remoteTimerState.status === "expired" || remoteTimerState.status === "cancelled") attachedTimer = null;
+          if (remoteTimerState.status === "active" && m.result.timer) {
+            const checked = TIMER.sanitiseTimer(m.result.timer);
+            if (checked) attachedTimer = checked;
           }
-          refreshTimerControls();refreshTimerStatus();
-        }else if(["queued","pending","timeout"].includes(m.status)){
-          status.textContent="Saved locally — pending delivery. Waiting for Puppet confirmation; delivery retries automatically.";
-          if(pendingTimerCancel){
-            pendingTimerStatus={label:"Cancelled",detail:"Timer removal saved locally — awaiting Puppet confirmation. Blindness remains active.",tone:"cancelled"};
+        }
+        refreshTimerControls();
+        refreshTimerStatus();
+      }
+
+      const off = context.onSelectionChange(load);
+      const offResponse = context.onResponse(m => {
+        if (String(m.from) !== String(selectedId)) return;
+        if (m.command === "blindness.get") { handleGetResponse(m); return; }
+        if (m.command !== "blindness.set") return;
+        if (pendingSetRequestId !== null && m.requestId != null && String(m.requestId) !== pendingSetRequestId) return;
+        const knownRecord = context.getControlState?.("blindness", selectedId);
+        if (Number.isFinite(Number(m.controlRevision)) && knownRecord && Number.isFinite(Number(knownRecord.revision)) &&
+            Number(knownRecord.revision) > Number(m.controlRevision)) return;
+        if (m.status === "ok") {
+          pendingSetRequestId = null;
+          status.textContent = "Blindness settings saved and confirmed on Puppet.";
+          const result = m.result || {};
+          const wasAdjust = pendingTimerAdjust;
+          pendingTimerCancel = false; pendingTimerStatus = null;
+          if (Object.prototype.hasOwnProperty.call(result, "timerState")) {
+            pendingTimerId = null; pendingTimerAdjust = false; lastTimerError = null;
+            setRemoteTimerState(result.timerState && typeof result.timerState === "object" ? clone(result.timerState) : null);
+            if (remoteTimerState && (remoteTimerState.status === "expired" || remoteTimerState.status === "cancelled")) attachedTimer = null;
+            else if (result.timer) {
+              const checked = TIMER.sanitiseTimer(result.timer);
+              if (checked) {
+                attachedTimer = checked;
+                if (wasAdjust) {
+                  draft.durationMs = checked.durationMs;
+                  draft.preset = checked.preset;
+                  draft.style = checked.style ? clone(checked.style) : TIMER.presetStyle(checked.preset);
+                  customDuration.value = String(Math.round(checked.durationMs / 1000));
+                  refreshAppearanceOptions(); syncCustomInputs(); refreshTimerPreview(); savePrefs();
+                }
+              }
+            }
+          } else if (pendingTimerId) {
+            pendingTimerId = null; pendingTimerAdjust = false;
+            setRemoteTimerState({ status: "active", timerId: attachedTimer?.id || null, deadlineAt: null });
+          }
+          refreshTimerControls(); refreshTimerStatus();
+        } else if (["queued", "pending", "timeout"].includes(m.status)) {
+          status.textContent = "Saved locally — pending delivery. Waiting for Puppet confirmation; delivery retries automatically.";
+          if (pendingTimerCancel) {
+            pendingTimerStatus = { label: "Cancelled", detail: "Timer removal saved locally — awaiting Puppet confirmation. Blindness remains active.", tone: "cancelled" };
             refreshTimerStatus();
-          }else{
-            pendingTimerStatus=null;
-            if(pendingTimerId)setTimerStatus("Awaiting confirmation","Saved locally — awaiting Puppet confirmation. Delivery retries automatically.","awaiting-confirmation");
+          } else {
+            pendingTimerStatus = null;
+            if (pendingTimerId) {
+              setTimerStatus(pendingTimerAdjust ? "Updating timer" : "Awaiting confirmation",
+                pendingTimerAdjust ? "Saved locally — awaiting Puppet confirmation of the timer adjustment." : "Saved locally — awaiting Puppet confirmation. Delivery retries automatically.",
+                pendingTimerAdjust ? "updating" : "awaiting-confirmation");
+            }
           }
-        }else{
-          status.textContent="Could not apply Blindness: "+(m.error?.message||m.status);
-          pendingTimerStatus=null;
-          if(pendingTimerCancel){pendingTimerCancel=false;lastTimerError=m.error?.message||m.status||"rejected";refreshTimerControls();refreshTimerStatus();}
-          else if(pendingTimerId||attachedTimer){
-            pendingTimerId=null;lastTimerError=m.error?.message||m.status||"rejected";
-            attachedTimer=null;refreshTimerControls();refreshTimerStatus();
+        } else {
+          pendingSetRequestId = null;
+          status.textContent = "Could not apply Blindness: " + (m.error?.message || m.status);
+          pendingTimerStatus = null;
+          if (pendingTimerCancel) {
+            pendingTimerCancel = false;
+            lastTimerError = m.error?.message || m.status || "rejected";
+            refreshTimerControls(); refreshTimerStatus();
+          } else if (pendingTimerId || attachedTimer) {
+            pendingTimerId = null; pendingTimerAdjust = false;
+            lastTimerError = m.error?.message || m.status || "rejected";
+            attachedTimer = null;
+            refreshTimerControls(); refreshTimerStatus();
           }
         }
       });
-      const offStatus=context.onParticipantStatus(p=>{
-        if(!p||p.id!==selectedId)return;
-        const hasMeta=p.metadata&&Object.prototype.hasOwnProperty.call(p.metadata,"blindnessTimer");
-        const meta=hasMeta?p.metadata.blindnessTimer:undefined;
-        if(hasMeta&&(meta===null||meta===undefined)){
-          if(!pendingTimerId){remoteTimerState=null;refreshTimerControls();refreshTimerStatus();}
-        }else if(meta&&typeof meta==="object"){
-          remoteTimerState=clone(meta);pendingTimerStatus=null;
-          if(remoteTimerState.status==="expired"||remoteTimerState.status==="cancelled")attachedTimer=null;
-          if(remoteTimerState.status==="active"&&attachedTimer===null&&p.bonded){
-            const record=context.getControlState?.("blindness",p.id);
-            const savedTimer=record&&record.enabled===true&&record.payload?TIMER.sanitiseTimer(record.payload.timer):null;
-            if(savedTimer)attachedTimer=savedTimer;
+
+      const offStatus = context.onParticipantStatus(p => {
+        if (!p || p.id !== selectedId) return;
+        const hasMeta = p.metadata && Object.prototype.hasOwnProperty.call(p.metadata, "blindnessTimer");
+        const meta = hasMeta ? p.metadata.blindnessTimer : undefined;
+        if (hasMeta && (meta === null || meta === undefined)) {
+          if (!pendingTimerId) { setRemoteTimerState(null); refreshTimerControls(); refreshTimerStatus(); }
+        } else if (meta && typeof meta === "object") {
+          // Ignore stale presence for an older revision, or a different timer
+          // when there is no newer revision proving that the timer changed.
+          // A newer revision is authoritative even when it carries a fresh
+          // timer ID (for example after an adjustment whose response was lost).
+          const incomingRevision = Number(meta.controlRevision);
+          const knownRevision = remoteTimerState ? Number(remoteTimerState.controlRevision) : NaN;
+          const hasRevisions = Number.isFinite(incomingRevision) && Number.isFinite(knownRevision);
+          const revisionStale = hasRevisions && incomingRevision < knownRevision;
+          const revisionNewer = hasRevisions && incomingRevision > knownRevision;
+          const timerChanged = !!(meta.status === "active" && remoteTimerState && remoteTimerState.status === "active" &&
+            meta.timerId && remoteTimerState.timerId && meta.timerId !== remoteTimerState.timerId);
+          const timerStale = timerChanged && !revisionNewer;
+          const endedOther = (meta.status === "expired" || meta.status === "cancelled") && attachedTimer &&
+            meta.timerId && attachedTimer.id && meta.timerId !== attachedTimer.id && !revisionNewer;
+          if (revisionStale || timerStale || endedOther) {
+            refreshTimerStatus();
+          } else {
+            setRemoteTimerState(clone(meta));
+            pendingTimerStatus = null;
+            if (remoteTimerState.status === "expired" || remoteTimerState.status === "cancelled") {
+              attachedTimer = null;
+              if (pendingTimerId) { pendingTimerId = null; pendingTimerAdjust = false; }
+            }
+            if (remoteTimerState.status === "active" && p.bonded) {
+              const record = context.getControlState?.("blindness", p.id);
+              const savedTimer = record && record.enabled === true && record.payload ? TIMER.sanitiseTimer(record.payload.timer) : null;
+              if (savedTimer && savedTimer.id === remoteTimerState.timerId) {
+                attachedTimer = savedTimer;
+              } else if (attachedTimer && remoteTimerState.timerId && attachedTimer.id !== remoteTimerState.timerId) {
+                // Adopt the newer active timer ID even if the control record
+                // has not caught up with this presence yet.
+                const base = attachedTimer;
+                const preset = TIMER.PRESET_NAMES.includes(base.preset) ? base.preset : "classic";
+                attachedTimer = {
+                  enabled: true,
+                  id: remoteTimerState.timerId,
+                  durationMs: Number(remoteTimerState.durationMs) || base.durationMs,
+                  preset,
+                  style: clone(base.style || TIMER.presetStyle(preset))
+                };
+              } else if (!attachedTimer && savedTimer) {
+                attachedTimer = savedTimer;
+              }
+              // The authoritative presence matches the timer operation we are
+              // waiting for: clear the local pending marker so the confirmed
+              // remaining time is shown even if the response is delayed/lost.
+              if (pendingTimerId && remoteTimerState.timerId &&
+                  String(pendingTimerId) === String(remoteTimerState.timerId)) {
+                pendingTimerId = null; pendingTimerAdjust = false; lastTimerError = null;
+              }
+              if (pendingTimerCancel) { pendingTimerCancel = false; }
+            }
+            refreshTimerControls(); refreshTimerStatus();
           }
-          refreshTimerControls();refreshTimerStatus();
         }
-        if(!!p.bonded!==lastBonded)load(p);
+        if (!!p.bonded !== lastBonded) load(p);
         else refreshTimerStatus();
       });
       load(context.getSelectedParticipant());
-      return()=>{resetTicker();offStatus?.();off?.();offResponse?.();style.remove();};
+      return () => { resetTicker(); offStatus?.(); off?.(); offResponse?.(); style.remove(); };
     }
   });
   console.info("[Puppet Client Blindness] browser interface control registered.");
@@ -2439,15 +2928,20 @@
   ROOT.PuppetClientControlPanel.registerControl({
     id: "text-overlay",
     title: "Text Overlay",
-    description: "Design a message, save reusable overlays and display one on the selected Puppet's screen.",
+    description: "Design messages, save reusable overlays and display several independent overlays on the selected Puppet's screen.",
     keywords: ["text", "overlay", "screen", "message", "font", "colour", "color", "position", "saved", "preset", "template"],
 
     mount(context, workspace) {
       let selectedId = null;
       let selectedBonded = false;
-      let confirmed = defaults();
+      let confirmed = SHARED.buildOverlayState([]);
       let draft = defaults();
       let dirty = false;
+      let editingInstanceId = null;
+      let instanceCounter = 0;
+      let activeRows = [];
+      const activePreviewNodes = new Map();
+      let activePreviewWarned = false;
       let pending = null;
       const pendingBlocked = () => !!pending && !pending.timedOut && !pending.queued;
       let syncRequestedFor = null;
@@ -2464,6 +2958,9 @@
       let watermarkUnsupported = false;
       let watermarkSyncRequestedFor = null;
       let watermarkPreviewVisible = false;
+      let watermarkDraftDirty = false;
+      let watermarkPendingDraft = null;
+      let previewObserver = null;
       const make = (tag, className, value) => {
         const node = document.createElement(tag);
         if (className) node.className = className;
@@ -2534,6 +3031,18 @@
       .lto-watermark-preview{position:relative;width:100%;max-width:420px;aspect-ratio:16/9;margin-inline:auto;overflow:hidden;background:#000;border:1px solid var(--pc-border-strong);border-radius:8px}
       .lto-watermark-preview[hidden]{display:none}
       .lto-watermark-preview-layer{will-change:transform}
+      .lto-active-list{display:grid;gap:5px;min-width:0}
+      .lto-active-row{display:flex;align-items:center;gap:7px;min-width:0;flex-wrap:wrap;padding:7px 8px;border:1px solid var(--pc-border);border-radius:8px;background:var(--pc-surface-2)}
+      .lto-active-row[data-editing="true"]{border-color:var(--pc-border-accent);background:var(--pc-surface-active)}
+      .lto-active-copy{flex:1 1 140px;min-width:0;display:grid;gap:2px}
+      .lto-active-text{font-size:12px;font-weight:600;color:var(--pc-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .lto-active-meta{font-size:10px;color:var(--pc-text-3);overflow-wrap:anywhere}
+      .lto-active-row-actions{display:flex;align-items:center;gap:5px;flex:0 0 auto}
+      .lto-active-row-actions .pc-toggle{width:16px;height:16px;min-height:16px}
+      .lto-active-preview{position:relative;width:100%;max-width:420px;aspect-ratio:16/9;margin-inline:auto;overflow:hidden;background:#000;border:1px solid var(--pc-border-strong);border-radius:8px}
+      .lto-active-preview-item{position:absolute;white-space:pre-wrap;overflow-wrap:anywhere;pointer-events:none;user-select:none}
+      .lto-overlap-warning{margin:0;padding:7px 9px;border:1px solid var(--pc-warning-border,var(--pc-border-strong));border-radius:7px;background:var(--pc-warning-bg,var(--pc-surface-2));color:var(--pc-warning,var(--pc-text-2));font-size:10.5px;line-height:1.45}
+      .lto-overlap-warning[hidden]{display:none}
       @media(max-width:420px){.lto-fields,.lto-advanced-grid{grid-template-columns:1fr}.lto-actions,.lto-wm-actions{grid-template-columns:1fr 1fr}.lto-card{padding:11px}.lto-saved-row{flex-wrap:wrap}.lto-saved-actions{margin-left:6px}}
       `;
 
@@ -2742,6 +3251,33 @@
       layoutGroup.append(make("div", "lto-group-title", "Position & layout"), positionField, horizontalField, verticalField);
       compose.append(contentGroup, appearanceGroup, layoutGroup, advanced);
 
+      // Active messages: independent overlay instances on the Puppet's screen.
+      const activeCard = make("section", "lto-card lto-active-card");
+      const activeHead = make("div", "lto-heading-row");
+      const activeTitle = make("div");
+      activeTitle.append(make("div", "lto-kicker", "On the screen"), make("div", "lto-heading", "Active messages"));
+      const activeCount = make("span", "lto-caption", "0 messages");
+      activeHead.append(activeTitle, activeCount);
+      const activeHint = make("p", "lto-caption", "Each message has its own text, placement and style. Adding a message keeps the others. Edit or remove one message without affecting the rest.");
+      const activeListEl = make("div", "lto-active-list");
+      const overlapWarning = make("p", "lto-overlap-warning", "");
+      overlapWarning.hidden = true;
+      const activePreview = make("div", "lto-active-preview");
+      activePreview.setAttribute("aria-label", "Combined preview of active text messages");
+      const activeActions = make("div", "lto-actions");
+      const addMessageButton = make("button", "pc-button pc-button--primary pc-button--compact", "Add message");
+      addMessageButton.type = "button";
+      addMessageButton.title = "Add the editor text as a new active message without replacing other messages";
+      const updateMessageButton = make("button", "pc-button pc-button--compact", "Update message");
+      updateMessageButton.type = "button";
+      updateMessageButton.title = "Update the active message that is being edited";
+      updateMessageButton.hidden = true;
+      const cancelEditButton = make("button", "pc-button pc-button--ghost pc-button--compact", "Cancel edit");
+      cancelEditButton.type = "button";
+      cancelEditButton.hidden = true;
+      activeActions.append(addMessageButton, updateMessageButton, cancelEditButton);
+      activeCard.append(activeHead, activeHint, activeListEl, overlapWarning, activePreview, activeActions);
+
       // Compact saved overlay list.
       const savedCard = make("section", "lto-card lto-saved");
       const savedHead = make("div", "lto-heading-row");
@@ -2761,7 +3297,7 @@
       editHint.hidden = true;
       const savedList = make("div", "lto-saved-list");
       savedCard.append(savedHead, editHint, savedList,
-        make("p", "lto-caption", "Click a name to load it, Edit to change it, or Apply to send it to the selected Puppet."));
+        make("p", "lto-caption", "Click a name to load it, Edit to change it, or Apply to add it as another active message."));
 
       const previewCard = make("section", "lto-card");
       const previewHead = make("div", "lto-card-head");
@@ -2874,7 +3410,7 @@
 
       const status = make("p", "lto-status", "Choose an online Puppet to synchronise Text Overlay.");
       status.setAttribute("aria-live", "polite");
-      messagesPanel.append(savedCard, compose, previewCard);
+      messagesPanel.append(activeCard, compose, savedCard, previewCard);
       watermarkPanel.appendChild(watermarkCard);
       const statusBar = make("div", "lto-statusbar");
       statusBar.appendChild(status);
@@ -2915,6 +3451,288 @@
       function newOverlayId() {
         savedCounter += 1;
         return "ov-" + Date.now().toString(36) + "-" + savedCounter.toString(36);
+      }
+
+      function newInstanceId() {
+        const used = new Set((confirmed.overlays || []).map(item => item.id));
+        let id = "";
+        do {
+          instanceCounter += 1;
+          id = "msg-" + Date.now().toString(36) + "-" + instanceCounter.toString(36);
+        } while (used.has(id));
+        return id;
+      }
+
+      const OVERLAY_FIELDS = Object.keys(defaults());
+      function configFromState(state) {
+        const config = {};
+        for (const key of OVERLAY_FIELDS) config[key] = state && state[key] !== undefined ? state[key] : defaults()[key];
+        config.enabled = !!(state && state.enabled === true);
+        return config;
+      }
+
+      function stateFromResult(result) {
+        if (!result || typeof result !== "object" || Array.isArray(result)) return null;
+        if (Array.isArray(result.overlays)) {
+          const state = SHARED.sanitiseOverlayState(result);
+          return state && Array.isArray(state.overlays) ? state : null;
+        }
+        const single = normalise(result);
+        if (!single) return null;
+        if (!single.enabled && !single.text.trim()) return SHARED.buildOverlayState([]);
+        const id = SHARED.validInstanceId(result.id) ? result.id : "primary";
+        return SHARED.buildOverlayState([{ id, ...single }]);
+      }
+
+      function collectionPayload(list) {
+        const clean = [];
+        const seen = new Set();
+        for (const item of list || []) {
+          if (!item || !SHARED.validInstanceId(item.id) || seen.has(item.id)) return null;
+          const config = normalise({ ...item, enabled: item.enabled === true });
+          if (!config || !config.text.trim()) return null;
+          seen.add(item.id);
+          clean.push({ id: item.id, ...config });
+        }
+        return SHARED.buildOverlayState(clean);
+      }
+
+      function overlapsExisting(overlays, candidate) {
+        return overlays.some(item => item && item.enabled === true && SHARED.overlaysOverlap(item, candidate));
+      }
+
+      function placeWithoutOverlap(overlays, config) {
+        const active = overlays.filter(item => item && item.enabled === true);
+        if (!overlapsExisting(active, config)) return { config, moved: false };
+        const positions = Object.keys(SHARED.POSITIONS);
+        const used = new Set(active.map(item => item.position));
+        for (const position of positions) {
+          if (used.has(position)) continue;
+          const candidate = normalise({ ...config, position, offsetX: 0, offsetY: 0, enabled: true });
+          if (candidate && !overlapsExisting(active, candidate)) {
+            return { config: candidate, moved: true, position };
+          }
+        }
+        for (const position of positions) {
+          for (const offsetX of [0, -18, 18]) {
+            for (const offsetY of [0, -18, 18]) {
+              if (offsetX === 0 && offsetY === 0) continue;
+              const candidate = normalise({ ...config, position, offsetX, offsetY, enabled: true });
+              if (candidate && !overlapsExisting(active, candidate)) {
+                return { config: candidate, moved: true, position };
+              }
+            }
+          }
+        }
+        return { config, moved: false };
+      }
+
+      function shortText(value) {
+        const line = String(value || "").split(/\r?\n/).map(part => part.trim()).find(Boolean) || "message";
+        const chars = Array.from(line);
+        return chars.length > 20 ? chars.slice(0, 20).join("") + "…" : line;
+      }
+
+      function renderActivePreview() {
+        const active = (confirmed.overlays || []).filter(item => item.enabled === true && String(item.text || "").trim());
+        const display = active.map(item =>
+          editingInstanceId === item.id ? { ...configFromState(item), ...draft, enabled: true, id: item.id } : item);
+        const ids = new Set(display.map(item => item.id));
+        for (const [id, node] of [...activePreviewNodes]) {
+          if (!ids.has(id)) {
+            try { node.remove?.(); } catch {}
+            activePreviewNodes.delete(id);
+          }
+        }
+        const height = activePreview.clientHeight || 180;
+        const scale = Math.max(0.3, height / 720);
+        for (const item of display) {
+          let node = activePreviewNodes.get(item.id);
+          if (!node) {
+            node = make("div", "lto-active-preview-item");
+            node.setAttribute("data-overlay-id", item.id);
+            activePreview.appendChild(node);
+            activePreviewNodes.set(item.id, node);
+          }
+          const config = SHARED.sanitiseOverlay(item);
+          const { styles, coords } = SHARED.textStyles(config, height, scale);
+          Object.assign(node.style, styles);
+          node.textContent = item.text;
+          node.style.left = coords.x + "%";
+          node.style.top = coords.y + "%";
+          node.style.transform = "translate(" + coords.tx + "," + coords.ty + ")";
+        }
+      }
+
+      function renderActiveEditorButtons() {
+        const editing = !!editingInstanceId && (confirmed.overlays || []).some(item => item.id === editingInstanceId);
+        if (!editing && editingInstanceId) editingInstanceId = null;
+        updateMessageButton.hidden = !editing;
+        cancelEditButton.hidden = !editing;
+        addMessageButton.disabled = pendingBlocked() || !selectedBonded || !draft.text.trim();
+        updateMessageButton.disabled = pendingBlocked() || !selectedBonded || !draft.text.trim();
+        cancelEditButton.disabled = pendingBlocked();
+      }
+
+      function renderActiveList() {
+        const overlays = Array.isArray(confirmed.overlays) ? confirmed.overlays : [];
+        activeRows = [];
+        activeListEl.replaceChildren();
+        if (!overlays.length) {
+          activeListEl.appendChild(make("p", "lto-saved-empty", "No active messages yet. Write text below and press Add message."));
+        } else {
+          for (const item of overlays) {
+            const row = make("div", "lto-active-row");
+            row.setAttribute("data-overlay-id", item.id);
+            if (editingInstanceId === item.id) row.setAttribute("data-editing", "true");
+            const copy = make("div", "lto-active-copy");
+            copy.append(
+              make("div", "lto-active-text", shortText(item.text)),
+              make("div", "lto-active-meta", item.position + " · " + item.fontSize + "% · " + item.opacity + "% opacity · " + (item.enabled ? "On" : "Off"))
+            );
+            const rowActions = make("span", "lto-active-row-actions");
+            const toggle = make("input", "pc-toggle");
+            toggle.type = "checkbox";
+            toggle.checked = item.enabled === true;
+            toggle.setAttribute("aria-label", "Turn message on or off");
+            toggle.title = item.enabled ? "Turn this message off without removing it" : "Turn this message on";
+            toggle.addEventListener("change", () => toggleActiveInstance(item.id, toggle.checked === true));
+            const edit = make("button", "pc-button pc-button--ghost pc-button--compact lto-mini", "Edit");
+            edit.type = "button";
+            edit.title = "Edit this active message without changing the others";
+            edit.addEventListener("click", () => editActiveInstance(item));
+            const remove = make("button", "pc-button pc-button--danger pc-button--compact lto-mini", "Remove");
+            remove.type = "button";
+            remove.title = "Remove this message without changing the others";
+            remove.addEventListener("click", () => removeActiveInstance(item.id));
+            rowActions.append(toggle, edit, remove);
+            row.append(copy, rowActions);
+            activeListEl.appendChild(row);
+            activeRows.push({ id: item.id, toggle, edit, remove });
+          }
+        }
+        activeCount.textContent = overlays.length + (overlays.length === 1 ? " message" : " messages");
+        const active = overlays.filter(item => item.enabled === true && String(item.text || "").trim());
+        const pairs = [];
+        for (let left = 0; left < active.length; left += 1) {
+          for (let right = left + 1; right < active.length; right += 1) {
+            if (SHARED.overlaysOverlap(active[left], active[right])) pairs.push([active[left], active[right]]);
+          }
+        }
+        if (pairs.length) {
+          overlapWarning.hidden = false;
+          overlapWarning.textContent = "Some messages overlap: " + pairs.map(([a, b]) =>
+            "\"" + shortText(a.text) + "\" and \"" + shortText(b.text) + "\"").join(", ") +
+            ". Change their placement or offsets if this is not intended.";
+        } else {
+          overlapWarning.hidden = true;
+          overlapWarning.textContent = "";
+        }
+        renderActivePreview();
+        renderActiveEditorButtons();
+      }
+
+      function refreshActiveButtons() {
+        for (const item of activeRows) {
+          item.toggle.disabled = pendingBlocked() || !selectedBonded;
+          item.edit.disabled = pendingBlocked() || !selectedBonded;
+          item.remove.disabled = pendingBlocked() || !selectedBonded;
+        }
+        renderActiveEditorButtons();
+      }
+
+      function sendCollection(list, action, note) {
+        const payload = collectionPayload(list);
+        if (!payload) {
+          status.textContent = "Check the message text and settings before sending.";
+          return;
+        }
+        send("textOverlay.set", payload, action, note);
+      }
+
+      function addActiveFromConfig(config, action, note) {
+        const peer = context.getSelectedParticipant();
+        if (!peer?.bonded) {
+          status.textContent = "The Puppet tether is not verified. No change was sent.";
+          return;
+        }
+        if (pendingBlocked()) {
+          status.textContent = "A Text Overlay change is already awaiting confirmation.";
+          return;
+        }
+        const single = normalise({ ...config, enabled: true });
+        if (!single || !String(single.text || "").trim()) {
+          status.textContent = "Write some text before adding a message.";
+          return;
+        }
+        const existing = (confirmed.overlays || []).slice();
+        const placed = placeWithoutOverlap(existing, single);
+        const instance = { id: newInstanceId(), ...placed.config, enabled: true };
+        if (placed.moved) {
+          draft = { ...placed.config, enabled: confirmed.enabled };
+          syncForm();
+          renderPreview();
+        }
+        const suffix = placed.moved ? " Placed at " + placed.position + " to avoid overlap." : (note || "");
+        sendCollection([...existing, instance], action || "add", suffix);
+      }
+
+      function toggleActiveInstance(id, enabled) {
+        const next = (confirmed.overlays || []).map(item =>
+          item.id === id ? { ...item, enabled: enabled === true } : { ...item });
+        sendCollection(next, enabled ? "enable-message" : "disable-message");
+      }
+
+      function removeActiveInstance(id) {
+        const existing = confirmed.overlays || [];
+        const next = existing.filter(item => item.id !== id);
+        if (next.length === existing.length) return;
+        if (editingInstanceId === id) editingInstanceId = null;
+        sendCollection(next, "remove-message");
+      }
+
+      function editActiveInstance(instance) {
+        if (pendingBlocked()) {
+          status.textContent = "Wait for the current Text Overlay change to finish before editing a message.";
+          return;
+        }
+        const config = normalise({ ...instance, enabled: true });
+        if (!config) return;
+        editingInstanceId = instance.id;
+        draft = { ...config, enabled: confirmed.enabled };
+        dirty = true;
+        syncForm();
+        renderPreview();
+        renderActiveList();
+        status.textContent = "Editing active message. Change the text or settings, then press Update message.";
+      }
+
+      function updateEditingInstance() {
+        const peer = context.getSelectedParticipant();
+        if (!peer?.bonded) {
+          status.textContent = "The Puppet tether is not verified. No change was sent.";
+          return;
+        }
+        if (pendingBlocked()) {
+          status.textContent = "A Text Overlay change is already awaiting confirmation.";
+          return;
+        }
+        const targetId = editingInstanceId;
+        if (!targetId) return;
+        const config = normalise({ ...readDraft(), enabled: true });
+        if (!config || !config.text.trim()) {
+          status.textContent = "Write some text before updating a message.";
+          return;
+        }
+        const existing = confirmed.overlays || [];
+        if (!existing.some(item => item.id === targetId)) {
+          editingInstanceId = null;
+          renderActiveList();
+          status.textContent = "That message was removed. Add a new message instead.";
+          return;
+        }
+        const next = existing.map(item => item.id === targetId ? { id: targetId, ...config } : item);
+        sendCollection(next, "update-message");
       }
 
       function clearDeleteTimer() {
@@ -2962,26 +3780,30 @@
         previewText.style.transform = "translate(" + coords.tx + "," + coords.ty + ")";
       }
 
+      function syncWatermarkLabels() {
+        wmFontSize.value.textContent = watermarkDraft.fontSize + "%";
+        wmOpacity.value.textContent = watermarkDraft.opacity + "%";
+        wmAngle.value.textContent = watermarkDraft.angle + "°";
+        wmSpacingX.value.textContent = watermarkDraft.spacingX + "%";
+        wmSpacingY.value.textContent = watermarkDraft.spacingY + "%";
+        wmOffsetX.value.textContent = watermarkDraft.offsetX + "%";
+        wmOffsetY.value.textContent = watermarkDraft.offsetY + "%";
+      }
+
       function syncWatermarkForm() {
         wmTextInput.value = watermarkDraft.text;
         wmCounter.textContent = Array.from(watermarkDraft.text).length + " / " + SHARED.MAX_WATERMARK_TEXT_CHARS;
         wmColorInput.value = watermarkDraft.color;
         wmFontSize.input.value = String(watermarkDraft.fontSize);
-        wmFontSize.value.textContent = watermarkDraft.fontSize + "%";
         wmOpacity.input.value = String(watermarkDraft.opacity);
-        wmOpacity.value.textContent = watermarkDraft.opacity + "%";
         wmAngle.input.value = String(watermarkDraft.angle);
-        wmAngle.value.textContent = watermarkDraft.angle + "°";
         wmSpacingX.input.value = String(watermarkDraft.spacingX);
-        wmSpacingX.value.textContent = watermarkDraft.spacingX + "%";
         wmSpacingY.input.value = String(watermarkDraft.spacingY);
-        wmSpacingY.value.textContent = watermarkDraft.spacingY + "%";
         wmWeight.input.value = watermarkDraft.weight;
         wmEffect.input.value = watermarkDraft.effect;
         wmOffsetX.input.value = String(watermarkDraft.offsetX);
-        wmOffsetX.value.textContent = watermarkDraft.offsetX + "%";
         wmOffsetY.input.value = String(watermarkDraft.offsetY);
-        wmOffsetY.value.textContent = watermarkDraft.offsetY + "%";
+        syncWatermarkLabels();
       }
 
       function readWatermarkDraft() {
@@ -3038,6 +3860,8 @@
 
       function setWatermarkDraftFromForm() {
         watermarkDraft = readWatermarkDraft();
+        watermarkDraftDirty = true;
+        syncWatermarkLabels();
         renderWatermarkPreview();
         renderWatermarkButtons();
       }
@@ -3059,6 +3883,7 @@
             : "Check the watermark text and settings before sending.";
           return;
         }
+        watermarkPendingDraft = SHARED.normaliseWatermark(payload);
         try {
           const requestId = context.sendCommand("textOverlay.watermark.set", payload, peer.id);
           pending = { requestId: String(requestId), action, peerId: String(peer.id), kind: "watermark" };
@@ -3086,7 +3911,11 @@
 
       function watermarkToggle() {
         const enable = !confirmedWatermark.enabled;
-        if (enable && !watermarkDraft.text.trim()) {
+        watermarkDraft = readWatermarkDraft();
+        watermarkDraftDirty = true;
+        syncWatermarkLabels();
+        renderWatermarkPreview();
+        if (enable && !String(watermarkDraft.text || "").trim()) {
           status.textContent = "Enter watermark text first.";
           return;
         }
@@ -3096,6 +3925,8 @@
 
       function restoreWatermarkDefaults() {
         watermarkDraft = SHARED.watermarkDefaults();
+        watermarkDraftDirty = false;
+        watermarkPendingDraft = null;
         syncWatermarkForm();
         renderWatermarkPreview();
         renderWatermarkRemote();
@@ -3145,7 +3976,7 @@
           apply.type = "button";
           apply.disabled = pendingBlocked() || !selectedBonded;
           apply.title = selectedBonded
-            ? "Send this saved overlay to the selected Puppet"
+            ? "Add this saved overlay as a new active message on the selected Puppet"
             : "Select a verified Puppet before applying a saved overlay.";
           apply.addEventListener("click", () => applySaved(entry));
           actionsHost.appendChild(apply);
@@ -3204,23 +4035,27 @@
           return;
         }
         editingId = entry.id;
+        editingInstanceId = null;
         nameInput.value = entry.name;
         draft = { ...entry.config, enabled: confirmed.enabled };
         dirty = true;
         syncForm();
         renderPreview();
         renderSavedList();
+        renderActiveList();
         status.textContent = "Editing saved overlay \"" + entry.name + "\". Press Update to save the changes.";
       }
 
       function startNewOverlay() {
         editingId = null;
+        editingInstanceId = null;
         nameInput.value = "";
         draft = defaults();
         dirty = false;
         syncForm();
         renderPreview();
         renderSavedList();
+        renderActiveList();
         status.textContent = "New overlay. Write text and press Save new to keep it in the list.";
       }
 
@@ -3266,6 +4101,7 @@
           status.textContent = "This saved overlay has no text to send.";
           return;
         }
+        editingInstanceId = null;
         draft = { ...entry.config, enabled: confirmed.enabled };
         syncForm();
         renderPreview();
@@ -3274,18 +4110,22 @@
           renderButtons();
           return;
         }
-        send("textOverlay.set", next, "apply-saved");
+        addActiveFromConfig(next, "apply-saved");
       }
 
       function renderConfirmed() {
+        const active = (confirmed.overlays || []).filter(item => item.enabled === true && String(item.text || "").trim());
         if (!remoteKnown) {
           confirmedLabel.textContent = "Puppet state has not been received yet.";
+        } else if (confirmed.enabled) {
+          confirmedLabel.textContent = active.length > 1
+            ? "Puppet confirmed: " + active.length + " overlays ON."
+            : "Puppet confirmed: overlay ON · " + Array.from((active[0] || confirmed).text || "").length + " characters.";
         } else {
-          confirmedLabel.textContent = confirmed.enabled
-            ? "Puppet confirmed: overlay ON · " + Array.from(confirmed.text).length + " characters."
-            : "Puppet confirmed: overlay OFF.";
+          confirmedLabel.textContent = "Puppet confirmed: overlay OFF.";
         }
         liveToggle.checked = confirmed.enabled;
+        renderActiveList();
         renderButtons();
       }
 
@@ -3307,6 +4147,7 @@
           input.disabled = pendingBlocked();
         }
         refreshSavedButtons();
+        refreshActiveButtons();
         renderWatermarkButtons();
       }
 
@@ -3358,6 +4199,7 @@
         draft = readDraft();
         dirty = true;
         renderPreview();
+        if (editingInstanceId) renderActivePreview();
         renderButtons();
       }
 
@@ -3379,9 +4221,10 @@
           dirty = false;
           pending = null;
           editingId = null;
+          editingInstanceId = null;
           deleteArmedId = null;
           clearDeleteTimer();
-          confirmed = defaults();
+          confirmed = SHARED.buildOverlayState([]);
           draft = defaults();
           nameInput.value = "";
           syncForm();
@@ -3391,6 +4234,8 @@
           watermarkKnown = false;
           watermarkUnsupported = false;
           watermarkSyncRequestedFor = null;
+          watermarkDraftDirty = false;
+          watermarkPendingDraft = null;
           confirmedWatermark = SHARED.watermarkDefaults();
           watermarkDraft = SHARED.watermarkDefaults();
           syncWatermarkForm();
@@ -3414,7 +4259,7 @@
         }
       }
 
-      function send(command, payload, action) {
+      function send(command, payload, action, note) {
         const peer = context.getSelectedParticipant();
         if (!peer?.bonded) {
           status.textContent = "The Puppet tether is not verified. No change was sent.";
@@ -3425,7 +4270,11 @@
           return;
         }
 
-        const nextPayload = command === "textOverlay.clear" ? {} : normalise(payload);
+        const nextPayload = command === "textOverlay.clear"
+          ? {}
+          : (payload && Array.isArray(payload.overlays)
+            ? SHARED.normaliseOverlayPayload(payload)
+            : normalise(payload));
         if (command !== "textOverlay.clear" && !nextPayload) {
           status.textContent = "Check the text and settings before sending.";
           return;
@@ -3434,7 +4283,7 @@
         try {
           const requestId = context.sendCommand(command, nextPayload, peer.id);
           pending = { requestId: String(requestId), action, peerId: String(peer.id) };
-          status.textContent = "Waiting for Puppet confirmation…";
+          status.textContent = "Waiting for Puppet confirmation…" + (note || "");
           renderButtons();
         } catch (error) {
           status.textContent = "The Puppet did not confirm the change: " +
@@ -3458,23 +4307,53 @@
 
       function sendToggle() {
         const enabled = !confirmed.enabled;
-        // Turning on applies the local draft. Turning off changes only the
-        // last Puppet-confirmed state; un-applied edits require the Apply button.
-        const next = enabled
-          ? { ...draft, enabled: true }
-          : { ...confirmed, enabled: false };
-        if (enabled && !next.text.trim()) {
-          liveToggle.checked = confirmed.enabled;
-          status.textContent = "Write your text first, then turn the overlay on.";
-          return;
+        const existing = (confirmed.overlays || []).slice();
+        if (enabled) {
+          if (!existing.length) {
+            const next = normalise({ ...readDraft(), enabled: true });
+            if (!next || !String(next.text || "").trim()) {
+              liveToggle.checked = confirmed.enabled;
+              status.textContent = "Write your text first, then turn the overlay on.";
+              return;
+            }
+            draft = { ...next, enabled: confirmed.enabled };
+            syncForm();
+            renderPreview();
+            addActiveFromConfig(next, "on");
+            liveToggle.checked = confirmed.enabled;
+            return;
+          }
+          const next = existing.map(item => ({ ...item, enabled: true }));
+          sendCollection(next, "on");
+        } else {
+          if (existing.length) {
+            sendCollection(existing.map(item => ({ ...item, enabled: false })), "off");
+          } else {
+            send("textOverlay.set", { ...confirmed, enabled: false }, "off");
+          }
         }
-        send("textOverlay.set", next, enabled ? "on" : "off");
         liveToggle.checked = confirmed.enabled;
       }
 
       function applyChanges() {
-        const next = { ...draft, enabled: true };
-        send("textOverlay.set", next, "apply");
+        if (editingInstanceId) {
+          updateEditingInstance();
+          return;
+        }
+        const existing = confirmed.overlays || [];
+        if (existing.length === 1) {
+          const config = normalise({ ...readDraft(), enabled: true });
+          if (!config || !config.text.trim()) {
+            status.textContent = "Write some text before applying a message.";
+            return;
+          }
+          sendCollection([{ id: existing[0].id, ...config }], "apply");
+          return;
+        }
+        if (!existing.length) {
+          liveToggle.checked = confirmed.enabled;
+        }
+        addActiveFromConfig(readDraft(), "apply");
       }
 
       function clearOverlay() {
@@ -3514,6 +4393,7 @@
         if (message.status !== "ok") {
           if (kind === "watermark") {
             watermarkUnsupported = message.status === "unsupported";
+            watermarkPendingDraft = null;
             const errorText = message.error?.message || message.status || "unknown error";
             status.textContent = message.status === "unsupported"
               ? "This Puppet's client does not support the screen watermark. Update Puppet Client on the Puppet's account."
@@ -3538,11 +4418,18 @@
             updateAvailability(context.getSelectedParticipant());
             return;
           }
+          const sentKey = watermarkPendingDraft ? JSON.stringify(SHARED.sanitiseWatermark(watermarkPendingDraft)) : null;
+          const currentKey = JSON.stringify(SHARED.sanitiseWatermark(watermarkDraft));
+          const keepEdits = watermarkDraftDirty && (action === "sync" || (sentKey !== null && currentKey !== sentKey));
           confirmedWatermark = SHARED.sanitiseWatermark(message.result);
           watermarkKnown = true;
           watermarkUnsupported = false;
-          watermarkDraft = { ...confirmedWatermark };
-          syncWatermarkForm();
+          watermarkPendingDraft = null;
+          if (!keepEdits) {
+            watermarkDraft = { ...confirmedWatermark };
+            watermarkDraftDirty = false;
+            syncWatermarkForm();
+          }
           renderWatermarkPreview();
           renderWatermarkRemote();
           status.textContent = action === "on"
@@ -3556,7 +4443,7 @@
           return;
         }
 
-        const next = normalise(message.result);
+        const next = stateFromResult(message.result);
         if (!next) {
           status.textContent = "The Puppet replied, but its Text Overlay state was invalid. The last confirmed state is unchanged.";
           renderConfirmed();
@@ -3567,7 +4454,8 @@
         confirmed = next;
         remoteKnown = true;
         dirty = false;
-        draft = { ...next };
+        editingInstanceId = null;
+        draft = configFromState(confirmed);
         const peer = context.getSelectedParticipant();
         if (peer && String(peer.id) === selectedId) {
           try { context.setSetting("confirmedState", next, peer.id); } catch {}
@@ -3618,6 +4506,16 @@
       });
       wmToggleButton.addEventListener("click", watermarkToggle);
       wmRestoreButton.addEventListener("click", restoreWatermarkDefaults);
+      addMessageButton.addEventListener("click", () => addActiveFromConfig(readDraft(), "add"));
+      updateMessageButton.addEventListener("click", updateEditingInstance);
+      cancelEditButton.addEventListener("click", () => {
+        editingInstanceId = null;
+        draft = configFromState(confirmed);
+        syncForm();
+        renderPreview();
+        renderActiveList();
+        status.textContent = "Stopped editing the active message.";
+      });
 
       const offSelection = context.onSelectionChange(peer => setPeer(peer, true));
       const offStatus = context.onParticipantStatus(peer => {
@@ -3637,6 +4535,14 @@
         });
       }
       window.addEventListener("resize", schedulePreview);
+      if (typeof ROOT.ResizeObserver === "function") {
+        try {
+          previewObserver = new ROOT.ResizeObserver(() => schedulePreview());
+          previewObserver.observe(preview);
+          previewObserver.observe(activePreview);
+          previewObserver.observe(wmPreview);
+        } catch { previewObserver = null; }
+      }
       syncForm();
       renderPreview();
       syncWatermarkForm();
@@ -3654,11 +4560,1440 @@
           cancelAnimationFrame(previewFrame);
           previewFrame = null;
         }
+        try { previewObserver?.disconnect?.(); } catch {}
+        previewObserver = null;
         window.removeEventListener("resize", schedulePreview);
+        activePreviewNodes.clear();
         style.remove();
       };
     }
   });
 
   console.info("[Puppet Client Text Overlay] browser interface control registered.");
+})();
+
+/* ===== Puppet Client source: Features/Controls/Orgasm-Controller.js ===== */
+/* Puppet Client Orgasm Controller control: orgasm lock, forced orgasm,
+ * automatic timer and permission modes for the selected Puppet. Every control
+ * reflects confirmed Puppet state; nothing is sent when a Puppet is selected.
+ */
+(() => {
+  "use strict";
+
+  const ROOT = window;
+  if (!ROOT.PuppetClientControlPanel) {
+    console.error("[Puppet Client Orgasm Controller] Control panel is unavailable.");
+    return;
+  }
+
+  const CONTROL_ID = "orgasm-controller";
+  const PERMISSION_MODES = Object.freeze(["none", "ask-puppet", "puppet-asks"]);
+  const TIMER_STATUSES = Object.freeze(["stopped", "running", "paused"]);
+  const SHARED = ROOT.PuppetClientOrgasmShared || null;
+  const LIMITS = Object.freeze({
+    MIN_INTERVAL_MS: 1000,
+    MAX_INTERVAL_MS: 24 * 60 * 60 * 1000,
+    DEFAULT_INTERVAL_MS: 300000,
+    PERMISSION_TIMEOUT_MS: 30000,
+    ...(SHARED && SHARED.LIMITS && typeof SHARED.LIMITS === "object" ? SHARED.LIMITS : {})
+  });
+
+  function clone(value) {
+    try { return value == null ? value : JSON.parse(JSON.stringify(value)); }
+    catch { return null; }
+  }
+
+  function defaultConfig() {
+    return {
+      lockEnabled: false,
+      permissionMode: "none",
+      timer: {
+        enabled: false,
+        intervalMs: LIMITS.DEFAULT_INTERVAL_MS,
+        status: "stopped",
+        nextRunAt: null,
+        remainingMs: null
+      }
+    };
+  }
+
+  function finiteNumber(value) {
+    if (value === null || value === undefined || value === "") return null;
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function clampInterval(value) {
+    const n = finiteNumber(value);
+    if (n === null) return LIMITS.DEFAULT_INTERVAL_MS;
+    return Math.max(LIMITS.MIN_INTERVAL_MS, Math.min(LIMITS.MAX_INTERVAL_MS, Math.round(n)));
+  }
+
+  // Lenient parser for confirmed Puppet state, control records and replies.
+  function sanitiseConfig(raw) {
+    const base = defaultConfig();
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return base;
+    const timerRaw = raw.timer && typeof raw.timer === "object" && !Array.isArray(raw.timer)
+      ? raw.timer : {};
+    const enabled = timerRaw.enabled === true;
+    let status = TIMER_STATUSES.includes(timerRaw.status) ? timerRaw.status : "stopped";
+    if (!enabled) status = "stopped";
+    if (enabled && status === "stopped") status = "running";
+    const nextRunAt = finiteNumber(timerRaw.nextRunAt);
+    const remainingMs = finiteNumber(timerRaw.remainingMs);
+    return {
+      lockEnabled: raw.lockEnabled === true,
+      permissionMode: PERMISSION_MODES.includes(raw.permissionMode)
+        ? raw.permissionMode : "none",
+      timer: {
+        enabled,
+        intervalMs: clampInterval(timerRaw.intervalMs),
+        status,
+        nextRunAt: nextRunAt === null ? null : Math.max(0, Math.round(nextRunAt)),
+        remainingMs: remainingMs === null ? null : Math.max(0, Math.round(remainingMs))
+      }
+    };
+  }
+
+  // Strict validation for outbound configuration.
+  function validateOutgoing(input) {
+    const errors = [];
+    if (!input || typeof input !== "object" || Array.isArray(input)) {
+      return { ok: false, errors: ["Orgasm Controller settings must be an object."], config: null };
+    }
+    if (typeof input.lockEnabled !== "boolean") {
+      errors.push("Orgasm Lock must be on or off.");
+    }
+    if (!PERMISSION_MODES.includes(input.permissionMode)) {
+      errors.push("Choose a supported permission mode.");
+    }
+    if (!input.timer || typeof input.timer !== "object" || Array.isArray(input.timer)) {
+      errors.push("Automatic timer settings must be an object.");
+    } else {
+      if (typeof input.timer.enabled !== "boolean") {
+        errors.push("Automatic timer enabled must be true or false.");
+      }
+      if (!Number.isFinite(input.timer.intervalMs) ||
+          !Number.isInteger(input.timer.intervalMs) ||
+          input.timer.intervalMs < LIMITS.MIN_INTERVAL_MS ||
+          input.timer.intervalMs > LIMITS.MAX_INTERVAL_MS) {
+        errors.push("Timer interval must be a whole number of milliseconds from " +
+          LIMITS.MIN_INTERVAL_MS + " to " + LIMITS.MAX_INTERVAL_MS + ".");
+      }
+      if (!TIMER_STATUSES.includes(input.timer.status)) {
+        errors.push("Timer status is not supported.");
+      }
+      if (typeof input.timer.enabled === "boolean" && input.timer.enabled === false &&
+          input.timer.status !== "stopped") {
+        errors.push("A session timer prevents an invalid timer state.");
+      }
+    }
+    if (errors.length) return { ok: false, errors, config: null };
+    const config = {
+      lockEnabled: input.lockEnabled,
+      permissionMode: input.permissionMode,
+      timer: {
+        enabled: input.timer.enabled,
+        intervalMs: Math.round(input.timer.intervalMs),
+        status: input.timer.enabled ? input.timer.status : "stopped"
+      }
+    };
+    if (SHARED && typeof SHARED.validateConfig === "function") {
+      try {
+        const checked = SHARED.validateConfig(config);
+        if (checked && checked.ok === false) {
+          return { ok: false, errors: Array.isArray(checked.errors) && checked.errors.length
+            ? checked.errors.map(String) : ["Check the Orgasm Controller settings."], config: null };
+        }
+      } catch (error) {
+        return { ok: false, errors: [String(error && error.message || error)], config: null };
+      }
+    }
+    return { ok: true, errors: [], config };
+  }
+
+  function formatRemaining(ms) {
+    if (SHARED && typeof SHARED.formatRemaining === "function") {
+      try {
+        const value = SHARED.formatRemaining(ms);
+        if (typeof value === "string" && value) return value;
+      } catch {}
+    }
+    const value = Number.isFinite(ms) ? ms : 0;
+    const totalSeconds = Math.max(0, Math.ceil(value / 1000));
+    const hours = Math.floor(totalSeconds / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    const seconds = totalSeconds % 60;
+    const pad = number => String(number).padStart(2, "0");
+    return hours > 0
+      ? hours + ":" + pad(minutes) + ":" + pad(seconds)
+      : pad(minutes) + ":" + pad(seconds);
+  }
+
+  function formatNextEvent(ms) {
+    if (!Number.isFinite(ms)) return "No scheduled event";
+    if (ms <= 0) return "Due now";
+    return "in " + formatRemaining(ms);
+  }
+
+  function newOperationId() {
+    return "or-force-" + Date.now().toString(36) + "-" +
+      Math.random().toString(36).slice(2, 10);
+  }
+
+  ROOT.PuppetClientControlPanel.registerControl({
+    id: CONTROL_ID,
+    title: "Orgasm Controller",
+    description: "Control orgasm lock, forced orgasms, an automatic orgasm timer and permission requests for the selected Puppet.",
+    keywords: ["orgasm", "lock", "forced", "timer", "automatic", "permission", "ask", "approval", "arousal"],
+
+    mount(context, workspace) {
+      let selectedId = null;
+      let selectedBonded = false;
+      let connectionState = "disconnected";
+      let confirmed = defaultConfig();
+      let confirmedRevision = null;
+      let remoteKnown = false;
+      let capabilities = { lock: null, forced: null };
+      let pendingSummary = null;
+      let lastResult = null;
+      let pendingOps = new Map();
+      let actionStatus = "";
+      let forceState = {
+        status: "idle",
+        message: "",
+        requestId: null,
+        operationId: null,
+        active: false,
+        expiresAt: null
+      };
+      let intervalUnit = "minutes";
+      let statusTicker = null;
+      let destroyed = false;
+
+      const make = (tag, className, value) => {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (value !== undefined) node.textContent = String(value);
+        return node;
+      };
+
+      const style = make("style");
+      style.textContent = `
+        .pc-orgasm{display:grid;gap:10px;min-width:0;color:var(--pc-text)}
+        .oc-card{display:grid;gap:9px;min-width:0}
+        .oc-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+        .oc-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 11px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px;cursor:pointer}
+        .oc-toggle-copy{display:grid;gap:3px;min-width:0}
+        .oc-caption{font-size:10.5px;line-height:1.5;color:var(--pc-text-3);margin:0}
+        .oc-status{font-size:11px;line-height:1.5;color:var(--pc-text-2);margin:0;min-height:1.4em}
+        .oc-status[data-tone="ok"]{color:var(--pc-success)}
+        .oc-status[data-tone="warn"]{color:var(--pc-warning)}
+        .oc-status[data-tone="error"]{color:var(--pc-danger)}
+        .oc-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+        .oc-actions--four{grid-template-columns:repeat(4,minmax(0,1fr))}
+        .oc-actions .pc-button{width:100%;min-height:34px}
+        .oc-interval{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;min-width:0}
+        .oc-interval .pc-input,.oc-interval .pc-select{width:100%;min-width:0}
+        .oc-permissions{display:grid;gap:7px}
+        .oc-permission{display:grid;grid-template-columns:auto minmax(0,1fr);gap:9px;align-items:start;padding:9px 10px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px;cursor:pointer}
+        .oc-permission[data-checked="true"]{border-color:var(--pc-border-accent);background:var(--pc-surface-active)}
+        .oc-permission input{margin-top:2px}
+        .oc-permission-title{display:block;font-size:11.5px;font-weight:700;color:var(--pc-text)}
+        .oc-permission-desc{display:block;font-size:10.5px;line-height:1.45;color:var(--pc-text-3);margin-top:2px}
+        .oc-capability{font-size:10.5px;line-height:1.45;color:var(--pc-danger);margin:0}
+        .oc-next{font-size:11px;font-weight:600;color:var(--pc-accent-text);font-variant-numeric:tabular-nums;margin:0}
+        .oc-statusbar{padding:2px 1px 0}
+        @media(max-width:420px){.oc-actions--four{grid-template-columns:repeat(2,minmax(0,1fr))}.oc-interval{grid-template-columns:1fr}}
+      `;
+
+      const shell = make("div", "pc-feature pc-orgasm");
+      const target = make("div", "pc-control-target", "No Puppet selected.");
+      const status = make("p", "oc-status", "");
+      status.setAttribute("aria-live", "polite");
+
+      // ---- Orgasm Lock -----------------------------------------------------
+      const lockCard = make("section", "pc-feature-card oc-card");
+      const lockHead = make("div", "pc-feature-head");
+      lockHead.append(
+        make("div", "pc-feature-kicker", "Permission control"),
+        make("h2", "pc-feature-title", "Orgasm Lock"),
+        make("p", "pc-feature-desc", "Prevent the Puppet from reaching or starting an orgasm while the lock is on. The Puppet enforces the lock in its own game client.")
+      );
+      const lockToggleRow = make("label", "oc-toggle-row");
+      const lockToggleCopy = make("span", "oc-toggle-copy");
+      lockToggleCopy.append(
+        make("span", "pc-control-value", "Orgasm Lock ON / OFF"),
+        make("span", "oc-caption", "The switch changes only after the Puppet confirms it.")
+      );
+      const lockToggle = make("input", "pc-toggle");
+      lockToggle.type = "checkbox";
+      lockToggle.setAttribute("aria-label", "Orgasm Lock on or off");
+      lockToggleRow.append(lockToggleCopy, lockToggle);
+      const lockStatus = make("p", "oc-status", "Waiting for Puppet state…");
+      lockStatus.setAttribute("data-tone", "");
+      lockStatus.setAttribute("aria-live", "polite");
+      lockCard.append(lockHead, lockToggleRow, lockStatus);
+
+      // ---- Forced Orgasm ---------------------------------------------------
+      const forceCard = make("section", "pc-feature-card oc-card");
+      const forceHead = make("div", "pc-feature-head");
+      forceHead.append(
+        make("div", "pc-feature-kicker", "One-shot action"),
+        make("h2", "pc-feature-title", "Forced Orgasm"),
+        make("p", "pc-feature-desc", "Ask the Puppet to trigger one orgasm through its game API. The result is shown only after the Puppet confirms it.")
+      );
+      const forceButton = make("button", "pc-button pc-button--primary", "Force Orgasm");
+      forceButton.type = "button";
+      const cancelButton = make("button", "pc-button pc-button--danger pc-button--compact", "Cancel Pending Request");
+      cancelButton.type = "button";
+      cancelButton.hidden = true;
+      cancelButton.title = "Cancel the orgasm request that is waiting for approval";
+      const forceStatus = make("p", "oc-status", "No forced orgasm request sent yet.");
+      forceStatus.setAttribute("data-tone", "");
+      forceStatus.setAttribute("aria-live", "polite");
+      const forceCapability = make("p", "oc-capability", "");
+      forceCapability.hidden = true;
+      forceCard.append(forceHead, forceButton, cancelButton, forceStatus, forceCapability);
+
+      // ---- Automatic Timer -------------------------------------------------
+      const timerCard = make("section", "pc-feature-card oc-card");
+      const timerHead = make("div", "pc-feature-head");
+      timerHead.append(
+        make("div", "pc-feature-kicker", "Repeating schedule"),
+        make("h2", "pc-feature-title", "Automatic Timer"),
+        make("p", "pc-feature-desc", "Schedule a repeating orgasm on the Puppet. The Puppet owns the schedule and runs it even when this panel is closed.")
+      );
+      const timerToggleRow = make("label", "oc-toggle-row");
+      const timerToggleCopy = make("span", "oc-toggle-copy");
+      timerToggleCopy.append(
+        make("span", "pc-control-value", "Enable automatic timer"),
+        make("span", "oc-caption", "Turning this off stops the timer and schedules no more events.")
+      );
+      const timerToggle = make("input", "pc-toggle");
+      timerToggle.type = "checkbox";
+      timerToggle.setAttribute("aria-label", "Enable automatic orgasm timer");
+      timerToggleRow.append(timerToggleCopy, timerToggle);
+
+      const intervalGrid = make("div", "oc-interval");
+      const intervalNumberField = make("label", "pc-control-field");
+      intervalNumberField.appendChild(make("span", "", "Interval"));
+      const intervalNumber = make("input", "pc-input");
+      intervalNumber.type = "number";
+      intervalNumber.min = "1";
+      intervalNumber.max = "86400";
+      intervalNumber.step = "any";
+      intervalNumber.value = "5";
+      intervalNumber.setAttribute("aria-label", "Orgasm timer interval");
+      intervalNumberField.appendChild(intervalNumber);
+      const intervalUnitField = make("label", "pc-control-field");
+      intervalUnitField.appendChild(make("span", "", "Unit"));
+      const intervalUnitSelect = make("select", "pc-select");
+      intervalUnitSelect.setAttribute("aria-label", "Orgasm timer interval unit");
+      for (const [value, label] of [["minutes", "Minutes"], ["seconds", "Seconds"]]) {
+        const option = make("option", "", label);
+        option.value = value;
+        intervalUnitSelect.appendChild(option);
+      }
+      intervalUnitSelect.value = "minutes";
+      intervalUnitField.appendChild(intervalUnitSelect);
+      intervalGrid.append(intervalNumberField, intervalUnitField);
+
+      const timerStatus = make("p", "oc-status", "Automatic timer is disabled.");
+      timerStatus.setAttribute("data-tone", "");
+      timerStatus.setAttribute("aria-live", "polite");
+      const nextEvent = make("p", "oc-next", "No scheduled event");
+      const timerActions = make("div", "oc-actions oc-actions--four");
+      const startButton = make("button", "pc-button pc-button--primary pc-button--compact", "Start");
+      startButton.type = "button";
+      const pauseButton = make("button", "pc-button pc-button--compact", "Pause");
+      pauseButton.type = "button";
+      const resumeButton = make("button", "pc-button pc-button--compact", "Resume");
+      resumeButton.type = "button";
+      const stopButton = make("button", "pc-button pc-button--compact", "Stop");
+      stopButton.type = "button";
+      timerActions.append(startButton, pauseButton, resumeButton, stopButton);
+      timerCard.append(timerHead, timerToggleRow, intervalGrid, timerActions, nextEvent, timerStatus);
+
+      // ---- Permission Settings --------------------------------------------
+      const permissionCard = make("section", "pc-feature-card oc-card");
+      const permissionHead = make("div", "pc-feature-head");
+      permissionHead.append(
+        make("div", "pc-feature-kicker", "Permission workflow"),
+        make("h2", "pc-feature-title", "Permission Settings"),
+        make("p", "pc-feature-desc", "Choose how the Puppet handles a forced or scheduled orgasm before it executes.")
+      );
+      const permissionList = make("div", "oc-permissions");
+      const permissionRadios = [];
+      const permissionRadioName = "pc-orgasm-permission-" + Math.random().toString(36).slice(2, 8);
+      for (const [value, title, description] of [
+        ["none", "No approval needed", "The Puppet executes a forced or scheduled orgasm immediately."],
+        ["ask-puppet", "Ask Puppet Before Orgasm", "The Puppet sees a popup and must Accept or Deny before anything executes."],
+        ["puppet-asks", "Puppet Asks Puppeteer", "The Puppet sees a popup and can ask you. You receive a second popup and must Accept or Deny. The Puppet then receives your decision."]
+      ]) {
+        const row = make("label", "oc-permission");
+        row.setAttribute("data-checked", "false");
+        const radio = make("input", "pc-checkbox");
+        radio.type = "radio";
+        radio.name = permissionRadioName;
+        radio.value = value;
+        radio.setAttribute("aria-label", title);
+        const copy = make("span", "oc-toggle-copy");
+        copy.append(make("span", "oc-permission-title", title), make("span", "oc-permission-desc", description));
+        row.append(radio, copy);
+        radio.addEventListener("change", () => {
+          if (!radio.checked) return;
+          sendConfig(buildConfig({ permissionMode: value }),
+            "Sending permission mode — awaiting Puppet confirmation…");
+        });
+        permissionRadios.push({ value, radio, row });
+        permissionList.appendChild(row);
+      }
+      permissionCard.append(permissionHead, permissionList);
+
+      const statusBar = make("div", "oc-statusbar");
+      statusBar.appendChild(status);
+      shell.append(target, lockCard, forceCard, timerCard, permissionCard, statusBar);
+      workspace.append(style, shell);
+
+      // ---- Helpers ---------------------------------------------------------
+      function isConnected(peer) {
+        if (!peer || peer.bonded !== true) return "disconnected";
+        try {
+          const connections = ROOT.PuppetBondSession &&
+            typeof ROOT.PuppetBondSession.getPeerConnections === "function"
+            ? ROOT.PuppetBondSession.getPeerConnections() : null;
+          const entry = connections && connections[String(peer.id)];
+          if (entry && entry.state === "unavailable") return "disconnected";
+          if (entry && entry.state === "reconnecting") return "reconnecting";
+        } catch {}
+        return "connected";
+      }
+
+      function readPeer() {
+        try { return context.getSelectedParticipant(); }
+        catch { return null; }
+      }
+
+      function hasPendingBlocking() {
+        for (const op of pendingOps.values()) {
+          if (!op.timedOut && (op.kind === "config" || op.kind === "force")) return true;
+        }
+        return false;
+      }
+
+      function forceIsActive() {
+        return forceState.active === true ||
+          ["sending", "awaiting-confirm", "pending-approval", "awaiting-puppeteer"].includes(forceState.status);
+      }
+
+      function capabilityLockUnavailable() {
+        return capabilities.lock === false;
+      }
+
+      function capabilityForceUnavailable() {
+        return capabilities.forced === false;
+      }
+
+      function intervalToDisplay(ms, unit) {
+        const value = unit === "minutes" ? ms / 60000 : ms / 1000;
+        return Number(value.toFixed(3));
+      }
+
+      function readIntervalInput() {
+        const raw = Number(intervalNumber.value);
+        if (!Number.isFinite(raw) || raw <= 0) return null;
+        const ms = Math.round(raw * (intervalUnit === "minutes" ? 60000 : 1000));
+        if (ms < LIMITS.MIN_INTERVAL_MS || ms > LIMITS.MAX_INTERVAL_MS) return null;
+        return ms;
+      }
+
+      function syncInputsFromConfirmed() {
+        lockToggle.checked = confirmed.lockEnabled === true;
+        intervalUnitSelect.value = intervalUnit;
+        intervalNumber.value = String(intervalToDisplay(confirmed.timer.intervalMs, intervalUnit));
+        timerToggle.checked = confirmed.timer.enabled === true;
+        for (const item of permissionRadios) {
+          item.radio.checked = confirmed.permissionMode === item.value;
+          item.row.setAttribute("data-checked", String(confirmed.permissionMode === item.value));
+        }
+      }
+
+      function currentPermissionPayload() {
+        return {
+          lockEnabled: confirmed.lockEnabled === true,
+          permissionMode: PERMISSION_MODES.includes(confirmed.permissionMode)
+            ? confirmed.permissionMode : "none",
+          timer: {
+            enabled: confirmed.timer.enabled === true,
+            intervalMs: confirmed.timer.intervalMs,
+            status: confirmed.timer.status
+          }
+        };
+      }
+
+      function buildConfig(patch = {}) {
+        const base = currentPermissionPayload();
+        const next = {
+          lockEnabled: typeof patch.lockEnabled === "boolean" ? patch.lockEnabled : base.lockEnabled,
+          permissionMode: PERMISSION_MODES.includes(patch.permissionMode)
+            ? patch.permissionMode : base.permissionMode,
+          timer: {
+            enabled: typeof patch.timerEnabled === "boolean" ? patch.timerEnabled : base.timer.enabled,
+            intervalMs: Number.isFinite(patch.intervalMs) ? patch.intervalMs : base.timer.intervalMs,
+            status: typeof patch.timerStatus === "string" ? patch.timerStatus : base.timer.status
+          }
+        };
+        if (!next.timer.enabled) next.timer.status = "stopped";
+        else if (next.timer.status === "stopped") next.timer.status = "running";
+        return next;
+      }
+
+      function sendConfig(nextConfig, statusMessage) {
+        if (destroyed) return false;
+        const peer = readPeer();
+        if (!peer || peer.bonded !== true || isConnected(peer) !== "connected") {
+          actionStatus = "The Puppet is disconnected. No change was sent.";
+          renderControls();
+          return false;
+        }
+        if (hasPendingBlocking()) {
+          actionStatus = "Wait for the current Orgasm Controller request to finish.";
+          renderControls();
+          return false;
+        }
+        const checked = validateOutgoing(nextConfig);
+        if (!checked.ok) {
+          actionStatus = checked.errors[0] || "Check the Orgasm Controller settings.";
+          renderControls();
+          return false;
+        }
+        for (const [key, op] of pendingOps) {
+          if (op.kind === "config" && op.timedOut) pendingOps.delete(key);
+        }
+        try {
+          const requestId = context.sendCommand("orgasmController.set", checked.config, peer.id);
+          pendingOps.set(String(requestId), {
+            kind: "config",
+            requestId: String(requestId),
+            peerId: String(peer.id),
+            timedOut: false
+          });
+          actionStatus = statusMessage || "Sending Orgasm Controller settings — awaiting Puppet confirmation…";
+          renderControls();
+          return true;
+        } catch (error) {
+          actionStatus = "Could not send Orgasm Controller settings: " +
+            (error && error.message ? error.message : String(error));
+          renderControls();
+          return false;
+        }
+      }
+
+      function requestState(peer) {
+        if (!peer || peer.bonded !== true || isConnected(peer) !== "connected") return false;
+        for (const op of pendingOps.values()) {
+          if (op.kind === "get" && op.peerId === String(peer.id) && !op.timedOut) return false;
+        }
+        try {
+          const requestId = context.sendCommand("orgasmController.get", {}, peer.id);
+          const key = String(requestId);
+          pendingOps.set(key, {
+            kind: "get",
+            requestId: key,
+            peerId: String(peer.id),
+            timedOut: false
+          });
+          // Non-persistent read requests do not block controls, but clean up
+          // if the transport drops the response.
+          const timer = typeof setTimeout === "function" ? setTimeout : null;
+          if (timer) {
+            const clear = typeof clearTimeout === "function" ? clearTimeout : null;
+            const timeout = timer(() => {
+              const op = pendingOps.get(key);
+              if (op && op.kind === "get") pendingOps.delete(key);
+            }, 15000);
+            if (timeout && typeof timeout.unref === "function") timeout.unref();
+            if (timeout && clear) {
+              const existing = pendingOps.get(key);
+              if (existing) existing.cleanupTimer = () => clear(timeout);
+            }
+          }
+          return true;
+        } catch (error) {
+          actionStatus = "Could not request the Puppet's Orgasm Controller state: " +
+            (error && error.message ? error.message : String(error));
+          return false;
+        }
+      }
+
+      function readControlRecord(peer) {
+        if (!peer || !peer.id || typeof context.getControlState !== "function") return;
+        let record = null;
+        try { record = context.getControlState(CONTROL_ID, peer.id); }
+        catch { record = null; }
+        if (!record || typeof record !== "object") return;
+        const rev = Number(record.revision);
+        const isConfirmed = ["confirmed", "active", "disabled"].includes(record.status);
+        const payload = record.payload && typeof record.payload === "object" && !Array.isArray(record.payload)
+          ? record.payload : null;
+        if (isConfirmed && payload &&
+            (remoteKnown === false || !Number.isFinite(confirmedRevision) ||
+             !Number.isFinite(rev) || rev >= confirmedRevision)) {
+          const hasConfig = "lockEnabled" in payload || "permissionMode" in payload || "timer" in payload;
+          if (hasConfig || !Object.keys(payload).length) {
+            confirmed = sanitiseConfig(payload);
+            if (Number.isFinite(rev)) confirmedRevision = rev;
+            remoteKnown = true;
+            syncInputsFromConfirmed();
+          }
+        }
+        if (record.status === "pending" && !pendingOps.size) {
+          actionStatus = "Saved locally — pending delivery to the Puppet.";
+        } else if (record.status === "failed" && record.lastError && !pendingOps.size) {
+          actionStatus = "Last saved change failed: " + String(record.lastError);
+        }
+      }
+
+      function sanitisePending(value) {
+        if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+        const requestId = typeof value.requestId === "string" ? value.requestId : "";
+        if (!requestId) return null;
+        const status = typeof value.status === "string" ? value.status : "";
+        const expiresAt = finiteNumber(value.expiresAt);
+        return {
+          requestId,
+          status,
+          source: typeof value.source === "string" ? value.source : "manual",
+          expiresAt: expiresAt === null ? null : Math.round(expiresAt)
+        };
+      }
+
+      function sanitiseResult(value) {
+        if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+        const requestId = typeof value.requestId === "string" ? value.requestId : null;
+        const operationId = typeof value.operationId === "string" ? value.operationId : null;
+        const status = typeof value.status === "string" ? value.status : "";
+        if (!status && !requestId && !operationId) return null;
+        const at = finiteNumber(value.at);
+        return {
+          requestId,
+          operationId,
+          source: typeof value.source === "string" ? value.source : null,
+          status,
+          message: typeof value.message === "string" ? value.message : "",
+          at: at === null ? null : Math.round(at),
+          expiresAt: (() => {
+            const expires = finiteNumber(value.expiresAt);
+            return expires === null ? null : Math.round(expires);
+          })()
+        };
+      }
+
+      function applyConfigFields(source) {
+        if (!source || typeof source !== "object") return;
+        const hasConfig = "lockEnabled" in source || "permissionMode" in source || "timer" in source;
+        if (!hasConfig) return;
+        const rev = finiteNumber(source.revision);
+        if (Number.isFinite(rev) && Number.isFinite(confirmedRevision) && rev < confirmedRevision) return;
+        confirmed = sanitiseConfig({
+          lockEnabled: source.lockEnabled,
+          permissionMode: source.permissionMode,
+          timer: source.timer
+        });
+        if (Number.isFinite(rev)) confirmedRevision = rev;
+        remoteKnown = true;
+        syncInputsFromConfirmed();
+      }
+
+      function applyCapabilities(source) {
+        if (!source || !source.capabilities || typeof source.capabilities !== "object") return;
+        capabilities = {
+          lock: source.capabilities.lock === true ? true : source.capabilities.lock === false ? false : capabilities.lock,
+          forced: source.capabilities.forced === true ? true : source.capabilities.forced === false ? false : capabilities.forced
+        };
+      }
+
+      function extractSnapshot(result) {
+        if (!result || typeof result !== "object" || Array.isArray(result)) return {};
+        const snapshot = {};
+        for (const key of ["lockEnabled", "permissionMode", "timer", "revision", "pending", "lastResult", "capabilities"]) {
+          if (key in result) snapshot[key] = result[key];
+        }
+        for (const wrapper of [result.config, result.state, result.confirmed]) {
+          if (wrapper && typeof wrapper === "object" && !Array.isArray(wrapper)) {
+            for (const key of ["lockEnabled", "permissionMode", "timer", "revision", "pending", "lastResult", "capabilities"]) {
+              if (key in wrapper) snapshot[key] = wrapper[key];
+            }
+          }
+        }
+        return snapshot;
+      }
+
+      function applySnapshot(result) {
+        const snapshot = extractSnapshot(result);
+        applyConfigFields(snapshot);
+        applyCapabilities(snapshot);
+        if ("pending" in snapshot) pendingSummary = sanitisePending(snapshot.pending);
+        if ("lastResult" in snapshot) {
+          lastResult = sanitiseResult(snapshot.lastResult);
+          if (lastResult) applyForceResult(lastResult);
+        }
+        applyPendingToForce();
+      }
+
+      function setForceStatus(status, message, extras = {}) {
+        const finalStates = ["completed", "denied", "expired", "cancelled", "failed", "busy", "idle"];
+        if (extras.requestId) forceState.requestId = extras.requestId;
+        if (extras.operationId) forceState.operationId = extras.operationId;
+        const expires = finiteNumber(extras.expiresAt);
+        if (expires !== null) forceState.expiresAt = Math.round(expires);
+        forceState.status = status;
+        forceState.message = message || "";
+        forceState.active = !finalStates.includes(status);
+        if (finalStates.includes(status) && status !== "idle") {
+          // A final result ends this attempt; keep the outcome visible.
+          forceState.active = false;
+        }
+      }
+
+      function applyForceResult(result) {
+        if (!result || typeof result !== "object") return;
+        const current = forceState;
+        const matchesRequest = !!(current.requestId && result.requestId &&
+          String(result.requestId) === String(current.requestId));
+        const matchesOperation = !!(current.operationId && result.operationId &&
+          String(result.operationId) === String(current.operationId));
+        if (!matchesRequest && !matchesOperation) return;
+        if (!current.requestId && result.requestId) current.requestId = result.requestId;
+        if (!current.operationId && result.operationId) current.operationId = result.operationId;
+        setForceStatus(result.status || "failed", result.message ||
+          (result.status === "completed" ? "The Puppet confirmed the orgasm executed." : ""), {
+          requestId: result.requestId || current.requestId,
+          operationId: result.operationId || current.operationId,
+          expiresAt: result.expiresAt
+        });
+      }
+
+      function applyPendingToForce() {
+        if (!pendingSummary) {
+          if (forceState.active && forceState.expiresAt !== null &&
+              Date.now() >= forceState.expiresAt) {
+            setForceStatus("expired", "The request expired without approval.");
+          }
+          return;
+        }
+        if (pendingSummary.source === "timer" && !forceState.active) return;
+        if (lastResult && lastResult.requestId &&
+            lastResult.requestId === pendingSummary.requestId &&
+            ["completed", "denied", "expired", "cancelled", "failed", "busy"].includes(lastResult.status)) {
+          return;
+        }
+        if (forceState.requestId && pendingSummary.requestId !== forceState.requestId) return;
+        if (!forceState.requestId) forceState.requestId = pendingSummary.requestId;
+        if (pendingSummary.status === "awaiting-puppeteer") {
+          setForceStatus("awaiting-puppeteer",
+            "The Puppet asks you for permission. Use the permission popup to Accept or Deny.",
+            { requestId: pendingSummary.requestId, expiresAt: pendingSummary.expiresAt });
+        } else if (pendingSummary.status === "pending-approval") {
+          setForceStatus("pending-approval",
+            "Waiting for the Puppet to Accept or Deny the orgasm request.",
+            { requestId: pendingSummary.requestId, expiresAt: pendingSummary.expiresAt });
+        } else {
+          setForceStatus("awaiting-confirm", "Waiting for the Puppet's approval result.",
+            { requestId: pendingSummary.requestId, expiresAt: pendingSummary.expiresAt });
+        }
+      }
+
+      function applyPresence(meta) {
+        if (!meta || typeof meta !== "object" || Array.isArray(meta)) return;
+        applyConfigFields(meta);
+        applyCapabilities(meta);
+        if ("pending" in meta) pendingSummary = sanitisePending(meta.pending);
+        if ("lastResult" in meta) {
+          lastResult = sanitiseResult(meta.lastResult);
+          if (lastResult) applyForceResult(lastResult);
+        }
+        applyPendingToForce();
+      }
+
+      function pendingCancelRequestId() {
+        if (pendingSummary && pendingSummary.requestId) return pendingSummary.requestId;
+        if (forceState.active && forceState.requestId) return forceState.requestId;
+        return null;
+      }
+
+      function hasCancelOperation() {
+        for (const op of pendingOps.values()) {
+          if (op.kind === "cancel" && !op.timedOut) return true;
+        }
+        return false;
+      }
+
+      function sendCancel() {
+        if (destroyed) return;
+        const peer = readPeer();
+        if (!peer || peer.bonded !== true || isConnected(peer) !== "connected") {
+          actionStatus = "The Puppet is disconnected. Cancellation was not sent.";
+          renderControls();
+          return;
+        }
+        if (hasPendingBlocking()) {
+          actionStatus = "Wait for the current Orgasm Controller request to finish before cancelling.";
+          renderControls();
+          return;
+        }
+        const requestId = pendingCancelRequestId();
+        if (!requestId) {
+          actionStatus = "There is no pending orgasm request to cancel.";
+          renderControls();
+          return;
+        }
+        if (hasCancelOperation()) return;
+        try {
+          const commandRequestId = context.sendCommand("orgasmController.cancel", { requestId }, peer.id);
+          pendingOps.set(String(commandRequestId), {
+            kind: "cancel",
+            requestId: String(commandRequestId),
+            peerId: String(peer.id),
+            targetRequestId: requestId,
+            timedOut: false
+          });
+          actionStatus = "Cancelling the orgasm request — awaiting Puppet confirmation…";
+          renderControls();
+        } catch (error) {
+          actionStatus = "Could not cancel the orgasm request: " +
+            (error && error.message ? error.message : String(error));
+          renderControls();
+        }
+      }
+
+      function sendForce() {
+        if (destroyed) return;
+        const peer = readPeer();
+        if (!peer || peer.bonded !== true || isConnected(peer) !== "connected") {
+          actionStatus = "The Puppet is disconnected. The forced orgasm was not sent.";
+          renderControls();
+          return;
+        }
+        if (hasPendingBlocking() || forceIsActive()) {
+          actionStatus = "Wait for the current orgasm request to finish before sending another.";
+          renderControls();
+          return;
+        }
+        if (capabilityForceUnavailable()) {
+          actionStatus = "Forced orgasm is unavailable: the Puppet's game API could not be verified.";
+          renderControls();
+          return;
+        }
+        const operationId = newOperationId();
+        try {
+          const requestId = context.sendCommand("orgasmController.force", { operationId }, peer.id);
+          forceState = {
+            status: "awaiting-confirm",
+            message: "Sending the forced orgasm request — awaiting Puppet confirmation…",
+            requestId: null,
+            operationId,
+            active: true,
+            expiresAt: null
+          };
+          pendingOps.set(String(requestId), {
+            kind: "force",
+            requestId: String(requestId),
+            operationId,
+            peerId: String(peer.id),
+            timedOut: false
+          });
+          actionStatus = "Forced orgasm request sent — awaiting Puppet confirmation…";
+          renderControls();
+        } catch (error) {
+          forceState = {
+            status: "failed",
+            message: error && error.message ? error.message : String(error),
+            requestId: null,
+            operationId,
+            active: false,
+            expiresAt: null
+          };
+          actionStatus = "Could not send the forced orgasm request: " + forceState.message;
+          renderControls();
+        }
+      }
+
+      // ---- Rendering -------------------------------------------------------
+      function lockStatusView() {
+        if (!selectedId) return { text: "Choose a Puppet to configure Orgasm Lock.", tone: "" };
+        if (connectionState === "reconnecting") return { text: "Reconnecting to the Puppet — waiting for a confirmed state.", tone: "warn" };
+        if (connectionState !== "connected") return { text: "Puppet disconnected — last confirmed Orgasm Lock state: " + (confirmed.lockEnabled ? "ON" : "OFF") + ".", tone: "warn" };
+        if (capabilityLockUnavailable()) {
+          return { text: "Orgasm Lock cannot be enforced: the Puppet's game API is unavailable or unverified.", tone: "error" };
+        }
+        if (!remoteKnown) return { text: "Waiting for the Puppet's confirmed Orgasm Lock state…", tone: "" };
+        return confirmed.lockEnabled
+          ? { text: "Puppet confirmed: Orgasm Lock is ON.", tone: "ok" }
+          : { text: "Puppet confirmed: Orgasm Lock is OFF.", tone: "" };
+      }
+
+      function forceStatusView() {
+        if (!selectedId) return { text: "Choose a Puppet to send a forced orgasm request.", tone: "" };
+        if (forceState.status === "sending" || forceState.status === "awaiting-confirm") {
+          if (connectionState !== "connected") {
+            return { text: "Puppet disconnected while waiting for confirmation. The last status is unchanged.", tone: "warn" };
+          }
+        }
+        switch (forceState.status) {
+          case "idle": return { text: "No forced orgasm request sent yet.", tone: "" };
+          case "sending": return { text: "Sending forced orgasm request…", tone: "" };
+          case "awaiting-confirm": return { text: forceState.message || "Awaiting confirmation from the Puppet…", tone: "warn" };
+          case "pending-approval": return { text: forceState.message || "Waiting for the Puppet to Accept or Deny.", tone: "warn" };
+          case "awaiting-puppeteer": return { text: forceState.message || "Waiting for your Accept or Deny decision in the popup.", tone: "warn" };
+          case "completed": return { text: "Puppet confirmed: forced orgasm completed.", tone: "ok" };
+          case "denied": return { text: forceState.message ? (/denied by the puppet/i.test(forceState.message) ? forceState.message : "Denied by the Puppet. " + forceState.message) : "Denied by the Puppet. Nothing executed.", tone: "warn" };
+          case "expired": return { text: forceState.message || "Expired — no approval arrived in time. Nothing executed.", tone: "warn" };
+          case "cancelled": return { text: forceState.message || "Cancelled. Nothing executed.", tone: "warn" };
+          case "busy": return { text: forceState.message || "The Puppet already has an orgasm request pending.", tone: "warn" };
+          case "failed": return { text: "Failed: " + (forceState.message || "the Puppet could not execute the action."), tone: "error" };
+          default: return { text: "Waiting for the Puppet's confirmation…", tone: "warn" };
+        }
+      }
+
+      function timerStatusView() {
+        if (!selectedId) return { text: "Choose a Puppet to configure the automatic timer.", tone: "" };
+        if (connectionState === "reconnecting") return { text: "Reconnecting — showing the last confirmed timer state.", tone: "warn" };
+        if (connectionState !== "connected") return { text: "Puppet disconnected — last confirmed timer state: " + timerLabel(confirmed.timer), tone: "warn" };
+        if (capabilityForceUnavailable()) return { text: "Automatic timer cannot run: the Puppet's game API is unavailable or unverified.", tone: "error" };
+        if (!remoteKnown) return { text: "Waiting for the Puppet's confirmed timer state…", tone: "" };
+        if (pendingSummary && pendingSummary.source === "timer") {
+          const mode = pendingSummary.status === "awaiting-puppeteer"
+            ? "waiting for your decision in the popup" : "waiting for Puppet approval";
+          return { text: "Waiting for permission — a scheduled orgasm is " + mode + ".", tone: "warn" };
+        }
+        if (lastResult && lastResult.source === "timer" && lastResult.status === "failed") {
+          return { text: "Failed — the last scheduled orgasm could not execute: " + (lastResult.message || "Puppet reported an error."), tone: "error" };
+        }
+        if (lastResult && lastResult.source === "timer" &&
+            ["denied", "expired", "cancelled"].includes(lastResult.status)) {
+          const label = lastResult.status === "denied" ? "denied" : lastResult.status === "expired" ? "expired" : "cancelled";
+          return { text: "Last scheduled orgasm was " + label + " — the timer continues with the next interval.", tone: "warn" };
+        }
+        if (!confirmed.timer.enabled || confirmed.timer.status === "stopped") {
+          return { text: "Disabled — no automatic orgasm is scheduled.", tone: "" };
+        }
+        if (confirmed.timer.status === "paused") {
+          const remaining = finiteNumber(confirmed.timer.remainingMs);
+          return { text: "Paused" + (remaining !== null ? " · " + formatRemaining(remaining) + " remaining" : "") + ".", tone: "warn" };
+        }
+        if (confirmed.timer.status === "running") {
+          return { text: "Running · checks and executes on the Puppet" + (confirmed.permissionMode === "none" ? "" : " with permission required") + ".", tone: "ok" };
+        }
+        return { text: "Waiting for Puppet confirmation…", tone: "" };
+      }
+
+      function timerLabel(timer) {
+        if (!timer || timer.enabled !== true || timer.status === "stopped") return "Disabled";
+        if (timer.status === "paused") return "Paused";
+        return "Running";
+      }
+
+      function nextEventText() {
+        if (!selectedId || connectionState !== "connected") return "No scheduled event";
+        if (capabilityForceUnavailable()) return "No scheduled event";
+        if (!confirmed.timer.enabled || confirmed.timer.status === "stopped") return "No scheduled event";
+        if (pendingSummary && pendingSummary.source === "timer") {
+          const expires = finiteNumber(pendingSummary.expiresAt);
+          return expires !== null
+            ? "Waiting for approval · expires " + formatNextEvent(expires - Date.now())
+            : "Waiting for approval";
+        }
+        if (confirmed.timer.status === "paused") {
+          const remaining = finiteNumber(confirmed.timer.remainingMs);
+          return remaining !== null ? "Paused · " + formatRemaining(remaining) + " remaining" : "Paused";
+        }
+        if (confirmed.timer.status === "running") {
+          const next = finiteNumber(confirmed.timer.nextRunAt);
+          if (next === null) return "Next scheduled event: waiting for Puppet schedule";
+          return "Next scheduled event " + formatNextEvent(next - Date.now());
+        }
+        return "No scheduled event";
+      }
+
+      function renderControls() {
+        if (destroyed) return;
+        const peer = readPeer();
+        if (!peer || !peer.id) {
+          selectedId = null;
+          selectedBonded = false;
+          connectionState = "disconnected";
+        } else {
+          selectedId = String(peer.id);
+          selectedBonded = peer.bonded === true;
+          connectionState = isConnected(peer);
+        }
+        target.textContent = peer && peer.id
+          ? "Controlling: " + (peer.label || peer.id) + " · ID " + peer.id
+          : "No Puppet selected. Choose one on Dashboard or press Open Control in Tethering.";
+
+        const connected = connectionState === "connected";
+        const busy = hasPendingBlocking();
+        const lockBlocked = capabilityLockUnavailable();
+        const forceBlocked = capabilityForceUnavailable();
+
+        lockToggle.checked = confirmed.lockEnabled === true;
+        lockToggle.disabled = !connected || busy || lockBlocked;
+        for (const item of permissionRadios) {
+          item.radio.checked = confirmed.permissionMode === item.value;
+          item.radio.disabled = !connected || busy;
+          item.row.setAttribute("data-checked", String(confirmed.permissionMode === item.value));
+        }
+
+        timerToggle.checked = confirmed.timer.enabled === true;
+        timerToggle.disabled = !connected || busy || forceBlocked;
+        intervalNumber.disabled = !connected || busy || forceBlocked;
+        intervalUnitSelect.disabled = !connected || busy || forceBlocked;
+        startButton.disabled = !connected || busy || forceBlocked ||
+          (confirmed.timer.enabled && confirmed.timer.status !== "stopped");
+        pauseButton.disabled = !connected || busy || forceBlocked ||
+          !confirmed.timer.enabled || confirmed.timer.status !== "running";
+        resumeButton.disabled = !connected || busy || forceBlocked ||
+          !confirmed.timer.enabled || confirmed.timer.status !== "paused";
+        stopButton.disabled = !connected || busy || forceBlocked ||
+          (!confirmed.timer.enabled && confirmed.timer.status === "stopped");
+
+        forceButton.disabled = !connected || busy || forceBlocked || forceIsActive();
+        const cancelId = pendingCancelRequestId();
+        const cancelBusy = hasCancelOperation();
+        cancelButton.hidden = !cancelId;
+        cancelButton.disabled = !connected || busy || !cancelId || cancelBusy;
+        cancelButton.textContent = cancelBusy ? "Cancelling…" : "Cancel Pending Request";
+        forceCapability.hidden = !forceBlocked;
+        forceCapability.textContent = forceBlocked
+          ? "Forced orgasm and the automatic timer are unavailable: the Puppet's game API could not be verified. Nothing was sent."
+          : "";
+
+        const lockView = lockStatusView();
+        lockStatus.textContent = lockView.text;
+        lockStatus.setAttribute("data-tone", lockView.tone || "");
+
+        if (forceState.active && forceState.expiresAt !== null &&
+            Date.now() >= forceState.expiresAt &&
+            (forceState.status === "pending-approval" || forceState.status === "awaiting-puppeteer")) {
+          setForceStatus("expired", "The request expired without approval. Nothing executed.", {
+            requestId: forceState.requestId, operationId: forceState.operationId
+          });
+        }
+        const forceView = forceStatusView();
+        forceStatus.textContent = forceView.text;
+        forceStatus.setAttribute("data-tone", forceView.tone || "");
+
+        const timerView = timerStatusView();
+        timerStatus.textContent = timerView.text;
+        timerStatus.setAttribute("data-tone", timerView.tone || "");
+        nextEvent.textContent = nextEventText();
+
+        status.textContent = actionStatus || "";
+      }
+
+      function render() {
+        renderControls();
+      }
+
+      // ---- Event handlers --------------------------------------------------
+      lockToggle.addEventListener("change", () => {
+        const next = lockToggle.checked === true;
+        // Re-render immediately so the switch never claims an unconfirmed state.
+        lockToggle.checked = confirmed.lockEnabled === true;
+        sendConfig(buildConfig({ lockEnabled: next }),
+          "Sending Orgasm Lock state — awaiting Puppet confirmation…");
+      });
+
+      forceButton.addEventListener("click", sendForce);
+      cancelButton.addEventListener("click", sendCancel);
+
+      timerToggle.addEventListener("change", () => {
+        const next = timerToggle.checked === true;
+        timerToggle.checked = confirmed.timer.enabled === true;
+        const interval = confirmed.timer.intervalMs;
+        sendConfig(buildConfig({
+          timerEnabled: next,
+          intervalMs: interval,
+          timerStatus: next ? "running" : "stopped"
+        }), next
+          ? "Sending automatic timer start — awaiting Puppet confirmation…"
+          : "Sending automatic timer stop — awaiting Puppet confirmation…");
+      });
+
+      intervalNumber.addEventListener("change", () => {
+        const ms = readIntervalInput();
+        if (ms === null) {
+          actionStatus = "Enter a whole interval from 1 second to 24 hours.";
+          syncInputsFromConfirmed();
+          renderControls();
+          return;
+        }
+        if (ms === confirmed.timer.intervalMs) {
+          syncInputsFromConfirmed();
+          renderControls();
+          return;
+        }
+        sendConfig(buildConfig({
+          intervalMs: ms,
+          timerEnabled: confirmed.timer.enabled,
+          timerStatus: confirmed.timer.status
+        }), "Sending timer interval — awaiting Puppet confirmation…");
+      });
+
+      intervalUnitSelect.addEventListener("change", () => {
+        const previousUnit = intervalUnit;
+        const raw = Number(intervalNumber.value);
+        const nextUnit = intervalUnitSelect.value === "seconds" ? "seconds" : "minutes";
+        let ms = confirmed.timer.intervalMs;
+        if (Number.isFinite(raw) && raw > 0) {
+          const typed = Math.round(raw * (previousUnit === "minutes" ? 60000 : 1000));
+          if (typed >= LIMITS.MIN_INTERVAL_MS && typed <= LIMITS.MAX_INTERVAL_MS) ms = typed;
+        }
+        intervalUnit = nextUnit;
+        intervalUnitSelect.value = nextUnit;
+        intervalNumber.value = String(intervalToDisplay(ms, nextUnit));
+        renderControls();
+      });
+
+      function timerAction(status, message) {
+        const ms = readIntervalInput();
+        if (ms === null) {
+          actionStatus = "Enter a whole interval from 1 second to 24 hours before starting the timer.";
+          syncInputsFromConfirmed();
+          renderControls();
+          return;
+        }
+        const enabled = status !== "stopped";
+        sendConfig(buildConfig({
+          intervalMs: ms,
+          timerEnabled: enabled,
+          timerStatus: status
+        }), message);
+      }
+
+      startButton.addEventListener("click", () => {
+        timerAction("running", "Sending timer start — awaiting Puppet confirmation…");
+      });
+      pauseButton.addEventListener("click", () => {
+        timerAction("paused", "Sending timer pause — awaiting Puppet confirmation…");
+      });
+      resumeButton.addEventListener("click", () => {
+        timerAction("running", "Sending timer resume — awaiting Puppet confirmation…");
+      });
+      stopButton.addEventListener("click", () => {
+        sendConfig(buildConfig({
+          timerEnabled: false,
+          intervalMs: confirmed.timer.intervalMs,
+          timerStatus: "stopped"
+        }), "Sending timer stop — awaiting Puppet confirmation…");
+      });
+
+      function selectPeer(peer, forceSync) {
+        if (destroyed) return;
+        const newId = peer && peer.id ? String(peer.id) : null;
+        const changed = newId !== selectedId;
+        if (changed) {
+          selectedId = newId;
+          selectedBonded = !!(peer && peer.bonded === true);
+          connectionState = isConnected(peer);
+          confirmed = defaultConfig();
+          confirmedRevision = null;
+          remoteKnown = false;
+          capabilities = { lock: null, forced: null };
+          pendingSummary = null;
+          lastResult = null;
+          for (const op of pendingOps.values()) {
+            if (typeof op.cleanupTimer === "function") { try { op.cleanupTimer(); } catch {} }
+          }
+          pendingOps = new Map();
+          forceState = {
+            status: "idle",
+            message: "",
+            requestId: null,
+            operationId: null,
+            active: false,
+            expiresAt: null
+          };
+          intervalUnit = "minutes";
+          actionStatus = "";
+          syncInputsFromConfirmed();
+          if (peer && peer.id) {
+            readControlRecord(peer);
+            const meta = peer.metadata && peer.metadata.orgasmController;
+            if (meta) applyPresence(meta);
+            if (peer.bonded === true && connectionState === "connected") {
+              if (!remoteKnown) actionStatus = "Requesting the Puppet's Orgasm Controller state…";
+              requestState(peer);
+            } else if (peer.bonded !== true) {
+              actionStatus = "Puppet disconnected — last confirmed state is shown; controls are disabled.";
+            } else {
+              actionStatus = connectionState === "reconnecting"
+                ? "Reconnecting to the Puppet — waiting for verified state…"
+                : "Puppet disconnected — no changes can be sent.";
+            }
+          } else {
+            actionStatus = "Choose a verified Puppet tether on Dashboard or Tethering.";
+          }
+          render();
+          return;
+        }
+        selectedBonded = !!(peer && peer.bonded === true);
+        connectionState = isConnected(peer);
+        if (peer && peer.id) {
+          readControlRecord(peer);
+          const meta = peer.metadata && peer.metadata.orgasmController;
+          if (meta) applyPresence(meta);
+        }
+        render();
+        if (forceSync && peer && peer.bonded === true && connectionState === "connected" && !remoteKnown) {
+          requestState(peer);
+        }
+      }
+
+      function deleteOp(requestId) {
+        const op = pendingOps.get(String(requestId));
+        if (!op) return null;
+        if (typeof op.cleanupTimer === "function") { try { op.cleanupTimer(); } catch {} }
+        pendingOps.delete(String(requestId));
+        return op;
+      }
+
+      function handleConfigResponse(op, message) {
+        const kind = message.status;
+        if (kind === "queued" || kind === "pending") {
+          op.timedOut = false;
+          actionStatus = "Saved and queued — waiting for the Puppet to confirm. Delivery retries automatically.";
+          renderControls();
+          return;
+        }
+        if (kind === "timeout") {
+          op.timedOut = true;
+          actionStatus = "Saved and queued — no confirmation yet. The last confirmed state is unchanged; delivery retries automatically.";
+          renderControls();
+          return;
+        }
+        deleteOp(message.requestId);
+        if (kind !== "ok") {
+          actionStatus = "The Puppet could not apply the Orgasm Controller settings: " +
+            (message.error && message.error.message ? message.error.message : (kind || "unknown error"));
+          renderControls();
+          return;
+        }
+        applySnapshot(message.result);
+        actionStatus = "Puppet confirmed: Orgasm Controller settings updated.";
+        renderControls();
+      }
+
+      function handleGetResponse(op, message) {
+        deleteOp(message.requestId);
+        if (message.status === "ok") {
+          applySnapshot(message.result);
+          remoteKnown = true;
+          actionStatus = "Received the Puppet's current Orgasm Controller state.";
+          renderControls();
+          return;
+        }
+        if (message.status === "timeout" || message.status === "queued" || message.status === "pending") {
+          actionStatus = "No confirmation from the Puppet yet. The last confirmed state is unchanged.";
+          renderControls();
+          return;
+        }
+        if (message.status === "unsupported") {
+          actionStatus = "This Puppet's client does not support the Orgasm Controller yet. Update Puppet Client on the Puppet's account.";
+        } else {
+          actionStatus = "Could not read the Orgasm Controller state: " +
+            (message.error && message.error.message ? message.error.message : (message.status || "unknown error"));
+        }
+        renderControls();
+      }
+
+      function handleForceResponse(op, message) {
+        if (message.status === "queued" || message.status === "pending") {
+          op.timedOut = false;
+          forceState.active = true;
+          forceState.status = "awaiting-confirm";
+          forceState.message = "Awaiting confirmation from the Puppet…";
+          actionStatus = "Forced orgasm request is pending Puppet confirmation.";
+          renderControls();
+          return;
+        }
+        if (message.status === "timeout") {
+          op.timedOut = true;
+          forceState.active = true;
+          forceState.status = "awaiting-confirm";
+          forceState.message = "No confirmation from the Puppet yet. The request may still be pending; wait for a status update.";
+          actionStatus = "Forced orgasm request timed out without a response. Nothing is shown as completed.";
+          renderControls();
+          return;
+        }
+        deleteOp(message.requestId);
+        if (message.status !== "ok") {
+          const code = message.error && message.error.code;
+          if (code === "GAME_API_UNAVAILABLE") {
+            capabilities = { ...capabilities, forced: false };
+          }
+          const text = message.error && message.error.message ? message.error.message : (message.status || "unknown error");
+          if (code === "BUSY") {
+            setForceStatus("busy", text, { operationId: op.operationId });
+          } else {
+            setForceStatus("failed", text, { operationId: op.operationId });
+          }
+          actionStatus = "The Puppet rejected the forced orgasm request: " + text;
+          renderControls();
+          return;
+        }
+        const result = message.result && typeof message.result === "object" ? message.result : {};
+        const resultStatus = typeof result.status === "string" ? result.status : "";
+        if (result.requestId) forceState.requestId = String(result.requestId);
+        if (result.operationId) forceState.operationId = String(result.operationId);
+        if (result.expiresAt !== undefined) {
+          const expires = finiteNumber(result.expiresAt);
+          forceState.expiresAt = expires === null ? null : Math.round(expires);
+        }
+        if (resultStatus === "completed" || result.completed === true) {
+          setForceStatus("completed", result.message || "The Puppet confirmed the orgasm executed.", {
+            requestId: result.requestId, operationId: result.operationId || op.operationId,
+            expiresAt: result.expiresAt
+          });
+          actionStatus = "Puppet confirmed: forced orgasm completed.";
+        } else if (resultStatus === "pending-approval") {
+          setForceStatus("pending-approval",
+            "Waiting for the Puppet to Accept or Deny the orgasm request.",
+            { requestId: result.requestId, operationId: result.operationId || op.operationId, expiresAt: result.expiresAt });
+          actionStatus = "The Puppet must approve the forced orgasm before it can execute.";
+        } else if (resultStatus === "awaiting-puppeteer") {
+          setForceStatus("awaiting-puppeteer",
+            "The Puppet asks you for permission. Use the permission popup to Accept or Deny.",
+            { requestId: result.requestId, operationId: result.operationId || op.operationId, expiresAt: result.expiresAt });
+          actionStatus = "Waiting for your decision in the permission popup.";
+        } else if (["denied", "expired", "cancelled", "failed", "busy"].includes(resultStatus)) {
+          setForceStatus(resultStatus, result.message || "", {
+            requestId: result.requestId, operationId: result.operationId || op.operationId, expiresAt: result.expiresAt
+          });
+          actionStatus = resultStatus === "denied"
+            ? "The Puppet denied the orgasm request. Nothing executed."
+            : resultStatus === "expired"
+              ? "The orgasm request expired without approval. Nothing executed."
+              : resultStatus === "cancelled"
+                ? "The orgasm request was cancelled."
+                : "Forced orgasm failed: " + (result.message || "the Puppet reported an error.");
+        } else {
+          // The Puppet accepted the command but the final outcome is still pending.
+          setForceStatus("awaiting-confirm",
+            "Puppet accepted the request — waiting for the final result…",
+            { requestId: result.requestId, operationId: result.operationId || op.operationId, expiresAt: result.expiresAt });
+          actionStatus = "Forced orgasm request accepted — waiting for the Puppet's final confirmation.";
+        }
+        renderControls();
+      }
+
+      function handleCancelResponse(op, message) {
+        if (message.status === "queued" || message.status === "pending") {
+          op.timedOut = false;
+          actionStatus = "Cancellation is queued — waiting for Puppet confirmation.";
+          renderControls();
+          return;
+        }
+        if (message.status === "timeout") {
+          op.timedOut = true;
+          actionStatus = "No confirmation of cancellation arrived yet. Wait for the Puppet's next status.";
+          renderControls();
+          return;
+        }
+        deleteOp(message.requestId);
+        if (message.status !== "ok") {
+          const text = message.error && message.error.message
+            ? message.error.message : (message.status || "unknown error");
+          actionStatus = "Could not cancel the orgasm request: " + text;
+          renderControls();
+          return;
+        }
+        const result = message.result && typeof message.result === "object" ? message.result : {};
+        const nextResult = sanitiseResult(result);
+        if (nextResult) {
+          lastResult = nextResult;
+          applyForceResult(nextResult);
+        }
+        if (result.status === "cancelled") pendingSummary = null;
+        if (!forceState.message) {
+          setForceStatus("cancelled", "The orgasm request was cancelled. Nothing executed.", {
+            requestId: result.requestId || forceState.requestId,
+            operationId: result.operationId || forceState.operationId
+          });
+        }
+        actionStatus = "Puppet confirmed: the orgasm request was cancelled.";
+        renderControls();
+      }
+
+      const offSelection = context.onSelectionChange(peer => selectPeer(peer, false));
+      const offStatus = context.onParticipantStatus(peer => {
+        if (destroyed || !peer) return;
+        const id = peer.id != null ? String(peer.id) : null;
+        if (!id || id !== selectedId) return;
+        if (typeof peer.bonded === "boolean") selectedBonded = peer.bonded;
+        const nextConnection = isConnected(peer);
+        const wasConnected = connectionState === "connected";
+        connectionState = nextConnection;
+        readControlRecord(peer);
+        if (peer.metadata && peer.metadata.orgasmController) {
+          applyPresence(peer.metadata.orgasmController);
+        } else if (peer.status === "confirmed" || peer.applied === true) {
+          // Control snapshot merges may notify with fresh metadata only.
+        }
+        if (!wasConnected && nextConnection === "connected" && !remoteKnown) {
+          requestState(peer);
+        }
+        render();
+      });
+      const offResponse = context.onResponse(message => {
+        if (destroyed || !message) return;
+        if (String(message.from) !== String(selectedId)) return;
+        const requestId = message.requestId == null ? "" : String(message.requestId);
+        const op = pendingOps.get(requestId);
+        if (!op) return;
+        const command = String(message.command || "");
+        if (op.kind === "config" && command === "orgasmController.set") {
+          handleConfigResponse(op, message);
+        } else if (op.kind === "get" && command === "orgasmController.get") {
+          handleGetResponse(op, message);
+        } else if (op.kind === "force" && command === "orgasmController.force") {
+          handleForceResponse(op, message);
+        } else if (op.kind === "cancel" && command === "orgasmController.cancel") {
+          handleCancelResponse(op, message);
+        }
+      });
+
+      // Local display ticker only. No network message is sent on a tick.
+      if (typeof setInterval === "function") {
+        statusTicker = setInterval(() => {
+          if (destroyed) return;
+          renderControls();
+        }, 1000);
+        if (statusTicker && typeof statusTicker.unref === "function") statusTicker.unref();
+      }
+
+      syncInputsFromConfirmed();
+      selectPeer(readPeer(), true);
+
+      return () => {
+        destroyed = true;
+        try { offSelection && offSelection(); } catch {}
+        try { offStatus && offStatus(); } catch {}
+        try { offResponse && offResponse(); } catch {}
+        if (statusTicker !== null && typeof clearInterval === "function") {
+          clearInterval(statusTicker);
+        }
+        statusTicker = null;
+        for (const op of pendingOps.values()) {
+          if (typeof op.cleanupTimer === "function") { try { op.cleanupTimer(); } catch {} }
+        }
+        pendingOps.clear();
+        try { style.remove(); } catch {}
+      };
+    }
+  });
+
+  console.info("[Puppet Client Orgasm Controller] browser interface control registered.");
 })();

@@ -37,12 +37,14 @@ test("features use the centralized layer values instead of isolated values", () 
   assert.equal(read("Features/Executors/Blindness.js").includes("ROOT.PuppetClientLayers"), true);
   assert.equal(read("Features/Executors/Text-Overlay.js").includes("ROOT.PuppetClientLayers"), true);
   assert.equal(read("Features/Executors/Type.js").includes("ROOT.PuppetClientLayers"), true);
+  assert.equal(read("Features/Orgasm-Request-Popup.js").includes("ROOT.PuppetClientLayers"), true);
+  assert.equal(read("Features/Executors/Orgasm-Controller.js").includes("ROOT.PuppetClientLayers"), true);
 
   // Text Overlay removes its layer when off, so normal menu visibility returns
   // with no reload or navigation requirement.
   const overlay = read("Features/Executors/Text-Overlay.js");
   assert.equal(overlay.includes("function removeOverlay()"), true);
-  assert.equal(overlay.includes("layer?.remove()"), true);
+  assert.equal(overlay.includes("layer.remove?.()"), true);
   assert.equal(overlay.includes("removeWatermark()"), true, "watermark cleans up its layer");
   assert.equal(read("Features/Text-Overlay-Shared.js").includes("watermarkStyles"), true);
 

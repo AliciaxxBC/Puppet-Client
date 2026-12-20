@@ -82,7 +82,11 @@
         .pc-speech-error{font-size:11px;line-height:1.45;color:var(--pc-danger);margin:0;min-height:0}
         .pc-speech-error:empty{display:none}
         .pc-speech-list{list-style:none;margin:0;padding:0;display:grid;gap:6px;max-height:220px;overflow-y:auto;scrollbar-width:thin}
-        .pc-speech-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:7px;min-width:0}
+        .pc-speech-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:7px;min-width:0;flex-wrap:wrap}
+        .pc-speech-edit-options{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:1 1 100%;min-width:0}
+        .pc-speech-inline-range{width:110px;flex:0 1 110px;min-width:60px}
+        .pc-speech-inline-number{width:64px;flex:0 0 64px;text-align:right}
+        .pc-speech-pill-row[hidden]{display:none}
         .pc-speech-item-text{font-size:11.5px;color:var(--pc-text);overflow-wrap:anywhere;min-width:0;flex:1 1 auto}
         .pc-speech-item-actions{display:flex;gap:5px;flex:0 0 auto}
         .pc-speech-item > .pc-input{flex:1 1 90px;min-width:0;width:auto}
@@ -198,13 +202,60 @@
       const replaceAdd = make("button", "pc-button pc-button--primary pc-button--compact", "Add");
       replaceAdd.type = "button";
       replaceInputRow.append(replaceInput, replaceAdd);
+      const replaceOptions = make("div", "pc-speech-limit-body");
+      const replaceModeSelect = make("select", "pc-input");
+      replaceModeSelect.setAttribute("aria-label", "Replacement mode");
+      for (const [value, label] of [["chance", "Chance"], ["every", "Every Nth occurrence"]]) {
+        const option = make("option", "", label);
+        option.value = value;
+        replaceModeSelect.appendChild(option);
+      }
+      replaceModeSelect.value = "chance";
+      const replaceChanceGroup = make("span", "pc-speech-pill-row");
+      const replaceChanceRange = make("input", "pc-range pc-speech-inline-range");
+      replaceChanceRange.type = "range";
+      replaceChanceRange.min = String(RULES.LIMITS.REPLACEMENT_CHANCE_MIN);
+      replaceChanceRange.max = String(RULES.LIMITS.REPLACEMENT_CHANCE_MAX);
+      replaceChanceRange.step = "1";
+      replaceChanceRange.value = String(RULES.LIMITS.DEFAULT_REPLACEMENT_CHANCE);
+      replaceChanceRange.setAttribute("aria-label", "Replacement chance percentage");
+      const replaceChanceValue = make("span", "pc-control-value", RULES.LIMITS.DEFAULT_REPLACEMENT_CHANCE + "%");
+      replaceChanceGroup.append(make("span", "pc-speech-label", "Chance"), replaceChanceRange, replaceChanceValue);
+      const replaceEveryGroup = make("span", "pc-speech-pill-row");
+      const replaceEveryInput = make("input", "pc-input pc-speech-inline-number");
+      replaceEveryInput.type = "number";
+      replaceEveryInput.min = String(RULES.LIMITS.REPLACEMENT_EVERY_N_MIN);
+      replaceEveryInput.max = String(RULES.LIMITS.REPLACEMENT_EVERY_N_MAX);
+      replaceEveryInput.step = "1";
+      replaceEveryInput.value = String(RULES.LIMITS.DEFAULT_REPLACEMENT_EVERY_N);
+      replaceEveryInput.setAttribute("aria-label", "Replace every Nth eligible occurrence");
+      replaceEveryGroup.append(make("span", "pc-speech-label", "Every"), replaceEveryInput,
+        make("span", "pc-speech-label", "eligible occurrence(s)"));
+      replaceOptions.append(make("span", "pc-speech-label", "Mode"), replaceModeSelect,
+        replaceChanceGroup, replaceEveryGroup);
+      function refreshReplacementInputMode() {
+        const every = replaceModeSelect.value === "every";
+        replaceChanceGroup.hidden = every;
+        replaceEveryGroup.hidden = !every;
+      }
+      replaceModeSelect.addEventListener("change", refreshReplacementInputMode);
+      replaceChanceRange.addEventListener("input", () => {
+        replaceChanceValue.textContent = Number(replaceChanceRange.value) + "%";
+      });
+      refreshReplacementInputMode();
+      function replacementModeText(entry) {
+        if (entry.mode === "every") {
+          return "Every " + entry.everyN + " occurrence" + (entry.everyN === 1 ? "" : "s");
+        }
+        return entry.chance + "% chance";
+      }
       const replaceError = make("p", "pc-speech-error", "");
       const replaceCount = make("span", "pc-speech-count", "0 / " + RULES.LIMITS.MAX_REPLACEMENTS);
       const replaceHead = make("div", "pc-speech-row");
       replaceHead.append(make("span", "pc-speech-label", "Saved replacements"), replaceCount);
       const replaceList = make("ul", "pc-speech-list");
       const replaceEmpty = make("div", "pc-empty", "No replacements yet. Add an entry using word:replacementword.");
-      replacementSection.append(replaceInputRow, replaceError, replaceHead, replaceList, replaceEmpty);
+      replacementSection.append(replaceInputRow, replaceOptions, replaceError, replaceHead, replaceList, replaceEmpty);
 
       const replaceTest = make("div", "pc-speech-limit");
       replaceTest.append(make("span", "pc-speech-label", "Preview a message"));
@@ -508,6 +559,47 @@
             toInput.placeholder = "replacementword";
             toInput.maxLength = RULES.LIMITS.MAX_ENTRY_CHARS;
             toInput.setAttribute("aria-label", "Replacement destination word");
+            const editOptions = make("div", "pc-speech-edit-options");
+            const editMode = make("select", "pc-input");
+            editMode.setAttribute("aria-label", "Edit replacement mode");
+            for (const [value, label] of [["chance", "Chance"], ["every", "Every Nth occurrence"]]) {
+              const option = make("option", "", label);
+              option.value = value;
+              editMode.appendChild(option);
+            }
+            editMode.value = entry.mode === "every" ? "every" : "chance";
+            const editChanceGroup = make("span", "pc-speech-pill-row");
+            const editChanceInput = make("input", "pc-range pc-speech-inline-range");
+            editChanceInput.type = "range";
+            editChanceInput.min = String(RULES.LIMITS.REPLACEMENT_CHANCE_MIN);
+            editChanceInput.max = String(RULES.LIMITS.REPLACEMENT_CHANCE_MAX);
+            editChanceInput.step = "1";
+            editChanceInput.value = String(entry.chance);
+            editChanceInput.setAttribute("aria-label", "Edit replacement chance percentage");
+            const editChanceValue = make("span", "pc-control-value", entry.chance + "%");
+            editChanceGroup.append(make("span", "pc-speech-label", "Chance"), editChanceInput, editChanceValue);
+            const editEveryGroup = make("span", "pc-speech-pill-row");
+            const editEveryInput = make("input", "pc-input pc-speech-inline-number");
+            editEveryInput.type = "number";
+            editEveryInput.min = String(RULES.LIMITS.REPLACEMENT_EVERY_N_MIN);
+            editEveryInput.max = String(RULES.LIMITS.REPLACEMENT_EVERY_N_MAX);
+            editEveryInput.step = "1";
+            editEveryInput.value = String(entry.everyN);
+            editEveryInput.setAttribute("aria-label", "Edit replace every Nth eligible occurrence");
+            editEveryGroup.append(make("span", "pc-speech-label", "Every"), editEveryInput,
+              make("span", "pc-speech-label", "eligible occurrence(s)"));
+            const syncEditMode = () => {
+              const every = editMode.value === "every";
+              editChanceGroup.hidden = every;
+              editEveryGroup.hidden = !every;
+            };
+            editMode.addEventListener("change", syncEditMode);
+            editChanceInput.addEventListener("input", () => {
+              editChanceValue.textContent = Number(editChanceInput.value) + "%";
+            });
+            syncEditMode();
+            editOptions.append(make("span", "pc-speech-label", "Mode"), editMode,
+              editChanceGroup, editEveryGroup);
             const actions = make("div", "pc-speech-item-actions");
             const save = make("button", "pc-button pc-button--primary pc-button--compact", "Save");
             save.type = "button";
@@ -515,7 +607,13 @@
             cancel.type = "button";
             save.addEventListener("click", () => {
               const updated = config.replacements.slice();
-              updated[index] = { from: fromInput.value, to: toInput.value };
+              updated[index] = {
+                from: fromInput.value, to: toInput.value,
+                mode: editMode.value, chance: Number(editChanceInput.value),
+                everyN: editMode.value === "every"
+                  ? Number(editEveryInput.value)
+                  : RULES.LIMITS.DEFAULT_REPLACEMENT_EVERY_N
+              };
               const test = RULES.validateConfig({ ...config, replacements: updated });
               if (!test.ok) {
                 replaceError.textContent = test.errors.join(" ");
@@ -533,7 +631,7 @@
               rebuildReplacementList();
             });
             actions.append(save, cancel);
-            item.append(fromInput, toInput, actions);
+            item.append(fromInput, toInput, editOptions, actions);
           } else {
             const edit = make("button", "pc-button pc-button--compact", "Edit");
             edit.type = "button";
@@ -553,7 +651,8 @@
             });
             const actions = make("div", "pc-speech-item-actions");
             actions.append(edit, del);
-            item.append(make("span", "pc-speech-item-text", entry.from + ":" + entry.to), actions);
+            item.append(make("span", "pc-speech-item-text",
+              entry.from + ":" + entry.to + " · " + replacementModeText(entry)), actions);
           }
           replaceList.appendChild(item);
         });
@@ -577,7 +676,20 @@
 
       function addReplacement() {
         const value = replaceInput.value;
-        const candidate = config.replacements.concat([value]);
+        let nextEntry = value;
+        const splitAt = value.indexOf(":");
+        if (splitAt >= 0) {
+          nextEntry = {
+            from: value.slice(0, splitAt),
+            to: value.slice(splitAt + 1),
+            mode: replaceModeSelect.value,
+            chance: Number(replaceChanceRange.value),
+            everyN: replaceModeSelect.value === "every"
+              ? Number(replaceEveryInput.value)
+              : RULES.LIMITS.DEFAULT_REPLACEMENT_EVERY_N
+          };
+        }
+        const candidate = config.replacements.concat([nextEntry]);
         const test = RULES.validateConfig({ ...config, replacements: candidate });
         if (!test.ok) {
           replaceError.textContent = test.errors[0];
@@ -586,6 +698,11 @@
         replaceError.textContent = "";
         config.replacements = test.config.replacements;
         replaceInput.value = "";
+        replaceModeSelect.value = "chance";
+        replaceChanceRange.value = String(RULES.LIMITS.DEFAULT_REPLACEMENT_CHANCE);
+        replaceChanceValue.textContent = RULES.LIMITS.DEFAULT_REPLACEMENT_CHANCE + "%";
+        replaceEveryInput.value = String(RULES.LIMITS.DEFAULT_REPLACEMENT_EVERY_N);
+        refreshReplacementInputMode();
         editingReplacement = -1;
         rebuildReplacementList();
         markChanged();

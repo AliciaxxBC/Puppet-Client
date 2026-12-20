@@ -32,15 +32,18 @@
 - `UI/Tethering-Panel.js` — Tethering tab, Safety section, Safeword/Safemode controls, same-button countdowns, independent request popup and Open Control.
 - `UI/Control-Panel.js` — searchable controls workspace with Current Target panel and aligned feature grid; `getLibrary`/`setLibrary` keyed by control id.
 - `UI/Logs-Panel.js` — read-only Logs tab with strict per-pair history isolation and live Session updates.
-- `Features/Controls/` — seven control surfaces: Luck, Blindness, Sedate, Speech Controls (neutral `word:replacementword` examples), Text Overlay, Type, Words.
-- `Features/Executors/` — local effects and command handlers, including Speech Controls enforcement on ordinary room chat and validated Forced Speech delivery.
-- `Features/Speech-Rules.js` — shared pure Speech Controls rules, validation and forced-speech validation.
-- `Features/Text-Overlay-Shared.js` — shared overlay/watermark schema, validation, coordinates and style/SVG helpers.
+- `Features/Controls/` — eight control surfaces: Luck, Blindness (with Timed Blindness adjustments), Sedate, Speech Controls (neutral `word:replacementword` examples plus Chance/Every-N replacements), Text Overlay (multiple messages + Watermark), Orgasm Controller, Type, Words.
+- `Features/Executors/` — local effects and command handlers, including Speech Controls enforcement on ordinary room chat and validated Forced Speech delivery, Timed Blindness adjustments/expiry, and Orgasm Controller lock/forced/timer/permission workflow.
+- `Features/Speech-Rules.js` — shared pure Speech Controls rules, validation, chance/every-N replacement selection and forced-speech validation.
+- `Features/Text-Overlay-Shared.js` — shared multi-instance overlay/watermark schema, validation, coordinates and style/SVG helpers shared by preview and renderer.
+- `Features/Blindness-Timer.js` — shared Timed Blindness validation, presets, adjustment bounds, countdown formatting and timer IDs.
+- `Features/Orgasm-Controller-Shared.js` — shared Orgasm Controller config/payload validation, request IDs and countdown formatting.
+- `Features/Orgasm-Request-Popup.js` — independent Puppeteer popup for `Puppet Asks Puppeteer` approval requests.
 - `Features/Controls/assets/` — Blindness preview images (not bundled).
 
 ## Build, tests and documentation
 
-- `package.json` — package metadata (0.18.0), build and test commands.
+- `package.json` — package metadata (0.19.1), build and test commands.
 - `Tests/Loader.test.js` — loader contract, manifest/bundle integrity, mocked-browser startup, auto-update and adversarial failure tests.
 - `Tests/Build.test.js` — loader/build-config drift, invalid build definitions and manifest validation.
 - `Tests/Compatibility.test.js` — capability probes, safe calls, hook lifecycle/error isolation, feature states, DOM waits and transport integration.
@@ -49,7 +52,7 @@
 - `Tests/Protocol.test.js` — old/new `PUPPET/1` compatibility, unsupported protocol/version, malformed packets, sender spoofing and limits.
 - `Tests/Health.test.js` — pre-login/account health, essential/optional failures and non-spam logging.
 - `Tests/FeatureRegression.test.js` — feature/test existence, fail-soft loading, isolated dependency failures and control registration.
-- `Tests/Bond-Engine.test.js`, `Tests/Connectivity.test.js`, `Tests/Persistence.test.js`, `Tests/Session-Reconcile.test.js`, `Tests/UI.test.js`, `Tests/Core-DomBlock.test.js`, `Tests/ActivityLog.test.js`, `Tests/Logs-UI.test.js`, `Tests/Layers.test.js`, `Tests/TextOverlay.test.js`, `Tests/ControlState.test.js`, `Tests/ControlPersistence.test.js`, `Tests/ControlSync.test.js`, `Tests/SpeakingEnforcement.test.js`, `Tests/SpeechRules.test.js`, `Tests/SpeechControls.test.js` — feature and subsystem regression coverage.
+- `Tests/Bond-Engine.test.js`, `Tests/Connectivity.test.js`, `Tests/Persistence.test.js`, `Tests/Session-Reconcile.test.js`, `Tests/UI.test.js`, `Tests/Core-DomBlock.test.js`, `Tests/ActivityLog.test.js`, `Tests/Logs-UI.test.js`, `Tests/Layers.test.js`, `Tests/TextOverlay.test.js`, `Tests/ControlState.test.js`, `Tests/ControlPersistence.test.js`, `Tests/ControlSync.test.js`, `Tests/SpeakingEnforcement.test.js`, `Tests/SpeechRules.test.js`, `Tests/SpeechControls.test.js`, `Tests/TimedBlindness.test.js`, `Tests/Words.test.js`, `Tests/FeatureInstaller.test.js`, `Tests/OrgasmController.test.js`, `Tests/OrgasmUI.test.js`, `Tests/FeaturePolishIntegration.test.js` — feature, subsystem and cross-feature regression coverage (31 test files, 318 tests).
 - `AI_STATE.txt` — compact source of truth for future agents.
 - `README.md`, `Documentation/PROJECT_SPEC.md`, `Documentation/TETHERING_SPEC.md`, `Documentation/VIOLENTMONKEY_LOADERS.md` — install, loader, architecture and feature documentation.
 - `Documentation/UPDATE-ARCHITECTURE.md` — ten compatibility boundaries, version concepts, failure taxonomy and recovery.

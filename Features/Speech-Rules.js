@@ -17,10 +17,17 @@
     MAX_CHARS_PER_WORD_MAX: 200,
     SHOUTING_THRESHOLD_MIN: 50,
     SHOUTING_THRESHOLD_MAX: 100,
-    DEFAULT_CHAT_LENGTH: 2500
+    DEFAULT_CHAT_LENGTH: 2500,
+    REPLACEMENT_CHANCE_MIN: 0,
+    REPLACEMENT_CHANCE_MAX: 100,
+    DEFAULT_REPLACEMENT_CHANCE: 100,
+    REPLACEMENT_EVERY_N_MIN: 1,
+    REPLACEMENT_EVERY_N_MAX: 100,
+    DEFAULT_REPLACEMENT_EVERY_N: 2
   });
 
   const DEFAULT_SHOUTING_THRESHOLD = 60;
+  const REPLACEMENT_MODES = Object.freeze(["chance", "every"]);
 
   function isObject(value) {
     return !!value && typeof value === "object" && !Array.isArray(value);
@@ -151,12 +158,42 @@
             continue;
           }
           const key = from.toLocaleLowerCase();
+          let mode = "chance";
+          let chance = LIMITS.DEFAULT_REPLACEMENT_CHANCE;
+          let everyN = LIMITS.DEFAULT_REPLACEMENT_EVERY_N;
+          if (isObject(raw)) {
+            if (raw.mode !== undefined) {
+              if (raw.mode !== "chance" && raw.mode !== "every") {
+                errors.push("Replacement mode must be chance or every.");
+                continue;
+              }
+              mode = raw.mode;
+            }
+            if (raw.chance !== undefined) {
+              if (typeof raw.chance !== "number" || !Number.isSafeInteger(raw.chance) ||
+                  raw.chance < LIMITS.REPLACEMENT_CHANCE_MIN ||
+                  raw.chance > LIMITS.REPLACEMENT_CHANCE_MAX) {
+                errors.push("Replacement chance must be a whole number from 0 to 100.");
+                continue;
+              }
+              chance = raw.chance;
+            }
+            if (raw.everyN !== undefined) {
+              if (typeof raw.everyN !== "number" || !Number.isSafeInteger(raw.everyN) ||
+                  raw.everyN < LIMITS.REPLACEMENT_EVERY_N_MIN ||
+                  raw.everyN > LIMITS.REPLACEMENT_EVERY_N_MAX) {
+                errors.push("Every-N occurrence must be a whole number from 1 to 100.");
+                continue;
+              }
+              everyN = raw.everyN;
+            }
+          }
           if (seen.has(key)) {
             errors.push("Duplicate replacement for: " + from);
             continue;
           }
           seen.add(key);
-          config.replacements.push({ from, to });
+          config.replacements.push({ from, to, mode, chance, everyN });
         }
       }
     }
@@ -238,10 +275,24 @@
         if (!from || !to || from.includes(":")) continue;
         if (codePointLength(from) > LIMITS.MAX_ENTRY_CHARS ||
             codePointLength(to) > LIMITS.MAX_ENTRY_CHARS) continue;
+        let mode = "chance";
+        let chance = LIMITS.DEFAULT_REPLACEMENT_CHANCE;
+        let everyN = LIMITS.DEFAULT_REPLACEMENT_EVERY_N;
+        if (isObject(raw)) {
+          if (raw.mode === "chance" || raw.mode === "every") mode = raw.mode;
+          if (typeof raw.chance === "number" && Number.isFinite(raw.chance)) {
+            chance = Math.round(Math.max(LIMITS.REPLACEMENT_CHANCE_MIN,
+              Math.min(LIMITS.REPLACEMENT_CHANCE_MAX, raw.chance)));
+          }
+          if (typeof raw.everyN === "number" && Number.isFinite(raw.everyN)) {
+            everyN = Math.round(Math.max(LIMITS.REPLACEMENT_EVERY_N_MIN,
+              Math.min(LIMITS.REPLACEMENT_EVERY_N_MAX, raw.everyN)));
+          }
+        }
         const key = from.toLocaleLowerCase();
         if (seen.has(key)) continue;
         seen.add(key);
-        base.replacements.push({ from, to });
+        base.replacements.push({ from, to, mode, chance, everyN });
         if (base.replacements.length >= LIMITS.MAX_REPLACEMENTS) break;
       }
     }
@@ -485,13 +536,67 @@
   function compileReplacements(list) {
     const compiled = [];
     (list || []).forEach((entry, order) => {
+      if (!entry || typeof entry !== "object") return;
       const rule = compileRule(entry.from);
       if (!rule) return;
-      compiled.push({ ...rule, from: entry.from, to: entry.to, order });
+      const mode = entry.mode === "every" ? "every" : "chance";
+      const chance = typeof entry.chance === "number" && Number.isFinite(entry.chance)
+        ? Math.max(LIMITS.REPLACEMENT_CHANCE_MIN,
+          Math.min(LIMITS.REPLACEMENT_CHANCE_MAX, Math.round(entry.chance)))
+        : LIMITS.DEFAULT_REPLACEMENT_CHANCE;
+      const everyN = typeof entry.everyN === "number" && Number.isFinite(entry.everyN)
+        ? Math.max(LIMITS.REPLACEMENT_EVERY_N_MIN,
+          Math.min(LIMITS.REPLACEMENT_EVERY_N_MAX, Math.round(entry.everyN)))
+        : LIMITS.DEFAULT_REPLACEMENT_EVERY_N;
+      compiled.push({
+        ...rule, from: entry.from, to: entry.to, order, mode, chance, everyN
+      });
     });
     // Longer source entries take precedence regardless of rule order.
     compiled.sort((a, b) => (b.norm.length - a.norm.length) || (a.order - b.order));
     return compiled;
+  }
+
+  // Deterministic per-occurrence random value for chance replacements. The
+  // same seed (for example a Forced Speech operation ID) always gives the same
+  // decision for the same rule and occurrence, so a transport retry cannot
+  // change a transformed message.
+  let fallbackSeedCounter = 0;
+  function createFallbackSeed() {
+    fallbackSeedCounter += 1;
+    return "auto:" + Date.now().toString(36) + ":" + fallbackSeedCounter.toString(36) +
+      ":" + Math.random().toString(36).slice(2);
+  }
+
+  function resolveSeed(options) {
+    if (typeof options === "string" && options) return options;
+    if (isObject(options) && typeof options.seed === "string" && options.seed) {
+      return options.seed;
+    }
+    return createFallbackSeed();
+  }
+
+  function hashSeed(value) {
+    const text = String(value);
+    let hash = 2166136261 >>> 0;
+    for (let index = 0; index < text.length; index += 1) {
+      hash ^= text.charCodeAt(index);
+      hash = Math.imul(hash, 16777619) >>> 0;
+    }
+    hash ^= hash >>> 16;
+    hash = Math.imul(hash, 2246822507) >>> 0;
+    hash ^= hash >>> 13;
+    hash = Math.imul(hash, 3266489909) >>> 0;
+    hash ^= hash >>> 16;
+    return hash >>> 0;
+  }
+
+  function deterministicUnit(seed, ruleKey, occurrenceIndex) {
+    return hashSeed(String(seed) + "|" + String(ruleKey) + "|" + String(occurrenceIndex)) / 4294967296;
+  }
+
+  function replacementRuleKey(rule) {
+    return String(rule.order) + ":" + String(rule.from).toLocaleLowerCase();
   }
 
   function pushIndex(map, key, index) {
@@ -645,12 +750,18 @@
     return replacement;
   }
 
-  function replaceWithRulesPrepared(prepared, compiledReplacements) {
+  // Replacement selection happens after overlap resolution (longest/earliest/
+  // rule order), so probability and Every-N only see eligible applied
+  // occurrences. options: { seed?, counters? }. When counters is a Map,
+  // Every-N counters are updated for each eligible occurrence (even when that
+  // occurrence is not replaced); chance rules never touch counters.
+  function replaceWithRulesPrepared(prepared, compiledReplacements, options = {}) {
     const source = prepared.source;
     const matches = findMatchesPrepared(prepared, compiledReplacements);
     if (!matches.length) {
       return { text: source, changes: [], conflicts: [] };
     }
+    const seed = resolveSeed(options);
     // Longest source first, then earliest, then rule order.
     matches.sort((a, b) =>
       a.start - b.start ||
@@ -658,12 +769,12 @@
       (b.rule.norm.length - a.rule.norm.length) ||
       (a.rule.order - b.rule.order)
     );
-    const changes = [];
+    const eligible = [];
     const conflicts = [];
     let lastEnd = -1;
     for (const match of matches) {
       if (match.start < lastEnd) {
-        const previous = changes[changes.length - 1];
+        const previous = eligible[eligible.length - 1];
         if (previous && previous.start === match.start && previous.end === match.end &&
             previous.rule.to !== match.rule.to) {
           conflicts.push({
@@ -674,8 +785,34 @@
         }
         continue;
       }
-      changes.push(match);
+      eligible.push(match);
       lastEnd = match.end;
+    }
+    const counterTarget = options && options.counters instanceof Map
+      ? options.counters : null;
+    const nextCounters = counterTarget ? new Map(counterTarget) : null;
+    const occurrenceByRule = new Map();
+    const changes = [];
+    for (const match of eligible) {
+      const rule = match.rule;
+      const ruleKey = replacementRuleKey(rule);
+      const occurrenceIndex = occurrenceByRule.get(ruleKey) || 0;
+      occurrenceByRule.set(ruleKey, occurrenceIndex + 1);
+      let replace = true;
+      if (rule.mode === "every") {
+        const total = (nextCounters ? (nextCounters.get(ruleKey) || 0) : 0) + 1;
+        if (nextCounters) nextCounters.set(ruleKey, total);
+        replace = total % rule.everyN === 0;
+      } else if (rule.chance <= 0) {
+        replace = false;
+      } else if (rule.chance < 100) {
+        replace = deterministicUnit(seed, ruleKey, occurrenceIndex) < rule.chance / 100;
+      }
+      if (replace) changes.push(match);
+    }
+    if (counterTarget && nextCounters && options.commit !== false) {
+      counterTarget.clear();
+      for (const [key, value] of nextCounters) counterTarget.set(key, value);
     }
     let output = source;
     const applied = [];
@@ -696,12 +833,12 @@
     return { text: output, changes: applied, conflicts };
   }
 
-  function replaceWithRules(text, compiledReplacements) {
+  function replaceWithRules(text, compiledReplacements, options = {}) {
     if (!compiledReplacements || !compiledReplacements.length) {
       const source = String(text == null ? "" : text);
       return { text: source, changes: [], conflicts: [] };
     }
-    return replaceWithRulesPrepared(prepareText(text), compiledReplacements);
+    return replaceWithRulesPrepared(prepareText(text), compiledReplacements, options);
   }
 
   // ---- Word and character counting ----------------------------------------
@@ -870,6 +1007,11 @@
     // reused across configs or accounts.
     const PREPARED_CACHE_LIMIT = 16;
     const preparedCache = new Map();
+    // Every-N counters are scoped to this Puppet engine instance and one rule.
+    // They reset when a new config is applied/cleared, on Puppet cleanup or
+    // reload, and when the tether reset recreates the runtime. Duplicate
+    // Forced Speech operations return the cached result before reaching here.
+    const counters = new Map();
 
     function getPrepared(text) {
       if (typeof text !== "string") return prepareText(text);
@@ -887,8 +1029,12 @@
       return prepared;
     }
 
-    function applyReplacements(text) {
-      return replaceWithRulesPrepared(getPrepared(text), replacements);
+    function applyReplacements(text, options = {}) {
+      return replaceWithRulesPrepared(getPrepared(text), replacements, {
+        seed: resolveSeed(options),
+        counters,
+        commit: true
+      });
     }
 
     function findBlocked(text) {
@@ -896,11 +1042,30 @@
       return findBlockedRulePrepared(getPrepared(text), blocked);
     }
 
-    function evaluate(text) {
+    function snapshotCounters() {
+      return new Map(counters);
+    }
+
+    function restoreCounters(snapshot) {
+      counters.clear();
+      if (!(snapshot instanceof Map)) return;
+      for (const [key, value] of snapshot) counters.set(key, value);
+    }
+
+    function evaluate(text, options = {}) {
       const source = String(text == null ? "" : text);
       const prepared = getPrepared(source);
-      const replaced = replaceWithRulesPrepared(prepared, replacements);
+      const savedCounters = new Map(counters);
+      const replaced = replaceWithRulesPrepared(prepared, replacements, {
+        seed: resolveSeed(options),
+        counters,
+        commit: true
+      });
       const transformed = replaced.text;
+      function restoreCounters() {
+        counters.clear();
+        for (const [key, value] of savedCounters) counters.set(key, value);
+      }
       const counts = {
         words: countWords(transformed),
         maxWordLength: maxWordLength(transformed)
@@ -914,6 +1079,7 @@
       const blockedMatch = blocked.length
         ? findBlockedRulePrepared(getPrepared(transformed), blocked) : null;
       if (blockedMatch) {
+        restoreCounters();
         return {
           ...base, ok: false, reason: "blocked-word",
           value: blockedMatch.rule.raw, rule: blockedMatch.rule.raw
@@ -921,16 +1087,20 @@
       }
       if (config.shouting.enabled &&
           isShouting(transformed, config.shouting.threshold)) {
+        restoreCounters();
         return { ...base, ok: false, reason: "shouting", value: config.shouting.threshold };
       }
       if (config.maxWords.enabled && counts.words > config.maxWords.value) {
+        restoreCounters();
         return { ...base, ok: false, reason: "maxWords", value: config.maxWords.value };
       }
       if (config.minWords.enabled && counts.words < config.minWords.value) {
+        restoreCounters();
         return { ...base, ok: false, reason: "minWords", value: config.minWords.value };
       }
       if (config.maxCharsPerWord.enabled &&
           counts.maxWordLength > config.maxCharsPerWord.value) {
+        restoreCounters();
         return { ...base, ok: false, reason: "maxCharsPerWord", value: config.maxCharsPerWord.value };
       }
       return { ...base, ok: true, reason: null, value: null };
@@ -940,7 +1110,9 @@
       config: clone(config),
       evaluate,
       applyReplacements,
-      findBlocked
+      findBlocked,
+      snapshotCounters,
+      restoreCounters
     });
   }
 
@@ -948,6 +1120,7 @@
   ROOT.PuppetClientSpeechRules = Object.freeze({
     LIMITS,
     DEFAULT_SHOUTING_THRESHOLD,
+    REPLACEMENT_MODES,
     defaultConfig,
     validateConfig,
     sanitiseConfig,

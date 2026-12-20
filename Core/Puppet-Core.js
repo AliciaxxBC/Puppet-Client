@@ -83,8 +83,17 @@
         return data.blockSelfEscape === true || data.blockTyingOthers === true ||
           data.blockCommunication === true;
       }
-      if (controlId === "text-overlay" || controlId === "text-overlay-watermark") {
+      if (controlId === "text-overlay") {
+        return data.enabled === true ||
+          (Array.isArray(data.overlays) && data.overlays.some(item => item && item.enabled === true));
+      }
+      if (controlId === "text-overlay-watermark") {
         return data.enabled === true;
+      }
+      if (controlId === "orgasm-controller") {
+        return data.lockEnabled === true ||
+          (!!data.timer && data.timer.enabled === true) ||
+          (typeof data.permissionMode === "string" && data.permissionMode !== "none");
       }
       // Type, Words and future controls are active whenever their set command
       // applies valid settings.

@@ -12,11 +12,13 @@
   const MAX_PAYLOAD_CHARS = 16000;
   const ALIASES = {
     textOverlay: "text-overlay",
-    "textOverlay.watermark": "text-overlay-watermark"
+    "textOverlay.watermark": "text-overlay-watermark",
+    orgasmController: "orgasm-controller"
   };
   const COMMAND_ALIASES = {
     "text-overlay": "textOverlay",
-    "text-overlay-watermark": "textOverlay.watermark"
+    "text-overlay-watermark": "textOverlay.watermark",
+    "orgasm-controller": "orgasmController"
   };
   let runtime = null;
 
@@ -156,8 +158,17 @@
       return data.blockSelfEscape === true || data.blockTyingOthers === true ||
         data.blockCommunication === true;
     }
-    if (controlId === "text-overlay" || controlId === "text-overlay-watermark") {
+    if (controlId === "text-overlay") {
+      return data.enabled === true ||
+        (Array.isArray(data.overlays) && data.overlays.some(item => item && item.enabled === true));
+    }
+    if (controlId === "text-overlay-watermark") {
       return data.enabled === true;
+    }
+    if (controlId === "orgasm-controller") {
+      return data.lockEnabled === true ||
+        (!!data.timer && data.timer.enabled === true) ||
+        (typeof data.permissionMode === "string" && data.permissionMode !== "none");
     }
     return action === "set";
   }

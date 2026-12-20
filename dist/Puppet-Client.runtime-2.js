@@ -2969,11 +2969,37 @@
       container.appendChild(row);
     }
 
-    function renderSafetySection(permissionOn, permissionLocked, hasParent, forcedSpeechOn = true) {
+    function renderSafetySection(permissionOn, permissionLocked, hasParent, forcedSpeechOn = true, safemodeStatus = null) {
       const safety = section("Safety");
       safety.appendChild(make("p", "pc-tether-meta",
-        "Safeword is an emergency escape. It clears your tether and Dom Client block immediately, even if your Puppeteer is offline."));
+        "Safemode is your self-protection state and blocks new tether requests and accepts. Safeword is an emergency escape. It clears your tether and Dom Client block immediately, even if your Puppeteer is offline."));
       const actions = make("div", "pc-tether-safety");
+      const safemodeOn = !!(safemodeStatus && safemodeStatus.enabled === true);
+      const safemodeWrap = make("label", "pc-tether-perm pc-tether-safemode");
+      const safemodeToggle = make("input", "pc-toggle pc-tether-switch");
+      safemodeToggle.type = "checkbox";
+      safemodeToggle.id = "pc-tether-safemode-toggle";
+      safemodeToggle.checked = safemodeOn;
+      safemodeToggle.disabled = !ownIdNow();
+      safemodeToggle.setAttribute("aria-label", "Safemode");
+      safemodeToggle.title = "Turn your Safemode protection on or off.";
+      safemodeToggle.addEventListener("change", () => {
+        const next = safemodeToggle.checked === true;
+        const result = act({ type: "safemode", enabled: next }, {
+          title: next ? "Safemode enabled" : "Safemode disabled",
+          message: next
+            ? "Safemode protection is on. New tether requests and accepts are blocked."
+            : "Safemode protection is off.",
+          isError: false
+        });
+        if (!result) safemodeToggle.checked = safemodeOn;
+      });
+      const safemodePill = make("span",
+        "pc-pill pc-tether-status " + (safemodeOn ? "pc-pill--ok" : "pc-pill--muted"),
+        safemodeOn ? (safemodeStatus && safemodeStatus.overridden ? "On · override" : "On") : "Off");
+      safemodeWrap.append(safemodeToggle, make("span", "pc-tether-perm-label", "Safemode"), safemodePill);
+      actions.appendChild(safemodeWrap);
+
       const safeword = make("button", "pc-button pc-button--danger", "Safeword");
       safeword.type = "button";
       safeword.disabled = !hasParent;
@@ -3143,7 +3169,7 @@
 
       if (blocked) {
         // Only Puppet-side status, Puppeteer information and emergency safety remain.
-        mainView.appendChild(renderSafetySection(permissionOn, permissionLocked, !!record?.parent, record?.allowForcedSpeech !== false));
+        mainView.appendChild(renderSafetySection(permissionOn, permissionLocked, !!record?.parent, record?.allowForcedSpeech !== false, snapshot?.safemode));
         return;
       }
 
@@ -3249,25 +3275,31 @@
         controlButtons.set(puppetId, view);
         actions.appendChild(view);
 
-        const safemodeOnButton = make("button", "pc-button", "Safemode On");
-        safemodeOnButton.type = "button";
-        safemodeOnButton.title = !safemodeAllowed
+        const safemodeWrap = make("label", "pc-tether-perm pc-tether-puppet-safemode");
+        const safemodeToggle = make("input", "pc-toggle pc-tether-switch");
+        safemodeToggle.type = "checkbox";
+        safemodeToggle.id = "pc-tether-puppet-safemode-" + puppetId;
+        safemodeToggle.checked = safemodeOn;
+        safemodeToggle.disabled = !connected || !safemodeAllowed || !!pending;
+        safemodeToggle.setAttribute("aria-label", "Safemode for " + name);
+        safemodeToggle.title = !safemodeAllowed
           ? "This Puppet has not allowed their Puppeteer to change Safemode."
-          : (!connected ? "Connect and verify this Puppet first." : "Turn this Puppet's Safemode on.");
-        safemodeOnButton.disabled = !connected || !safemodeAllowed || !!pending;
-        safemodeOnButton.addEventListener("click", () => {
-          act({ type: "puppet-safemode", puppetMemberNumber: Number(puppetId), enabled: true });
+          : (!connected
+            ? "Connect and verify this Puppet first."
+            : (safemodeOn
+              ? "Turn this Puppet's Safemode off."
+              : "Turn this Puppet's Safemode on."));
+        safemodeToggle.addEventListener("change", () => {
+          const next = safemodeToggle.checked === true;
+          const result = act({
+            type: "puppet-safemode",
+            puppetMemberNumber: Number(puppetId),
+            enabled: next
+          });
+          if (!result) safemodeToggle.checked = safemodeOn;
         });
-        const safemodeOffButton = make("button", "pc-button", "Safemode Off");
-        safemodeOffButton.type = "button";
-        safemodeOffButton.title = !safemodeAllowed
-          ? "This Puppet has not allowed their Puppeteer to change Safemode."
-          : (!connected ? "Connect and verify this Puppet first." : "Turn this Puppet's Safemode off.");
-        safemodeOffButton.disabled = !connected || !safemodeAllowed || !!pending;
-        safemodeOffButton.addEventListener("click", () => {
-          act({ type: "puppet-safemode", puppetMemberNumber: Number(puppetId), enabled: false });
-        });
-        actions.append(safemodeOnButton, safemodeOffButton);
+        safemodeWrap.append(safemodeToggle, make("span", "pc-tether-perm-label", "Safemode"));
+        actions.appendChild(safemodeWrap);
 
         const transfer = make("button", "pc-button", "Transfer Control");
         transfer.type = "button";
@@ -3409,7 +3441,7 @@
       }
 
       // Safety: always separate and always available while tethered.
-      mainView.appendChild(renderSafetySection(permissionOn, permissionLocked, !!record?.parent, record?.allowForcedSpeech !== false));
+      mainView.appendChild(renderSafetySection(permissionOn, permissionLocked, !!record?.parent, record?.allowForcedSpeech !== false, snapshot?.safemode));
       refreshControlButtons();
     }
 
@@ -4724,10 +4756,17 @@
     MAX_CHARS_PER_WORD_MAX: 200,
     SHOUTING_THRESHOLD_MIN: 50,
     SHOUTING_THRESHOLD_MAX: 100,
-    DEFAULT_CHAT_LENGTH: 2500
+    DEFAULT_CHAT_LENGTH: 2500,
+    REPLACEMENT_CHANCE_MIN: 0,
+    REPLACEMENT_CHANCE_MAX: 100,
+    DEFAULT_REPLACEMENT_CHANCE: 100,
+    REPLACEMENT_EVERY_N_MIN: 1,
+    REPLACEMENT_EVERY_N_MAX: 100,
+    DEFAULT_REPLACEMENT_EVERY_N: 2
   });
 
   const DEFAULT_SHOUTING_THRESHOLD = 60;
+  const REPLACEMENT_MODES = Object.freeze(["chance", "every"]);
 
   function isObject(value) {
     return !!value && typeof value === "object" && !Array.isArray(value);
@@ -4858,12 +4897,42 @@
             continue;
           }
           const key = from.toLocaleLowerCase();
+          let mode = "chance";
+          let chance = LIMITS.DEFAULT_REPLACEMENT_CHANCE;
+          let everyN = LIMITS.DEFAULT_REPLACEMENT_EVERY_N;
+          if (isObject(raw)) {
+            if (raw.mode !== undefined) {
+              if (raw.mode !== "chance" && raw.mode !== "every") {
+                errors.push("Replacement mode must be chance or every.");
+                continue;
+              }
+              mode = raw.mode;
+            }
+            if (raw.chance !== undefined) {
+              if (typeof raw.chance !== "number" || !Number.isSafeInteger(raw.chance) ||
+                  raw.chance < LIMITS.REPLACEMENT_CHANCE_MIN ||
+                  raw.chance > LIMITS.REPLACEMENT_CHANCE_MAX) {
+                errors.push("Replacement chance must be a whole number from 0 to 100.");
+                continue;
+              }
+              chance = raw.chance;
+            }
+            if (raw.everyN !== undefined) {
+              if (typeof raw.everyN !== "number" || !Number.isSafeInteger(raw.everyN) ||
+                  raw.everyN < LIMITS.REPLACEMENT_EVERY_N_MIN ||
+                  raw.everyN > LIMITS.REPLACEMENT_EVERY_N_MAX) {
+                errors.push("Every-N occurrence must be a whole number from 1 to 100.");
+                continue;
+              }
+              everyN = raw.everyN;
+            }
+          }
           if (seen.has(key)) {
             errors.push("Duplicate replacement for: " + from);
             continue;
           }
           seen.add(key);
-          config.replacements.push({ from, to });
+          config.replacements.push({ from, to, mode, chance, everyN });
         }
       }
     }
@@ -4945,10 +5014,24 @@
         if (!from || !to || from.includes(":")) continue;
         if (codePointLength(from) > LIMITS.MAX_ENTRY_CHARS ||
             codePointLength(to) > LIMITS.MAX_ENTRY_CHARS) continue;
+        let mode = "chance";
+        let chance = LIMITS.DEFAULT_REPLACEMENT_CHANCE;
+        let everyN = LIMITS.DEFAULT_REPLACEMENT_EVERY_N;
+        if (isObject(raw)) {
+          if (raw.mode === "chance" || raw.mode === "every") mode = raw.mode;
+          if (typeof raw.chance === "number" && Number.isFinite(raw.chance)) {
+            chance = Math.round(Math.max(LIMITS.REPLACEMENT_CHANCE_MIN,
+              Math.min(LIMITS.REPLACEMENT_CHANCE_MAX, raw.chance)));
+          }
+          if (typeof raw.everyN === "number" && Number.isFinite(raw.everyN)) {
+            everyN = Math.round(Math.max(LIMITS.REPLACEMENT_EVERY_N_MIN,
+              Math.min(LIMITS.REPLACEMENT_EVERY_N_MAX, raw.everyN)));
+          }
+        }
         const key = from.toLocaleLowerCase();
         if (seen.has(key)) continue;
         seen.add(key);
-        base.replacements.push({ from, to });
+        base.replacements.push({ from, to, mode, chance, everyN });
         if (base.replacements.length >= LIMITS.MAX_REPLACEMENTS) break;
       }
     }
@@ -5192,13 +5275,67 @@
   function compileReplacements(list) {
     const compiled = [];
     (list || []).forEach((entry, order) => {
+      if (!entry || typeof entry !== "object") return;
       const rule = compileRule(entry.from);
       if (!rule) return;
-      compiled.push({ ...rule, from: entry.from, to: entry.to, order });
+      const mode = entry.mode === "every" ? "every" : "chance";
+      const chance = typeof entry.chance === "number" && Number.isFinite(entry.chance)
+        ? Math.max(LIMITS.REPLACEMENT_CHANCE_MIN,
+          Math.min(LIMITS.REPLACEMENT_CHANCE_MAX, Math.round(entry.chance)))
+        : LIMITS.DEFAULT_REPLACEMENT_CHANCE;
+      const everyN = typeof entry.everyN === "number" && Number.isFinite(entry.everyN)
+        ? Math.max(LIMITS.REPLACEMENT_EVERY_N_MIN,
+          Math.min(LIMITS.REPLACEMENT_EVERY_N_MAX, Math.round(entry.everyN)))
+        : LIMITS.DEFAULT_REPLACEMENT_EVERY_N;
+      compiled.push({
+        ...rule, from: entry.from, to: entry.to, order, mode, chance, everyN
+      });
     });
     // Longer source entries take precedence regardless of rule order.
     compiled.sort((a, b) => (b.norm.length - a.norm.length) || (a.order - b.order));
     return compiled;
+  }
+
+  // Deterministic per-occurrence random value for chance replacements. The
+  // same seed (for example a Forced Speech operation ID) always gives the same
+  // decision for the same rule and occurrence, so a transport retry cannot
+  // change a transformed message.
+  let fallbackSeedCounter = 0;
+  function createFallbackSeed() {
+    fallbackSeedCounter += 1;
+    return "auto:" + Date.now().toString(36) + ":" + fallbackSeedCounter.toString(36) +
+      ":" + Math.random().toString(36).slice(2);
+  }
+
+  function resolveSeed(options) {
+    if (typeof options === "string" && options) return options;
+    if (isObject(options) && typeof options.seed === "string" && options.seed) {
+      return options.seed;
+    }
+    return createFallbackSeed();
+  }
+
+  function hashSeed(value) {
+    const text = String(value);
+    let hash = 2166136261 >>> 0;
+    for (let index = 0; index < text.length; index += 1) {
+      hash ^= text.charCodeAt(index);
+      hash = Math.imul(hash, 16777619) >>> 0;
+    }
+    hash ^= hash >>> 16;
+    hash = Math.imul(hash, 2246822507) >>> 0;
+    hash ^= hash >>> 13;
+    hash = Math.imul(hash, 3266489909) >>> 0;
+    hash ^= hash >>> 16;
+    return hash >>> 0;
+  }
+
+  function deterministicUnit(seed, ruleKey, occurrenceIndex) {
+    return hashSeed(String(seed) + "|" + String(ruleKey) + "|" + String(occurrenceIndex)) / 4294967296;
+  }
+
+  function replacementRuleKey(rule) {
+    return String(rule.order) + ":" + String(rule.from).toLocaleLowerCase();
   }
 
   function pushIndex(map, key, index) {
@@ -5352,12 +5489,18 @@
     return replacement;
   }
 
-  function replaceWithRulesPrepared(prepared, compiledReplacements) {
+  // Replacement selection happens after overlap resolution (longest/earliest/
+  // rule order), so probability and Every-N only see eligible applied
+  // occurrences. options: { seed?, counters? }. When counters is a Map,
+  // Every-N counters are updated for each eligible occurrence (even when that
+  // occurrence is not replaced); chance rules never touch counters.
+  function replaceWithRulesPrepared(prepared, compiledReplacements, options = {}) {
     const source = prepared.source;
     const matches = findMatchesPrepared(prepared, compiledReplacements);
     if (!matches.length) {
       return { text: source, changes: [], conflicts: [] };
     }
+    const seed = resolveSeed(options);
     // Longest source first, then earliest, then rule order.
     matches.sort((a, b) =>
       a.start - b.start ||
@@ -5365,12 +5508,12 @@
       (b.rule.norm.length - a.rule.norm.length) ||
       (a.rule.order - b.rule.order)
     );
-    const changes = [];
+    const eligible = [];
     const conflicts = [];
     let lastEnd = -1;
     for (const match of matches) {
       if (match.start < lastEnd) {
-        const previous = changes[changes.length - 1];
+        const previous = eligible[eligible.length - 1];
         if (previous && previous.start === match.start && previous.end === match.end &&
             previous.rule.to !== match.rule.to) {
           conflicts.push({
@@ -5381,8 +5524,34 @@
         }
         continue;
       }
-      changes.push(match);
+      eligible.push(match);
       lastEnd = match.end;
+    }
+    const counterTarget = options && options.counters instanceof Map
+      ? options.counters : null;
+    const nextCounters = counterTarget ? new Map(counterTarget) : null;
+    const occurrenceByRule = new Map();
+    const changes = [];
+    for (const match of eligible) {
+      const rule = match.rule;
+      const ruleKey = replacementRuleKey(rule);
+      const occurrenceIndex = occurrenceByRule.get(ruleKey) || 0;
+      occurrenceByRule.set(ruleKey, occurrenceIndex + 1);
+      let replace = true;
+      if (rule.mode === "every") {
+        const total = (nextCounters ? (nextCounters.get(ruleKey) || 0) : 0) + 1;
+        if (nextCounters) nextCounters.set(ruleKey, total);
+        replace = total % rule.everyN === 0;
+      } else if (rule.chance <= 0) {
+        replace = false;
+      } else if (rule.chance < 100) {
+        replace = deterministicUnit(seed, ruleKey, occurrenceIndex) < rule.chance / 100;
+      }
+      if (replace) changes.push(match);
+    }
+    if (counterTarget && nextCounters && options.commit !== false) {
+      counterTarget.clear();
+      for (const [key, value] of nextCounters) counterTarget.set(key, value);
     }
     let output = source;
     const applied = [];
@@ -5403,12 +5572,12 @@
     return { text: output, changes: applied, conflicts };
   }
 
-  function replaceWithRules(text, compiledReplacements) {
+  function replaceWithRules(text, compiledReplacements, options = {}) {
     if (!compiledReplacements || !compiledReplacements.length) {
       const source = String(text == null ? "" : text);
       return { text: source, changes: [], conflicts: [] };
     }
-    return replaceWithRulesPrepared(prepareText(text), compiledReplacements);
+    return replaceWithRulesPrepared(prepareText(text), compiledReplacements, options);
   }
 
   // ---- Word and character counting ----------------------------------------
@@ -5577,6 +5746,11 @@
     // reused across configs or accounts.
     const PREPARED_CACHE_LIMIT = 16;
     const preparedCache = new Map();
+    // Every-N counters are scoped to this Puppet engine instance and one rule.
+    // They reset when a new config is applied/cleared, on Puppet cleanup or
+    // reload, and when the tether reset recreates the runtime. Duplicate
+    // Forced Speech operations return the cached result before reaching here.
+    const counters = new Map();
 
     function getPrepared(text) {
       if (typeof text !== "string") return prepareText(text);
@@ -5594,8 +5768,12 @@
       return prepared;
     }
 
-    function applyReplacements(text) {
-      return replaceWithRulesPrepared(getPrepared(text), replacements);
+    function applyReplacements(text, options = {}) {
+      return replaceWithRulesPrepared(getPrepared(text), replacements, {
+        seed: resolveSeed(options),
+        counters,
+        commit: true
+      });
     }
 
     function findBlocked(text) {
@@ -5603,11 +5781,30 @@
       return findBlockedRulePrepared(getPrepared(text), blocked);
     }
 
-    function evaluate(text) {
+    function snapshotCounters() {
+      return new Map(counters);
+    }
+
+    function restoreCounters(snapshot) {
+      counters.clear();
+      if (!(snapshot instanceof Map)) return;
+      for (const [key, value] of snapshot) counters.set(key, value);
+    }
+
+    function evaluate(text, options = {}) {
       const source = String(text == null ? "" : text);
       const prepared = getPrepared(source);
-      const replaced = replaceWithRulesPrepared(prepared, replacements);
+      const savedCounters = new Map(counters);
+      const replaced = replaceWithRulesPrepared(prepared, replacements, {
+        seed: resolveSeed(options),
+        counters,
+        commit: true
+      });
       const transformed = replaced.text;
+      function restoreCounters() {
+        counters.clear();
+        for (const [key, value] of savedCounters) counters.set(key, value);
+      }
       const counts = {
         words: countWords(transformed),
         maxWordLength: maxWordLength(transformed)
@@ -5621,6 +5818,7 @@
       const blockedMatch = blocked.length
         ? findBlockedRulePrepared(getPrepared(transformed), blocked) : null;
       if (blockedMatch) {
+        restoreCounters();
         return {
           ...base, ok: false, reason: "blocked-word",
           value: blockedMatch.rule.raw, rule: blockedMatch.rule.raw
@@ -5628,16 +5826,20 @@
       }
       if (config.shouting.enabled &&
           isShouting(transformed, config.shouting.threshold)) {
+        restoreCounters();
         return { ...base, ok: false, reason: "shouting", value: config.shouting.threshold };
       }
       if (config.maxWords.enabled && counts.words > config.maxWords.value) {
+        restoreCounters();
         return { ...base, ok: false, reason: "maxWords", value: config.maxWords.value };
       }
       if (config.minWords.enabled && counts.words < config.minWords.value) {
+        restoreCounters();
         return { ...base, ok: false, reason: "minWords", value: config.minWords.value };
       }
       if (config.maxCharsPerWord.enabled &&
           counts.maxWordLength > config.maxCharsPerWord.value) {
+        restoreCounters();
         return { ...base, ok: false, reason: "maxCharsPerWord", value: config.maxCharsPerWord.value };
       }
       return { ...base, ok: true, reason: null, value: null };
@@ -5647,7 +5849,9 @@
       config: clone(config),
       evaluate,
       applyReplacements,
-      findBlocked
+      findBlocked,
+      snapshotCounters,
+      restoreCounters
     });
   }
 
@@ -5655,6 +5859,7 @@
   ROOT.PuppetClientSpeechRules = Object.freeze({
     LIMITS,
     DEFAULT_SHOUTING_THRESHOLD,
+    REPLACEMENT_MODES,
     defaultConfig,
     validateConfig,
     sanitiseConfig,
@@ -5716,6 +5921,9 @@
   const EFFECTS = Object.freeze(["none", "shadow", "outline"]);
   const MAX_TEXT_CHARS = 280;
   const MAX_CONFIG_CHARS = 1600;
+  const MAX_OVERLAYS = 20;
+  const MAX_COLLECTION_CHARS = 12000;
+  const INSTANCE_ID_PATTERN = /^[A-Za-z0-9_-]{1,40}$/;
   const MAX_WATERMARK_TEXT_CHARS = 120;
   const MAX_WATERMARK_CONFIG_CHARS = 800;
   const RANGES = Object.freeze({
@@ -5846,6 +6054,118 @@
     state.offsetX = value.offsetX;
     state.offsetY = value.offsetY;
     return JSON.stringify(state).length <= MAX_CONFIG_CHARS ? state : null;
+  }
+
+  // ---- Multiple overlay instances ---------------------------------------
+
+  function clone(value) {
+    return value == null ? value : JSON.parse(JSON.stringify(value));
+  }
+
+  function validInstanceId(value) {
+    return typeof value === "string" && INSTANCE_ID_PATTERN.test(value);
+  }
+
+  function configWithoutId(instance) {
+    const config = { ...instance };
+    delete config.id;
+    return config;
+  }
+
+  // Canonical state keeps the legacy top-level fields (mirroring the first
+  // instance) so old readers and saved overlays stay compatible while
+  // `overlays` is the authoritative list of independent instances.
+  function buildOverlayState(instances) {
+    const list = (instances || []).map(item => ({ id: item.id, ...configWithoutId(item) }));
+    const base = defaults();
+    const first = list.length ? configWithoutId(list[0]) : base;
+    return {
+      ...base,
+      ...first,
+      enabled: list.some(item => item.enabled === true),
+      overlays: list
+    };
+  }
+
+  function sanitiseOverlays(list) {
+    if (!Array.isArray(list)) return [];
+    const seen = new Set();
+    const clean = [];
+    for (const item of list) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      if (!validInstanceId(item.id) || seen.has(item.id)) continue;
+      const config = sanitiseOverlay(item);
+      if (!config.text.trim()) continue;
+      seen.add(item.id);
+      clean.push({ id: item.id, ...config, enabled: item.enabled === true && config.text.trim().length > 0 });
+      if (clean.length >= MAX_OVERLAYS) break;
+    }
+    return clean;
+  }
+
+  // Strict validation for outbound instance lists. An empty list is valid and
+  // means no overlay is active.
+  function normaliseOverlays(list) {
+    if (!Array.isArray(list) || list.length > MAX_OVERLAYS) return null;
+    const seen = new Set();
+    const clean = [];
+    for (const item of list) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+      if (!validInstanceId(item.id) || seen.has(item.id)) return null;
+      const config = normaliseOverlay(item);
+      if (!config) return null;
+      seen.add(item.id);
+      clean.push({ id: item.id, ...config });
+    }
+    return JSON.stringify(clean).length <= MAX_COLLECTION_CHARS ? clean : null;
+  }
+
+  // Strict normalising for an outbound textOverlay.set payload. Legacy single
+  // overlays are wrapped as the stable "primary" instance; multi payloads use
+  // an `overlays` array of instances.
+  function normaliseOverlayPayload(payload) {
+    if (Array.isArray(payload)) {
+      const list = normaliseOverlays(payload);
+      if (!list) return null;
+      const state = buildOverlayState(list);
+      return JSON.stringify(state).length <= MAX_COLLECTION_CHARS + MAX_CONFIG_CHARS ? state : null;
+    }
+    if (!payload || typeof payload !== "object") return null;
+    if (own(payload, "overlays")) {
+      if (!Array.isArray(payload.overlays)) return null;
+      const list = normaliseOverlays(payload.overlays);
+      if (!list) return null;
+      const state = buildOverlayState(list);
+      return JSON.stringify(state).length <= MAX_COLLECTION_CHARS + MAX_CONFIG_CHARS ? state : null;
+    }
+    const single = normaliseOverlay(payload);
+    if (!single) return null;
+    const id = validInstanceId(payload.id) ? payload.id : "primary";
+    return buildOverlayState([{ id, ...single }]);
+  }
+
+  // Lenient state conversion for stored state and remote replies. Supports
+  // both the new `overlays` list and the legacy single-overlay object.
+  function sanitiseOverlayState(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return buildOverlayState([]);
+    if (Array.isArray(value.overlays)) {
+      return buildOverlayState(sanitiseOverlays(value.overlays));
+    }
+    const config = sanitiseOverlay(value);
+    if (config.enabled || config.text.trim()) {
+      const id = validInstanceId(value.id) ? value.id : "primary";
+      return buildOverlayState([{ id, ...config, enabled: config.enabled && config.text.trim().length > 0 }]);
+    }
+    return buildOverlayState([]);
+  }
+
+  // Two enabled overlays collide when their anchor coordinates are effectively
+  // the same. Deliberate overlap is still allowed by editing positions later.
+  function overlaysOverlap(a, b) {
+    if (!a || !b || a.enabled === false || b.enabled === false) return false;
+    const left = coordinates(a);
+    const right = coordinates(b);
+    return Math.abs(left.x - right.x) < 12 && Math.abs(left.y - right.y) < 8;
   }
 
   function coordinates(state) {
@@ -6026,18 +6346,18 @@
     }, watermarkBackground(state, width, height));
   }
 
+  // Preview uses the exact same rendering maths as the applied watermark;
+  // only the positioning context and layer size are adapted to the preview.
   function watermarkPreviewStyles(state, width, height) {
-    return Object.assign({
+    return Object.assign(watermarkStyles(state, width, height, 0), {
       position: "absolute",
       left: "50%",
       top: "50%",
       width: "200%",
       height: "200%",
       transform: "translate(-50%,-50%) rotate(" + state.angle + "deg)",
-      opacity: String(state.opacity / 100),
-      pointerEvents: "none",
-      overflow: "hidden"
-    }, watermarkBackground(state, width, height));
+      zIndex: "auto"
+    });
   }
 
   ROOT.PuppetClientTextOverlayShared = Object.freeze({
@@ -6048,11 +6368,21 @@
     EFFECTS,
     MAX_TEXT_CHARS,
     MAX_CONFIG_CHARS,
+    MAX_OVERLAYS,
+    MAX_COLLECTION_CHARS,
+    INSTANCE_ID_PATTERN,
     MAX_WATERMARK_TEXT_CHARS,
     MAX_WATERMARK_CONFIG_CHARS,
     defaults,
+    validInstanceId,
     sanitiseOverlay,
     normaliseOverlay,
+    sanitiseOverlays,
+    normaliseOverlays,
+    normaliseOverlayPayload,
+    sanitiseOverlayState,
+    buildOverlayState,
+    overlaysOverlap,
     coordinates,
     textStyles,
     watermarkDefaults,
@@ -6080,8 +6410,17 @@
     MAX_FONT_SIZE: 72,
     DEFAULT_FONT_SIZE: 28,
     MAX_SAVED_PRESETS: 12,
-    MAX_PRESET_NAME_CHARS: 24
+    MAX_PRESET_NAME_CHARS: 24,
+    ADJUST_STEP_MIN_MS: 1,
+    ADJUST_STEP_MAX_MS: 24 * 60 * 60 * 1000,
+    MAX_ADJUSTMENT_MS: 24 * 60 * 60 * 1000
   });
+
+  const ADJUSTMENT_PRESETS = Object.freeze([
+    Object.freeze({ id: "plus-30s", label: "+30 seconds", adjustMs: 30000 }),
+    Object.freeze({ id: "plus-1m", label: "+1 minute", adjustMs: 60000 }),
+    Object.freeze({ id: "minus-30s", label: "-30 seconds", adjustMs: -30000 })
+  ]);
 
   const POSITIONS = Object.freeze([
     "top-left", "top-center", "top-right",
@@ -6215,6 +6554,22 @@
     return { ok: true, durationMs: value };
   }
 
+  // A signed delta that changes the active timer without replacing blindness.
+  // Positive values add time, negative values remove time. Zero is rejected
+  // because an adjustment must actually change the timer.
+  function validateAdjustment(value) {
+    if (!Number.isFinite(value) || !Number.isInteger(value)) {
+      return { ok: false, error: "Timer adjustment must be a whole number of milliseconds." };
+    }
+    if (value === 0) {
+      return { ok: false, error: "Timer adjustment cannot be zero." };
+    }
+    if (Math.abs(value) > LIMITS.MAX_ADJUSTMENT_MS) {
+      return { ok: false, error: "Timer adjustment cannot exceed 24 hours." };
+    }
+    return { ok: true, adjustMs: value };
+  }
+
   // Strict validation for timer configuration from the Puppeteer.
   function validateTimer(input) {
     if (input === undefined || input === null) return { ok: true, errors: [], timer: null };
@@ -6229,6 +6584,12 @@
     if (!duration.ok) errors.push(duration.error);
     if (typeof input.preset !== "string" || !PRESET_NAMES.includes(input.preset)) {
       errors.push("Timer appearance preset is not supported.");
+    }
+    let adjustMs;
+    if (input.adjustMs !== undefined) {
+      const adjustment = validateAdjustment(input.adjustMs);
+      if (!adjustment.ok) errors.push(adjustment.error);
+      else adjustMs = adjustment.adjustMs;
     }
     let style = null;
     if (typeof input.preset === "string" && PRESET_NAMES.includes(input.preset)) {
@@ -6250,7 +6611,8 @@
         id: input.id,
         durationMs: duration.durationMs,
         preset: input.preset,
-        style
+        style,
+        ...(adjustMs !== undefined ? { adjustMs } : {})
       }
     };
   }
@@ -6317,6 +6679,8 @@
     presetStyle,
     validateStyle,
     validateDuration,
+    validateAdjustment,
+    ADJUSTMENT_PRESETS,
     validateTimer,
     sanitiseTimer,
     formatCountdown,
@@ -6868,8 +7232,6 @@
       const unregisterCommands = [];
       const operations = new Map();
       const recentFeedback = new Map();
-      const toastTimers = new Set();
-      let toastEl = null;
 
       function playerName() {
         try {
@@ -6952,31 +7314,6 @@
         }
       }
 
-      function showPuppetNotice(message) {
-        try {
-          const document = ROOT.document;
-          if (!document || !document.body || typeof document.createElement !== "function") return;
-          if (toastEl && typeof toastEl.remove === "function") toastEl.remove();
-          const node = document.createElement("div");
-          node.className = "pc-forced-speech-toast";
-          node.setAttribute("role", "status");
-          node.textContent = message;
-          node.style.cssText =
-            "position:fixed;right:18px;bottom:18px;z-index:2147483645;" +
-            "max-width:300px;padding:10px 12px;border-radius:8px;" +
-            "background:#161216;color:#f5edf2;border:1px solid #e85a9e;" +
-            "font:12px/1.45 sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.45)";
-          document.body.appendChild(node);
-          toastEl = node;
-          const timer = setTimeout(() => {
-            toastTimers.delete(timer);
-            if (toastEl === node && typeof node.remove === "function") node.remove();
-            if (toastEl === node) toastEl = null;
-          }, 4000);
-          toastTimers.add(timer);
-        } catch {}
-      }
-
       function setConfig(raw) {
         const validated = RULES.validateConfig(raw);
         if (!validated.ok) {
@@ -6995,8 +7332,8 @@
 
       const integration = Object.freeze({
         getConfig,
-        evaluate(text) {
-          return engine.evaluate(String(text == null ? "" : text));
+        evaluate(text, options) {
+          return engine.evaluate(String(text == null ? "" : text), options);
         }
       });
       ROOT.PuppetClientSpeechControlsIntegration = integration;
@@ -7009,6 +7346,13 @@
           if (!draft && typeof args?.[0] === "string") draft = args[0];
           if (!draft || !isOrdinaryChat(draft)) return next(args);
 
+          const counterSnapshot = typeof engine.snapshotCounters === "function"
+            ? engine.snapshotCounters() : null;
+          const restoreCounters = () => {
+            if (counterSnapshot && typeof engine.restoreCounters === "function") {
+              engine.restoreCounters(counterSnapshot);
+            }
+          };
           const outcome = engine.evaluate(draft);
           if (!outcome.ok) {
             // Keep the unsent message in the chat input. Returning true
@@ -7022,11 +7366,19 @@
             } else if (Array.isArray(args) && typeof args[0] === "string") {
               args[0] = outcome.output;
             } else {
+              restoreCounters();
               notify(RULES.feedbackFor("blocked-word", playerName()), draft);
               return true;
             }
           }
-          return next(args);
+          try {
+            return next(args);
+          } catch (error) {
+            // A failed send must not advance Every-N counters: the same
+            // message can then be retried with the unchanged transformation.
+            restoreCounters();
+            throw error;
+          }
         });
 
         unregisterCommands.push(Puppet.registerCommand("speech-controls.set", payload => setConfig(payload), {
@@ -7117,17 +7469,6 @@
             respond("error", null, { code: validated.code, message: validated.error });
             return;
           }
-          const outcome = engine.evaluate(validated.text);
-          if (!outcome.ok) {
-            // Forced Speech is rejected back to the Puppeteer without a
-            // room-visible rejection message.
-            respond("error", null, {
-              code: "SPEECH_REJECTED",
-              reason: outcome.reason,
-              message: RULES.feedbackFor(outcome.reason, playerName(), outcome.value)
-            });
-            return;
-          }
           if (typeof ROOT.ServerSend !== "function" ||
               !ROOT.Player || typeof ROOT.Player.MemberNumber !== "number") {
             respond("error", null, {
@@ -7155,10 +7496,34 @@
             });
             return;
           }
+          // Evaluate after relationship/environment checks, and restore the
+          // counters if the send throws, so a retried operation ID produces the
+          // same Every-N transformation and advances counters only once.
+          const counterSnapshot = typeof engine.snapshotCounters === "function"
+            ? engine.snapshotCounters() : null;
+          const restoreCounters = () => {
+            if (counterSnapshot && typeof engine.restoreCounters === "function") {
+              engine.restoreCounters(counterSnapshot);
+            }
+          };
+          // The operation ID is the deterministic seed: a retried transport
+          // delivery gets the same chance/every-N transformation.
+          const outcome = engine.evaluate(validated.text, { seed: operationId });
+          if (!outcome.ok) {
+            // Forced Speech is rejected back to the Puppeteer without a
+            // room-visible rejection message.
+            respond("error", null, {
+              code: "SPEECH_REJECTED",
+              reason: outcome.reason,
+              message: RULES.feedbackFor(outcome.reason, playerName(), outcome.value)
+            });
+            return;
+          }
           try {
             suppressed += 1;
             ROOT.ServerSend("ChatRoomChat", { Content: outcome.output, Type: "Chat" });
           } catch (error) {
+            restoreCounters();
             console.warn("[Puppet Client Speech Controls] Forced Speech send failed:", error);
             respond("error", null, {
               code: "SEND_FAILED",
@@ -7179,7 +7544,6 @@
           while (operations.size > MAX_OPERATIONS) {
             operations.delete(operations.keys().next().value);
           }
-          showPuppetNotice("Your Puppeteer used Forced Speech (" + operationId + ").");
           respond("ok", result, null);
         }, {}));
       } catch (error) {
@@ -7195,10 +7559,6 @@
         if (ROOT.PuppetClientSpeechControlsIntegration === integration) {
           delete ROOT.PuppetClientSpeechControlsIntegration;
         }
-        for (const timer of toastTimers) clearTimeout(timer);
-        toastTimers.clear();
-        if (toastEl && typeof toastEl.remove === "function") toastEl.remove();
-        toastEl = null;
         operations.clear();
         recentFeedback.clear();
         for (let index = hookRemovers.length - 1; index >= 0; index -= 1) {
@@ -7460,7 +7820,11 @@
   const WATERMARK_Z = Number(LAYERS.WATERMARK) || 2147483200;
   const MAX_TEXT_CHARS = SHARED.MAX_TEXT_CHARS;
 
-  function validateCommand(payload) {
+  function clone(value) {
+    return value == null ? value : JSON.parse(JSON.stringify(value));
+  }
+
+  function validateSingleOverlay(payload) {
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
       throw new TypeError("Text Overlay settings must be an object.");
     }
@@ -7497,10 +7861,53 @@
     }
     // Advanced fields are optional; missing or invalid values get safe defaults.
     const next = SHARED.normaliseOverlay(payload);
-    if (!next) {
+    if (!next && payload.enabled) {
       throw new RangeError("Text Overlay settings exceed the safe message size.");
     }
     return next;
+  }
+
+  function validateCommand(payload) {
+    if (!payload || typeof payload !== "object") {
+      throw new TypeError("Text Overlay settings must be an object.");
+    }
+    if (Array.isArray(payload) || Object.prototype.hasOwnProperty.call(payload, "overlays")) {
+      if (!Array.isArray(payload.overlays)) {
+        throw new TypeError("Text Overlay messages must be a list.");
+      }
+      if (payload.overlays.length > SHARED.MAX_OVERLAYS) {
+        throw new RangeError("Text Overlay can show up to " + SHARED.MAX_OVERLAYS + " messages at once.");
+      }
+      const seen = new Set();
+      for (const item of payload.overlays) {
+        if (!item || typeof item !== "object" || Array.isArray(item)) {
+          throw new TypeError("Each Text Overlay message must be an object.");
+        }
+        if (!SHARED.validInstanceId(item.id)) {
+          throw new TypeError("Each Text Overlay message needs a valid stable ID.");
+        }
+        if (seen.has(item.id)) {
+          throw new TypeError("Text Overlay message IDs must be unique.");
+        }
+        seen.add(item.id);
+        if (item.enabled === false && !String(item.text || "").trim()) {
+          // Disabled empty placeholders are allowed in the list but never rendered.
+          continue;
+        }
+        validateSingleOverlay(item);
+      }
+      const state = SHARED.normaliseOverlayPayload(payload);
+      if (!state) {
+        throw new RangeError("Text Overlay settings exceed the safe message size.");
+      }
+      return state;
+    }
+    validateSingleOverlay(payload);
+    const state = SHARED.normaliseOverlayPayload(payload);
+    if (!state) {
+      throw new RangeError("Text Overlay settings exceed the safe message size.");
+    }
+    return state;
   }
 
   function validateWatermarkCommand(payload) {
@@ -7558,11 +7965,11 @@
           typeof accountStore.setFeatureState !== "function") {
         throw new Error("Puppet Client account storage must be ready before Text Overlay installs.");
       }
-      let state = SHARED.defaults();
+      let state = SHARED.buildOverlayState([]);
       let revision = 0;
       let closed = false;
       let layer = null;
-      let textNode = null;
+      const nodes = new Map();
       let watermark = SHARED.watermarkDefaults();
       let watermarkRevision = 0;
       let watermarkLayer = null;
@@ -7576,7 +7983,7 @@
         try {
           const stored = accountStore.getFeatureState("text-overlay");
           if (stored) {
-            state = SHARED.sanitiseOverlay(stored);
+            state = SHARED.sanitiseOverlayState(stored);
             if (Number.isSafeInteger(stored.revision) && stored.revision >= 0) revision = stored.revision;
           }
           const storedWatermark = accountStore.getFeatureState("text-overlay-watermark");
@@ -7592,62 +7999,99 @@
       }
 
       function snapshot() {
-        return { ...state, revision };
+        return { ...clone(state), overlays: clone(state.overlays), revision };
       }
 
       function save(next, nextRevision) {
         if (sharedControls) return;
         try {
-          accountStore.setFeatureState("text-overlay", { ...next, revision: nextRevision });
+          accountStore.setFeatureState("text-overlay", {
+            ...clone(next),
+            overlays: clone(next.overlays),
+            revision: nextRevision
+          });
         } catch (error) {
           throw new Error("Could not save Text Overlay to this Puppet account: " +
             (error && error.message ? error.message : "account synchronisation is unavailable."));
         }
       }
 
-      function render() {
-        if (closed || !state.enabled) {
-          removeOverlay();
-          return;
+      function ensureLayer() {
+        if (layer) return;
+        layer = document.createElement("div");
+        layer.id = "pc-text-overlay";
+        layer.setAttribute("aria-hidden", "true");
+        Object.assign(layer.style, {
+          position: "fixed",
+          inset: "0",
+          zIndex: String(TEXT_OVERLAY_Z),
+          pointerEvents: "none",
+          overflow: "hidden"
+        });
+        document.documentElement.appendChild(layer);
+      }
+
+      function removeNode(id) {
+        const node = nodes.get(id);
+        if (node) {
+          try { node.remove?.(); } catch {}
+          nodes.delete(id);
         }
-
-        if (!layer) {
-          layer = document.createElement("div");
-          layer.id = "pc-text-overlay";
-          layer.setAttribute("aria-hidden", "true");
-          Object.assign(layer.style, {
-            position: "fixed",
-            inset: "0",
-            zIndex: String(TEXT_OVERLAY_Z),
-            pointerEvents: "none",
-            overflow: "hidden"
-          });
-
-          textNode = document.createElement("div");
-          textNode.id = "pc-text-overlay-text";
-          textNode.style.position = "absolute";
-          layer.appendChild(textNode);
-          document.documentElement.appendChild(layer);
-        }
-
-        const { styles, coords } = SHARED.textStyles(state, ROOT.innerHeight || 900, 1);
-        Object.assign(textNode.style, styles);
-        textNode.textContent = state.text;
-        textNode.style.left = coords.x + "%";
-        textNode.style.top = coords.y + "%";
-        textNode.style.transform = "translate(" + coords.tx + "," + coords.ty + ")";
       }
 
       function removeOverlay() {
-        layer?.remove();
+        for (const id of [...nodes.keys()]) removeNode(id);
+        nodes.clear();
+        if (layer) {
+          try { layer.remove?.(); } catch {}
+        }
         layer = null;
-        textNode = null;
+      }
+
+      function isActiveOverlay(instance) {
+        return !!instance && instance.enabled === true && String(instance.text || "").trim().length > 0;
+      }
+
+      function render() {
+        const active = closed
+          ? []
+          : (state.overlays || []).filter(isActiveOverlay);
+        if (!active.length) {
+          removeOverlay();
+          return;
+        }
+        ensureLayer();
+        const activeIds = new Set(active.map(item => item.id));
+        for (const id of [...nodes.keys()]) {
+          if (!activeIds.has(id)) removeNode(id);
+        }
+        const viewportHeight = ROOT.innerHeight || 900;
+        for (const instance of active) {
+          let node = nodes.get(instance.id);
+          if (!node) {
+            node = document.createElement("div");
+            node.className = "pc-text-overlay-item";
+            node.id = instance.id === "primary" ? "pc-text-overlay-text" : "pc-text-overlay-text-" + instance.id;
+            node.setAttribute("data-overlay-id", instance.id);
+            node.setAttribute("aria-hidden", "true");
+            layer.appendChild(node);
+            nodes.set(instance.id, node);
+          }
+          const config = SHARED.sanitiseOverlay(instance);
+          const { styles, coords } = SHARED.textStyles(config, viewportHeight, 1);
+          Object.assign(node.style, styles);
+          node.textContent = instance.text;
+          node.style.left = coords.x + "%";
+          node.style.top = coords.y + "%";
+          node.style.transform = "translate(" + coords.tx + "," + coords.ty + ")";
+        }
       }
 
       function apply(next) {
         const nextRevision = revision + 1;
-        save(next, nextRevision);
-        state = next;
+        const normalised = SHARED.sanitiseOverlayState(next);
+        save(normalised, nextRevision);
+        state = normalised;
         revision = nextRevision;
         render();
         return snapshot();
@@ -7726,7 +8170,7 @@
 
       const unregisterClear = Puppet.registerCommand("textOverlay.clear", () => {
         if (closed) throw new Error("Text Overlay is unavailable.");
-        return apply(SHARED.defaults());
+        return apply(SHARED.buildOverlayState([]));
       }, { controlId: "text-overlay", action: "clear" });
 
       const unregisterGet = Puppet.registerCommand("textOverlay.get", () => snapshot(), {
@@ -7894,10 +8338,10 @@
     register(Puppet){
       const validCoverage=v=>["room","chat","both"].includes(v)?v:"room";
       const clone=value=>{try{return value==null?value:JSON.parse(JSON.stringify(value));}catch{return null;}};
-      const setTimer=typeof ROOT.setTimeout==="function"?ROOT.setTimeout:(typeof setTimeout==="function"?setTimeout:null);
-      const clearTimer=typeof ROOT.clearTimeout==="function"?ROOT.clearTimeout:(typeof clearTimeout==="function"?clearTimeout:null);
-      const setTicker=typeof ROOT.setInterval==="function"?ROOT.setInterval:(typeof setInterval==="function"?setInterval:null);
-      const clearTicker=typeof ROOT.clearInterval==="function"?ROOT.clearInterval:(typeof clearInterval==="function"?clearInterval:null);
+      const setTimer=typeof ROOT.setTimeout==="function"?(fn,ms)=>ROOT.setTimeout(fn,ms):(typeof setTimeout==="function"?(fn,ms)=>setTimeout(fn,ms):null);
+      const clearTimer=typeof ROOT.clearTimeout==="function"?id=>ROOT.clearTimeout(id):(typeof clearTimeout==="function"?id=>clearTimeout(id):null);
+      const setTicker=typeof ROOT.setInterval==="function"?(fn,ms)=>ROOT.setInterval(fn,ms):(typeof setInterval==="function"?(fn,ms)=>setInterval(fn,ms):null);
+      const clearTicker=typeof ROOT.clearInterval==="function"?id=>ROOT.clearInterval(id):(typeof clearInterval==="function"?id=>clearInterval(id):null);
       let state={blurEnabled:false,blackoutEnabled:false,blurCoverage:"room",blackoutCoverage:"room",blurStrength:50,blackoutOpacity:100};
       let style=null,blurLayer=null,blackoutLayer=null,timerLayer=null,closed=false,unregister=null,stopPresence=null;
       let activeSessionId=null,activeTimer=null,lastTimerState=null;
@@ -7935,11 +8379,12 @@
       }
       function remainingMs(timer){
         if(!timer)return 0;
+        const wallRemaining=Math.max(0,timer.deadlineAt-Date.now());
         if(timer.monotonicDeadline!==null){
           const mono=nowMono();
-          if(mono!==null)return Math.max(0,timer.monotonicDeadline-mono);
+          if(mono!==null)return Math.max(0,Math.min(Math.max(0,timer.monotonicDeadline-mono),wallRemaining));
         }
-        return Math.max(0,timer.deadlineAt-Date.now());
+        return wallRemaining;
       }
       function getRegions(){
         const width=window.innerWidth,height=window.innerHeight,split=Math.round(width/2);
@@ -7972,9 +8417,11 @@
         timerLayer=null;
       }
       function unmount(){
-        window.removeEventListener("resize",render,true);
+        try{window.removeEventListener("resize",render,true);}catch(error){console.warn("[Puppet Client Blindness] Resize cleanup failed.",error);}
         removeTimerLayer();
-        blurLayer?.remove();blackoutLayer?.remove();style?.remove();
+        for(const node of [blurLayer,blackoutLayer,style]){
+          try{node?.remove?.();}catch(error){console.warn("[Puppet Client Blindness] Layer cleanup failed.",error);}
+        }
         blurLayer=blackoutLayer=style=null;
       }
       function clearTimerSchedules(){
@@ -8032,17 +8479,17 @@
           timerLayer=null;
         }
       }
-      function publicTimerState(){
+      function currentTimerState(){
         if(activeTimer){
-          return {status:"active",timerId:activeTimer.id,sessionId:activeTimer.sessionId,durationMs:activeTimer.config.durationMs,startedAt:activeTimer.startedAt,deadlineAt:activeTimer.deadlineAt,controlRevision:activeTimer.controlRevision};
+          return {status:"active",timerId:activeTimer.id,sessionId:activeTimer.sessionId,durationMs:activeTimer.config.durationMs,startedAt:activeTimer.startedAt,deadlineAt:activeTimer.deadlineAt,remainingMs:Math.max(0,Math.ceil(remainingMs(activeTimer))),controlRevision:activeTimer.controlRevision};
         }
         return lastTimerState?clone(lastTimerState):null;
       }
+      function publicTimerState(){
+        return currentTimerState();
+      }
       function persistedTimerState(){
-        if(activeTimer){
-          return {status:"active",timerId:activeTimer.id,sessionId:activeTimer.sessionId,durationMs:activeTimer.config.durationMs,startedAt:activeTimer.startedAt,deadlineAt:activeTimer.deadlineAt,controlRevision:activeTimer.controlRevision};
-        }
-        return lastTimerState?clone(lastTimerState):null;
+        return currentTimerState();
       }
       function announceTimer(puppeteerId){
         try{
@@ -8145,9 +8592,12 @@
           activeTimer=null;
           activeSessionId=null;
           const expiredAt=Date.now();
-          const timerState={status:"expired",timerId:timer.id,sessionId:timer.sessionId,durationMs:timer.config.durationMs,deadlineAt:timer.deadlineAt,expiredAt,reason:reason||"elapsed"};
+          const timerState={status:"expired",timerId:timer.id,sessionId:timer.sessionId,durationMs:timer.config.durationMs,deadlineAt:timer.deadlineAt,expiredAt,remainingMs:0,reason:reason||"elapsed"};
           lastTimerState=timerState;
           state={...state,blurEnabled:false,blackoutEnabled:false};
+          // Remove the effect and countdown independently so one DOM failure
+          // cannot leave blindness stuck after the deadline has elapsed.
+          try{render();}catch(error){console.warn("[Puppet Client Blindness] Timer expiry render cleanup failed.",error);}
           removeTimerLayer();
           unmount();
           try{Puppet.setControlApplied?.("blindness",false);}catch{}
@@ -8214,7 +8664,7 @@
         const config=recovery&&recovery.config;
         const timerId=config?config.id:null;
         const nextRevision=Number.isSafeInteger(context&&context.controlRevision)?context.controlRevision+1:null;
-        lastTimerState={status:"expired",timerId,sessionId:null,durationMs:config?config.durationMs:null,deadlineAt:Number.isFinite(recovery&&recovery.deadline)?recovery.deadline:null,expiredAt,reason:recovery?recovery.reason:"elapsed",...(nextRevision!==null?{controlRevision:nextRevision}:{})};
+        lastTimerState={status:"expired",timerId,sessionId:null,durationMs:config?config.durationMs:null,deadlineAt:Number.isFinite(recovery&&recovery.deadline)?recovery.deadline:null,expiredAt,remainingMs:0,reason:recovery?recovery.reason:"elapsed",...(nextRevision!==null?{controlRevision:nextRevision}:{})};
         const nextPayload={...state,timer:null,timerState:lastTimerState};
         writeControlPayload(context,nextPayload);
         context?.markControlInactive?.("timer-expired");
@@ -8282,6 +8732,17 @@
           return resultState();
         }
 
+        const isTimerAdjustment=!!(requestedTimer&&requestedTimer.adjustMs!==undefined);
+        if(isTimerAdjustment){
+          if(!activeTimer||!activeTimer.sessionId||!(previousState.blurEnabled||previousState.blackoutEnabled)){
+            throw new RangeError("There is no active Timed Blindness timer to adjust.");
+          }
+          if(activeTimer.sessionId!==activeSessionId)throw new RangeError("The active timer session is not valid.");
+          if(requestedTimer.id===activeTimer.id)throw new RangeError("A timer adjustment needs a fresh timer operation ID.");
+          if(isEndedTimerId(context,requestedTimer.id))throw new RangeError("This timer operation ID has already ended.");
+          if(remainingMs(activeTimer)<=0)throw new RangeError("The active timer has already reached zero.");
+        }
+
         const sessionContinues=!!activeSessionId&&(previousState.blurEnabled||previousState.blackoutEnabled);
         if(!sessionContinues){activeSessionId=newSessionId();lastTimerState=null;}
         const sessionId=activeSessionId;
@@ -8290,6 +8751,22 @@
 
         if(!requestedTimer){
           cancelActiveTimer("timer-disabled");
+          writeControlPayload(context,schemaPayload());
+          return resultState();
+        }
+        if(isTimerAdjustment){
+          // Adjust the remaining time without removing blindness. The Puppet
+          // is authoritative: it adds the validated delta to its own live
+          // remaining time, clamps it to the safe range, and starts a new
+          // timer operation with the same session association.
+          const currentRemaining=remainingMs(activeTimer);
+          const adjustedRemaining=Math.max(TIMER_MODEL.LIMITS.MIN_DURATION_MS,
+            Math.min(TIMER_MODEL.LIMITS.MAX_DURATION_MS,Math.round(currentRemaining+requestedTimer.adjustMs)));
+          const freshConfig={enabled:true,id:requestedTimer.id,durationMs:adjustedRemaining,preset:requestedTimer.preset,...(requestedTimer.style?{style:clone(requestedTimer.style)}:{})};
+          rememberTimerId(freshConfig.id);
+          const adjustedTimer=createTimer(freshConfig,sessionId,adjustedRemaining,adjustedRemaining,Date.now(),context&&context.controlRevision,context&&context.puppeteerId);
+          activeTimer=adjustedTimer;lastTimerState=null;
+          scheduleTimer(adjustedTimer);mountTimerOverlay(adjustedTimer);
           writeControlPayload(context,schemaPayload());
           return resultState();
         }
@@ -8318,6 +8795,18 @@
           blurStrength: 50, blackoutOpacity: 100
         }
       });
+      const unregisterGet=Puppet.registerCommand("blindness.get",(payload,context)=>{
+        const store=ROOT.PuppetClientAccountStore,Controls=ROOT.PuppetClientControls;
+        if(!store||!Controls||typeof Controls.imposedRelationshipFor!=="function"||!context||!context.puppeteerId){
+          throw new Error("The verified tether store is unavailable; timer status was not read.");
+        }
+        const relation=Controls.imposedRelationshipFor(store,context.puppeteerId,String(Puppet.id));
+        if(!relation.ok)throw new Error("Only the verified Puppeteer of an active tether can read timer status.");
+        // Authoritative catch-up: if the live timeout was throttled or missed,
+        // a status request still expires an overdue timer before replying.
+        if(activeTimer&&remainingMs(activeTimer)<=0){expireActiveTimer(activeTimer,"elapsed");}
+        return resultState();
+      },{controlId:"blindness",action:"get"});
       try{
         if(typeof Puppet.registerPresenceProvider==="function"){
           stopPresence=Puppet.registerPresenceProvider(()=>({blindnessTimer:publicTimerState()}));
@@ -8328,6 +8817,7 @@
         clearTimerSchedules();
         removeTimerLayer();
         unregister?.();
+        unregisterGet?.();
         stopPresence?.();
         unmount();
         try{Puppet.setControlApplied?.("blindness",false);}catch{}
@@ -8617,4 +9107,1741 @@
   });
 
   console.info("[Puppet Client Type] Puppet executor registered.");
+})();
+
+/* ===== Puppet Client source: Features/Orgasm-Controller-Shared.js ===== */
+/* Puppet Client Orgasm Controller shared model: configuration validation,
+ * permission request validation, timer formatting and unique request IDs.
+ * Pure helpers only: no DOM, network, timers or game globals.
+ */
+(() => {
+  "use strict";
+
+  const ROOT = typeof window !== "undefined" ? window : globalThis;
+  const CONTROL_ID = "orgasm-controller";
+  const PERMISSION_MODES = Object.freeze(["none", "ask-puppet", "puppet-asks"]);
+  const TIMER_STATUSES = Object.freeze(["stopped", "running", "paused"]);
+  const LIMITS = Object.freeze({
+    MIN_INTERVAL_MS: 1000,
+    MAX_INTERVAL_MS: 24 * 60 * 60 * 1000,
+    DEFAULT_INTERVAL_MS: 5 * 60 * 1000,
+    PERMISSION_TIMEOUT_MS: 30 * 1000
+  });
+  const OPERATION_ID_PATTERN = /^[A-Za-z0-9._:-]{1,160}$/;
+  const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,120}$/;
+
+  function isObject(value) {
+    return !!value && typeof value === "object" && !Array.isArray(value);
+  }
+
+  function clone(value) {
+    return value == null ? value : JSON.parse(JSON.stringify(value));
+  }
+
+  function defaultConfig() {
+    return {
+      lockEnabled: false,
+      permissionMode: "none",
+      timer: {
+        enabled: false,
+        intervalMs: LIMITS.DEFAULT_INTERVAL_MS,
+        status: "stopped"
+      }
+    };
+  }
+
+  function validInterval(value) {
+    return typeof value === "number" && Number.isFinite(value) &&
+      Number.isInteger(value) &&
+      value >= LIMITS.MIN_INTERVAL_MS && value <= LIMITS.MAX_INTERVAL_MS;
+  }
+
+  // Strict validation for configuration sent by the Puppeteer. Runtime-only
+  // timer fields (nextRunAt, remainingMs) are owned by the Puppet and are not
+  // accepted as input here.
+  function validateConfig(input) {
+    if (!isObject(input)) {
+      return { ok: false, errors: ["Orgasm Controller settings must be an object."], config: null };
+    }
+    const errors = [];
+    const config = defaultConfig();
+
+    if (input.lockEnabled !== undefined) {
+      if (typeof input.lockEnabled !== "boolean") {
+        errors.push("Orgasm Lock must be on or off.");
+      } else {
+        config.lockEnabled = input.lockEnabled;
+      }
+    }
+
+    if (input.permissionMode !== undefined) {
+      if (typeof input.permissionMode !== "string" ||
+          !PERMISSION_MODES.includes(input.permissionMode)) {
+        errors.push("Permission mode must be none, ask-puppet or puppet-asks.");
+      } else {
+        config.permissionMode = input.permissionMode;
+      }
+    }
+
+    if (input.timer !== undefined) {
+      if (!isObject(input.timer)) {
+        errors.push("Timer settings must be an object.");
+      } else {
+        const timer = input.timer;
+        if (timer.enabled !== undefined) {
+          if (typeof timer.enabled !== "boolean") {
+            errors.push("Automatic timer enabled must be true or false.");
+          } else {
+            config.timer.enabled = timer.enabled;
+          }
+        }
+        if (timer.intervalMs !== undefined) {
+          if (!validInterval(timer.intervalMs)) {
+            errors.push("Timer interval must be a whole number of milliseconds between " +
+              LIMITS.MIN_INTERVAL_MS + " and " + LIMITS.MAX_INTERVAL_MS + ".");
+          } else {
+            config.timer.intervalMs = timer.intervalMs;
+          }
+        }
+        if (timer.status !== undefined) {
+          if (typeof timer.status !== "string" ||
+              !TIMER_STATUSES.includes(timer.status)) {
+            errors.push("Timer status must be stopped, running or paused.");
+          } else {
+            config.timer.status = timer.status;
+          }
+        }
+        if (!config.timer.enabled && config.timer.status !== "stopped") {
+          errors.push("A disabled timer must be stopped.");
+        }
+      }
+    }
+
+    if (errors.length) return { ok: false, errors, config: null };
+    return { ok: true, errors: [], config };
+  }
+
+  // Lenient read for stored records and restart restore. Invalid scalar fields
+  // fall back to safe defaults; valid runtime timer fields are preserved.
+  function sanitiseConfig(input) {
+    const base = defaultConfig();
+    const config = {
+      lockEnabled: false,
+      permissionMode: "none",
+      timer: {
+        enabled: false,
+        intervalMs: LIMITS.DEFAULT_INTERVAL_MS,
+        status: "stopped",
+        nextRunAt: null,
+        remainingMs: null
+      }
+    };
+    if (!isObject(input)) return config;
+
+    if (typeof input.lockEnabled === "boolean") config.lockEnabled = input.lockEnabled;
+    if (typeof input.permissionMode === "string" &&
+        PERMISSION_MODES.includes(input.permissionMode)) {
+      config.permissionMode = input.permissionMode;
+    }
+
+    if (isObject(input.timer)) {
+      const timer = input.timer;
+      if (typeof timer.enabled === "boolean") config.timer.enabled = timer.enabled;
+      if (typeof timer.intervalMs === "number" && Number.isFinite(timer.intervalMs)) {
+        config.timer.intervalMs = Math.max(
+          LIMITS.MIN_INTERVAL_MS,
+          Math.min(LIMITS.MAX_INTERVAL_MS, Math.round(timer.intervalMs))
+        );
+      }
+      if (typeof timer.status === "string" &&
+          TIMER_STATUSES.includes(timer.status)) {
+        config.timer.status = timer.status;
+      }
+      if (!config.timer.enabled) config.timer.status = "stopped";
+      if (typeof timer.nextRunAt === "number" && Number.isFinite(timer.nextRunAt) &&
+          timer.nextRunAt > 0) {
+        config.timer.nextRunAt = Math.round(timer.nextRunAt);
+      }
+      if (typeof timer.remainingMs === "number" && Number.isFinite(timer.remainingMs) &&
+          timer.remainingMs >= 0) {
+        config.timer.remainingMs = Math.max(
+          0,
+          Math.min(config.timer.intervalMs, Math.round(timer.remainingMs))
+        );
+      }
+    }
+    if (!config.timer.enabled) config.timer.status = "stopped";
+    return config;
+  }
+
+  function validateForcePayload(input) {
+    if (!isObject(input)) {
+      return { ok: false, errors: ["Forced Orgasm payload must be an object."], payload: null };
+    }
+    if (typeof input.operationId !== "string" ||
+        !OPERATION_ID_PATTERN.test(input.operationId)) {
+      return {
+        ok: false,
+        errors: ["A valid Forced Orgasm operation ID is required."],
+        payload: null
+      };
+    }
+    return { ok: true, errors: [], payload: { operationId: input.operationId } };
+  }
+
+  function validateDecisionPayload(input) {
+    if (!isObject(input)) {
+      return { ok: false, errors: ["Permission decision payload must be an object."], payload: null };
+    }
+    const errors = [];
+    if (typeof input.requestId !== "string" ||
+        !REQUEST_ID_PATTERN.test(input.requestId)) {
+      errors.push("A valid permission request ID is required.");
+    }
+    if (input.decision !== "accept" && input.decision !== "deny") {
+      errors.push("Decision must be accept or deny.");
+    }
+    if (errors.length) return { ok: false, errors, payload: null };
+    return {
+      ok: true,
+      errors: [],
+      payload: { requestId: input.requestId, decision: input.decision }
+    };
+  }
+
+  function validateCancelPayload(input) {
+    if (!isObject(input)) {
+      return { ok: false, errors: ["Cancellation payload must be an object."], payload: null };
+    }
+    if (typeof input.requestId !== "string" ||
+        !REQUEST_ID_PATTERN.test(input.requestId)) {
+      return {
+        ok: false,
+        errors: ["A valid permission request ID is required."],
+        payload: null
+      };
+    }
+    return { ok: true, errors: [], payload: { requestId: input.requestId } };
+  }
+
+  function createRequestId() {
+    return "or-" + Date.now().toString(36) + "-" +
+      Math.random().toString(36).slice(2, 10);
+  }
+
+  function formatRemaining(remainingMs) {
+    const value = Number.isFinite(remainingMs) ? remainingMs : 0;
+    const totalSeconds = Math.max(0, Math.ceil(value / 1000));
+    const hours = Math.floor(totalSeconds / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    const seconds = totalSeconds % 60;
+    const pad = number => String(number).padStart(2, "0");
+    return hours > 0
+      ? hours + ":" + pad(minutes) + ":" + pad(seconds)
+      : pad(minutes) + ":" + pad(seconds);
+  }
+
+  ROOT.PuppetClientOrgasmShared = Object.freeze({
+    CONTROL_ID,
+    PERMISSION_MODES,
+    TIMER_STATUSES,
+    LIMITS,
+    OPERATION_ID_PATTERN,
+    REQUEST_ID_PATTERN,
+    clone,
+    defaultConfig,
+    validateConfig,
+    sanitiseConfig,
+    validateForcePayload,
+    validateDecisionPayload,
+    validateCancelPayload,
+    createRequestId,
+    formatRemaining
+  });
+  console.info("[Puppet Client Orgasm Controller] Shared model ready.");
+})();
+
+/* ===== Puppet Client source: Features/Executors/Orgasm-Controller.js ===== */
+/* Puppet Client Orgasm Controller executor: authoritative Puppet-side lock,
+ * forced orgasm, automatic timer, and permission-request state machine.
+ *
+ * Bondage Club integration uses only verified game APIs:
+ * - ActivityOrgasmPrepare(C, Bypass) begins an orgasm attempt.
+ * - ActivityOrgasmStart(C) actually starts the orgasm after the timer.
+ * - ActivityOrgasmStop(C, Progress) stops an active orgasm.
+ * - ActivitySetArousal(C, Progress) sets the arousal meter.
+ * The lock is enforced locally through Mod SDK hooks; the game has no stored
+ * OrgasmLock field. Missing APIs are reported honestly through capabilities.
+ */
+(() => {
+  "use strict";
+
+  const ROOT = window;
+  if (!ROOT.PuppetClientPuppetFeatures) {
+    console.error("[Puppet Client Orgasm Controller] Puppet composer is unavailable.");
+    return;
+  }
+  const SHARED = ROOT.PuppetClientOrgasmShared;
+  if (!SHARED) {
+    console.error("[Puppet Client Orgasm Controller] Shared Orgasm Controller model is unavailable.");
+    return;
+  }
+
+  const CONTROL_ID = SHARED.CONTROL_ID;
+  const LAYERS = ROOT.PuppetClientLayers || {};
+  const POPUP_Z = Number(LAYERS.POPUP) || 2147483400;
+  const HOOK_PRIORITY = 100;
+  const MAX_RECENT_RESULTS = 100;
+  const FORCED_BYPASS_WINDOW_MS = 25000;
+
+  function clone(value) {
+    return value == null ? value : JSON.parse(JSON.stringify(value));
+  }
+
+  ROOT.PuppetClientPuppetFeatures.registerModule({
+    id: CONTROL_ID,
+
+    register(Puppet) {
+      const setTimer = typeof ROOT.setTimeout === "function"
+        ? ROOT.setTimeout
+        : (typeof setTimeout === "function" ? setTimeout : null);
+      const clearTimer = typeof ROOT.clearTimeout === "function"
+        ? ROOT.clearTimeout
+        : (typeof clearTimeout === "function" ? clearTimeout : null);
+
+      let config = SHARED.sanitiseConfig(SHARED.defaultConfig());
+      let timerNextRunAt = null;
+      let timerRemainingMs = null;
+      let timerHandle = null;
+      let timerToken = 0;
+      let pendingTimeout = null;
+      let pending = null;
+      let lastResult = null;
+      let activePuppeteerId = null;
+      let currentRevision = null;
+      let closed = false;
+      let forcedPrepareBypass = false;
+      let forcedStartBypassUntil = 0;
+
+      const recentResults = new Map();
+      const hookRemovers = [];
+      const unregisterCommands = [];
+      let stopPresence = null;
+      let popupEl = null;
+      let popupButtons = [];
+      let popupRequestId = null;
+      let noticeEl = null;
+      let noticeTimer = null;
+      let activeRelationshipId = null;
+
+      let capabilities = detectCapabilities();
+
+      try {
+        const store = ROOT.PuppetClientAccountStore;
+        const record = store && typeof store.getRelationshipRecord === "function"
+          ? store.getRelationshipRecord() : null;
+        const parent = record && record.parent && record.parent.memberNumber;
+        if (parent) activePuppeteerId = String(parent);
+      } catch {}
+
+      function detectCapabilities() {
+        const modApi = ROOT.PuppetClientModSDK && ROOT.PuppetClientModSDK.api;
+        const hookAvailable = !!(modApi && typeof modApi.hookFunction === "function");
+        const playerAvailable = !!(ROOT.Player && typeof ROOT.Player === "object");
+        const prepareAvailable = typeof ROOT.ActivityOrgasmPrepare === "function";
+        const startAvailable = typeof ROOT.ActivityOrgasmStart === "function";
+        const setArousalAvailable = typeof ROOT.ActivitySetArousal === "function";
+        return {
+          lock: !!(hookAvailable && playerAvailable && prepareAvailable && startAvailable),
+          forced: !!(playerAvailable && prepareAvailable && setArousalAvailable)
+        };
+      }
+
+      function updateActivePuppeteer(context) {
+        if (context && context.puppeteerId) {
+          activePuppeteerId = String(context.puppeteerId);
+        }
+      }
+
+      function storedPayload() {
+        return {
+          lockEnabled: config.lockEnabled === true,
+          permissionMode: config.permissionMode,
+          timer: {
+            enabled: config.timer.enabled === true,
+            intervalMs: config.timer.intervalMs,
+            status: config.timer.status,
+            nextRunAt: Number.isFinite(timerNextRunAt) ? timerNextRunAt : null,
+            remainingMs: Number.isFinite(timerRemainingMs) ? timerRemainingMs : null
+          }
+        };
+      }
+
+      function writeControlPayload(context, payload) {
+        const target = context && context.controlPayload;
+        if (!target || typeof target !== "object") return;
+        for (const key of Object.keys(target)) delete target[key];
+        Object.assign(target, clone(payload));
+      }
+
+      function pendingSummary() {
+        if (!pending) return null;
+        return {
+          requestId: pending.requestId,
+          operationId: pending.operationId,
+          status: pending.status,
+          source: pending.source,
+          permissionMode: pending.permissionMode,
+          createdAt: pending.createdAt,
+          expiresAt: pending.expiresAt
+        };
+      }
+
+      function snapshot() {
+        return {
+          controlId: CONTROL_ID,
+          lockEnabled: config.lockEnabled === true,
+          permissionMode: config.permissionMode,
+          timer: {
+            enabled: config.timer.enabled === true,
+            intervalMs: config.timer.intervalMs,
+            status: config.timer.status,
+            nextRunAt: Number.isFinite(timerNextRunAt) ? timerNextRunAt : null,
+            remainingMs: Number.isFinite(timerRemainingMs) ? timerRemainingMs : null
+          },
+          revision: currentRevision,
+          capabilities: { lock: capabilities.lock, forced: capabilities.forced },
+          pending: pendingSummary(),
+          lastResult: lastResult ? clone(lastResult) : null,
+          requestTimeoutMs: SHARED.LIMITS.PERMISSION_TIMEOUT_MS
+        };
+      }
+
+      function announce() {
+        if (!activePuppeteerId || typeof Puppet.announce !== "function") return;
+        try {
+          Puppet.announce({}, activePuppeteerId);
+        } catch (error) {
+          console.warn("[Puppet Client Orgasm Controller] Presence announcement failed.", error);
+        }
+      }
+
+      function rememberResult(result) {
+        const copy = clone(result);
+        lastResult = copy;
+        if (copy && copy.operationId) {
+          recentResults.set(copy.operationId, {
+            relationshipId: activeRelationshipId || null,
+            result: copy
+          });
+          while (recentResults.size > MAX_RECENT_RESULTS) {
+            recentResults.delete(recentResults.keys().next().value);
+          }
+        }
+        return copy;
+      }
+
+      function isPlayerCharacter(character) {
+        if (!character || typeof character !== "object") return false;
+        if (ROOT.Player && character === ROOT.Player) return true;
+        if (typeof character.IsPlayer === "function") {
+          try { return character.IsPlayer() === true; }
+          catch { return false; }
+        }
+        return false;
+      }
+
+      function isOrgasmInProgress() {
+        const settings = ROOT.Player && ROOT.Player.ArousalSettings;
+        const timer = Number(settings && settings.OrgasmTimer);
+        if (!Number.isFinite(timer) || timer <= 0) return false;
+        const now = Number.isFinite(Number(ROOT.CurrentTime))
+          ? Number(ROOT.CurrentTime) : Date.now();
+        return timer > now;
+      }
+
+      function executeOrgasmNow() {
+        if (!capabilities.forced) {
+          return {
+            ok: false,
+            code: "GAME_API_UNAVAILABLE",
+            message: "The Bondage Club orgasm API is unavailable on this client."
+          };
+        }
+        const player = ROOT.Player;
+        if (!player || typeof player !== "object") {
+          return {
+            ok: false,
+            code: "GAME_API_UNAVAILABLE",
+            message: "The game player object is unavailable on this client."
+          };
+        }
+        if (isOrgasmInProgress()) {
+          return {
+            ok: false,
+            code: "ALREADY_IN_PROGRESS",
+            message: "An orgasm is already in progress on the Puppet."
+          };
+        }
+        const wasLocked = config.lockEnabled === true;
+        const settings = player.ArousalSettings;
+        const beforeTimer = Number(settings && settings.OrgasmTimer) || 0;
+        let bypassSet = false;
+        try {
+          forcedPrepareBypass = true;
+          if (wasLocked) {
+            forcedStartBypassUntil = Date.now() + FORCED_BYPASS_WINDOW_MS;
+            bypassSet = true;
+          }
+          ROOT.ActivitySetArousal(player, 99);
+          try { ROOT.ActivityOrgasmGameResistCount = 496.5; } catch {}
+          ROOT.ActivityOrgasmPrepare(player);
+          const afterTimer = Number(settings && settings.OrgasmTimer) || 0;
+          const started = Number.isFinite(afterTimer) && afterTimer > 0 &&
+            afterTimer !== beforeTimer;
+          if (!started) {
+            if (bypassSet) forcedStartBypassUntil = 0;
+            return {
+              ok: false,
+              code: "ORGASM_NOT_STARTED",
+              message: "Bondage Club did not start an orgasm; denial, edging or the current game state blocked it."
+            };
+          }
+          return { ok: true };
+        } catch (error) {
+          if (bypassSet) forcedStartBypassUntil = 0;
+          return {
+            ok: false,
+            code: "GAME_API_FAILED",
+            message: "The game could not trigger the orgasm: " +
+              (error && error.message ? error.message : String(error))
+          };
+        } finally {
+          forcedPrepareBypass = false;
+        }
+      }
+
+      // ---- Puppet-side permission popup -----------------------------------
+
+      function removePopupDom() {
+        if (popupEl) {
+          try { popupEl.remove(); } catch {}
+        }
+        popupEl = null;
+        popupButtons = [];
+        popupRequestId = null;
+      }
+
+      function closePopup() {
+        removePopupDom();
+      }
+
+      function disablePopupButtons() {
+        for (const button of popupButtons) {
+          try { button.disabled = true; } catch {}
+        }
+      }
+
+      function closeNotice() {
+        if (noticeTimer !== null && clearTimer) {
+          try { clearTimer(noticeTimer); } catch {}
+        }
+        noticeTimer = null;
+        if (noticeEl) {
+          try { noticeEl.remove(); } catch {}
+        }
+        noticeEl = null;
+      }
+
+      function showPuppetNotice(message) {
+        const text = String(message || "");
+        if (!text) return;
+        closeNotice();
+        const doc = ROOT.document;
+        if (!doc || !doc.body || typeof doc.createElement !== "function") return;
+        const node = doc.createElement("div");
+        node.id = "pc-orgasm-notice";
+        node.className = "pc-orgasm-notice";
+        node.setAttribute("role", "status");
+        node.textContent = text;
+        node.style.cssText =
+          "position:fixed;left:50%;top:16px;transform:translateX(-50%);" +
+          "z-index:" + (POPUP_Z + 2) + ";max-width:min(420px,92vw);box-sizing:border-box;" +
+          "background:#1d1822;color:#f5edf2;border:1px solid #e85a9e;border-radius:10px;" +
+          "padding:10px 14px;box-shadow:0 10px 24px rgba(0,0,0,.5);" +
+          "font:600 12px/1.45 sans-serif;";
+        doc.body.appendChild(node);
+        noticeEl = node;
+        if (setTimer) {
+          noticeTimer = setTimer(() => {
+            noticeTimer = null;
+            if (noticeEl === node) {
+              try { node.remove(); } catch {}
+              noticeEl = null;
+            }
+          }, 5000);
+        }
+      }
+
+      function makePopupButton(doc, label, primary, handler) {
+        const button = doc.createElement("button");
+        button.type = "button";
+        button.className = "pc-button" + (primary ? " pc-button--primary" : "");
+        button.textContent = label;
+        button.style.cssText =
+          "appearance:none;border:1px solid " + (primary ? "#e85a9e" : "#594a63") + ";" +
+          "background:" + (primary ? "#e85a9e" : "#2c2336") + ";" +
+          "color:" + (primary ? "#1a1017" : "#f5edf2") + ";" +
+          "font:700 12px/1.2 sans-serif;padding:9px 12px;border-radius:8px;cursor:pointer;";
+        button.addEventListener("click", handler);
+        return button;
+      }
+
+      function showPuppetPopup() {
+        if (!pending) return;
+        removePopupDom();
+        const doc = ROOT.document;
+        if (!doc || !doc.body || typeof doc.createElement !== "function") return;
+        const requestId = pending.requestId;
+        const isPuppetAsks = pending.permissionMode === "puppet-asks";
+
+        let stacked = false;
+        try {
+          const tether = typeof doc.getElementById === "function"
+            ? doc.getElementById("pc-tether-popup") : null;
+          stacked = !!(tether && tether.hidden !== true);
+        } catch {}
+        const root = doc.createElement("div");
+        root.id = "pc-orgasm-popup";
+        root.className = "pc-orgasm-popup";
+        root.setAttribute("role", "dialog");
+        root.setAttribute("aria-modal", "false");
+        root.setAttribute("aria-label", "Orgasm request");
+        root.style.cssText =
+          "position:fixed;left:50%;top:" + (stacked ? "calc(50% + 180px)" : "50%") +
+          ";transform:translate(-50%,-50%);" +
+          "z-index:" + (POPUP_Z + 1) + ";width:min(360px,92vw);box-sizing:border-box;" +
+          "max-height:" + (stacked ? "calc(50vh - 150px)" : "88vh") + ";overflow:auto;" +
+          "background:#1d1822;color:#f5edf2;border:1px solid #e85a9e;border-radius:12px;" +
+          "padding:16px;box-shadow:0 12px 32px rgba(0,0,0,.55);" +
+          "font:13px/1.45 sans-serif;";
+
+        const kicker = doc.createElement("div");
+        kicker.textContent = "ORGASM CONTROLLER";
+        kicker.style.cssText =
+          "font-size:9.5px;letter-spacing:.09em;font-weight:700;color:#e85a9e;margin-bottom:4px;";
+        const title = doc.createElement("div");
+        title.textContent = "Orgasm requested";
+        title.style.cssText = "font-size:16px;font-weight:700;margin-bottom:6px;";
+        const message = doc.createElement("p");
+        message.textContent = isPuppetAsks
+          ? "An orgasm has been requested. You can ask your Puppeteer for permission, or deny the request."
+          : "Your Puppeteer requested an orgasm. Accept or deny this request.";
+        message.style.cssText = "margin:0 0 8px;font-size:12px;color:#d8cedd;";
+        const expiry = doc.createElement("p");
+        expiry.textContent = "This request expires automatically after " +
+          Math.round(SHARED.LIMITS.PERMISSION_TIMEOUT_MS / 1000) +
+          " seconds if no answer is given.";
+        expiry.style.cssText = "margin:0 0 12px;font-size:11px;color:#b6a7be;";
+        const actions = doc.createElement("div");
+        actions.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;";
+
+        const guard = () => !closed && pending && pending.requestId === requestId;
+
+        if (isPuppetAsks) {
+          const ask = makePopupButton(doc, "Ask Puppeteer", true, () => {
+            if (!guard() || pending.status !== "pending-approval") return;
+            disablePopupButtons();
+            pending.status = "awaiting-puppeteer";
+            pending.awaitingPuppeteer = true;
+            closePopup();
+            announce();
+          });
+          const deny = makePopupButton(doc, "Deny", false, () => {
+            if (!guard()) return;
+            disablePopupButtons();
+            finishPending("denied", "The Puppet denied the orgasm request.");
+          });
+          actions.append(ask, deny);
+        } else {
+          const accept = makePopupButton(doc, "Accept", true, () => {
+            if (!guard() || pending.status !== "pending-approval") return;
+            disablePopupButtons();
+            const exec = executeOrgasmNow();
+            finishPending(
+              exec.ok ? "completed" : "failed",
+              exec.ok ? "Orgasm triggered on the Puppet." : exec.message
+            );
+          });
+          const deny = makePopupButton(doc, "Deny", false, () => {
+            if (!guard()) return;
+            disablePopupButtons();
+            finishPending("denied", "The Puppet denied the orgasm request.");
+          });
+          actions.append(accept, deny);
+        }
+
+        root.append(kicker, title, message, expiry, actions);
+        doc.body.appendChild(root);
+        popupEl = root;
+        popupRequestId = requestId;
+        popupButtons = [...actions.children];
+      }
+
+      // ---- Pending request lifecycle --------------------------------------
+
+      function clearPendingTimeout() {
+        if (pendingTimeout !== null && clearTimer) {
+          try { clearTimer(pendingTimeout); } catch {}
+        }
+        pendingTimeout = null;
+      }
+
+      function schedulePendingExpiry(requestId) {
+        clearPendingTimeout();
+        if (!setTimer) return;
+        pendingTimeout = setTimer(() => {
+          pendingTimeout = null;
+          if (!pending || pending.requestId !== requestId) return;
+          finishPending("expired", "The orgasm request expired before approval.");
+        }, SHARED.LIMITS.PERMISSION_TIMEOUT_MS);
+      }
+
+      function finishPending(status, message) {
+        if (!pending) return null;
+        const request = pending;
+        pending = null;
+        clearPendingTimeout();
+        closePopup();
+        const result = rememberResult({
+          requestId: request.requestId,
+          operationId: request.operationId,
+          source: request.source,
+          status,
+          at: Date.now(),
+          message: message || status
+        });
+        if (request.permissionMode === "puppet-asks" &&
+            (request.awaitingPuppeteer === true || status === "cancelled")) {
+          let noticeText;
+          if (status === "completed") {
+            noticeText = "Your Puppeteer approved. The orgasm was triggered.";
+          } else if (status === "denied") {
+            noticeText = "Your Puppeteer denied the orgasm request.";
+          } else if (status === "expired") {
+            noticeText = "No decision arrived from your Puppeteer. The request expired.";
+          } else if (status === "cancelled") {
+            noticeText = "The orgasm request was cancelled.";
+          } else if (status === "failed") {
+            noticeText = "Your Puppeteer approved, but the orgasm could not be started: " +
+              (message || "the game refused it.");
+          } else {
+            noticeText = message || "The orgasm request finished.";
+          }
+          showPuppetNotice(noticeText);
+        }
+        announce();
+        return clone(result);
+      }
+
+      function newRequestId() {
+        let id = SHARED.createRequestId();
+        let guard = 0;
+        while ((pending && pending.requestId === id) && guard < 10) {
+          id = SHARED.createRequestId();
+          guard += 1;
+        }
+        return id;
+      }
+
+      function beginRequest(requestId, operationId, source) {
+        if (pending) return { busy: true };
+        const mode = config.permissionMode;
+        if (mode === "none") {
+          const exec = executeOrgasmNow();
+          const result = rememberResult({
+            requestId,
+            operationId,
+            source,
+            status: exec.ok ? "completed" : "failed",
+            at: Date.now(),
+            message: exec.ok ? "Orgasm triggered on the Puppet." : exec.message
+          });
+          announce();
+          return clone(result);
+        }
+        pending = {
+          requestId,
+          operationId,
+          source,
+          permissionMode: mode,
+          status: "pending-approval",
+          awaitingPuppeteer: false,
+          createdAt: Date.now(),
+          expiresAt: Date.now() + SHARED.LIMITS.PERMISSION_TIMEOUT_MS,
+          puppeteerId: activePuppeteerId
+        };
+        schedulePendingExpiry(requestId);
+        showPuppetPopup();
+        announce();
+        return clone(pendingSummary());
+      }
+
+      // ---- Authoritative timer --------------------------------------------
+
+      function clearTimerSchedule() {
+        timerToken += 1;
+        if (timerHandle !== null && clearTimer) {
+          try { clearTimer(timerHandle); } catch {}
+        }
+        timerHandle = null;
+      }
+
+      function scheduleTimer() {
+        clearTimerSchedule();
+        if (closed || !setTimer) return;
+        if (!config.timer.enabled || config.timer.status !== "running" ||
+            !Number.isFinite(timerNextRunAt)) return;
+        const token = timerToken;
+        const delay = Math.max(0, timerNextRunAt - Date.now());
+        timerHandle = setTimer(() => onTimerFired(token), delay);
+      }
+
+      function onTimerFired(token) {
+        timerHandle = null;
+        if (closed || token !== timerToken) return;
+        if (!config.timer.enabled || config.timer.status !== "running") return;
+        const now = Date.now();
+        const interval = config.timer.intervalMs;
+        let due = Number.isFinite(timerNextRunAt) ? timerNextRunAt : now;
+        let next = due + interval;
+        while (next <= now) next += interval;
+        timerNextRunAt = next;
+        timerRemainingMs = null;
+
+        if (!pending) {
+          const requestId = newRequestId();
+          beginRequest(requestId, "timer-" + requestId, "timer");
+        }
+        announce();
+        scheduleTimer();
+      }
+
+      function computeTimerTransition(previous, next, restore, nextRuntime) {
+        const now = Date.now();
+        const interval = next.intervalMs;
+        if (!next.enabled || next.status === "stopped") {
+          return { status: "stopped", nextRunAt: null, remainingMs: null };
+        }
+        if (next.status === "paused") {
+          let remaining;
+          if (restore && Number.isFinite(nextRuntime.remainingMs)) {
+            remaining = nextRuntime.remainingMs;
+          } else if (previous.enabled && previous.status === "paused" &&
+                     previous.intervalMs === interval &&
+                     Number.isFinite(previous.remainingMs)) {
+            remaining = previous.remainingMs;
+          } else if (previous.enabled && previous.status === "running" &&
+                     Number.isFinite(previous.nextRunAt)) {
+            remaining = Math.max(0, previous.nextRunAt - now);
+          } else {
+            remaining = interval;
+          }
+          remaining = Math.max(0, Math.min(interval, Math.round(remaining)));
+          return { status: "paused", nextRunAt: null, remainingMs: remaining };
+        }
+        // Running.
+        if (restore) {
+          let due = Number.isFinite(nextRuntime.nextRunAt)
+            ? nextRuntime.nextRunAt : null;
+          if (due === null) {
+            const savedRemaining = Number.isFinite(nextRuntime.remainingMs)
+              ? nextRuntime.remainingMs : interval;
+            due = now + Math.max(0, Math.min(interval, savedRemaining));
+          }
+          if (due <= now) {
+            const missed = Math.floor((now - due) / interval) + 1;
+            due += missed * interval;
+          }
+          return { status: "running", nextRunAt: due, remainingMs: null };
+        }
+        let due;
+        if (previous.enabled && previous.status === "running" &&
+            previous.intervalMs === interval &&
+            Number.isFinite(previous.nextRunAt)) {
+          due = previous.nextRunAt;
+          if (due <= now) {
+            const missed = Math.floor((now - due) / interval) + 1;
+            due += missed * interval;
+          }
+        } else if (previous.enabled && previous.status === "paused" &&
+                   previous.intervalMs === interval &&
+                   Number.isFinite(previous.remainingMs)) {
+          due = now + Math.max(0, previous.remainingMs);
+        } else {
+          due = now + interval;
+        }
+        return { status: "running", nextRunAt: due, remainingMs: null };
+      }
+
+      function relationshipError(code, message) {
+        const error = new Error(message);
+        error.code = code;
+        return error;
+      }
+
+      function reject(context, code, message) {
+        if (context && typeof context.respond === "function") {
+          context.respond("error", null, { code, message });
+          return null;
+        }
+        throw relationshipError(code, message);
+      }
+
+      function checkRelationship(context, actorRaw) {
+        const store = ROOT.PuppetClientAccountStore;
+        const Controls = ROOT.PuppetClientControls;
+        if (!store || !Controls ||
+            typeof store.getRelationshipRecord !== "function" ||
+            typeof Controls.imposedRelationshipFor !== "function") {
+          return {
+            ok: false,
+            code: "STORAGE_UNAVAILABLE",
+            message: "The Puppet account store is unavailable; nothing was executed."
+          };
+        }
+        const relation = Controls.imposedRelationshipFor(
+          store,
+          actorRaw,
+          store.memberNumber
+        );
+        if (!relation.ok) {
+          const messages = {
+            NOT_TETHERED: "Only the verified Puppeteer of an active tether can use the Orgasm Controller.",
+            WRONG_PUPPET: "This Orgasm Controller command targets another Puppet account.",
+            SEALED: "Puppeteer controls are sealed on this account.",
+            DOM_BLOCKED: "The Dom Client is blocked on this account.",
+            INVALID_RELATIONSHIP: "The saved tether has no valid relationship identifier."
+          };
+          return {
+            ok: false,
+            code: relation.code || "NOT_TETHERED",
+            message: messages[relation.code] || "The tether is not valid for the Orgasm Controller."
+          };
+        }
+        return { ok: true, relationshipId: relation.relationshipId };
+      }
+
+      // ---- Game hooks -----------------------------------------------------
+
+      function addHook(path, callback) {
+        const modApi = ROOT.PuppetClientModSDK && ROOT.PuppetClientModSDK.api;
+        const remove = modApi.hookFunction(path, HOOK_PRIORITY, callback);
+        if (typeof remove !== "function") {
+          throw new Error("The hook for " + path + " did not return a cleanup function.");
+        }
+        hookRemovers.push(remove);
+      }
+
+      function installHooks() {
+        if (!capabilities.lock) return;
+        try {
+          addHook("ActivityOrgasmPrepare", (args, next) => {
+            if (closed) return next(args);
+            const character = args && args[0];
+            if (!isPlayerCharacter(character)) return next(args);
+            if (config.lockEnabled === true && !forcedPrepareBypass) {
+              try {
+                if (character.ArousalSettings) character.ArousalSettings.Progress = 95;
+              } catch {}
+              return;
+            }
+            return next(args);
+          });
+          addHook("ActivityOrgasmStart", (args, next) => {
+            if (closed) return next(args);
+            const character = args && args[0];
+            if (!isPlayerCharacter(character)) return next(args);
+            if (config.lockEnabled === true) {
+              if (forcedStartBypassUntil && Date.now() <= forcedStartBypassUntil) {
+                forcedStartBypassUntil = 0;
+              } else {
+                try {
+                  if (typeof ROOT.ActivityOrgasmStop === "function") {
+                    ROOT.ActivityOrgasmStop(character, 95);
+                  } else if (character.ArousalSettings) {
+                    character.ArousalSettings.OrgasmTimer = 0;
+                    character.ArousalSettings.OrgasmStage = 0;
+                    character.ArousalSettings.Progress = 95;
+                  }
+                } catch (error) {
+                  console.warn("[Puppet Client Orgasm Controller] Could not stop locked orgasm.", error);
+                }
+                return;
+              }
+            }
+            return next(args);
+          });
+        } catch (error) {
+          console.warn("[Puppet Client Orgasm Controller] Game hooks could not be installed; Orgasm Lock is unavailable.", error);
+          for (let index = hookRemovers.length - 1; index >= 0; index -= 1) {
+            try { hookRemovers[index](); } catch {}
+          }
+          hookRemovers.length = 0;
+          capabilities = { ...capabilities, lock: false };
+        }
+      }
+
+      // ---- Commands -------------------------------------------------------
+
+      function onSet(payload, context) {
+        updateActivePuppeteer(context);
+        const restoreMode = !!(context && context.isRestore);
+        let nextConfig;
+        if (restoreMode) {
+          nextConfig = SHARED.sanitiseConfig(payload);
+        } else {
+          const checked = SHARED.validateConfig(payload);
+          if (!checked.ok) {
+            throw new RangeError(checked.errors[0] || "Orgasm Controller settings are invalid.");
+          }
+          nextConfig = checked.config;
+        }
+        if (nextConfig.lockEnabled && !capabilities.lock) {
+          throw new Error("Orgasm Lock cannot be enforced because the Bondage Club orgasm API is unavailable on this client.");
+        }
+        if (nextConfig.timer.enabled && !capabilities.forced) {
+          throw new Error("Automatic Orgasm Timer cannot run because the Bondage Club orgasm API is unavailable on this client.");
+        }
+
+        const andRuntimeNext = restoreMode
+          ? {
+              nextRunAt: nextConfig.timer.nextRunAt,
+              remainingMs: nextConfig.timer.remainingMs
+            }
+          : { nextRunAt: null, remainingMs: null };
+        const previous = {
+          enabled: config.timer.enabled === true,
+          status: config.timer.status,
+          intervalMs: config.timer.intervalMs,
+          nextRunAt: timerNextRunAt,
+          remainingMs: timerRemainingMs
+        };
+        const transition = computeTimerTransition(
+          previous,
+          nextConfig.timer,
+          restoreMode,
+          andRuntimeNext
+        );
+
+        config = {
+          lockEnabled: nextConfig.lockEnabled === true,
+          permissionMode: nextConfig.permissionMode,
+          timer: {
+            enabled: nextConfig.timer.enabled === true,
+            intervalMs: nextConfig.timer.intervalMs,
+            status: transition.status
+          }
+        };
+        timerNextRunAt = transition.nextRunAt;
+        timerRemainingMs = transition.remainingMs;
+        if (context && context.controlRevision !== undefined &&
+            context.controlRevision !== null) {
+          currentRevision = context.controlRevision;
+        }
+        const timerPendingCancel = !restoreMode && !!pending &&
+          pending.source === "timer" &&
+          (config.timer.enabled !== true || config.timer.status !== "running" ||
+            config.timer.intervalMs !== previous.intervalMs);
+        if (restoreMode) {
+          pending = null;
+          lastResult = null;
+          recentResults.clear();
+          clearPendingTimeout();
+          closePopup();
+          closeNotice();
+        }
+        writeControlPayload(context, storedPayload());
+        scheduleTimer();
+        if (timerPendingCancel) {
+          finishPending("cancelled", "The automatic timer changed before the request was approved.");
+        } else {
+          announce();
+        }
+        return snapshot();
+      }
+
+      function onClear(payload, context) {
+        updateActivePuppeteer(context);
+        if (pending) finishPending("cancelled", "The orgasm request was cancelled.");
+        clearPendingTimeout();
+        closePopup();
+        clearTimerSchedule();
+        config = SHARED.sanitiseConfig(SHARED.defaultConfig());
+        timerNextRunAt = null;
+        timerRemainingMs = null;
+        forcedPrepareBypass = false;
+        forcedStartBypassUntil = 0;
+        lastResult = null;
+        recentResults.clear();
+        closeNotice();
+        currentRevision = null;
+        writeControlPayload(context, storedPayload());
+        return snapshot();
+      }
+
+      function onForce(payload, context) {
+        updateActivePuppeteer(context);
+        const relation = checkRelationship(context, context && context.puppeteerId);
+        if (!relation.ok) return reject(context, relation.code, relation.message);
+        activeRelationshipId = relation.relationshipId;
+        const checked = SHARED.validateForcePayload(payload);
+        if (!checked.ok) return reject(context, "INVALID_PAYLOAD", checked.errors[0]);
+        const operationId = checked.payload.operationId;
+
+        if (pending && pending.operationId === operationId) {
+          return { ...pendingSummary(), duplicate: true };
+        }
+        const cached = recentResults.get(operationId);
+        if (cached && cached.relationshipId === activeRelationshipId) {
+          return { ...clone(cached.result), duplicate: true };
+        }
+        if (cached) recentResults.delete(operationId);
+        if (!capabilities.forced) {
+          return reject(
+            context,
+            "GAME_API_UNAVAILABLE",
+            "The Bondage Club orgasm API is unavailable on this client; the request was not executed."
+          );
+        }
+        if (pending) {
+          return reject(context, "BUSY", "Another orgasm request is already awaiting a decision.");
+        }
+        const requestId = newRequestId();
+        return beginRequest(requestId, operationId, "manual");
+      }
+
+      function onDecide(payload, context) {
+        updateActivePuppeteer(context);
+        const relation = checkRelationship(context, context && context.puppeteerId);
+        if (!relation.ok) return reject(context, relation.code, relation.message);
+        activeRelationshipId = relation.relationshipId;
+        const checked = SHARED.validateDecisionPayload(payload);
+        if (!checked.ok) return reject(context, "INVALID_PAYLOAD", checked.errors[0]);
+        const requestId = checked.payload.requestId;
+        const decision = checked.payload.decision;
+        if (!pending || pending.requestId !== requestId) {
+          return reject(context, "STALE_REQUEST", "This orgasm request is no longer pending.");
+        }
+        if (Date.now() >= pending.expiresAt) {
+          finishPending("expired", "The orgasm request expired before approval.");
+          return reject(context, "STALE_REQUEST", "The orgasm request expired before a decision.");
+        }
+        if (pending.status !== "awaiting-puppeteer") {
+          return reject(context, "INVALID_STATE", "This orgasm request is not waiting for the Puppeteer.");
+        }
+        disablePopupButtons();
+        if (decision === "deny") {
+          return finishPending("denied", "The Puppeteer denied the orgasm request.");
+        }
+        const exec = executeOrgasmNow();
+        return finishPending(
+          exec.ok ? "completed" : "failed",
+          exec.ok ? "Orgasm triggered on the Puppet." : exec.message
+        );
+      }
+
+      function onCancel(payload, context) {
+        updateActivePuppeteer(context);
+        const relation = checkRelationship(context, context && context.puppeteerId);
+        if (!relation.ok) return reject(context, relation.code, relation.message);
+        activeRelationshipId = relation.relationshipId;
+        const checked = SHARED.validateCancelPayload(payload);
+        if (!checked.ok) return reject(context, "INVALID_PAYLOAD", checked.errors[0]);
+        const requestId = checked.payload.requestId;
+        if (!pending || pending.requestId !== requestId) {
+          return reject(context, "STALE_REQUEST", "This orgasm request is no longer pending.");
+        }
+        if (Date.now() >= pending.expiresAt) {
+          finishPending("expired", "The orgasm request expired before cancellation.");
+          return reject(context, "STALE_REQUEST", "The orgasm request already expired.");
+        }
+        return finishPending("cancelled", "The Puppeteer cancelled the orgasm request.");
+      }
+
+      try {
+        installHooks();
+        unregisterCommands.push(Puppet.registerCommand("orgasmController.set", onSet, {
+          controlId: CONTROL_ID,
+          action: "set",
+          defaultPayload: SHARED.defaultConfig()
+        }));
+        unregisterCommands.push(Puppet.registerCommand("orgasmController.clear", onClear, {
+          controlId: CONTROL_ID,
+          action: "clear"
+        }));
+        unregisterCommands.push(Puppet.registerCommand("orgasmController.get", () => snapshot(), {
+          controlId: CONTROL_ID,
+          action: "get"
+        }));
+        unregisterCommands.push(Puppet.registerCommand("orgasmController.force", onForce, {}));
+        unregisterCommands.push(Puppet.registerCommand("orgasmController.decide", onDecide, {}));
+        unregisterCommands.push(Puppet.registerCommand("orgasmController.cancel", onCancel, {}));
+        if (typeof Puppet.registerPresenceProvider === "function") {
+          stopPresence = Puppet.registerPresenceProvider(() => ({
+            orgasmController: snapshot()
+          }));
+        }
+      } catch (error) {
+        cleanup();
+        throw error;
+      }
+
+      function cleanup() {
+        if (closed) return;
+        closed = true;
+        clearTimerSchedule();
+        clearPendingTimeout();
+        closePopup();
+        closeNotice();
+        pending = null;
+        forcedPrepareBypass = false;
+        forcedStartBypassUntil = 0;
+        for (let index = hookRemovers.length - 1; index >= 0; index -= 1) {
+          try { hookRemovers[index](); }
+          catch (error) {
+            console.warn("[Puppet Client Orgasm Controller] Hook cleanup failed:", error);
+          }
+        }
+        hookRemovers.length = 0;
+        try { stopPresence?.(); } catch {}
+        stopPresence = null;
+        for (let index = unregisterCommands.length - 1; index >= 0; index -= 1) {
+          try { unregisterCommands[index]?.(); }
+          catch (error) {
+            console.warn("[Puppet Client Orgasm Controller] Command cleanup failed:", error);
+          }
+        }
+        unregisterCommands.length = 0;
+      }
+
+      return cleanup;
+    }
+  });
+
+  console.info("[Puppet Client Orgasm Controller] Puppet executor registered.");
+})();
+
+/* ===== Puppet Client source: Features/Orgasm-Request-Popup.js ===== */
+/* Puppet Client orgasm permission popup: independent Puppeteer-side dialog
+ * for the "Puppet Asks Puppeteer" workflow. It runs without the Orgasm
+ * Controller workspace being open and never blocks the tether request popup.
+ */
+(() => {
+  "use strict";
+
+  const ROOT = window;
+  const puppeteer = ROOT.PuppetClientPuppeteer || null;
+  const LAYERS = ROOT.PuppetClientLayers || {};
+  const POPUP_Z = Number(LAYERS.POPUP) || 2147483400;
+  const STYLE_ID = "pc-orgasm-popup-style";
+  const MAX_RESOLVED_IDS = 32;
+
+  if (!puppeteer || typeof puppeteer.onParticipantStatus !== "function" ||
+      typeof puppeteer.sendCommand !== "function") {
+    console.error("[Puppet Client Orgasm Popup] Puppeteer core is unavailable.");
+    return;
+  }
+
+  function make(tag, className, value) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (value !== undefined) node.textContent = String(value);
+    return node;
+  }
+
+  function finiteNumber(value) {
+    if (value === null || value === undefined || value === "") return null;
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function formatRemaining(ms) {
+    const totalSeconds = Math.max(0, Math.ceil((Number.isFinite(ms) ? ms : 0) / 1000));
+    const minutes = Math.floor(totalSeconds / 60);
+    const seconds = totalSeconds % 60;
+    return String(minutes).padStart(2, "0") + ":" + String(seconds).padStart(2, "0");
+  }
+
+  function participantId(peer) {
+    if (!peer || peer.id === undefined || peer.id === null) return null;
+    const id = String(peer.id).trim();
+    return /^[1-9][0-9]*$/.test(id) ? id : null;
+  }
+
+  function pendingRequestFor(peer) {
+    if (!peer || peer.bonded !== true) return null;
+    const meta = peer.metadata && peer.metadata.orgasmController;
+    if (!meta || typeof meta !== "object" || Array.isArray(meta)) return null;
+    const pending = meta.pending;
+    if (!pending || typeof pending !== "object" || Array.isArray(pending)) return null;
+    if (pending.status !== "awaiting-puppeteer") return null;
+    const requestId = typeof pending.requestId === "string" ? pending.requestId : "";
+    if (!/^[A-Za-z0-9._:-]{1,160}$/.test(requestId)) return null;
+    const expiresAt = finiteNumber(pending.expiresAt);
+    const id = participantId(peer);
+    if (!id) return null;
+    return {
+      participantId: id,
+      label: String(peer.label || ("Player " + id)),
+      requestId,
+      expiresAt: expiresAt === null ? null : Math.round(expiresAt),
+      source: typeof pending.source === "string" ? pending.source : "manual"
+    };
+  }
+
+  let stopped = false;
+  let styleNode = null;
+  let root = null;
+  let nameNode = null;
+  let copyNode = null;
+  let countdownNode = null;
+  let errorNode = null;
+  let acceptButton = null;
+  let denyButton = null;
+  let countdownTimer = null;
+  let lastKey = "";
+  let current = null;
+  let busy = false;
+  let decisionRequestId = null;
+  let decisionRecord = null;
+  let errorText = "";
+  let offStatus = null;
+  let offResponse = null;
+  let offSelection = null;
+  const participants = new Map();
+  const resolvedIds = [];
+  let refreshQueued = false;
+
+  function pruneResolved() {
+    while (resolvedIds.length > MAX_RESOLVED_IDS) resolvedIds.shift();
+  }
+
+  function rememberResolved(requestId) {
+    if (!requestId) return;
+    if (!resolvedIds.includes(requestId)) resolvedIds.push(requestId);
+    pruneResolved();
+  }
+
+  function isResolved(requestId) {
+    return resolvedIds.includes(requestId);
+  }
+
+  function ensureStyleAndDom() {
+    if (root) return root;
+    styleNode = make("style");
+    styleNode.id = STYLE_ID;
+    styleNode.textContent = `
+      .pc-orgasm-popup{position:fixed;z-index:${POPUP_Z};left:50%;top:50%;transform:translate(-50%,-50%);width:min(380px,92vw);max-height:88vh;overflow:auto;box-sizing:border-box;background:var(--pc-surface-2);color:var(--pc-text);border:1px solid var(--pc-border-accent);border-radius:var(--pc-radius-lg);padding:18px;box-shadow:var(--pc-shadow-dialog);font:13px/1.45 var(--pc-font)}
+      .pc-orgasm-popup[hidden]{display:none}
+      .pc-orgasm-popup.stacked{top:calc(50% + 170px);max-height:calc(50vh - 150px)}
+      .pc-orgasm-popup *{box-sizing:border-box}
+      .pc-orgasm-popup .pc-kicker{margin-bottom:4px}
+      .pc-orgasm-popup h2{font-size:16px;font-weight:700;letter-spacing:-.01em;color:var(--pc-text);margin:0 0 8px;line-height:1.3}
+      .pc-orgasm-popup p{font-size:11.5px;color:var(--pc-text-2);margin:6px 0;line-height:1.5}
+      .pc-orgasm-popup .oc-popup-name{font-size:14px;font-weight:700;color:var(--pc-text);overflow-wrap:anywhere;margin:2px 0 4px}
+      .pc-orgasm-popup .oc-popup-countdown{font-size:11.5px;font-weight:600;color:var(--pc-warning);background:var(--pc-warning-bg);border:1px solid var(--pc-warning-border);border-radius:var(--pc-radius-sm);padding:7px 9px;margin:10px 0}
+      .pc-orgasm-popup .oc-popup-actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0}
+      .pc-orgasm-popup .oc-popup-actions .pc-button{flex:1 1 auto;min-height:36px}
+      .pc-orgasm-popup .oc-popup-error{color:var(--pc-danger);font-size:11.5px;margin:8px 0 0;min-height:0}
+      @media(max-width:420px){.pc-orgasm-popup{padding:15px}.pc-orgasm-popup.stacked{top:calc(50% + 150px)}}
+    `;
+    (document.head || document.body).appendChild(styleNode);
+    root = make("div", "pc-orgasm-popup");
+    root.id = "pc-orgasm-popup";
+    root.setAttribute("role", "dialog");
+    root.setAttribute("aria-modal", "false");
+    root.setAttribute("aria-label", "Orgasm permission request from your Puppet");
+    root.hidden = true;
+
+    root.appendChild(make("div", "pc-kicker", "Permission request"));
+    const heading = make("h2", "", "Your Puppet Asks Permission");
+    root.appendChild(heading);
+    nameNode = make("div", "oc-popup-name", "");
+    root.appendChild(nameNode);
+    copyNode = make("p", "", "Your Puppet wants to have an orgasm. Accept or Deny. Nothing executes unless you Accept, and this request expires if nobody answers.");
+    root.appendChild(copyNode);
+    countdownNode = make("div", "oc-popup-countdown", "");
+    root.appendChild(countdownNode);
+    const actions = make("div", "oc-popup-actions");
+    denyButton = make("button", "pc-button", "Deny");
+    denyButton.type = "button";
+    denyButton.addEventListener("click", () => sendDecision("deny"));
+    acceptButton = make("button", "pc-button pc-button--primary", "Accept");
+    acceptButton.type = "button";
+    acceptButton.addEventListener("click", () => sendDecision("accept"));
+    actions.append(denyButton, acceptButton);
+    root.appendChild(actions);
+    errorNode = make("div", "oc-popup-error", "");
+    root.appendChild(errorNode);
+    document.body.appendChild(root);
+    return root;
+  }
+
+  function updateStacking() {
+    if (!root) return;
+    let tetherVisible = false;
+    try {
+      const tether = document.getElementById("pc-tether-popup");
+      tetherVisible = !!(tether && tether.hidden !== true);
+    } catch {}
+    root.className = "pc-orgasm-popup" + (tetherVisible ? " stacked" : "");
+  }
+
+  function setHidden(hidden) {
+    if (!root) return;
+    root.hidden = hidden === true;
+  }
+
+  function pickCandidate() {
+    const now = Date.now();
+    const candidates = [];
+    for (const peer of participants.values()) {
+      const request = pendingRequestFor(peer);
+      if (!request) continue;
+      if (isResolved(request.requestId)) continue;
+      if (request.expiresAt !== null && request.expiresAt <= now) continue;
+      candidates.push(request);
+    }
+    if (!candidates.length) return null;
+    candidates.sort((a, b) => {
+      const aExpires = a.expiresAt === null ? Number.MAX_SAFE_INTEGER : a.expiresAt;
+      const bExpires = b.expiresAt === null ? Number.MAX_SAFE_INTEGER : b.expiresAt;
+      return aExpires - bExpires || a.requestId.localeCompare(b.requestId);
+    });
+    return candidates[0];
+  }
+
+  function stopTicker() {
+    if (countdownTimer !== null && typeof clearInterval === "function") {
+      clearInterval(countdownTimer);
+    }
+    countdownTimer = null;
+  }
+
+  function render() {
+    if (stopped) return;
+    const candidate = pickCandidate();
+    if (!candidate) {
+      stopTicker();
+      if (current) {
+        current = null;
+        busy = false;
+        decisionRequestId = null;
+        decisionRecord = null;
+        errorText = "";
+      }
+      lastKey = "";
+      setHidden(true);
+      if (root && root.children.length) root.replaceChildren();
+      return;
+    }
+    ensureStyleAndDom();
+    startTicker();
+    const key = [candidate.participantId, candidate.requestId, candidate.expiresAt, candidate.label].join("|");
+    if (lastKey !== key || !current) {
+      lastKey = key;
+      // A new request starts with a clean decision state. The same request
+      // keeps its busy/error state while a decision is in flight.
+      if (!current || current.requestId !== candidate.requestId ||
+          current.participantId !== candidate.participantId) {
+        busy = false;
+        decisionRequestId = null;
+        decisionRecord = null;
+        errorText = "";
+      }
+      current = candidate;
+      nameNode.textContent = candidate.label + " · ID " + candidate.participantId;
+      copyNode.textContent = "Your Puppet wants to have an orgasm. Accept or Deny. Nothing executes unless you Accept, and this request expires if nobody answers.";
+      refreshDecisionState();
+    } else {
+      current = candidate;
+    }
+    updateStacking();
+    setHidden(false);
+    if (errorNode) {
+      errorNode.textContent = errorText || "";
+      errorNode.hidden = !errorText;
+    }
+    const now = Date.now();
+    const expired = candidate.expiresAt !== null && candidate.expiresAt <= now;
+    if (expired) {
+      rememberResolved(candidate.requestId);
+      current = null;
+      busy = false;
+      lastKey = "";
+      stopTicker();
+      setHidden(true);
+      if (root && root.children.length) root.replaceChildren();
+      return;
+    }
+    if (countdownNode) {
+      if (candidate.expiresAt !== null) {
+        const remaining = candidate.expiresAt - now;
+        countdownNode.textContent = busy
+          ? "Sending your decision… Expires in " + formatRemaining(remaining)
+          : "Expires in " + formatRemaining(remaining);
+      } else {
+        countdownNode.textContent = busy ? "Sending your decision…" : "Waiting for your decision.";
+      }
+    }
+    refreshDecisionState();
+  }
+
+  function refreshDecisionState() {
+    if (!acceptButton || !denyButton) return;
+    const disabled = busy === true;
+    acceptButton.disabled = disabled;
+    denyButton.disabled = disabled;
+    acceptButton.textContent = busy && decisionRecord && decisionRecord.decision === "accept" ? "Accepting…" : "Accept";
+    denyButton.textContent = busy && decisionRecord && decisionRecord.decision === "deny" ? "Denying…" : "Deny";
+  }
+
+  function sendDecision(decision) {
+    if (stopped || !current || busy) return;
+    if (decision !== "accept" && decision !== "deny") return;
+    if (current.expiresAt !== null && current.expiresAt <= Date.now()) {
+      rememberResolved(current.requestId);
+      render();
+      return;
+    }
+    const target = current;
+    busy = true;
+    errorText = "";
+    decisionRequestId = null;
+    decisionRecord = {
+      requestId: target.requestId,
+      decision,
+      participantId: target.participantId
+    };
+    refreshDecisionState();
+    render();
+    try {
+      const requestId = puppeteer.sendCommand(
+        "orgasmController.decide",
+        { requestId: target.requestId, decision },
+        target.participantId
+      );
+      decisionRequestId = String(requestId);
+    } catch (error) {
+      busy = false;
+      decisionRequestId = null;
+      errorText = "Could not send your decision: " +
+        (error && error.message ? error.message : String(error));
+      render();
+    }
+  }
+
+  function handleResponse(message) {
+    if (stopped || !message || !decisionRecord) return;
+    if (String(message.command || "") !== "orgasmController.decide") return;
+    if (String(message.from || "") !== String(decisionRecord.participantId)) return;
+    if (decisionRequestId !== null && String(message.requestId || "") !== decisionRequestId) return;
+    const status = message.status;
+    if (status === "queued" || status === "pending") {
+      errorText = "Decision saved — waiting for the Puppet to confirm.";
+      render();
+      return;
+    }
+    if (status === "timeout") {
+      busy = false;
+      decisionRequestId = null;
+      errorText = "No confirmation from the Puppet. The request may have expired.";
+      render();
+      return;
+    }
+    const resolvedRequestId = decisionRecord.requestId;
+    const resultStatus = message.result && typeof message.result === "object"
+      ? String(message.result.status || "") : "";
+    if (status === "ok" ||
+        ["expired", "denied", "cancelled", "stale"].includes(resultStatus)) {
+      rememberResolved(resolvedRequestId);
+      busy = false;
+      decisionRequestId = null;
+      decisionRecord = null;
+      errorText = "";
+      if (current && current.requestId === resolvedRequestId) {
+        current = null;
+        lastKey = "";
+      }
+      render();
+      return;
+    }
+    const code = message.error && message.error.code;
+    const stale = ["STALE_REQUEST", "EXPIRED", "REQUEST_EXPIRED", "NOT_PENDING", "PERMISSION_DENIED"].includes(code);
+    if (stale) {
+      rememberResolved(resolvedRequestId);
+      busy = false;
+      decisionRequestId = null;
+      decisionRecord = null;
+      if (current && current.requestId === resolvedRequestId) {
+        current = null;
+        lastKey = "";
+      }
+      render();
+      return;
+    }
+    busy = false;
+    decisionRequestId = null;
+    errorText = message.error && message.error.message
+      ? String(message.error.message)
+      : "The Puppet rejected the decision (" + String(status || "unknown error") + ").";
+    render();
+  }
+
+  function updateParticipant(peer) {
+    if (!peer || typeof peer !== "object") return;
+    const id = participantId(peer);
+    if (!id) return;
+    if (peer.bonded !== true) {
+      participants.delete(id);
+    } else {
+      const previous = participants.get(id) || { id, bonded: true, metadata: {} };
+      participants.set(id, {
+        ...previous,
+        ...peer,
+        id,
+        bonded: true,
+        metadata: peer.metadata && typeof peer.metadata === "object"
+          ? { ...(previous.metadata || {}), ...peer.metadata }
+          : (previous.metadata || {})
+      });
+    }
+    if (current && current.participantId === id) {
+      const stillPending = pickCandidate();
+      if (!stillPending || stillPending.requestId !== current.requestId) {
+        // The request finished, was revoked or expired. Clear in-flight state
+        // so a late response for the old request cannot touch a new popup.
+        if (busy) {
+          busy = false;
+          decisionRequestId = null;
+          decisionRecord = null;
+          errorText = "";
+          lastKey = "";
+          current = null;
+        }
+      }
+    }
+    render();
+  }
+
+  function scanAll() {
+    if (stopped) return;
+    let list = [];
+    try {
+      list = typeof puppeteer.getParticipants === "function" ? puppeteer.getParticipants() : [];
+    } catch { list = []; }
+    if (Array.isArray(list)) {
+      for (const peer of list) {
+        const id = participantId(peer);
+        if (!id) continue;
+        if (peer.bonded !== true) {
+          participants.delete(id);
+        } else {
+          participants.set(id, {
+            ...peer,
+            id,
+            bonded: true,
+            metadata: peer.metadata && typeof peer.metadata === "object" ? { ...peer.metadata } : {}
+          });
+        }
+      }
+    }
+    render();
+  }
+
+  function scheduleRefresh() {
+    if (refreshQueued || stopped) return;
+    refreshQueued = true;
+    const run = () => {
+      refreshQueued = false;
+      if (!stopped) scanAll();
+    };
+    if (typeof queueMicrotask === "function") queueMicrotask(run);
+    else Promise.resolve().then(run);
+  }
+
+  function startTicker() {
+    if (stopped || countdownTimer !== null) return;
+    const interval = typeof setInterval === "function" ? setInterval : null;
+    if (!interval) return;
+    countdownTimer = interval(() => {
+      if (stopped) return;
+      if (!current) return;
+      if (current.expiresAt !== null && current.expiresAt <= Date.now()) {
+        rememberResolved(current.requestId);
+        current = null;
+        busy = false;
+        decisionRequestId = null;
+        decisionRecord = null;
+        errorText = "";
+        lastKey = "";
+        stopTicker();
+        render();
+        return;
+      }
+      updateStacking();
+      render();
+    }, 1000);
+    if (countdownTimer && typeof countdownTimer.unref === "function") countdownTimer.unref();
+  }
+
+  function stop() {
+    if (stopped) return;
+    stopped = true;
+    try { offStatus && offStatus(); } catch {}
+    try { offResponse && offResponse(); } catch {}
+    try { offSelection && offSelection(); } catch {}
+    offStatus = null;
+    offResponse = null;
+    offSelection = null;
+    stopTicker();
+    participants.clear();
+    current = null;
+    busy = false;
+    decisionRequestId = null;
+    decisionRecord = null;
+    lastKey = "";
+    if (root) { try { root.remove(); } catch {} }
+    if (styleNode) { try { styleNode.remove(); } catch {} }
+    root = null;
+    styleNode = null;
+    nameNode = copyNode = countdownNode = errorNode = acceptButton = denyButton = null;
+    if (ROOT.PuppetClientOrgasmPopup && ROOT.PuppetClientOrgasmPopup.stop === stop) {
+      delete ROOT.PuppetClientOrgasmPopup;
+    }
+  }
+
+  offStatus = typeof puppeteer.onParticipantStatus === "function"
+    ? puppeteer.onParticipantStatus(peer => updateParticipant(peer))
+    : null;
+  offResponse = typeof puppeteer.onResponse === "function"
+    ? puppeteer.onResponse(message => handleResponse(message))
+    : null;
+  offSelection = typeof puppeteer.onSelectionChange === "function"
+    ? puppeteer.onSelectionChange(() => scheduleRefresh())
+    : null;
+
+  ROOT.PuppetClientOrgasmPopup = Object.freeze({
+    stop,
+    refresh: () => scanAll(),
+    getCurrentRequestId: () => (current ? current.requestId : null),
+    isVisible: () => !!(root && root.hidden !== true)
+  });
+
+  scanAll();
+  if (typeof ROOT.addEventListener === "function") {
+    try { ROOT.addEventListener("pagehide", stop, { once: true }); } catch {}
+  }
+  console.info("[Puppet Client Orgasm Popup] Permission popup ready.");
 })();

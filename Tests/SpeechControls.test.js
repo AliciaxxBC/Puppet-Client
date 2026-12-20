@@ -457,3 +457,95 @@ test("forced speech sends real room chat, is idempotent, validated and permissio
   assert.equal(afterClear.status, "ok", "clear removes speech rules");
   env.stop();
 });
+
+test("forced speech has no puppet toast and duplicate retries do not double count every-N replacements", async () => {
+  const executorSource = fs.readFileSync(path.join(root, "Features/Executors/Speech-Controls.js"), "utf8");
+  assert.equal(/pc-forced-speech-toast|showPuppetNotice|toastEl|toastTimers/.test(executorSource), false,
+    "the unwanted Puppet Forced Speech notification is removed");
+  assert.match(executorSource, /operations\.has\(operationId\)/,
+    "duplicate-send protection remains");
+
+  const controlSource = fs.readFileSync(path.join(root, "Features/Controls/Speech-Controls.js"), "utf8");
+  assert.match(controlSource, /Every Nth occurrence/);
+  assert.match(controlSource, /replaceChanceRange/);
+  assert.match(controlSource, /% chance/);
+
+  const env = createEnv();
+  await setConfig(env, baseConfig({
+    replacements: [{ from: "hate", to: "like", mode: "every", everyN: 2 }]
+  }), 1, "op-every");
+  env.window.sentChats.length = 0;
+  const sendSay = (requestId, operationId) => env.send({
+    requestId,
+    command: "speech-controls.say",
+    payload: { message: "I hate this", operationId }
+  });
+
+  const first = await sendSay("req-every-1", "op-every-1");
+  assert.equal(first.status, "ok", JSON.stringify(first.error));
+  assert.equal(first.result.text, "I hate this", "1st occurrence is not replaced");
+  assert.deepEqual(env.window.sentChats, ["I hate this"]);
+
+  // Duplicate operation ID returns the cached result and must not advance the counter.
+  const duplicate = await sendSay("req-every-1-retry", "op-every-1");
+  assert.equal(duplicate.status, "ok");
+  assert.equal(duplicate.result.duplicate, true);
+  assert.equal(duplicate.result.text, "I hate this");
+  assert.deepEqual(env.window.sentChats, ["I hate this"], "no second room message is sent");
+
+  const second = await sendSay("req-every-2", "op-every-2");
+  assert.equal(second.status, "ok");
+  assert.equal(second.result.text, "I like this", "2nd occurrence is replaced after the duplicate retry");
+
+  const third = await sendSay("req-every-3", "op-every-3");
+  assert.equal(third.result.text, "I hate this", "3rd occurrence is not replaced");
+  assert.deepEqual(env.window.sentChats, ["I hate this", "I like this", "I hate this"]);
+  env.stop();
+});
+
+test("failed forced speech sends restore every-N counters so retries are deterministic", async () => {
+  const env = createEnv();
+  await setConfig(env, baseConfig({
+    replacements: [{ from: "hate", to: "like", mode: "every", everyN: 2 }]
+  }), 1, "op-retry-config");
+  const originalSend = env.window.ServerSend;
+  let sendFailures = 1;
+  env.window.ServerSend = function(name, payload) {
+    if (sendFailures > 0 && name === "ChatRoomChat" && payload && payload.Type === "Chat") {
+      sendFailures -= 1;
+      throw new Error("simulated send failure");
+    }
+    return originalSend.call(this, name, payload);
+  };
+  env.window.sentChats.length = 0;
+  const sendSay = (requestId, operationId) => env.send({
+    requestId,
+    command: "speech-controls.say",
+    payload: { message: "I hate this", operationId }
+  });
+
+  // A pre-send environment failure must not advance the every-N counter.
+  env.window.PuppetClientSedateIntegration = { isCommunicationBlocked: () => true };
+  const blocked = await sendSay("req-retry-blocked", "op-retry-1");
+  assert.equal(blocked.status, "error");
+  assert.equal(blocked.error.code, "COMMUNICATION_BLOCKED");
+  env.window.PuppetClientSedateIntegration = null;
+
+  // A failed game send must not advance the counter either.
+  const failed = await sendSay("req-retry-failed", "op-retry-1");
+  assert.equal(failed.status, "error");
+  assert.equal(failed.error.code, "SEND_FAILED");
+  assert.equal(env.window.sentChats.length, 0);
+
+  // Retrying the same operation ID yields the same first-occurrence output.
+  const retried = await sendSay("req-retry-ok", "op-retry-1");
+  assert.equal(retried.status, "ok", JSON.stringify(retried.error));
+  assert.equal(retried.result.text, "I hate this", "1st occurrence stays unreplaced after retry");
+  assert.deepEqual(env.window.sentChats, ["I hate this"]);
+
+  const second = await sendSay("req-retry-second", "op-retry-2");
+  assert.equal(second.status, "ok");
+  assert.equal(second.result.text, "I like this", "2nd occurrence is replaced once");
+  assert.deepEqual(env.window.sentChats, ["I hate this", "I like this"]);
+  env.stop();
+});
