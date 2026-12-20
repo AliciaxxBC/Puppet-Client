@@ -24,7 +24,6 @@
   const RECORD_RESPONSE_TIMEOUT_MS = 15000;
   const IDLE_MAINTENANCE_MS = 15000;
   const MIN_MAINTENANCE_DELAY_MS = 50;
-  const SAFEMODE_REQUEST_TIMEOUT_MS = 15000;
   // Bounded per-peer and per-entry delivery backoff. Temporary failures never
   // delete an established relationship or a pending journal event.
   const PEER_RETRY_BASE_MS = 4000;
@@ -67,11 +66,10 @@
     delete stable.pendingTransactionId;
     delete stable.pendingTransaction;
     delete stable.pendingBond;
-    // The Safemode rollback high-water mark advances with wall time and must
-    // not look like a conflicting relationship revision to another account.
-    if (stable.safemode && typeof stable.safemode === "object") {
-      delete stable.safemode.highWater;
-    }
+    // Obsolete fields must not affect relationship conflict detection.
+    delete stable.allowPuppeteerSafemode;
+    delete stable.allowForcedSpeech;
+    delete stable.safemode;
     return canonical(stable);
   }
 
@@ -111,11 +109,6 @@
       (value.domBlocked === undefined || value.domBlocked === null ||
         (!!value.domBlocked && typeof value.domBlocked === "object" &&
           !!memberNumber(value.domBlocked.by))) &&
-      (value.allowPuppeteerSafemode === undefined || typeof value.allowPuppeteerSafemode === "boolean") &&
-      (value.allowForcedSpeech === undefined || typeof value.allowForcedSpeech === "boolean") &&
-      (value.safemode === undefined ||
-        (value.safemode && typeof value.safemode === "object" &&
-          !Array.isArray(value.safemode))) &&
       (value.allowRequests === undefined || typeof value.allowRequests === "boolean") &&
       Array.isArray(value.blockedMembers) &&
       value.cooldowns && typeof value.cooldowns === "object" &&
@@ -155,7 +148,6 @@
     const seenVerifiedPeers = new Set();
     const changeListeners = new Set();
     const pendingOutgoing = new Map();
-    const pendingSafemodeRequests = new Map();
     const peerNames = new Map();
     const waitingForRecords = new Map();
     const lastPeerSyncAt = new Map();
@@ -233,23 +225,7 @@
         verifiedPeers: [...verifiedPeers],
         notice: lastNotice ? { ...lastNotice } : null,
         domBlocked: !!(record && record.domBlocked),
-        allowPuppeteerSafemode: !!(record && record.allowPuppeteerSafemode === true),
-        allowForcedSpeech: !(record && record.allowForcedSpeech === false),
-        safemodePermissionLocked: !!(record && record.allowPuppeteerSafemode === true && record.domBlocked),
         requestsAllowed: !(record && record.allowRequests === false),
-        safemode: world && Engine.getSafemode
-          ? (() => {
-              const result = Engine.getSafemode(world, ownId, now());
-              return result.ok ? {
-                enabled: result.enabled,
-                protected: result.protected,
-                overridden: result.overridden,
-                mode: result.mode,
-                expiresAt: result.expiresAt,
-                remainingMs: result.remainingMs
-              } : { enabled: false, protected: false, overridden: false, mode: null, expiresAt: null, remainingMs: null };
-            })()
-          : { enabled: false, protected: false, overridden: false, mode: null, expiresAt: null, remainingMs: null },
         sealed: !!(record && record.seal),
         locallyBlocked: !!(record && record.blocked),
         pendingOutgoing: [...pendingOutgoing.keys()],
@@ -920,91 +896,6 @@
         return { ok: true, message: "Request sent. It creates no bond unless the target clicks Yes and then Confirm after the three-second confirmation delay." };
       }
 
-      if (type === "allowSafemodePermission") {
-        if (typeof Engine.setAllowPuppeteerSafemode !== "function") return false;
-        result = Engine.setAllowPuppeteerSafemode(world, ownId, action.enabled === true, nowValue);
-        if (!result || !result.ok) {
-          return { ok: false, message: result?.message || result?.code || "The permission change was rejected." };
-        }
-        saveWorld(result.state);
-        const parentId = localRecord()?.parent && memberNumber(localRecord().parent.memberNumber);
-        if (parentId) sendToPeer({ kind: "bond-sync", record: localRecord() }, parentId, true);
-        if (parentId) {
-          logActivityLocal({
-            type: result.allowPuppeteerSafemode ? "permission-granted" : "permission-revoked",
-            puppeteer: parentId, puppet: ownId,
-            actor: ownId, subject: parentId,
-            outcome: "ok", peerId: parentId, broadcast: true
-          });
-        }
-        return {
-          ok: true,
-          allowPuppeteerSafemode: result.allowPuppeteerSafemode === true,
-          message: result.allowPuppeteerSafemode
-            ? "Your Puppeteer can now turn your Safemode on and off."
-            : "Your Puppeteer can no longer change your Safemode."
-        };
-      }
-
-      if (type === "allowForcedSpeech" && typeof Engine.setAllowForcedSpeech === "function") {
-        result = Engine.setAllowForcedSpeech(world, ownId, action.enabled !== false, nowValue);
-        if (!result || !result.ok) {
-          return { ok: false, message: result?.message || result?.code || "The permission change was rejected." };
-        }
-        saveWorld(result.state);
-        const parentId = localRecord()?.parent && memberNumber(localRecord().parent.memberNumber);
-        if (parentId) sendToPeer({ kind: "bond-sync", record: localRecord() }, parentId, true);
-        return {
-          ok: true,
-          allowForcedSpeech: result.allowForcedSpeech !== false,
-          message: result.allowForcedSpeech !== false
-            ? "Your Puppeteer can now use Forced Speech."
-            : "Your Puppeteer can no longer use Forced Speech."
-        };
-      }
-
-      if (type === "puppet-safemode") {
-        const target = memberNumber(action.puppetMemberNumber || action.memberNumber);
-        if (!target) return { ok: false, message: "Select one of your Puppets first." };
-        if (typeof action.enabled !== "boolean") {
-          return { ok: false, message: "Choose whether to turn Safemode on or off." };
-        }
-        const authority = Engine.authorizeCommand(world, ownId, target);
-        if (!authority.ok) return { ok: false, message: authority.message || authority.code };
-        const peerRecord = world.accounts[target];
-        if (!peerRecord || peerRecord.allowPuppeteerSafemode !== true) {
-          return { ok: false, message: "This Puppet has not allowed their Puppeteer to change Safemode." };
-        }
-        const requestId = "sm-" + ownId + "-" + target + "-" +
-          nowValue.toString(36) + "-" + Math.random().toString(36).slice(2, 8);
-        if (!sendToPeer({
-          kind: "safemode-set",
-          puppet: target,
-          requestId,
-          enabled: action.enabled
-        }, target, true)) {
-          return { ok: false, message: "The Safemode request could not be sent." };
-        }
-        pendingSafemodeRequests.set(requestId, {
-          puppetId: target,
-          enabled: action.enabled,
-          expiresAt: nowValue + SAFEMODE_REQUEST_TIMEOUT_MS
-        });
-        lastNotice = {
-          title: "Safemode request sent",
-          message: "Waiting for " + nameFor(target) + " to confirm the Safemode change.",
-          isError: false,
-          at: nowValue
-        };
-        if (active) notifyChange();
-        return {
-          ok: true,
-          pending: true,
-          requestId,
-          message: "Safemode request sent. Waiting for the Puppet to confirm."
-        };
-      }
-
       if (type === "block") {
         const target = memberNumber(action.memberNumber || action.targetMemberNumber);
         if (!target) return false;
@@ -1085,14 +976,6 @@
         if (typeof Engine.setAllowRequests !== "function") return false;
         result = Engine.setAllowRequests(world, ownId, action.enabled === true, nowValue);
         peerId = null;
-      } else if (type === "safemode") {
-        if (typeof Engine.setSafemode !== "function") return false;
-        result = Engine.setSafemode(world, ownId, action.enabled === true, nowValue);
-        peerId = null;
-      } else if (type === "safemode-override") {
-        if (typeof Engine.setSafemodeOverride !== "function") return false;
-        result = Engine.setSafemodeOverride(world, ownId, action.mode, action.durationMs, nowValue);
-        peerId = null;
       } else if (type === "localBlock") {
         result = Engine.setLocalBlock(world, ownId, action.enabled === true, nowValue);
         peerId = null;
@@ -1170,18 +1053,6 @@
             actor: ownId, subject: peerId,
             outcome: "ok", peerId, broadcast: true
           });
-        } else if (type === "safemode" || type === "safemode-override") {
-          const parentId = localRecord()?.parent && memberNumber(localRecord().parent.memberNumber);
-          if (parentId) {
-            logActivityLocal({
-              type: type === "safemode"
-                ? (action.enabled === true ? "safemode-enabled" : "safemode-disabled")
-                : "safemode-overridden",
-              puppeteer: parentId, puppet: ownId,
-              actor: ownId, subject: ownId,
-              outcome: "ok", peerId: parentId, broadcast: true
-            });
-          }
         }
       }
       if (type === "block" && Array.isArray(result.cancelledTransactions)) {
@@ -1195,7 +1066,7 @@
           }
         }
       }
-      if ((type === "safeword" || type === "allowRequests" || type === "safemode") && Array.isArray(result.cancelledTransactions)) {
+      if ((type === "safeword" || type === "allowRequests") && Array.isArray(result.cancelledTransactions)) {
         for (const cancelled of result.cancelledTransactions) {
           const txId = typeof cancelled === "string" ? cancelled : cancelled && cancelled.transactionId;
           const tx = txId && world.transactions[txId];
@@ -1203,7 +1074,7 @@
             ? cancelled.peer
             : tx && (tx.requester === ownId ? tx.target : tx.requester);
           if (peer && peer !== peerId) {
-            sendToPeer({ kind: "cancel", transactionId: txId, reason: type === "safeword" ? "SAFEWORD" : type === "safemode" ? "SAFEMODE" : "REQUESTS_DISABLED" }, peer);
+            sendToPeer({ kind: "cancel", transactionId: txId, reason: type === "safeword" ? "SAFEWORD" : "REQUESTS_DISABLED" }, peer);
           }
         }
       }
@@ -1407,73 +1278,6 @@
         mergeRequestPending(sender, packet);
         return;
       }
-      if (packet.kind === "safemode-set") {
-        const requestId = typeof packet.requestId === "string"
-          ? packet.requestId.slice(0, 128) : "";
-        if (memberNumber(packet.puppet) !== ownId) return;
-        const result = Engine.receive(world, { sender }, {
-          version: VERSION,
-          kind: "safemode-set",
-          puppet: ownId,
-          enabled: packet.enabled
-        }, now());
-        if (result.ok) {
-          saveWorld(result.state);
-          logActivityLocal({
-            type: result.safemode.enabled ? "safemode-enabled" : "safemode-disabled",
-            puppeteer: sender, puppet: ownId,
-            actor: sender, subject: ownId,
-            outcome: "ok",
-            id: requestId ? "safemode-" + requestId : undefined,
-            peerId: sender,
-            broadcast: true
-          });
-        }
-        if (requestId) {
-          sendToPeer({
-            kind: "safemode-result",
-            requestId,
-            ok: result.ok === true,
-            code: result.code || (result.ok ? "OK" : "REJECTED"),
-            message: result.message || "",
-            safemode: result.ok ? {
-              enabled: result.safemode.enabled,
-              protected: result.safemode.protected,
-              overridden: result.safemode.overridden,
-              mode: result.safemode.mode,
-              expiresAt: result.safemode.expiresAt,
-              remainingMs: result.safemode.remainingMs
-            } : null
-          }, sender, true);
-        }
-        if (result.ok) {
-          sendToPeer({ kind: "bond-sync", record: localRecord() }, sender, true);
-          showStatus("Safemode changed",
-            result.safemode.enabled
-              ? "Your Puppeteer turned Safemode on."
-              : "Your Puppeteer turned Safemode off.",
-            false);
-        }
-        return;
-      }
-      if (packet.kind === "safemode-result") {
-        const requestId = String(packet.requestId || "");
-        const pending = pendingSafemodeRequests.get(requestId);
-        if (!pending || String(pending.puppetId) !== sender) return;
-        pendingSafemodeRequests.delete(requestId);
-        if (packet.ok === true) {
-          const enabled = !!(packet.safemode && packet.safemode.enabled === true);
-          showStatus("Safemode confirmed",
-            nameFor(sender) + " confirmed Safemode is " + (enabled ? "on" : "off") + ".",
-            false);
-        } else {
-          showStatus("Safemode not changed",
-            String(packet.message || "The Puppet's client rejected the Safemode change."),
-            true);
-        }
-        return;
-      }
-
       if (packet.kind === "log-event") {
         if (!ActivityLog) return;
         const entry = ActivityLog.validate(packet.entry);
@@ -1951,16 +1755,6 @@
     function expireAndRetry() {
       if (!active || !world) return;
       const current = now();
-      if (typeof Engine.touchSafemode === "function") {
-        const safemodeResult = Engine.touchSafemode(world, current);
-        if (safemodeResult.ok) {
-          world = safemodeResult.state;
-          const ownSafemode = world.accounts[ownId] && world.accounts[ownId].safemode;
-          const hasTemporary = !!(ownSafemode && ownSafemode.enabled &&
-            ownSafemode.override && ownSafemode.override.mode === "temporary");
-          if (safemodeResult.changed || hasTemporary) saveWorld();
-        }
-      }
       const expiredResult = Engine.expireTransactions(world, current);
       if (expiredResult.ok && expiredResult.expired.length) {
         world = expiredResult.state;
@@ -2001,13 +1795,6 @@
           showStatus("Request expired", "No answer arrived within 60 seconds. No bond was created.");
         }
       }
-      for (const [requestId, pending] of pendingSafemodeRequests) {
-        if (current >= pending.expiresAt) {
-          pendingSafemodeRequests.delete(requestId);
-          showStatus("Safemode request timed out",
-            "No confirmation arrived from the Puppet. The Safemode state may not have changed.", true);
-        }
-      }
       reconcileKnownPeers();
       retryJournal();
     }
@@ -2029,15 +1816,6 @@
       }
       for (const pending of pendingOutgoing.values()) {
         if (Number.isFinite(pending?.expiresAt)) nextAt = Math.min(nextAt, pending.expiresAt);
-      }
-      for (const pending of pendingSafemodeRequests.values()) {
-        if (Number.isFinite(pending?.expiresAt)) nextAt = Math.min(nextAt, pending.expiresAt);
-      }
-      const ownSafemode = localRecord()?.safemode;
-      if (ownSafemode && ownSafemode.enabled && ownSafemode.override &&
-          ownSafemode.override.mode === "temporary" &&
-          Number.isFinite(ownSafemode.override.expiresAt)) {
-        nextAt = Math.min(nextAt, ownSafemode.override.expiresAt);
       }
       for (const peer of reconciliationPeerIds()) {
         if (waitingForRecords.has(peer)) continue;
@@ -2171,7 +1949,6 @@
       seenVerifiedPeers.clear();
       changeListeners.clear();
       pendingOutgoing.clear();
-      pendingSafemodeRequests.clear();
       waitingForRecords.clear();
       lastPeerSyncAt.clear();
       lastRequestAt.clear();
@@ -2220,11 +1997,6 @@
       cancelControlCommand,
       clearPeerControls,
       isRequestsAllowed: () => !(localRecord() && localRecord().allowRequests === false),
-      getSafemodeStatus: () => {
-        if (!world || typeof Engine.getSafemode !== "function") return null;
-        const result = Engine.getSafemode(world, ownId, now());
-        return result.ok ? result : null;
-      },
       getVerifiedPeers: () => [...verifiedPeers],
       getPeerConnections: () => Object.fromEntries(
         [...peerConnections].map(([id, value]) => [id, { ...value }])

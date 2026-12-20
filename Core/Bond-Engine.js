@@ -18,8 +18,6 @@
   const RELEASE_CONFIRM_DELAY_MS = 3_000;
   const TRANSFER_CONFIRM_DELAY_MS = 3_000;
   const REQUEST_COOLDOWN_MS = 15_000;
-  const SAFEMODE_MIN_OVERRIDE_MS = 60_000;
-  const SAFEMODE_MAX_OVERRIDE_MS = 30 * 24 * 60 * 60 * 1000;
 
   function clone(value) {
     return JSON.parse(JSON.stringify(value));
@@ -54,8 +52,6 @@
       sealedPuppets: [],
       blocked: false,
       domBlocked: null,
-      allowPuppeteerSafemode: false,
-      safemode: { enabled: false, override: null, highWater: 0 },
       allowRequests: true,
       blockedMembers: [],
       cooldowns: {},
@@ -92,79 +88,6 @@
   function account(state, rawId) {
     const id = memberNumber(rawId);
     return id ? state.accounts[id] || null : null;
-  }
-
-  function safemodeDefaults() {
-    return { enabled: false, override: null, highWater: 0 };
-  }
-
-  function normalizeSafemode(raw) {
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return safemodeDefaults();
-    const enabled = raw.enabled === true;
-    let override = null;
-    if (raw.override && typeof raw.override === "object" && !Array.isArray(raw.override)) {
-      if (raw.override.mode === "permanent") {
-        override = { mode: "permanent", setAt: Number.isFinite(raw.override.setAt) ? raw.override.setAt : 0 };
-      } else if (raw.override.mode === "temporary" && Number.isFinite(raw.override.expiresAt)) {
-        override = {
-          mode: "temporary",
-          setAt: Number.isFinite(raw.override.setAt) ? raw.override.setAt : 0,
-          expiresAt: raw.override.expiresAt
-        };
-      }
-    }
-    return {
-      enabled,
-      override: enabled ? override : null,
-      highWater: Number.isFinite(raw.highWater) && raw.highWater > 0 ? raw.highWater : 0
-    };
-  }
-
-  function safemodeStatusFor(record, now) {
-    const sm = normalizeSafemode(record && record.safemode);
-    const effectiveNow = Math.max(now, sm.highWater || 0);
-    let override = null;
-    if (sm.enabled && sm.override) {
-      if (sm.override.mode === "permanent") override = sm.override;
-      else if (effectiveNow < sm.override.expiresAt) override = sm.override;
-    }
-    return {
-      enabled: sm.enabled,
-      protected: sm.enabled && !override,
-      overridden: !!override,
-      mode: override ? override.mode : null,
-      expiresAt: override && override.mode === "temporary" ? override.expiresAt : null,
-      remainingMs: override && override.mode === "temporary"
-        ? Math.max(0, override.expiresAt - effectiveNow) : null,
-      highWater: sm.highWater || 0
-    };
-  }
-
-  function isSafemodeProtected(record, now) {
-    return safemodeStatusFor(record, now).protected;
-  }
-
-  function touchSafemodeMutable(state, now) {
-    let changed = false;
-    const restored = [];
-    for (const [id, record] of Object.entries(state.accounts)) {
-      if (!record || !record.safemode) continue;
-      const sm = normalizeSafemode(record.safemode);
-      const highWater = Math.max(sm.highWater || 0, Number.isFinite(now) ? now : 0);
-      if (highWater !== sm.highWater) {
-        sm.highWater = highWater;
-        changed = true;
-      }
-      if (sm.enabled && sm.override && sm.override.mode === "temporary" &&
-          highWater >= sm.override.expiresAt) {
-        sm.override = null;
-        record.revision += 1;
-        changed = true;
-        restored.push(id);
-      }
-      record.safemode = sm;
-    }
-    return { changed, restored };
   }
 
   function transaction(state, rawId) {
@@ -392,12 +315,6 @@
     if (requester.domBlocked) {
       return failure(state, "DOM_BLOCKED", "Your Puppeteer has blocked your Dom Client. You cannot start new tether requests until it is removed.");
     }
-    if (isSafemodeProtected(requester, now)) {
-      return failure(state, "SAFEMODE_ACTIVE", "Safemode is active. Use a temporary or permanent override before sending tether requests.");
-    }
-    if (isSafemodeProtected(target, now)) {
-      return failure(state, "TARGET_SAFEMODE_ACTIVE", "This player's Safemode is active and blocks new tether requests.");
-    }
     if (locked(requester) || locked(target)) return failure(state, "TRANSACTION_BUSY", "One player already has a pending relationship transaction.");
     if (requester.seal) return failure(state, "SEALED", "A sealed Puppet cannot use Puppeteer features.");
     if (target.seal) return failure(state, "TARGET_SEALED", "A sealed Puppet cannot become a Puppeteer.");
@@ -478,12 +395,6 @@
     if (puppeteer.domBlocked) {
       return failure(world, "DOM_BLOCKED", "Your Puppeteer has blocked your Dom Client. You cannot start Transfer Control until it is removed.");
     }
-    if (isSafemodeProtected(puppeteer, now)) {
-      return failure(world, "SAFEMODE_ACTIVE", "Safemode is active. Use a temporary or permanent override before transferring control.");
-    }
-    if (isSafemodeProtected(puppet, now)) {
-      return failure(world, "TARGET_SAFEMODE_ACTIVE", "This player's Safemode is active and blocks control transfers.");
-    }
     if (!activeBond(state, puppeteerId, puppetId)) return failure(world, "NOT_BONDED", "Only an existing Puppeteer can propose a swap with their Puppet.");
     if (puppeteer.seal) return failure(world, "SEALED", "A sealed Puppet cannot use Puppeteer features.");
     if (puppet.seal) return failure(world, "TARGET_SEALED", "The Puppet is sealed and cannot become a Puppeteer.");
@@ -529,9 +440,6 @@
     const { actor, tx } = found;
     if (state.accounts[actor].blocked) {
       return failure(world, "BLOCKED", "Block Puppeteer prevents accepting requests.");
-    }
-    if (isSafemodeProtected(state.accounts[actor], now)) {
-      return failure(world, "SAFEMODE_ACTIVE", "Safemode is active. Use a temporary or permanent override before accepting requests.");
     }
 
     if (tx.kind === "bond") {
@@ -696,10 +604,12 @@
     puppeteer.children = puppeteer.children.filter(item => item.memberNumber !== puppetId);
     const hadParent = puppet.parent && puppet.parent.memberNumber === puppeteerId;
     if (hadParent) puppet.parent = null;
-    // A permission belongs to one relationship only; a released/new Puppet
-    // must never inherit an old Puppeteer's Safemode permission.
-    if (hadParent) puppet.allowPuppeteerSafemode = false;
-    if (hadParent) delete puppet.allowForcedSpeech;
+    // Legacy permission fields are never retained across tether changes.
+    if (hadParent) {
+      delete puppet.allowPuppeteerSafemode;
+      delete puppet.allowForcedSpeech;
+      delete puppet.safemode;
+    }
     const hadSeal = puppet.seal && puppet.seal.puppeteer === puppeteerId;
     if (hadSeal) puppet.seal = null;
     const hadDomBlock = puppet.domBlocked && puppet.domBlocked.by === puppeteerId;
@@ -714,8 +624,9 @@
       const puppet = state.accounts[tx.target];
       puppeteer.children.push({ memberNumber: tx.target, bondId: tx.bondId });
       puppet.parent = { memberNumber: tx.requester, bondId: tx.bondId };
-      puppet.allowPuppeteerSafemode = false;
+      delete puppet.allowPuppeteerSafemode;
       delete puppet.allowForcedSpeech;
+      delete puppet.safemode;
       puppeteer.children.sort((a, b) => Number(a.memberNumber) - Number(b.memberNumber));
       puppeteer.revision += 1;
       puppet.revision += 1;
@@ -727,8 +638,9 @@
       const newPuppet = state.accounts[puppeteerId];
       newPuppeteer.children.push({ memberNumber: puppeteerId, bondId: tx.bondId });
       newPuppet.parent = { memberNumber: puppetId, bondId: tx.bondId };
-      newPuppet.allowPuppeteerSafemode = false;
+      delete newPuppet.allowPuppeteerSafemode;
       delete newPuppet.allowForcedSpeech;
+      delete newPuppet.safemode;
       newPuppeteer.children.sort((a, b) => Number(a.memberNumber) - Number(b.memberNumber));
       newPuppeteer.revision += 1;
       newPuppet.revision += 1;
@@ -878,185 +790,9 @@
   }
 
   // The authoritative DOM-imposed block is domBlocked (Block Dom Client).
-  // While that block exists, an already-enabled Safemode permission is locked
-  // ON and the Puppet cannot revoke it. Unblocking unlocks without clearing it.
+  // Safeword always clears it; it is independent of any other feature.
   function isSafewordBlocked(record) {
     return !!(record && record.domBlocked);
-  }
-
-  function isSafemodePermissionLocked(record) {
-    return !!(record && record.allowPuppeteerSafemode === true && isSafewordBlocked(record));
-  }
-
-  function setAllowPuppeteerSafemode(world, actorRaw, enabledRaw, now) {
-    const actor = memberNumber(actorRaw);
-    if (!actor || typeof enabledRaw !== "boolean" || !validNow(now)) {
-      return failure(world, "INVALID_ARGUMENT", "A valid member number, boolean permission state and timestamp are required.");
-    }
-    const state = clone(world);
-    const record = ensureAccount(state, actor);
-    const current = record.allowPuppeteerSafemode === true;
-    if (current === enabledRaw) {
-      return success(state, {
-        allowPuppeteerSafemode: current,
-        changed: false,
-        locked: isSafemodePermissionLocked(record)
-      });
-    }
-    if (!enabledRaw && isSafemodePermissionLocked(record)) {
-      return failure(world, "PERMISSION_LOCKED",
-        "Locked while your Safeword is blocked by your DOM.");
-    }
-    const parentId = record.parent && memberNumber(record.parent.memberNumber);
-    if (enabledRaw && (!parentId || !activeBond(state, parentId, actor))) {
-      return failure(world, "NOT_BONDED", "Allow this only while you have an active Puppeteer.");
-    }
-    record.allowPuppeteerSafemode = enabledRaw;
-    record.revision += 1;
-    return success(state, {
-      allowPuppeteerSafemode: enabledRaw,
-      changed: true,
-      locked: isSafemodePermissionLocked(record)
-    });
-  }
-
-  // Puppet-owned Forced Speech permission. Missing means allowed for an
-  // active tether; only the Puppet itself can set it to false.
-  function setAllowForcedSpeech(world, actorRaw, enabledRaw, now) {
-    const actor = memberNumber(actorRaw);
-    if (!actor || typeof enabledRaw !== "boolean" || !validNow(now)) {
-      return failure(world, "INVALID_ARGUMENT", "A valid member number, boolean permission state and timestamp are required.");
-    }
-    const state = clone(world);
-    const record = ensureAccount(state, actor);
-    const parentId = record.parent && memberNumber(record.parent.memberNumber);
-    if (!parentId || !activeBond(state, parentId, actor)) {
-      return failure(world, "NOT_BONDED", "Change Forced Speech permission only while you have an active Puppeteer.");
-    }
-    record.allowForcedSpeech = enabledRaw;
-    record.revision += 1;
-    return success(state, { allowForcedSpeech: enabledRaw, changed: true });
-  }
-
-  function getSafemode(world, actorRaw, now) {
-    const actor = memberNumber(actorRaw);
-    if (!actor || !validNow(now)) {
-      return failure(world, "INVALID_ARGUMENT", "A valid member number and timestamp are required.");
-    }
-    const record = world && world.accounts ? world.accounts[actor] : null;
-    if (!record) return failure(world, "ACCOUNT_MISSING", "The account record is required.");
-    return { ok: true, code: "OK", message: "", ...safemodeStatusFor(record, now) };
-  }
-
-  function setSafemode(world, actorRaw, enabledRaw, now) {
-    const actor = memberNumber(actorRaw);
-    if (!actor || typeof enabledRaw !== "boolean" || !validNow(now)) {
-      return failure(world, "INVALID_ARGUMENT", "A valid member number, boolean state and timestamp are required.");
-    }
-    const state = clone(world);
-    const record = ensureAccount(state, actor);
-    const sm = normalizeSafemode(record.safemode);
-    const cancelledTransactions = [];
-    if (sm.enabled === enabledRaw && (enabledRaw || !sm.override)) {
-      sm.highWater = Math.max(sm.highWater || 0, now);
-      record.safemode = sm;
-      return success(state, {
-        safemode: safemodeStatusFor(record, now),
-        cancelledTransactions
-      });
-    }
-    sm.enabled = enabledRaw;
-    sm.override = null;
-    sm.highWater = Math.max(sm.highWater || 0, now);
-    if (enabledRaw) {
-      // Enabling Safemode cancels any pending request involving this account.
-      for (const tx of Object.values(state.transactions)) {
-        if (!tx || tx.phase === "completed" || tx.phase === "cancelled") continue;
-        if (tx.requester !== actor && tx.target !== actor) continue;
-        cancelMutable(state, tx, "SAFEMODE", now);
-        cancelledTransactions.push(tx.id);
-      }
-    }
-    record.safemode = sm;
-    record.revision += 1;
-    return success(state, {
-      safemode: safemodeStatusFor(record, now),
-      cancelledTransactions
-    });
-  }
-
-  // Remote Puppeteer operation: the receiving Puppet client validates the
-  // authenticated sender, the active bond, and the currently enabled Puppet
-  // permission. Both ON and OFF require that permission.
-  function setPuppetSafemode(world, puppeteerRaw, puppetRaw, enabledRaw, now) {
-    const puppeteerId = memberNumber(puppeteerRaw);
-    const puppetId = memberNumber(puppetRaw);
-    if (!puppeteerId || !puppetId || puppeteerId === puppetId ||
-        typeof enabledRaw !== "boolean" || !validNow(now)) {
-      return failure(world, "INVALID_ARGUMENT",
-        "Valid accounts, a boolean Safemode state and timestamp are required.");
-    }
-    const authority = authorizeCommand(world, puppeteerId, puppetId);
-    if (!authority.ok) return failure(world, authority.code, authority.message);
-    const puppet = world.accounts[puppetId];
-    if (!puppet || puppet.allowPuppeteerSafemode !== true) {
-      return failure(world, "PERMISSION_DENIED",
-        "This Puppet has not allowed their Puppeteer to change Safemode.");
-    }
-    return setSafemode(world, puppetId, enabledRaw, now);
-  }
-
-  function setSafemodeOverride(world, actorRaw, modeRaw, durationRaw, now) {
-    const actor = memberNumber(actorRaw);
-    const mode = String(modeRaw || "");
-    if (!actor || !validNow(now) ||
-        !["temporary", "permanent", "off"].includes(mode)) {
-      return failure(world, "INVALID_ARGUMENT", "A valid member number, override mode and timestamp are required.");
-    }
-    const state = clone(world);
-    const record = ensureAccount(state, actor);
-    const sm = normalizeSafemode(record.safemode);
-    const effectiveNow = Math.max(now, sm.highWater || 0);
-    sm.highWater = effectiveNow;
-    if (mode === "off") {
-      if (!sm.override) {
-        record.safemode = sm;
-        return success(state, { safemode: safemodeStatusFor(record, now), changed: false });
-      }
-      sm.override = null;
-      record.safemode = sm;
-      record.revision += 1;
-      return success(state, { safemode: safemodeStatusFor(record, now), changed: true });
-    }
-    if (!sm.enabled) {
-      return failure(world, "SAFEMODE_DISABLED", "Enable Safemode before selecting an override.");
-    }
-    if (mode === "permanent") {
-      sm.override = { mode: "permanent", setAt: effectiveNow };
-    } else {
-      const duration = Number(durationRaw);
-      if (!Number.isFinite(duration) || duration < SAFEMODE_MIN_OVERRIDE_MS ||
-          duration > SAFEMODE_MAX_OVERRIDE_MS) {
-        return failure(world, "INVALID_DURATION", "Choose a temporary override from one minute to thirty days.");
-      }
-      sm.override = {
-        mode: "temporary",
-        setAt: effectiveNow,
-        expiresAt: effectiveNow + Math.round(duration)
-      };
-    }
-    record.safemode = sm;
-    record.revision += 1;
-    return success(state, { safemode: safemodeStatusFor(record, now), changed: true });
-  }
-
-  // Updates the rollback high-water mark and restores Safemode when a timed
-  // override has expired. High-water changes do not bump revision; expiry does.
-  function touchSafemode(world, now) {
-    if (!validNow(now)) return failure(world, "INVALID_ARGUMENT", "A valid timestamp is required.");
-    const state = clone(world);
-    const result = touchSafemodeMutable(state, now);
-    return success(state, { changed: result.changed, restored: result.restored });
   }
 
   function emergencyRelease(world, actorRaw, now) {
@@ -1252,7 +988,9 @@
     if (pointsToParent) {
       child.parent = null;
       child.seal = null;
-      child.allowPuppeteerSafemode = false;
+      delete child.allowPuppeteerSafemode;
+      delete child.allowForcedSpeech;
+      delete child.safemode;
       changed = true;
     } else if (child.seal && child.seal.puppeteer === parentId) {
       child.seal = null;
@@ -1313,12 +1051,10 @@
       }
     }
     const clearedDomBlocks = revalidateDomBlocksMutable(state);
-    const safemodeTouch = touchSafemodeMutable(state, now);
     const consistencyIssue = graphError(state);
     if (consistencyIssue) return failure(state, "RECONCILE_INCOMPLETE", "Relationship reconciliation remains inconsistent: " + consistencyIssue);
     return success(state, {
-      cleared, cyclesCleared, cancelled, orphanedLocks, clearedDomBlocks,
-      safemodeRestored: safemodeTouch.restored
+      cleared, cyclesCleared, cancelled, orphanedLocks, clearedDomBlocks
     });
   }
 
@@ -1471,8 +1207,6 @@
         return setDomBlock(world, sender, packet.puppet, true, now);
       case "dom-unblock":
         return setDomBlock(world, sender, packet.puppet, false, now);
-      case "safemode-set":
-        return setPuppetSafemode(world, sender, packet.puppet, packet.enabled, now);
       default:
         return failure(world, "UNKNOWN_MESSAGE", "Unsupported relationship message.");
     }
@@ -1513,25 +1247,14 @@
           at: Number.isFinite(rawRecord.domBlocked.at) ? rawRecord.domBlocked.at : 0
         };
       }
-      if (rawRecord.allowPuppeteerSafemode === undefined) {
-        state.accounts[id].allowPuppeteerSafemode = false;
-      } else if (typeof rawRecord.allowPuppeteerSafemode !== "boolean") {
-        return failure(state, "ACCOUNT_RECORD_INVALID", "An account record has an invalid Allow Puppeteer to turn off Safemode value.");
-      }
-      if (rawRecord.allowForcedSpeech !== undefined &&
-          typeof rawRecord.allowForcedSpeech !== "boolean") {
-        return failure(state, "ACCOUNT_RECORD_INVALID", "An account record has an invalid Allow Forced Speech value.");
-      }
+      // Legacy Safemode and Forced Speech permission fields are obsolete.
+      // Ignore them on hydrate so old saved records never break startup.
+      delete state.accounts[id].allowPuppeteerSafemode;
+      delete state.accounts[id].allowForcedSpeech;
+      delete state.accounts[id].safemode;
       if (rawRecord.allowRequests === undefined) state.accounts[id].allowRequests = true;
       else if (typeof rawRecord.allowRequests !== "boolean") {
         return failure(state, "ACCOUNT_RECORD_INVALID", "An account record has an invalid Allow Tether Requests value.");
-      }
-      if (rawRecord.safemode === undefined || rawRecord.safemode === null) {
-        state.accounts[id].safemode = safemodeDefaults();
-      } else if (typeof rawRecord.safemode !== "object" || Array.isArray(rawRecord.safemode)) {
-        return failure(state, "ACCOUNT_RECORD_INVALID", "An account record has an invalid Safemode value.");
-      } else {
-        state.accounts[id].safemode = normalizeSafemode(rawRecord.safemode);
       }
     }
 
@@ -1588,8 +1311,6 @@
     RELEASE_CONFIRM_DELAY_MS,
     TRANSFER_CONFIRM_DELAY_MS,
     REQUEST_COOLDOWN_MS,
-    SAFEMODE_MIN_OVERRIDE_MS,
-    SAFEMODE_MAX_OVERRIDE_MS,
     createWorld,
     memberNumber,
     snapshot,
@@ -1612,14 +1333,6 @@
     releaseBond,
     setAllowRequests,
     isSafewordBlocked,
-    isSafemodePermissionLocked,
-    setAllowPuppeteerSafemode,
-    setAllowForcedSpeech,
-    getSafemode,
-    setSafemode,
-    setPuppetSafemode,
-    setSafemodeOverride,
-    touchSafemode,
     setLocalBlock,
     setDomBlock,
     canBlockDom,

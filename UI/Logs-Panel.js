@@ -1,7 +1,7 @@
 /* Puppet Client Logs tab: shared, read-only DOM/SUB activity history.
  * The section lives inside the existing Puppet Client panel. It only reads
  * the validated activity log and Session snapshot; it never sends actions,
- * changes permissions, changes Safemode or alters any tether state.
+ * changes permissions or alters any tether state.
  */
 (() => {
   "use strict";
@@ -132,7 +132,7 @@
       make("div", "pc-kicker", "Activity"),
       make("h1", "pc-logs-heading", "Logs"),
       make("p", "pc-logs-intro",
-        "Shared tether activity for both sides of a relationship. Logs are observational and never change permissions, Safemode, Safeword or controls.")
+        "Shared tether activity for both sides of a relationship. Logs are observational and never change permissions, Safeword or controls.")
     );
     const notice = make("div", "pc-notice pc-notice--error pc-logs-notice");
     notice.hidden = true;
@@ -383,7 +383,7 @@
         nodes.push(list);
       } else {
         nodes.push(emptyState("No activity for this participant yet",
-          "Tether changes, permissions, Safemode, Safeword and control actions will appear here."));
+          "Tether changes, permissions, Safeword and control actions will appear here."));
       }
       body.replaceChildren(...nodes);
     }

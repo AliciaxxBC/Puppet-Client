@@ -59,8 +59,6 @@
       sealedPuppets: [],
       blocked: false,
       domBlocked: null,
-      allowPuppeteerSafemode: false,
-      safemode: { enabled: false, override: null, highWater: 0 },
       allowRequests: true,
       blockedMembers: [],
       cooldowns: {},
@@ -77,25 +75,15 @@
         (value.at === undefined || Number.isFinite(value.at)));
   }
 
-  function validSafemode(value) {
-    if (value === undefined || value === null) return true;
-    if (!isObject(value)) return false;
-    if (value.enabled !== undefined && typeof value.enabled !== "boolean") return false;
-    if (value.highWater !== undefined &&
-        (typeof value.highWater !== "number" || !Number.isFinite(value.highWater))) return false;
-    if (value.override !== undefined && value.override !== null) {
-      if (!isObject(value.override)) return false;
-      if (value.override.mode === "permanent") return true;
-      if (value.override.mode === "temporary") {
-        return Number.isFinite(value.override.expiresAt);
-      }
-      return false;
-    }
-    return true;
-  }
+  const LEGACY_RELATIONSHIP_FIELDS = Object.freeze([
+    "allowPuppeteerSafemode", "allowForcedSpeech", "safemode"
+  ]);
 
-  function permissionLocked(record) {
-    return !!(isObject(record) && record.allowPuppeteerSafemode === true && record.domBlocked);
+  function stripLegacyRelationshipFields(record) {
+    if (!isObject(record)) return record;
+    const copy = clone(record);
+    for (const key of LEGACY_RELATIONSHIP_FIELDS) delete copy[key];
+    return copy;
   }
 
   function validRelationship(record, expectedMember) {
@@ -108,11 +96,6 @@
       Array.isArray(record.sealedPuppets) &&
       (record.blocked === undefined || typeof record.blocked === "boolean") &&
       validDomBlock(record.domBlocked) &&
-      (record.allowPuppeteerSafemode === undefined ||
-        typeof record.allowPuppeteerSafemode === "boolean") &&
-      (record.allowForcedSpeech === undefined ||
-        typeof record.allowForcedSpeech === "boolean") &&
-      validSafemode(record.safemode) &&
       (record.allowRequests === undefined || typeof record.allowRequests === "boolean") &&
       Array.isArray(record.blockedMembers) &&
       isObject(record.cooldowns) &&
@@ -232,12 +215,18 @@
       (entry.payload === undefined || isObject(entry.payload));
   }
 
+  const OBSOLETE_ACTIVITY_TYPES = new Set([
+    "safemode-enabled", "safemode-disabled", "safemode-overridden",
+    "permission-granted", "permission-revoked"
+  ]);
+
   function validActivityEntry(entry) {
     if (!isObject(entry)) return false;
     if (typeof entry.id !== "string" || !/^[A-Za-z0-9._:-]{1,160}$/.test(entry.id)) return false;
     if (typeof entry.ts !== "number" || !Number.isFinite(entry.ts) || entry.ts < 0) return false;
     if (typeof entry.type !== "string" || !/^[a-z][a-z0-9-]{0,60}$/.test(entry.type)) return false;
     if (typeof entry.category !== "string" || !/^[a-z][a-z0-9-]{0,40}$/.test(entry.category)) return false;
+    if (entry.category === "safemode" || OBSOLETE_ACTIVITY_TYPES.has(entry.type)) return false;
     if (!validMember(entry.puppeteer) || !validMember(entry.puppet) ||
         String(entry.puppeteer) === String(entry.puppet)) return false;
     const validActor = value => value === null || value === undefined || !!validMember(value);
@@ -437,14 +426,6 @@
       data.relationship.domBlocked = null;
       migrationChanged = true;
     }
-    if (data.relationship.allowPuppeteerSafemode === undefined) {
-      data.relationship.allowPuppeteerSafemode = false;
-      migrationChanged = true;
-    }
-    if (data.relationship.safemode === undefined) {
-      data.relationship.safemode = { enabled: false, override: null, highWater: 0 };
-      migrationChanged = true;
-    }
     if (data.lastControlledPeer === undefined) {
       data.lastControlledPeer = null;
       migrationChanged = true;
@@ -454,8 +435,19 @@
         peer.domBlocked = null;
         migrationChanged = true;
       }
-      if (peer && peer.allowPuppeteerSafemode === undefined) {
-        peer.allowPuppeteerSafemode = false;
+    }
+    // One-time cleanup of obsolete Safemode and Forced Speech permission fields.
+    // Unrelated settings, peers, controls, journal and logs stay untouched.
+    const cleanedOwn = stripLegacyRelationshipFields(data.relationship);
+    if (JSON.stringify(cleanedOwn) !== JSON.stringify(data.relationship)) {
+      data.relationship = cleanedOwn;
+      migrationChanged = true;
+    }
+    for (const [peerId, peer] of Object.entries(data.peers)) {
+      if (!isObject(peer)) continue;
+      const cleanedPeer = stripLegacyRelationshipFields(peer);
+      if (JSON.stringify(cleanedPeer) !== JSON.stringify(peer)) {
+        data.peers[peerId] = cleanedPeer;
         migrationChanged = true;
       }
     }
@@ -633,20 +625,12 @@
         if (!validRelationship(record, memberNumber)) {
           throw new TypeError("Relationship snapshot does not belong to this account or has an invalid shape.");
         }
-        if (permissionLocked(data.relationship) && record.domBlocked &&
-            record.allowPuppeteerSafemode !== true) {
-          throw new Error("Locked while your Safeword is blocked by your DOM.");
-        }
-        mutate(next => { next.relationship = clone(record); });
+        mutate(next => { next.relationship = stripLegacyRelationshipFields(record); });
         return true;
       },
       saveWorldRecords(ownRecord, peerRecords) {
         if (!validRelationship(ownRecord, memberNumber) || !Array.isArray(peerRecords)) {
           throw new TypeError("World snapshots are invalid or do not belong to this account.");
-        }
-        if (permissionLocked(data.relationship) && ownRecord.domBlocked &&
-            ownRecord.allowPuppeteerSafemode !== true) {
-          throw new Error("Locked while your Safeword is blocked by your DOM.");
         }
         const peers = {};
         for (const record of peerRecords) {
@@ -654,10 +638,10 @@
           if (!peer || peer === memberNumber || !validRelationship(record, peer)) {
             throw new TypeError("A peer world snapshot has an invalid identity or shape.");
           }
-          peers[peer] = clone(record);
+          peers[peer] = stripLegacyRelationshipFields(record);
         }
         mutate(next => {
-          next.relationship = clone(ownRecord);
+          next.relationship = stripLegacyRelationshipFields(ownRecord);
           next.peers = peers;
         });
         return true;
@@ -671,7 +655,7 @@
         if (!peer || peer === memberNumber || !validRelationship(record, peer)) {
           throw new TypeError("Peer snapshot has an invalid member number or account-record shape.");
         }
-        mutate(next => { next.peers[peer] = clone(record); });
+        mutate(next => { next.peers[peer] = stripLegacyRelationshipFields(record); });
         return true;
       },
       removePeerRecord(peerRaw) {

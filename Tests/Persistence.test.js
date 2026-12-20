@@ -114,11 +114,12 @@ test("schema 1 account data migrates to schema 3 without losing relationships or
   assert.deepEqual(plain(snapshot.relationship.children), old.relationship.children);
   assert.deepEqual(plain(snapshot.relationship.blockedMembers), ["9"]);
   assert.equal(snapshot.relationship.domBlocked, null);
-  assert.equal(snapshot.relationship.allowPuppeteerSafemode, false);
-  assert.deepEqual(plain(snapshot.relationship.safemode), { enabled: false, override: null, highWater: 0 });
+  assert.equal("allowPuppeteerSafemode" in snapshot.relationship, false, "legacy Safemode permission is removed");
+  assert.equal("safemode" in snapshot.relationship, false, "legacy Safemode state is removed");
+  assert.equal("allowForcedSpeech" in snapshot.relationship, false, "legacy Forced Speech permission is removed");
   assert.equal(snapshot.lastControlledPeer, null);
   assert.deepEqual(plain(snapshot.peers), {
-    "2": { ...old.peers["2"], domBlocked: null, allowPuppeteerSafemode: false }
+    "2": { ...old.peers["2"], domBlocked: null }
   });
   assert.deepEqual(plain(snapshot.features), old.features);
   assert.deepEqual(plain(snapshot.controlSettings), old.controlSettings);
@@ -130,43 +131,48 @@ test("schema 1 account data migrates to schema 3 without losing relationships or
   assert.equal(second.getSnapshot().schemaVersion, 3);
 });
 
-test("Safemode permission is stored on the Puppet account record and defaults off for existing data", () => {
-  const env = loadStorage("1");
+test("legacy Safemode and Forced Speech settings are migrated away without losing unrelated data", () => {
+  const baseEnv = loadStorage("1");
+  const initial = plain(baseEnv.create().getSnapshot());
+  initial.relationship.parent = { memberNumber: "2", bondId: "bond:legacy" };
+  initial.relationship.allowPuppeteerSafemode = true;
+  initial.relationship.safemode = { enabled: true, override: { mode: "permanent", expiresAt: null }, highWater: 123 };
+  initial.relationship.allowForcedSpeech = false;
+  initial.relationship.settings = { keepMe: true };
+  initial.relationship.blockedMembers = ["9"];
+  initial.peers["2"] = {
+    ...plain(initial.relationship),
+    memberNumber: "2",
+    parent: { memberNumber: "1", bondId: "bond:legacy" },
+    children: []
+  };
+  initial.activityLog = [
+    {
+      id: "pc-1-safemode-old", ts: 1, type: "safemode-enabled", category: "safemode",
+      puppeteer: "1", puppet: "2", actor: "1", subject: "2", outcome: "ok", detail: ""
+    },
+    {
+      id: "pc-1-tether-keep", ts: 2, type: "tether-established", category: "tether",
+      puppeteer: "1", puppet: "2", actor: "1", subject: "2", outcome: "ok", detail: ""
+    }
+  ];
+  const env = loadStorage("1", initial);
   const store = env.create();
-  const record = store.getRelationshipRecord();
-  assert.equal(record.allowPuppeteerSafemode, false);
-  record.allowPuppeteerSafemode = true;
-  store.saveRelationshipRecord(record);
-  // Reload from the same ExtensionSettings data keeps the permission.
-  const reloaded = env.create();
-  assert.equal(reloaded.getRelationshipRecord().allowPuppeteerSafemode, true);
-});
-
-test("storage refuses to persist a permission disable while the record is locked by a Dom block", () => {
-  const env = loadStorage("1");
-  const store = env.create();
-  const locked = store.getRelationshipRecord();
-  locked.domBlocked = { by: "2", at: 10 };
-  locked.allowPuppeteerSafemode = true;
-  store.saveRelationshipRecord(locked);
-  const tampered = store.getRelationshipRecord();
-  tampered.allowPuppeteerSafemode = false;
-  assert.throws(() => store.saveRelationshipRecord(tampered), /Locked while your Safeword is blocked/);
-  assert.throws(() => store.saveWorldRecords(tampered, []), /Locked while your Safeword is blocked/);
-  assert.equal(env.create().getRelationshipRecord().allowPuppeteerSafemode, true,
-    "locked ON value is kept after reload");
-  const hydrated = Bond.hydrateWorld(env.create().getAllRecords());
-  assert.equal(hydrated.ok, true, hydrated.code);
-  assert.equal(Bond.isSafemodePermissionLocked(hydrated.state.accounts["1"]), true,
-    "lock condition is reconstructed from the persisted Dom block state");
-  // Unblocking first (domBlocked cleared) allows the Puppet to disable it.
-  const unlocked = store.getRelationshipRecord();
-  unlocked.domBlocked = null;
-  store.saveRelationshipRecord(unlocked);
-  const disabled = store.getRelationshipRecord();
-  disabled.allowPuppeteerSafemode = false;
-  store.saveRelationshipRecord(disabled);
-  assert.equal(env.create().getRelationshipRecord().allowPuppeteerSafemode, false);
+  const snapshot = store.getSnapshot();
+  for (const record of [snapshot.relationship, snapshot.peers["2"]]) {
+    assert.equal("allowPuppeteerSafemode" in record, false, "obsolete permission is stripped");
+    assert.equal("safemode" in record, false, "obsolete Safemode state is stripped");
+    assert.equal("allowForcedSpeech" in record, false, "obsolete Forced Speech permission is stripped");
+  }
+  assert.deepEqual(plain(snapshot.relationship.settings), { keepMe: true });
+  assert.deepEqual(plain(snapshot.relationship.blockedMembers), ["9"]);
+  assert.equal(snapshot.relationship.parent.bondId, "bond:legacy");
+  assert.equal(snapshot.activityLog.some(item => item.id === "pc-1-safemode-old"), false,
+    "obsolete Safemode activity is not restored");
+  assert.equal(snapshot.activityLog.some(item => item.id === "pc-1-tether-keep"), true,
+    "unrelated activity is preserved");
+  const second = env.create();
+  assert.equal("safemode" in second.getRelationshipRecord(), false, "repeat load stays clean");
 });
 
 test("durable relationship journal persists, is idempotent and acknowledges by id", () => {
@@ -305,38 +311,23 @@ test("all saved peer records are preserved without a 24-peer truncation", () => 
   assert.equal(Bond.activeBond(hydrated.state, "1", "31"), true);
 });
 
-test("temporary Safemode override persists across reload, resists rollback extension and restores on expiry", () => {
-  let world = Bond.createWorld(["1"]);
-  world = must(Bond.setSafemode(world, "1", true, 1000));
-  world = must(Bond.setSafemodeOverride(world, "1", "temporary", 60_000, 1000));
-  const env = loadStorage("1");
+test("Block Requests and Disable Tether Requests persist and never auto-accept", () => {
+  let world = Bond.createWorld(["1", "2", "3", "4"]);
+  world = makeBond(world, "1", "2", "block-persist", 0);
+  world = must(Bond.blockPlayer(world, "2", "3", 100_000));
+  world = must(Bond.setAllowRequests(world, "2", false, 100_001));
+  const env = loadStorage("2");
   const store = env.create();
-  saveWorld(store, world, "1");
-
-  // Reload keeps the durable absolute expiry and active override.
-  const reloadedEnv = loadStorage("1", plain(env.player.ExtensionSettings.PuppetClient));
-  const reloadedStore = reloadedEnv.create();
-  const reloaded = loadWorld(reloadedStore);
-  let status = Bond.getSafemode(reloaded, "1", 30_000);
-  assert.equal(status.overridden, true);
-  assert.equal(status.expiresAt, 61_000);
-
-  // Persist a later high-water mark, then simulate the Windows clock moved
-  // backwards before a reload. The override must not gain extra time.
-  const touched = must(Bond.touchSafemode(reloaded, 40_000));
-  saveWorld(reloadedStore, touched, "1");
-  const rolledBack = loadWorld(loadStorage("1", plain(reloadedEnv.player.ExtensionSettings.PuppetClient)).create());
-  status = Bond.getSafemode(rolledBack, "1", 20_000);
-  assert.equal(status.overridden, true);
-  assert.equal(status.remainingMs, 21_000, "backwards clock does not extend the override");
-
-  // Expiry restores Safemode automatically without a peer message.
-  const expired = must(Bond.touchSafemode(rolledBack, 61_000));
-  assert.equal(Bond.getSafemode(expired, "1", 61_000).protected, true);
-  assert.equal(expired.accounts["1"].safemode.override, null);
-  saveWorld(store, expired, "1");
-  const afterReload = loadWorld(loadStorage("1", plain(env.player.ExtensionSettings.PuppetClient)).create());
-  assert.equal(Bond.getSafemode(afterReload, "1", 200_000).protected, true, "re-enable does not reset expiry or restore an override");
+  saveWorld(store, world, "2");
+  const reloaded = loadWorld(loadStorage("2", plain(env.player.ExtensionSettings.PuppetClient)).create());
+  assert.equal(Bond.activeBond(reloaded, "1", "2"), true, "existing tether survives reload");
+  const blockedAttempt = Bond.requestBond(reloaded, "3", "2", 200_000, "blocked-after-reload");
+  assert.equal(blockedAttempt.ok, false);
+  assert.equal(blockedAttempt.code, "BLOCKED");
+  const disabledAttempt = Bond.requestBond(reloaded, "4", "2", 200_001, "disabled-after-reload");
+  assert.equal(disabledAttempt.ok, false);
+  assert.equal(disabledAttempt.code, "TARGET_REQUESTS_DISABLED");
+  assert.equal(Bond.activeBond(reloaded, "4", "2"), false, "no request is auto-accepted");
 });
 
 test("dom block state persists and reconciliation invalidates a block when the Puppet has own Puppets", () => {

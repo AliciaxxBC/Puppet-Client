@@ -1,7 +1,7 @@
 /* Puppet Client shared activity log schema.
  * Pure shared definitions used by Session, Storage validation and the UI.
  * Entries describe observable relationship events only. Nothing in this
- * module can change permissions, tethers, Safemode, Safeword or commands.
+ * module can change permissions, tethers, Safeword or commands.
  */
 (() => {
   "use strict";
@@ -18,7 +18,6 @@
     tether: "Tether",
     safety: "Safety",
     permission: "Permission",
-    safemode: "Safemode",
     connection: "Connection",
     control: "Control"
   });
@@ -73,26 +72,6 @@
     "dom-client-unblocked": {
       category: "safety",
       describe: (e, actor, subject) => actor + " unblocked the Dom Client for " + subject
-    },
-    "permission-granted": {
-      category: "permission",
-      describe: (e, actor, subject) => actor + " allowed " + subject + " to turn Safemode on and off"
-    },
-    "permission-revoked": {
-      category: "permission",
-      describe: (e, actor, subject) => actor + " revoked the Safemode permission for " + subject
-    },
-    "safemode-enabled": {
-      category: "safemode",
-      describe: (e, actor, subject) => "Safemode enabled by " + actor + (subject && subject !== actor ? " for " + subject : "")
-    },
-    "safemode-disabled": {
-      category: "safemode",
-      describe: (e, actor, subject) => "Safemode disabled by " + actor + (subject && subject !== actor ? " for " + subject : "")
-    },
-    "safemode-overridden": {
-      category: "safemode",
-      describe: (e, actor) => "Safemode override set by " + actor
     },
     "participant-connected": {
       category: "connection",

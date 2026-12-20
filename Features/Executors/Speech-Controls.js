@@ -238,14 +238,7 @@
             });
             return;
           }
-          const record = store.getRelationshipRecord();
-          if (record && record.allowForcedSpeech === false) {
-            respond("error", null, {
-              code: "PERMISSION_DENIED",
-              message: "Forced Speech is turned off on the Puppet's client."
-            });
-            return;
-          }
+          // A valid active tether (checked above) is the Forced Speech authority.
           if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
             respond("error", null, {
               code: "INVALID_PAYLOAD",

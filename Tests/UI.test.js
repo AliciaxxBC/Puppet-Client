@@ -217,7 +217,6 @@ function createFakeSession(options = {}) {
     },
     verifiedRecord: null, verifiedPeers: [], notice: null, domBlocked: false,
     requestsAllowed: true,
-    safemode: { enabled: false, protected: false, overridden: false, mode: null, expiresAt: null, remainingMs: null },
     pendingOutgoing: [], syncingPeers: [], names: {},
     journal: [], journalHealth: { count: 0, softLimit: 80, healthy: true }
   });
@@ -265,7 +264,6 @@ function baseSnapshot(recordOverrides = {}, overrides = {}) {
     notice: null,
     domBlocked: false,
     requestsAllowed: true,
-    safemode: { enabled: false, protected: false, overridden: false, mode: null, expiresAt: null, remainingMs: null },
     pendingOutgoing: [],
     syncingPeers: [],
     names: {},
@@ -340,9 +338,13 @@ test("Tethering tab is simplified, has no manual reconcile, and wires release an
   assert.ok(texts.includes("Your Puppets"));
   assert.ok(texts.includes("Manage Tethers"));
   assert.ok(texts.includes("Safety"));
-  assert.ok(collect(env.workspace).some(node => node.id === "pc-tether-safemode-toggle"),
-    "one clear Safemode toggle is present in Safety");
-  for (const label of ["Enable Safemode", "Temporary Override", "Permanent Override", "Restore Safemode"]) {
+  assert.equal(collect(env.workspace).some(node => node.id === "pc-tether-safemode-toggle"), false,
+    "Safemode toggle is removed from Safety");
+  assert.equal(collect(env.workspace).some(node => node.id === "pc-tether-allow-safemode"), false,
+    "Safemode permission checkbox is removed");
+  assert.equal(collect(env.workspace).some(node => node.id === "pc-tether-allow-forced-speech"), false,
+    "Forced Speech permission checkbox is removed");
+  for (const label of ["Enable Safemode", "Temporary Override", "Permanent Override", "Restore Safemode", "Safemode On", "Safemode Off"]) {
     assert.equal(env.buttons(label).length, 0, label + " must not appear in Tethering");
   }
   assert.equal(texts.includes("Synchronisation"), false, "bottom Synchronisation menu is removed");
@@ -580,7 +582,7 @@ test("saved relationships are not labelled verified until the peer is actually v
   mounted.unmount();
 });
 
-test("Safety has one clear Safemode toggle while Safeword stays a separate emergency action", () => {
+test("Safety section contains only Safeword with no Safemode or Forced Speech controls", () => {
   const env = createHarness();
   const session = createFakeSession({
     snapshot: baseSnapshot({ parent: { memberNumber: "2", name: "Alice" } })
@@ -591,262 +593,49 @@ test("Safety has one clear Safemode toggle while Safeword stays a separate emerg
     node.tagName === "SECTION" && collect(node).some(child => child.textContent === "Safety")
   );
   assert.ok(safety, "Safety section exists");
-  const toggle = collect(safety).find(node => node.id === "pc-tether-safemode-toggle");
-  assert.ok(toggle, "one Safemode toggle exists in Safety");
-  assert.equal(toggle.type, "checkbox");
-  assert.equal(toggle.checked, false, "toggle reflects confirmed state");
-  assert.equal(collect(safety).filter(node => node.id === "pc-tether-safemode-toggle").length, 1,
-    "only one Safemode toggle is rendered");
-  for (const label of ["Enable Safemode", "Temporary Override", "Permanent Override", "Restore Safemode"]) {
-    assert.equal(env.buttons(label).length, 0, label + " must not appear in Tethering");
-  }
-  toggle.checked = true;
-  toggle.dispatch("change");
-  assert.deepEqual(session.actions.at(-1), { type: "safemode", enabled: true });
-  const safeword = env.button("Safeword");
+  const safetyNodes = collect(safety);
+  assert.equal(safetyNodes.some(node => node.id === "pc-tether-safemode-toggle"), false);
+  assert.equal(safetyNodes.some(node => node.id === "pc-tether-allow-safemode"), false);
+  assert.equal(safetyNodes.some(node => node.id === "pc-tether-allow-forced-speech"), false);
+  assert.equal(safetyNodes.some(node => node.tagName === "INPUT"), false, "no permission or Safemode switches remain in Safety");
+  assert.equal(env.allTexts().some(text => /safemode/i.test(text)), false, "no Safemode text is rendered anywhere");
+  assert.equal(env.allTexts().some(text => /allow puppeteer to use forced speech/i.test(text)), false, "Forced Speech checkbox label is removed");
+  const safeword = collect(safety).find(node => node.tagName === "BUTTON" && node.textContent === "Safeword");
+  assert.ok(safeword, "Safeword remains as the only Safety action");
   assert.equal(safeword.disabled, false, "Safeword stays available");
   safeword.click();
   assert.deepEqual(session.actions.at(-1), { type: "safeword" });
   mounted.unmount();
 });
 
-test("Safemode toggle follows confirmed state and reverts with a reason when rejected", () => {
+test("Safeword remains available while Dom Client is blocked and no Safemode chip appears", () => {
   const env = createHarness();
   const session = createFakeSession({
-    snapshot: baseSnapshot({ parent: { memberNumber: "2", name: "Alice" } }),
-    onAction(action) {
-      if (action.type === "safemode" && action.enabled === true) {
-        return { ok: false, message: "Safemode change was refused." };
-      }
-      return undefined;
-    }
-  });
-  env.window.PuppetBondSession = session.api;
-  const mounted = env.mount();
-  const toggle = collect(env.workspace).find(node => node.id === "pc-tether-safemode-toggle");
-  assert.equal(toggle.checked, false);
-  toggle.checked = true;
-  toggle.dispatch("change");
-  assert.deepEqual(session.actions.at(-1), { type: "safemode", enabled: true });
-  const rejected = collect(env.workspace).find(node => node.id === "pc-tether-safemode-toggle");
-  assert.equal(rejected.checked, false, "toggle reverts to confirmed state on failure");
-  const texts = env.allTexts();
-  assert.ok(texts.some(text => text.includes("Safemode change was refused.")));
-
-  session.api.emit(baseSnapshot({ parent: { memberNumber: "2", name: "Alice" } }, {
-    safemode: { enabled: true, protected: true, overridden: false, mode: null, expiresAt: null, remainingMs: null }
-  }));
-  const confirmed = collect(env.workspace).find(node => node.id === "pc-tether-safemode-toggle");
-  assert.equal(confirmed.checked, true, "toggle reflects confirmed Safemode ON");
-  confirmed.checked = false;
-  confirmed.dispatch("change");
-  assert.deepEqual(session.actions.at(-1), { type: "safemode", enabled: false });
-  mounted.unmount();
-});
-
-test("Allow Puppeteer to turn off Safemode checkbox sits beside Safeword and defaults off", () => {
-  const env = createHarness();
-  const session = createFakeSession({
-    snapshot: baseSnapshot({ parent: { memberNumber: "2", name: "Alice" } })
-  });
-  env.window.PuppetBondSession = session.api;
-  const mounted = env.mount();
-  const texts = env.allTexts();
-  assert.ok(texts.includes("Allow Puppeteer to turn off Safemode"), "exact label is shown");
-  const safety = collect(env.workspace).find(node =>
-    node.tagName === "SECTION" && collect(node).some(child => child.textContent === "Safety")
-  );
-  assert.ok(safety, "Safety section exists");
-  assert.ok(collect(safety).some(node => node.tagName === "BUTTON" && node.textContent === "Safeword"));
-  const checkbox = collect(safety).find(node => node.id === "pc-tether-allow-safemode");
-  assert.ok(checkbox, "permission checkbox exists beside Safeword");
-  assert.equal(checkbox.checked, false, "permission defaults off");
-  assert.equal(checkbox.disabled, false, "unchecked permission is editable");
-  assert.ok(collect(safety).some(node => node.textContent === "Allow Puppeteer to turn off Safemode"));
-  checkbox.checked = true;
-  checkbox.dispatch("change");
-  assert.deepEqual(session.actions.at(-1), { type: "allowSafemodePermission", enabled: true });
-  session.api.emit(baseSnapshot({ parent: { memberNumber: "2", name: "Alice" }, allowPuppeteerSafemode: true }, {
-    allowPuppeteerSafemode: true
-  }));
-  const checked = collect(env.workspace).find(node => node.id === "pc-tether-allow-safemode");
-  assert.equal(checked.checked, true, "enabled permission stays checked");
-  checked.checked = false;
-  checked.dispatch("change");
-  assert.deepEqual(session.actions.at(-1), { type: "allowSafemodePermission", enabled: false });
-  mounted.unmount();
-});
-
-test("permission checkbox locks ON while the DOM blocks Safeword and unlocks without turning OFF", () => {
-  const env = createHarness();
-  const session = createFakeSession({
-    snapshot: baseSnapshot({
-      parent: { memberNumber: "2", name: "Alice" },
-      domBlocked: { by: "2", at: 10 },
-      allowPuppeteerSafemode: true
-    }, {
-      verifiedPeers: ["2"],
-      domBlocked: true,
-      allowPuppeteerSafemode: true,
-      safemodePermissionLocked: true
+    snapshot: baseSnapshot({ parent: { memberNumber: "2", name: "Alice" }, domBlocked: { by: "2", at: 10 } }, {
+      domBlocked: true
     })
   });
   env.window.PuppetBondSession = session.api;
   const mounted = env.mount();
-  const texts = env.allTexts();
-  assert.ok(texts.includes("Locked"), "lock indicator is visible");
-  assert.ok(texts.some(text => text.includes("Locked while your Safeword is blocked by your DOM.")));
-  const lockedBox = collect(env.workspace).find(node => node.id === "pc-tether-allow-safemode");
-  assert.equal(lockedBox.checked, true, "locked permission remains checked");
-  assert.equal(lockedBox.disabled, true, "locked permission cannot be changed");
-  assert.equal(lockedBox.title, "Locked while your Safeword is blocked by your DOM.");
-  // Direct checkbox manipulation cannot call the action while locked.
-  lockedBox.checked = false;
-  lockedBox.dispatch("change");
-  assert.equal(session.actions.length, 0, "locked checkbox does not send a disable action");
-  assert.equal(lockedBox.checked, true, "locked checkbox is forced back ON");
-  assert.ok(env.allTexts().some(text => text.includes("Permission locked")));
-
-  // DOM allows Safeword again: unlock without clearing the saved permission.
-  session.api.emit(baseSnapshot({
-    parent: { memberNumber: "2", name: "Alice" },
-    allowPuppeteerSafemode: true
-  }, {
-    verifiedPeers: ["2"],
-    domBlocked: false,
-    allowPuppeteerSafemode: true,
-    safemodePermissionLocked: false
-  }));
-  const unlockedBox = collect(env.workspace).find(node => node.id === "pc-tether-allow-safemode");
-  assert.equal(unlockedBox.checked, true, "permission stays ON after unlocking");
-  assert.equal(unlockedBox.disabled, false, "checkbox is editable again");
-  assert.equal(env.allTexts().includes("Locked"), false, "lock indicator is removed");
-  unlockedBox.checked = false;
-  unlockedBox.dispatch("change");
-  assert.deepEqual(session.actions.at(-1), { type: "allowSafemodePermission", enabled: false });
-
-  // OFF + blocked stays unchecked and editable.
-  session.api.emit(baseSnapshot({
-    parent: { memberNumber: "2", name: "Alice" },
-    domBlocked: { by: "2", at: 10 },
-    allowPuppeteerSafemode: false
-  }, {
-    verifiedPeers: ["2"],
-    domBlocked: true,
-    allowPuppeteerSafemode: false,
-    safemodePermissionLocked: false
-  }));
-  const offBlockedBox = collect(env.workspace).find(node => node.id === "pc-tether-allow-safemode");
-  assert.equal(offBlockedBox.checked, false, "blocking does not enable the permission");
-  assert.equal(offBlockedBox.disabled, false, "unchecked permission remains editable");
+  assert.equal(env.allTexts().some(text => /safemode/i.test(text)), false);
+  assert.equal(collect(env.workspace).some(node => node.id && /safemode/i.test(node.id)), false);
+  const safeword = env.button("Safeword");
+  assert.ok(safeword && safeword.disabled === false, "Safeword works while Dom Client is blocked");
+  safeword.click();
+  assert.deepEqual(session.actions.at(-1), { type: "safeword" });
   mounted.unmount();
 });
 
-test("Puppeteer has one confirmed Safemode toggle per Puppet and permission still applies", () => {
-  const env = createHarness();
-  const session = createFakeSession({
-    snapshot: baseSnapshot({
-      children: [
-        { memberNumber: "3", name: "Bob" },
-        { memberNumber: "4", name: "Cara" }
-      ]
-    }, { verifiedPeers: ["3", "4"] }),
-    world: {
-      accounts: {
-        "3": {
-          children: [], domBlocked: null,
-          allowPuppeteerSafemode: true,
-          safemode: { enabled: false, override: null, highWater: 0 }
-        },
-        "4": {
-          children: [], domBlocked: null,
-          allowPuppeteerSafemode: false,
-          safemode: { enabled: false, override: null, highWater: 0 }
-        }
-      }
-    }
-  });
-  env.window.PuppetBondSession = session.api;
-  const mounted = env.mount();
-  const texts = env.allTexts();
-  assert.ok(texts.some(text => text.includes("Safemode: Off · Allowed by this Puppet.")));
-  assert.ok(texts.some(text => text.includes("This Puppet has not allowed you to change Safemode.")));
-  assert.equal(env.buttons("Safemode On").length, 0, "old On button is removed");
-  assert.equal(env.buttons("Safemode Off").length, 0, "old Off button is removed");
-  const allowedId = "pc-tether-puppet-safemode-3";
-  const deniedId = "pc-tether-puppet-safemode-4";
-  const allowed = collect(env.workspace).find(node => node.id === allowedId);
-  const denied = collect(env.workspace).find(node => node.id === deniedId);
-  assert.ok(allowed && denied);
-  assert.equal(collect(env.workspace).filter(node => node.id === allowedId).length, 1,
-    "one Safemode toggle per allowed Puppet");
-  assert.equal(allowed.checked, false, "toggle reflects confirmed OFF state");
-  assert.equal(allowed.disabled, false, "allowed connected Puppet toggle is usable");
-  assert.equal(denied.disabled, true, "permission is required to change Safemode");
-  allowed.checked = true;
-  allowed.dispatch("change");
-  assert.deepEqual(session.actions.at(-1), {
-    type: "puppet-safemode", puppetMemberNumber: 3, enabled: true
-  });
-  session.setWorld({
-    accounts: {
-      "3": {
-        children: [], domBlocked: null,
-        allowPuppeteerSafemode: true,
-        safemode: { enabled: true, override: null, highWater: 0 }
-      },
-      "4": {
-        children: [], domBlocked: null,
-        allowPuppeteerSafemode: false,
-        safemode: { enabled: false, override: null, highWater: 0 }
-      }
-    }
-  });
-  session.api.emit(baseSnapshot({
-    children: [
-      { memberNumber: "3", name: "Bob" },
-      { memberNumber: "4", name: "Cara" }
-    ]
-  }, { verifiedPeers: ["3", "4"] }));
-  const confirmedOn = collect(env.workspace).find(node => node.id === allowedId);
-  assert.equal(confirmedOn.checked, true, "toggle reflects confirmed ON state");
-  confirmedOn.checked = false;
-  confirmedOn.dispatch("change");
-  assert.deepEqual(session.actions.at(-1), {
-    type: "puppet-safemode", puppetMemberNumber: 3, enabled: false
-  });
-  mounted.unmount();
-});
-
-test("rejected Puppeteer Safemode request reverts the toggle and shows the reason", () => {
-  const env = createHarness();
-  const session = createFakeSession({
-    snapshot: baseSnapshot({ children: [{ memberNumber: "3", name: "Bob" }] }, { verifiedPeers: ["3"] }),
-    world: {
-      accounts: {
-        "3": {
-          children: [], domBlocked: null,
-          allowPuppeteerSafemode: true,
-          safemode: { enabled: false, override: null, highWater: 0 }
-        }
-      }
-    },
-    onAction(action) {
-      if (action.type === "puppet-safemode") {
-        return { ok: false, message: "This Puppet has not allowed their Puppeteer to change Safemode." };
-      }
-      return undefined;
-    }
-  });
-  env.window.PuppetBondSession = session.api;
-  const mounted = env.mount();
-  const toggle = collect(env.workspace).find(node => node.id === "pc-tether-puppet-safemode-3");
-  toggle.checked = true;
-  toggle.dispatch("change");
-  const after = collect(env.workspace).find(node => node.id === "pc-tether-puppet-safemode-3");
-  assert.equal(after.checked, false, "failed request does not show an unconfirmed ON state");
-  assert.ok(env.allTexts().some(text => text.includes("Safemode") && text.includes("not allowed")));
-  mounted.unmount();
+test("Block Requests and Disable Tether Requests remain available outside the Safety section", () => {
+  const ui = panelSource;
+  assert.ok(ui.includes("Block Requests"), "per-player Block Requests remains available");
+  assert.ok(ui.includes("Unblock Requests"), "per-player Unblock Requests remains available");
+  assert.ok(ui.includes("Disable Tether Requests"), "global Disable Tether Requests remains available");
+  assert.ok(ui.includes("Enable Tether Requests"), "global Enable Tether Requests remains available");
+  assert.equal(ui.includes("pc-tether-safemode-toggle"), false, "Safemode toggle source is removed");
+  assert.equal(ui.includes("pc-tether-puppet-safemode-"), false, "Puppeteer Safemode toggle source is removed");
+  assert.equal(ui.includes("pc-tether-allow-safemode"), false, "Safemode permission UI source is removed");
+  assert.equal(ui.includes("Allow Puppeteer to use Forced Speech"), false, "Forced Speech permission checkbox UI is removed");
 });
 
 test("journal health warning is shown without deleting events or exposing a manual button", () => {

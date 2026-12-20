@@ -43,9 +43,9 @@ function loadActivityLog() {
 test("shared activity schema validates events, rejects unrelated participants and formats readable descriptions", () => {
   const Log = loadActivityLog();
   const base = {
-    id: "pc-1-safemode-abc",
+    id: "pc-1-tether-abc",
     ts: 1000,
-    type: "safemode-enabled",
+    type: "tether-established",
     puppeteer: "1",
     puppet: "2",
     actor: "1",
@@ -53,25 +53,29 @@ test("shared activity schema validates events, rejects unrelated participants an
     outcome: "ok",
     detail: ""
   };
-  const valid = Log.validate({ ...base, category: "safemode" });
+  const valid = Log.validate({ ...base, category: "tether" });
   assert.ok(valid);
-  assert.equal(valid.category, "safemode");
+  assert.equal(valid.category, "tether");
   assert.equal(Log.validate({ ...base, type: "not-a-real-event" }), null);
   assert.equal(Log.validate({ ...base, category: "control" }), null, "category must match the type");
   assert.equal(Log.validate({ ...base, actor: "3" }), null, "a third participant cannot be the initiator");
   assert.equal(Log.validate({ ...base, subject: "3" }), null, "a third participant cannot be affected");
-  assert.equal(Log.validate({ ...base, category: "safemode", puppeteer: "2", puppet: "2" }), null,
+  assert.equal(Log.validate({ ...base, category: "tether", puppeteer: "2", puppet: "2" }), null,
     "a tether event needs two different accounts");
-  assert.equal(Log.validate({ ...base, category: "safemode", outcome: "maybe" }), null);
-  assert.equal(Log.validate({ ...base, category: "safemode", id: "bad id!" }), null);
-  assert.equal(Log.validate({ ...base, category: "safemode", ts: -1 }), null);
+  assert.equal(Log.validate({ ...base, category: "tether", outcome: "maybe" }), null);
+  assert.equal(Log.validate({ ...base, category: "tether", id: "bad id!" }), null);
+  assert.equal(Log.validate({ ...base, category: "tether", ts: -1 }), null);
+  assert.equal(Log.validate({ ...base, type: "safemode-enabled", category: "safemode" }), null,
+    "removed Safemode events are rejected from new logs");
+  assert.equal(Log.validate({ ...base, type: "permission-granted", category: "permission" }), null,
+    "removed permission events are rejected from new logs");
   assert.equal(Log.matchesPair(valid, "1", "2"), true);
   assert.equal(Log.matchesPair(valid, "2", "1"), false, "puppeteer and puppet direction matters");
 
   const names = { "1": "Alice", "2": "Bob" };
   assert.equal(
     Log.describe(valid, id => names[id]),
-    "Safemode enabled by Alice for Bob"
+    "Tether established between Alice and Bob"
   );
   assert.equal(
     Log.describe({
@@ -254,25 +258,26 @@ test("shared logs sync between DOM and SUB, reject forged or unrelated events an
   const dom = createSessionHarness(record1, [record2, record3]);
   const sub = createSessionHarness(record2, [record1]);
 
-  // SUB enables the Safemode permission: both sides receive the same entry.
-  const granted = sub.session.handleAction({ type: "allowSafemodePermission", enabled: true });
+  // DOM seals the tether: both sides receive the same shared entry.
+  const granted = dom.session.handleAction({ type: "seal", puppetMemberNumber: 2 });
   assert.equal(granted.ok, true, granted.message);
-  const permissionEntry = sub.session.getActivityLog().find(item => item.type === "permission-granted");
-  assert.ok(permissionEntry, "the Puppet records the permission change");
+  const permissionEntry = dom.session.getActivityLog().find(item => item.type === "tether-restricted");
+  assert.ok(permissionEntry, "the Puppeteer records the restriction change");
   assert.equal(permissionEntry.puppeteer, "1");
   assert.equal(permissionEntry.puppet, "2");
-  const logPacket = sub.sent.find(item => item.packet.kind === "log-event" &&
+  const logPacket = dom.sent.find(item => item.packet.kind === "log-event" &&
     item.packet.entry.id === permissionEntry.id);
   assert.ok(logPacket, "the log event is sent through the existing PUPPET/1 transport");
-  dom.deliverFrom("2", logPacket.packet);
-  assert.equal(dom.session.getActivityLog().some(item => item.id === permissionEntry.id), true,
-    "DOM sees the shared participant entry");
+  sub.deliverFrom("1", logPacket.packet);
+  assert.equal(sub.session.getActivityLog().some(item => item.id === permissionEntry.id), true,
+    "SUB sees the shared participant entry");
   const countBefore = dom.session.getActivityLog().length;
-  dom.deliverFrom("2", logPacket.packet);
-  assert.equal(dom.session.getActivityLog().length, countBefore, "duplicate event ids are ignored on replay");
+  sub.deliverFrom("1", logPacket.packet);
+  assert.equal(sub.session.getActivityLog().filter(item => item.id === permissionEntry.id).length, 1,
+    "duplicate event ids are ignored on replay");
   assert.equal(
-    dom.window.PuppetClientActivityLog.describe(permissionEntry, id => (id === "1" ? "Alice" : "Bob")),
-    "Bob allowed Alice to turn Safemode on and off"
+    dom.window.PuppetClientActivityLog.describe(permissionEntry, id => ({ "1": "Alice", "2": "Bob", "3": "Cara" }[id])),
+    "Alice restricted Puppeteer access for Bob"
   );
 
   // Forged, malformed and unrelated events are rejected without changing state.
@@ -296,7 +301,7 @@ test("shared logs sync between DOM and SUB, reject forged or unrelated events an
   });
   assert.equal(dom.session.getActivityLog().length, beforeCount, "no forged entry is stored");
   assert.deepEqual(plain(dom.session.getLocalRecord()), beforeRecord,
-    "incoming log events never change permissions, Safemode or tether state");
+    "incoming log events never change permissions or tether state");
 
   // DOM release creates one shared release entry on both sides with the same id.
   const releaseResult = dom.session.handleAction({
@@ -324,6 +329,8 @@ test("shared logs sync between DOM and SUB, reject forged or unrelated events an
   assert.equal(reloadedSession.session.getActivityLog().length, dom.session.getActivityLog().length);
   dom.deliverFrom("2", logPacket.packet);
   assert.equal(dom.session.getActivityLog().length, beforeCount + 1);
+  assert.equal(dom.session.getActivityLog().filter(item => item.id === permissionEntry.id).length, 1,
+    "mirrored seal event is not duplicated");
 
   dom.session.stop();
   sub.session.stop();
@@ -422,8 +429,8 @@ test("control actions are logged only for the current verified Puppeteer and sta
     "control activity is shared with the Puppeteer");
   assert.equal(session.getLocalRecord().children.length, 0,
     "logging a control action does not alter the Puppet record");
-  assert.equal(session.getLocalRecord().allowPuppeteerSafemode, false,
-    "logging a control action does not alter permissions");
+  assert.equal("allowPuppeteerSafemode" in session.getLocalRecord(), false,
+    "logging a control action does not restore removed permission fields");
   } finally {
     session.stop();
   }

@@ -324,7 +324,7 @@ test("whispers, emotes, slash commands and hidden transport are not restricted",
   assert.equal(env.sent.length >= 1, true, "responses use ServerSend directly");
 });
 
-test("forced speech sends real room chat, is idempotent, validated and permission-checked", async () => {
+test("forced speech sends real room chat, is idempotent, validated and active-tether-authorised", async () => {
   const env = createEnv();
   await setConfig(env, baseConfig({
     blockedWords: ["forbidden"],
@@ -413,17 +413,40 @@ test("forced speech sends real room chat, is idempotent, validated and permissio
   rel.parent = savedParent;
   env.store.saveRelationshipRecord(rel);
 
-  // Puppet-owned Forced Speech permission.
+  // Old saved allowForcedSpeech=false must be ignored: the active tether authorises speech.
   rel.allowForcedSpeech = false;
   env.store.saveRelationshipRecord(rel);
-  const denied = await env.send({
-    requestId: "req-denied",
+  const legacyAllowed = await env.send({
+    requestId: "req-legacy-permission",
     command: "speech-controls.say",
-    payload: { message: "hello", operationId: "op-denied" }
+    payload: { message: "legacy hello", operationId: "op-legacy-permission" }
   });
-  assert.equal(denied.status, "error");
-  assert.equal(denied.error.code, "PERMISSION_DENIED");
-  rel.allowForcedSpeech = true;
+  assert.equal(legacyAllowed.status, "ok", JSON.stringify(legacyAllowed.error));
+  assert.equal(env.window.sentChats[env.window.sentChats.length - 1], "legacy hello");
+  delete rel.allowForcedSpeech;
+  env.store.saveRelationshipRecord(rel);
+
+  // A sealed Puppet or blocked Dom Client still rejects Forced Speech.
+  rel.seal = true;
+  env.store.saveRelationshipRecord(rel);
+  const sealed = await env.send({
+    requestId: "req-sealed",
+    command: "speech-controls.say",
+    payload: { message: "hello", operationId: "op-sealed" }
+  });
+  assert.equal(sealed.status, "error");
+  assert.equal(sealed.error.code, "SEALED");
+  rel.seal = null;
+  rel.domBlocked = { by: "2", at: 1000 };
+  env.store.saveRelationshipRecord(rel);
+  const domBlocked = await env.send({
+    requestId: "req-dom-blocked",
+    command: "speech-controls.say",
+    payload: { message: "hello", operationId: "op-dom-blocked" }
+  });
+  assert.equal(domBlocked.status, "error");
+  assert.equal(domBlocked.error.code, "DOM_BLOCKED");
+  rel.domBlocked = null;
   env.store.saveRelationshipRecord(rel);
 
   // Puppet not in a room.
@@ -456,6 +479,36 @@ test("forced speech sends real room chat, is idempotent, validated and permissio
   });
   assert.equal(afterClear.status, "ok", "clear removes speech rules");
   env.stop();
+});
+
+test("forced speech rejects a non-tethered player and an old Puppeteer after transfer", async () => {
+  const env = createEnv({ skipRelationship: true });
+  const noTether = await env.send({
+    requestId: "req-say-no-tether",
+    command: "speech-controls.say",
+    payload: { message: "hello", operationId: "op-say-no-tether" }
+  });
+  assert.equal(noTether.status, "error");
+  assert.equal(noTether.error.code, "NOT_TETHERED");
+  assert.equal(env.window.sentChats.length, 0, "non-tethered player cannot use Forced Speech");
+  env.stop();
+
+  const oldEnv = createEnv();
+  const rel = oldEnv.store.getRelationshipRecord();
+  rel.parent = { memberNumber: "3", bondId: "bond:new-puppeteer" };
+  oldEnv.store.saveRelationshipRecord(rel);
+  const oldPuppeteer = await oldEnv.send({
+    from: "2",
+    requestId: "req-say-old-puppeteer",
+    command: "speech-controls.say",
+    payload: { message: "hello", operationId: "op-say-old-puppeteer" }
+  });
+  assert.ok(oldPuppeteer, "old Puppeteer receives an error response");
+  assert.equal(oldPuppeteer.status, "error");
+  assert.equal(oldPuppeteer.error.code, "NOT_TETHERED");
+  assert.equal(oldEnv.window.sentChats.length, 0,
+    "previous Puppeteer cannot use Forced Speech after a new tether starts");
+  oldEnv.stop();
 });
 
 test("forced speech has no puppet toast and duplicate retries do not double count every-N replacements", async () => {

@@ -189,7 +189,7 @@ test("Logs sidebar section registers and lets the DOM switch between isolated Pu
   const Log = env.Log;
   const activity = [
     entry(Log, {
-      id: "e-alice-safemode", ts: 1_700_000_100_000, type: "safemode-enabled",
+      id: "e-alice-dom-block", ts: 1_700_000_100_000, type: "dom-client-blocked",
       puppeteer: "1", puppet: "2", actor: "1", subject: "2"
     }),
     entry(Log, {
@@ -197,7 +197,7 @@ test("Logs sidebar section registers and lets the DOM switch between isolated Pu
       puppeteer: "1", puppet: "2", actor: "1", subject: "2", detail: "Luck"
     }),
     entry(Log, {
-      id: "e-bob-permission", ts: 1_700_000_300_000, type: "permission-granted",
+      id: "e-bob-restriction", ts: 1_700_000_300_000, type: "tether-restricted",
       puppeteer: "1", puppet: "3", actor: "3", subject: "1"
     }),
     entry(Log, {
@@ -238,9 +238,9 @@ test("Logs sidebar section registers and lets the DOM switch between isolated Pu
 
   // Default DOM view shows only Alice's pair history with readable metadata.
   let current = env.allTexts();
-  assert.ok(current.some(text => text.includes("Safemode enabled by Me for Alice")));
+  assert.ok(current.some(text => text.includes("Me blocked the Dom Client for Alice")));
   assert.ok(current.some(text => text.includes("Me used Luck on Alice")));
-  assert.equal(current.some(text => text.includes("allowed") && text.includes("Bob")), false,
+  assert.equal(current.some(text => text.includes("restricted") && text.includes("Bob")), false,
     "another Puppet's history is not mixed in");
   assert.equal(current.some(text => text.includes("Tether established between")), false,
     "historical Puppet history is not shown for the selected Puppet");
@@ -258,7 +258,7 @@ test("Logs sidebar section registers and lets the DOM switch between isolated Pu
   const bobPicker = env.select();
   assert.equal(bobPicker.value, "puppet:3");
   current = env.allTexts();
-  assert.ok(current.some(text => text.includes("Bob allowed Me to turn Safemode on and off")));
+  assert.ok(current.some(text => text.includes("Bob restricted Puppeteer access for Me")));
   assert.equal(current.some(text => text.includes("Me used Luck on Alice")), false,
     "switching participants replaces the history instead of appending");
   assert.ok(current.some(text => text.includes("offline")), "offline participant state is explained");
@@ -269,8 +269,8 @@ test("Logs sidebar section registers and lets the DOM switch between isolated Pu
   current = env.allTexts();
   assert.ok(current.some(text => text.includes("Tether established between Me and Cara")));
   assert.ok(current.some(text => text.includes("This tether has ended")));
-  assert.equal(current.some(text => text.includes("Bob allowed Me")), false);
-  assert.equal(current.some(text => text.includes("Safemode enabled by Me for Alice")), false);
+  assert.equal(current.some(text => text.includes("Bob restricted")), false);
+  assert.equal(current.some(text => text.includes("Me blocked the Dom Client for Alice")), false);
   assert.equal(current.some(text => text.includes("Alice (2)")), false,
     "Alice's log metadata is not shown for Cara's history");
 

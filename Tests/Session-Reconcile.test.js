@@ -179,180 +179,61 @@ function createSessionHarness(options = {}) {
   };
 }
 
-test("Puppeteer Safemode requests are confirmed by the receiving Puppet and rejected without permission", () => {
-  // Puppet side: account 1 is the Puppet of account 2, and has enabled the permission.
+test("Safemode packets and actions are removed; Safeword and tether security remain", () => {
   let world = Bond.createWorld(["1", "2"]);
-  world = makeBond(world, "2", "1", "safemode-in", 0);
-  world = must(Bond.setAllowPuppeteerSafemode(world, "1", true, 1_000_000));
-  const puppetOwn = Bond.snapshot(world, "1");
-  const puppetPeer = Bond.snapshot(world, "2");
-  const puppetEnv = createSessionHarness({
-    records: [puppetOwn, puppetPeer],
-    start: 1_000_000,
-    beepDelivered: true
-  });
-  const beforeIn = puppetEnv.sent.length;
-  puppetEnv.handler()({
-    sender: "2",
-    packet: {
-      protocol: "PUPPET/1", version: Bond.VERSION, kind: "safemode-set",
-      puppet: "1", requestId: "sm-in-1", enabled: true
-    }
-  });
-  assert.equal(puppetEnv.session.getLocalRecord().safemode.enabled, true,
-    "receiving Puppet changes its own Safemode state");
-  const replies = puppetEnv.sent.slice(beforeIn);
-  const result = replies.find(item => item.packet.kind === "safemode-result" && item.packet.requestId === "sm-in-1");
-  assert.ok(result, "receiver confirms the operation to the controller");
-  assert.equal(result.target, "2");
-  assert.equal(result.packet.ok, true);
-  assert.equal(result.packet.safemode.enabled, true);
-  assert.ok(replies.some(item => item.packet.kind === "bond-sync" && item.target === "2"),
-    "updated Puppet record is sent to the controller");
-  // A forged sender is rejected and receives an accurate error result.
-  const beforeForged = puppetEnv.sent.length;
-  puppetEnv.handler()({
-    sender: "3",
-    packet: {
-      protocol: "PUPPET/1", version: Bond.VERSION, kind: "safemode-set",
-      puppet: "1", requestId: "sm-forged", enabled: false
-    }
-  });
-  const forgedResult = puppetEnv.sent.slice(beforeForged)
-    .find(item => item.packet.kind === "safemode-result" && item.packet.requestId === "sm-forged");
-  assert.ok(forgedResult);
-  assert.equal(forgedResult.packet.ok, false);
-  assert.equal(forgedResult.packet.code, "ACCOUNT_MISSING");
-  assert.equal(puppetEnv.session.getLocalRecord().safemode.enabled, true, "forged OFF is rejected");
-  puppetEnv.session.stop();
-
-  // Controller side: account 1 is the Puppeteer of account 2 with permission ON.
-  let ctrlWorld = Bond.createWorld(["1", "2"]);
-  ctrlWorld = makeBond(ctrlWorld, "1", "2", "safemode-out", 0);
-  ctrlWorld = must(Bond.setAllowPuppeteerSafemode(ctrlWorld, "2", true, 1_000_000));
-  const ctrlEnv = createSessionHarness({
-    records: [Bond.snapshot(ctrlWorld, "1"), Bond.snapshot(ctrlWorld, "2")],
-    start: 1_000_000,
-    beepDelivered: true
-  });
-  const sentBefore = ctrlEnv.sent.length;
-  const pending = ctrlEnv.session.handleAction({
-    type: "puppet-safemode", puppetMemberNumber: 2, enabled: true
-  });
-  assert.equal(pending.ok, true, pending.message);
-  assert.equal(pending.pending, true);
-  const request = ctrlEnv.sent.slice(sentBefore)
-    .find(item => item.packet.kind === "safemode-set" && item.target === "2");
-  assert.ok(request, "controller sends a safemode-set request");
-  assert.equal(request.packet.enabled, true);
-  assert.equal(request.packet.requestId, pending.requestId);
-  // Success is not claimed before the receiver confirms.
-  assert.ok(ctrlEnv.session.getUiSnapshot().safemode.enabled === false);
-  assert.equal(ctrlEnv.session.getUiSnapshot().notice.title, "Safemode request sent");
-  ctrlEnv.handler()({
-    sender: "2",
-    packet: {
-      protocol: "PUPPET/1", version: Bond.VERSION, kind: "safemode-result",
-      requestId: pending.requestId, ok: true,
-      safemode: { enabled: true, protected: true, overridden: false, mode: null, expiresAt: null, remainingMs: null }
-    }
-  });
-  assert.equal(ctrlEnv.session.getUiSnapshot().notice.title, "Safemode confirmed");
-  assert.ok(ctrlEnv.session.getUiSnapshot().notice.message.includes("on"));
-  // Stale/unknown result ids and wrong senders do not change the notice.
-  ctrlEnv.handler()({
-    sender: "3",
-    packet: {
-      protocol: "PUPPET/1", version: Bond.VERSION, kind: "safemode-result",
-      requestId: pending.requestId, ok: false, message: "forged"
-    }
-  });
-  assert.equal(ctrlEnv.session.getUiSnapshot().notice.title, "Safemode confirmed");
-  ctrlEnv.session.stop();
-
-  // Without permission the controller rejects locally without sending a request.
-  let deniedWorld = Bond.createWorld(["1", "2"]);
-  deniedWorld = makeBond(deniedWorld, "1", "2", "safemode-denied", 0);
-  const deniedEnv = createSessionHarness({
-    records: [Bond.snapshot(deniedWorld, "1"), Bond.snapshot(deniedWorld, "2")],
-    start: 1_000_000,
-    beepDelivered: true
-  });
-  const deniedCount = deniedEnv.sent.length;
-  const denied = deniedEnv.session.handleAction({
-    type: "puppet-safemode", puppetMemberNumber: 2, enabled: true
-  });
-  assert.equal(denied.ok, false);
-  assert.match(denied.message, /has not allowed/);
-  assert.equal(deniedEnv.sent.slice(deniedCount).some(item => item.packet.kind === "safemode-set"), false);
-  deniedEnv.session.stop();
-});
-
-test("Safemode permission lock survives reload and reconnection and delayed requests are rejected after revocation", () => {
-  let world = Bond.createWorld(["1", "2"]);
-  world = makeBond(world, "2", "1", "lock-reload", 0);
-  world = must(Bond.setAllowPuppeteerSafemode(world, "1", true, 900_000));
-  world = must(Bond.setDomBlock(world, "2", "1", true, 900_001));
-  const first = createSessionHarness({
+  world = makeBond(world, "2", "1", "safemode-removed-session", 0);
+  const env = createSessionHarness({
     records: [Bond.snapshot(world, "1"), Bond.snapshot(world, "2")],
     start: 1_000_000,
     beepDelivered: true
   });
-  assert.equal(first.session.getUiSnapshot().allowPuppeteerSafemode, true);
-  assert.equal(first.session.getUiSnapshot().safemodePermissionLocked, true);
-  const lockedDisable = first.session.handleAction({
-    type: "allowSafemodePermission", enabled: false
-  });
-  assert.equal(lockedDisable.ok, false);
-  assert.match(lockedDisable.message, /Locked while your Safeword/);
-  first.session.stop();
-
-  // A fresh session (reload/reconnect) rebuilds the lock from saved records.
-  const second = createSessionHarness({
-    records: [...first.records.values()],
-    start: 1_010_000,
-    beepDelivered: true
-  });
-  assert.equal(second.session.getUiSnapshot().allowPuppeteerSafemode, true);
-  assert.equal(second.session.getUiSnapshot().safemodePermissionLocked, true);
-  assert.equal(second.session.handleAction({
-    type: "allowSafemodePermission", enabled: false
-  }).ok, false, "reconnection does not unlock the permission");
-
-  // The DOM unblocks: unlock without clearing the saved ON permission.
-  second.handler()({
-    sender: "2",
-    packet: {
-      protocol: "PUPPET/1", version: Bond.VERSION,
-      kind: "dom-unblock", puppet: "1"
-    }
-  });
-  assert.equal(second.session.getUiSnapshot().domBlocked, false);
-  assert.equal(second.session.getUiSnapshot().allowPuppeteerSafemode, true);
-  assert.equal(second.session.getUiSnapshot().safemodePermissionLocked, false);
-
-  // Revoke, then deliver a delayed request based on the old permission state.
-  const revoked = second.session.handleAction({
-    type: "allowSafemodePermission", enabled: false
-  });
-  assert.equal(revoked.ok, true, revoked.message);
-  assert.equal(second.session.getLocalRecord().allowPuppeteerSafemode, false);
-  const before = second.sent.length;
-  second.handler()({
+  const snapshot = env.session.getUiSnapshot();
+  assert.equal("safemode" in snapshot, false, "UI snapshot has no Safemode state");
+  assert.equal("allowPuppeteerSafemode" in snapshot, false, "UI snapshot has no Safemode permission");
+  assert.equal("allowForcedSpeech" in snapshot, false, "UI snapshot has no Forced Speech permission");
+  assert.equal(typeof env.session.getSafemodeStatus, "undefined", "Safemode status API is removed");
+  for (const type of ["safemode", "puppet-safemode", "allowSafemodePermission", "allowForcedSpeech", "safemode-override"]) {
+    const result = env.session.handleAction({ type, enabled: true, puppetMemberNumber: 2 });
+    assert.equal(result && result.ok, false, type + " must not be accepted");
+  }
+  const before = env.sent.length;
+  env.handler()({
     sender: "2",
     packet: {
       protocol: "PUPPET/1", version: Bond.VERSION, kind: "safemode-set",
-      puppet: "1", requestId: "delayed-1", enabled: true
+      puppet: "1", requestId: "sm-ignored", enabled: true
     }
   });
-  assert.equal(second.session.getLocalRecord().safemode.enabled, false,
-    "delayed request cannot change Safemode after revocation");
-  const delayedResult = second.sent.slice(before)
-    .find(item => item.packet.kind === "safemode-result" && item.packet.requestId === "delayed-1");
-  assert.ok(delayedResult);
-  assert.equal(delayedResult.packet.ok, false);
-  assert.equal(delayedResult.packet.code, "PERMISSION_DENIED");
-  second.session.stop();
+  assert.equal(env.sent.slice(before).some(item => item.packet.kind === "safemode-result"), false,
+    "no Safemode response is produced");
+  assert.equal("safemode" in env.session.getLocalRecord(), false, "no Safemode state is created");
+  const released = env.session.handleAction({ type: "safeword" });
+  assert.equal(released.ok, true, released.message);
+  assert.equal(env.session.getLocalRecord().parent, null, "Safeword still releases the tether");
+  env.session.stop();
+});
+
+test("Block Requests and Allow Tether Requests still work after Safemode removal", () => {
+  let world = Bond.createWorld(["1", "2", "3"]);
+  world = makeBond(world, "2", "1", "block-session", 0);
+  const env = createSessionHarness({
+    records: [Bond.snapshot(world, "1"), Bond.snapshot(world, "2"), Bond.snapshot(world, "3")],
+    start: 1_000_000,
+    beepDelivered: true
+  });
+  const blocked = env.session.handleAction({ type: "block", memberNumber: 3 });
+  assert.equal(blocked.ok, true, blocked.message);
+  assert.ok(env.session.getLocalRecord().blockedMembers.includes("3"), "per-player Block Requests persists");
+  const disabled = env.session.handleAction({ type: "allowRequests", enabled: false });
+  assert.equal(disabled.ok, true, disabled.message);
+  assert.equal(env.session.getUiSnapshot().requestsAllowed, false);
+  assert.equal(env.session.getLocalRecord().allowRequests, false);
+  assert.equal(env.session.isRequestsAllowed(), false);
+  const enabled = env.session.handleAction({ type: "allowRequests", enabled: true });
+  assert.equal(enabled.ok, true, enabled.message);
+  assert.equal(env.session.getUiSnapshot().requestsAllowed, true);
+  assert.equal(env.session.getLocalRecord().blockedMembers.includes("3"), true, "toggling requests keeps block list");
+  env.session.stop();
 });
 
 test("known peers reconcile automatically when they enter the room, avoid duplicate handshakes, and release needs no Puppet acceptance", () => {

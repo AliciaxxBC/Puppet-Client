@@ -43,9 +43,8 @@
         "createWorld", "snapshot", "hydrateWorld", "activeBond", "requestBond", "acceptRequest",
         "confirmTransaction", "prepareTransaction", "finalizeTransaction", "releaseBond",
         "reconcileAll", "reconcilePair", "authorizeCommand", "receive", "emergencyRelease",
-        "getSafemode", "setSafemode", "setDomBlock", "canBlockDom"
-      ],
-      optionalMethods: ["setAllowForcedSpeech", "setAllowPuppeteerSafemode", "setPuppetSafemode"]
+        "setDomBlock", "canBlockDom"
+      ]
     },
     PuppetClientSession: {
       required: true,
