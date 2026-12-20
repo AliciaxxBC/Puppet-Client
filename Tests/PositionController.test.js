@@ -204,7 +204,24 @@ function createEnv(options = {}) {
     vm.runInContext(sources[key], context, { filename });
   }
 
-  const store = window.PuppetClientStorage.create(ownId);
+  const rawStore = window.PuppetClientStorage.create(ownId);
+  const persistFailure = { active: false };
+  const store = new Proxy({}, {
+    get(target, prop) {
+      if (prop === "saveImposedControl") {
+        return (record, ...rest) => {
+          if (persistFailure.active) throw new Error("disk full");
+          return rawStore.saveImposedControl(record, ...rest);
+        };
+      }
+      const value = rawStore[prop];
+      return typeof value === "function" ? value.bind(rawStore) : value;
+    },
+    set(target, prop, value) {
+      rawStore[prop] = value;
+      return true;
+    }
+  });
   window.PuppetClientAccountStore = store;
   const existing = player.ExtensionSettings.PuppetClient;
   if (!options.skipRelationship &&
@@ -236,6 +253,7 @@ function createEnv(options = {}) {
     window, player, store, puppet, sent, installed, hooks, game, poseCalls, syncCalls,
     countHooks, runHook, document, Date: FakeDate,
     shared: window.PuppetClientPositionShared,
+    setPersistFailure(value) { persistFailure.active = value === true; },
     snapshot() { return plain(player.ExtensionSettings.PuppetClient); },
     controlRecord() { return store.getImposedControl(puppeteerId, "position-controller"); },
     presence() {
@@ -501,7 +519,7 @@ test("invalid sender, untethered, sealed, Dom blocked and wrong-Puppet commands 
 
 test("Position Lock hooks enforce manual paths only while locked and release on clear/reset", async () => {
   const env = createEnv();
-  assert.equal(env.countHooks(), 5, "five owned hooks are installed once");
+  assert.equal(env.countHooks(), 6, "six owned hooks (four manual paths, refresh reconciliation and Safeword suppression) are installed once");
   const locked = await env.set("stand-up", true, 1, "op-lock");
   assert.equal(locked.status, "ok");
   assert.equal(locked.result.lockState, "active");
@@ -722,5 +740,96 @@ test("snapshot reports honest capabilities and availability for the UI", async (
   assert.equal(limited.result.availability["stand-up"].available, false);
   assert.equal(limited.result.availability["stand-up"].message.length > 0, true);
   assert.equal(limited.result.availability["stand-down"].available, true);
+  env.stop();
+});
+
+test("native Safeword revert releases Position Lock and is not undone by reconciliation", async () => {
+  const env = createEnv();
+  const locked = await env.set("stand-up", true, 1, "op-lock-safeword");
+  assert.equal(locked.status, "ok");
+  assert.equal(locked.result.lockState, "active");
+  env.player.ActivePoseMapping = { BodyUpper: "BaseUpper", BodyLower: "BaseLower" };
+  env.player.PoseMapping = { BodyUpper: "BaseUpper", BodyLower: "BaseLower" };
+  const poseBefore = env.poseCalls.length;
+  const syncBefore = env.syncCalls.length;
+  env.runHook("ChatRoomSafewordRevert", [], () => {
+    env.player.PoseMapping = { BodyUpper: "BaseUpper", BodyLower: "BaseLower" };
+    env.window.CharacterRefresh(env.player, false, false);
+  });
+  assert.equal(env.shared.matchesTarget(env.player.PoseMapping, "stand-up"), false,
+    "native Safeword pose is not overwritten by the old lock");
+  assert.equal(env.poseCalls.length, poseBefore, "no reapply during Safeword revert");
+  assert.equal(env.syncCalls.length, syncBefore, "no sync during Safeword revert");
+  const state = await env.get();
+  assert.equal(state.status, "ok");
+  assert.equal(state.result.lockEnabled, false);
+  assert.equal(state.result.lockState, "disabled");
+  const record = env.controlRecord();
+  assert.ok(record && record.enabled === false, "disabled tombstone prevents lock restore");
+  assert.equal(record.status, "disabled");
+  let menuCalls = 0;
+  env.runHook("DialogSelfMenuMapping.Pose._ClickButton", [{}, env.player, {}], () => { menuCalls += 1; });
+  assert.equal(menuCalls, 1, "normal pose selection works after native Safeword");
+  env.stop();
+});
+
+test("native Safeword removes the stale enabled record when tombstone persistence fails", async () => {
+  const env = createEnv();
+  const locked = await env.set("stand-up", true, 1, "op-lock-safeword-persist-fail");
+  assert.equal(locked.status, "ok");
+  assert.ok(env.controlRecord() && env.controlRecord().enabled === true);
+  env.setPersistFailure(true);
+  env.player.ActivePoseMapping = { BodyUpper: "BaseUpper", BodyLower: "BaseLower" };
+  env.player.PoseMapping = { BodyUpper: "BaseUpper", BodyLower: "BaseLower" };
+  env.runHook("ChatRoomSafewordRevert", [], () => {
+    env.player.PoseMapping = { BodyUpper: "BaseUpper", BodyLower: "BaseLower" };
+    env.window.CharacterRefresh(env.player, false, false);
+  });
+  const state = await env.get();
+  assert.equal(state.status, "ok");
+  assert.equal(state.result.lockEnabled, false);
+  assert.equal(state.result.lockState, "disabled");
+  assert.equal(env.controlRecord(), null,
+    "failed tombstone persistence removes the old enabled record so reload cannot restore the lock");
+  let menuCalls = 0;
+  env.runHook("DialogSelfMenuMapping.Pose._ClickButton", [{}, env.player, {}], () => { menuCalls += 1; });
+  assert.equal(menuCalls, 1, "normal pose selection works after Safeword storage failure");
+  env.setPersistFailure(false);
+  env.stop();
+});
+
+test("persistence failure rolls back unlocked and locked position changes honestly", async () => {
+  const env = createEnv();
+  env.setPersistFailure(true);
+  const unlockedFail = await env.set("stand-up", false, 1, "op-persist-unlocked");
+  assert.equal(unlockedFail.status, "error");
+  assert.equal(unlockedFail.error.code, "PERSISTENCE_FAILED");
+  assert.equal(env.shared.matchesTarget(env.player.PoseMapping, "stand-down"), true,
+    "failed unlocked persistence restores previous pose");
+  let state = await env.get();
+  assert.equal(state.result.positionId, "stand-down");
+  assert.equal(state.result.lockEnabled, false);
+
+  env.setPersistFailure(false);
+  const locked = await env.send({
+    requestId: "set-req-lock-persist", command: "positionController.set",
+    controlRevision: 1, operationId: "op-lock-persist",
+    payload: { positionId: "stand-up", lockEnabled: true }
+  });
+  assert.equal(locked.status, "ok", JSON.stringify(locked));
+  assert.equal(locked.result.lockState, "active");
+
+  env.setPersistFailure(true);
+  const lockedFail = await env.set("stand-back", true, 2, "op-lock-persist-fail");
+  assert.equal(lockedFail.status, "error");
+  assert.equal(lockedFail.error.code, "PERSISTENCE_FAILED");
+  assert.equal(env.shared.matchesTarget(env.player.PoseMapping, "stand-up"), true,
+    "failed locked persistence restores prior locked pose");
+  state = await env.get();
+  assert.equal(state.result.lockEnabled, true);
+  assert.equal(state.result.lockState, "active");
+  assert.equal(state.result.lockedPositionId, "stand-up");
+
+  env.setPersistFailure(false);
   env.stop();
 });
