@@ -61,6 +61,24 @@
       category: "tether",
       describe: (e, actor, subject) => actor + " restricted Puppeteer access for " + subject
     },
+    "control-restriction-permission": {
+      category: "permission",
+      describe: (e, actor, subject) => actor + (e.detail === "revoked"
+        ? " revoked control restriction permission for "
+        : " allowed control restriction for ") + subject
+    },
+    "control-restriction-enabled": {
+      category: "permission",
+      describe: (e, actor, subject) => actor + " restricted controls for " + subject
+    },
+    "control-restriction-released": {
+      category: "permission",
+      describe: (e, actor, subject) => actor + " released control restrictions for " + subject
+    },
+    "control-restriction-denied": {
+      category: "permission",
+      describe: (e, actor, subject) => actor + " tried to restrict controls for " + subject + " without permission"
+    },
     "safeword-used": {
       category: "safety",
       describe: (e, actor) => actor + " used Safeword and released the tether"

@@ -59,6 +59,11 @@
       sealedPuppets: [],
       blocked: false,
       domBlocked: null,
+      allowControlRestriction: false,
+      restrictionPermissionRevision: 0,
+      controlRestriction: null,
+      restrictionRevision: 0,
+      lastRestrictionOperationId: null,
       allowRequests: true,
       blockedMembers: [],
       cooldowns: {},
@@ -73,6 +78,44 @@
     return value === undefined || value === null ||
       (isObject(value) && !!validMember(value.by) &&
         (value.at === undefined || Number.isFinite(value.at)));
+  }
+
+  function validControlRestriction(value) {
+    if (value === undefined || value === null) return true;
+    return isObject(value) &&
+      value.active === true &&
+      !!validMember(value.by) &&
+      validRelationshipId(value.bondId) &&
+      typeof value.operationId === "string" &&
+        /^[A-Za-z0-9._:-]{1,128}$/.test(value.operationId) &&
+      Number.isSafeInteger(value.permissionRevision) && value.permissionRevision >= 0 &&
+      Number.isFinite(value.startedAt) && value.startedAt >= 0;
+  }
+
+  function ensureRestrictionDefaults(record) {
+    if (!isObject(record)) return false;
+    let changed = false;
+    if (record.allowControlRestriction === undefined) {
+      record.allowControlRestriction = false;
+      changed = true;
+    }
+    if (record.restrictionPermissionRevision === undefined) {
+      record.restrictionPermissionRevision = 0;
+      changed = true;
+    }
+    if (record.controlRestriction === undefined) {
+      record.controlRestriction = null;
+      changed = true;
+    }
+    if (record.restrictionRevision === undefined) {
+      record.restrictionRevision = 0;
+      changed = true;
+    }
+    if (record.lastRestrictionOperationId === undefined) {
+      record.lastRestrictionOperationId = null;
+      changed = true;
+    }
+    return changed;
   }
 
   const LEGACY_RELATIONSHIP_FIELDS = Object.freeze([
@@ -96,6 +139,15 @@
       Array.isArray(record.sealedPuppets) &&
       (record.blocked === undefined || typeof record.blocked === "boolean") &&
       validDomBlock(record.domBlocked) &&
+      (record.allowControlRestriction === undefined || typeof record.allowControlRestriction === "boolean") &&
+      (record.restrictionPermissionRevision === undefined ||
+        (Number.isSafeInteger(record.restrictionPermissionRevision) && record.restrictionPermissionRevision >= 0)) &&
+      validControlRestriction(record.controlRestriction) &&
+      (record.restrictionRevision === undefined ||
+        (Number.isSafeInteger(record.restrictionRevision) && record.restrictionRevision >= 0)) &&
+      (record.lastRestrictionOperationId === undefined || record.lastRestrictionOperationId === null ||
+        (typeof record.lastRestrictionOperationId === "string" &&
+          /^[A-Za-z0-9._:-]{1,128}$/.test(record.lastRestrictionOperationId))) &&
       (record.allowRequests === undefined || typeof record.allowRequests === "boolean") &&
       Array.isArray(record.blockedMembers) &&
       isObject(record.cooldowns) &&
@@ -443,6 +495,7 @@
       data.relationship = cleanedOwn;
       migrationChanged = true;
     }
+    if (ensureRestrictionDefaults(data.relationship)) migrationChanged = true;
     for (const [peerId, peer] of Object.entries(data.peers)) {
       if (!isObject(peer)) continue;
       const cleanedPeer = stripLegacyRelationshipFields(peer);
@@ -450,6 +503,7 @@
         data.peers[peerId] = cleanedPeer;
         migrationChanged = true;
       }
+      if (ensureRestrictionDefaults(data.peers[peerId])) migrationChanged = true;
     }
     // Older records have no Allow Tether Requests field: requests stay enabled.
     if (data.relationship.allowRequests === undefined) {

@@ -32,10 +32,14 @@
   const JOURNAL_RETRY_MAX_MS = 120000;
   const SEEN_MESSAGE_LIMIT = 512;
   const SEEN_MESSAGE_TTL_MS = 120000;
+  const RESTRICTION_CONFIRM_TIMEOUT_MS = 10000;
   const JOURNALED_EVENT_KINDS = new Set(["release", "safeword", "dom-block", "dom-unblock", "seal"]);
   // Requests have their own transaction-id idempotence; every other kind is
   // deduplicated by route-independent message id for a bounded time.
-  const DEDUPE_SKIP_KINDS = new Set(["request", "swap"]);
+  const DEDUPE_SKIP_KINDS = new Set([
+    "request", "swap", "control-permission", "control-permission-ack",
+    "control-restriction", "control-restriction-ack"
+  ]);
 
   function memberNumber(value) {
     const n = Number(value);
@@ -110,6 +114,16 @@
         (!!value.domBlocked && typeof value.domBlocked === "object" &&
           !!memberNumber(value.domBlocked.by))) &&
       (value.allowRequests === undefined || typeof value.allowRequests === "boolean") &&
+      (value.allowControlRestriction === undefined || typeof value.allowControlRestriction === "boolean") &&
+      (value.restrictionPermissionRevision === undefined ||
+        (Number.isSafeInteger(value.restrictionPermissionRevision) && value.restrictionPermissionRevision >= 0)) &&
+      (value.controlRestriction === undefined || value.controlRestriction === null ||
+        (!!value.controlRestriction && typeof value.controlRestriction === "object" &&
+          !Array.isArray(value.controlRestriction))) &&
+      (value.restrictionRevision === undefined ||
+        (Number.isSafeInteger(value.restrictionRevision) && value.restrictionRevision >= 0)) &&
+      (value.lastRestrictionOperationId === undefined || value.lastRestrictionOperationId === null ||
+        typeof value.lastRestrictionOperationId === "string") &&
       Array.isArray(value.blockedMembers) &&
       value.cooldowns && typeof value.cooldowns === "object" &&
       value.settings && typeof value.settings === "object";
@@ -170,6 +184,11 @@
     const peerRetryAt = new Map();
     const seenMessages = new Map();
     const journalRetryAt = new Map();
+    const pendingRestrictions = new Map();
+    const restrictionErrors = new Map();
+    const knownRestrictionPeers = new Set();
+    let pendingPermission = null;
+    let restrictionFailure = null;
     const eventRemovers = [];
     let previousRoomIds = new Set();
     let lastRoomSnapshot = new Set();
@@ -217,6 +236,112 @@
       return hydrated.state;
     }
 
+    function applyRestrictionRuntime(expectedActive) {
+      const desired = expectedActive === true;
+      if (ROOT.PuppetClientPuppeteer &&
+          typeof ROOT.PuppetClientPuppeteer.setControlsRestricted === "function") {
+        const outcome = ROOT.PuppetClientPuppeteer.setControlsRestricted(desired);
+        if (outcome === false && desired === true) return false;
+      }
+      return true;
+    }
+
+    function syncRestrictionRuntime() {
+      const record = localRecord();
+      const active = !!(record && record.controlRestriction &&
+        record.controlRestriction.active === true);
+      try { applyRestrictionRuntime(active); }
+      catch (error) {
+        console.warn("[Puppet Client] Could not update restricted controls.", error);
+      }
+      return active;
+    }
+
+    function puppetRestrictionState() {
+      if (!world) return "disconnected";
+      const record = localRecord();
+      if (!record || !record.parent) return "disconnected";
+      const parentId = memberNumber(record.parent.memberNumber);
+      if (!parentId || !Engine.activeBond(world, parentId, ownId)) return "disconnected";
+      if (transportOnline === false) return "disconnected";
+      if (!verifiedPeers.has(parentId)) return "disconnected";
+      const connection = peerConnections.get(parentId);
+      if (connection && connection.state === "unavailable") return "disconnected";
+      if (pendingPermission && record.allowControlRestriction === true) return "permission-pending";
+      if (record.controlRestriction && record.controlRestriction.active === true) {
+        return "restriction-active";
+      }
+      if (restrictionFailure) return "restriction-failed";
+      if (record.allowControlRestriction === true) return "permission-enabled";
+      return "permission-disabled";
+    }
+
+    function peerRestrictionSnapshot(puppetId) {
+      const key = String(puppetId);
+      const record = localRecord();
+      const child = (record && Array.isArray(record.children) ? record.children : [])
+        .find(item => String(item.memberNumber) === key);
+      const peerRecord = world && world.accounts ? world.accounts[key] : null;
+      const base = {
+        allowed: !!(peerRecord && peerRecord.allowControlRestriction === true),
+        active: !!(peerRecord && peerRecord.controlRestriction &&
+          peerRecord.controlRestriction.active === true),
+        restrictionRevision: Number.isSafeInteger(peerRecord?.restrictionRevision)
+          ? peerRecord.restrictionRevision : 0,
+        permissionRevision: Number.isSafeInteger(peerRecord?.restrictionPermissionRevision)
+          ? peerRecord.restrictionPermissionRevision : 0,
+        bondId: child ? String(child.bondId || "") : null,
+        pending: false,
+        error: restrictionErrors.get(key) || null
+      };
+      const pending = pendingRestrictions.get(key);
+      const connection = peerConnections.get(key);
+      const connected = !!child && !!peerRecord && !!world &&
+        Engine.activeBond(world, ownId, key) &&
+        verifiedPeers.has(key) &&
+        (!connection || connection.state !== "unavailable") &&
+        transportOnline !== false;
+      if (!connected) {
+        if (pending) {
+          base.pending = true;
+          base.state = pending.enabled ? "restriction-pending" : "restriction-releasing";
+        } else {
+          base.state = "disconnected";
+        }
+        return base;
+      }
+      if (pending) {
+        base.pending = true;
+        base.state = pending.enabled ? "restriction-pending" : "restriction-releasing";
+        return base;
+      }
+      if (base.active) {
+        base.state = "restriction-active";
+        return base;
+      }
+      if (base.error) {
+        base.state = "restriction-failed";
+        return base;
+      }
+      base.state = base.allowed ? "permission-enabled" : "permission-disabled";
+      return base;
+    }
+
+    function restrictionPeersSnapshot() {
+      const record = localRecord();
+      const ids = new Set();
+      for (const child of (record && Array.isArray(record.children) ? record.children : [])) {
+        const id = memberNumber(child && child.memberNumber);
+        if (id) ids.add(id);
+      }
+      for (const id of pendingRestrictions.keys()) ids.add(String(id));
+      for (const id of restrictionErrors.keys()) ids.add(String(id));
+      for (const id of knownRestrictionPeers) ids.add(String(id));
+      const result = {};
+      for (const id of ids) result[id] = peerRestrictionSnapshot(id);
+      return result;
+    }
+
     function changeSnapshot() {
       const record = getLocalRecord();
       return {
@@ -228,6 +353,14 @@
         requestsAllowed: !(record && record.allowRequests === false),
         sealed: !!(record && record.seal),
         locallyBlocked: !!(record && record.blocked),
+        restrictionPermission: !!(record && record.allowControlRestriction === true),
+        restrictionActive: !!(record && record.controlRestriction &&
+          record.controlRestriction.active === true),
+        restriction: record && record.controlRestriction
+          ? clone(record.controlRestriction) : null,
+        restrictionState: puppetRestrictionState(),
+        restrictionError: restrictionFailure || null,
+        restrictionPeers: restrictionPeersSnapshot(),
         pendingOutgoing: [...pendingOutgoing.keys()],
         syncingPeers: [...waitingForRecords.keys()],
         peerConnections: Object.fromEntries(
@@ -438,6 +571,17 @@
       }
       try { ROOT.PuppetClientPuppeteer?.cancelPendingForPeer?.(peer, "RELATIONSHIP_ENDED"); }
       catch (error) { console.warn("[Puppet Client] Could not cancel pending controls.", error); }
+      // Restriction handshake state belongs to the ended relationship only.
+      knownRestrictionPeers.add(peer);
+      if (pendingRestrictions.delete(peer)) changed = true;
+      if (restrictionErrors.delete(peer)) changed = true;
+      const current = localRecord();
+      const parentId = current?.parent && memberNumber(current.parent.memberNumber);
+      if (parentId === peer) {
+        if (pendingPermission) { pendingPermission = null; changed = true; }
+        if (restrictionFailure) { restrictionFailure = null; changed = true; }
+      }
+      syncRestrictionRuntime();
       if (changed) notifyChange();
       return changed;
     }
@@ -896,6 +1040,146 @@
         return { ok: true, message: "Request sent. It creates no bond unless the target clicks Yes and then Confirm after the three-second confirmation delay." };
       }
 
+      if (type === "restrictionPermission") {
+        if (typeof action.enabled !== "boolean") {
+          return { ok: false, message: "A permission state is required." };
+        }
+        if (typeof Engine.setControlRestrictionPermission !== "function") {
+          return { ok: false, message: "Control restriction permission is unavailable." };
+        }
+        const enabled = action.enabled === true;
+        const beforePermission = !!(localRecord()?.allowControlRestriction === true);
+        result = Engine.setControlRestrictionPermission(world, ownId, enabled, nowValue);
+        if (!result || !result.ok) {
+          return { ok: false, message: result?.message || result?.code || "The permission change was rejected." };
+        }
+        const ownRecord = result.state.accounts[ownId];
+        const parent = ownRecord && ownRecord.parent;
+        const parentId = parent && memberNumber(parent.memberNumber);
+        if (!parentId) return { ok: false, message: "No active Puppet bond can carry this permission." };
+        const afterPermission = ownRecord.allowControlRestriction === true;
+        const changed = beforePermission !== afterPermission;
+        const permissionRevision = Number.isSafeInteger(ownRecord.restrictionPermissionRevision)
+          ? ownRecord.restrictionPermissionRevision : 0;
+        const bondId = String(parent.bondId || "");
+        const operationId = "rp-" + ownId + "-" + nowValue.toString(36) + "-" +
+          Math.random().toString(36).slice(2, 8);
+        pendingPermission = {
+          operationId, enabled, permissionRevision, bondId,
+          expiresAt: nowValue + RESTRICTION_CONFIRM_TIMEOUT_MS
+        };
+        restrictionFailure = null;
+        saveWorld(result.state);
+        sendToPeer({
+          kind: "control-permission",
+          puppet: ownId,
+          enabled,
+          permissionRevision,
+          bondId,
+          operationId,
+          record: localRecord()
+        }, parentId, true);
+        sendToPeer({ kind: "bond-sync", record: localRecord() }, parentId, true);
+        if (changed) {
+          logActivityLocal({
+            type: "control-restriction-permission",
+            puppeteer: parentId, puppet: ownId,
+            actor: ownId, subject: parentId,
+            outcome: "ok", detail: enabled ? "granted" : "revoked",
+            id: "restriction-permission-" + operationId,
+            peerId: parentId, broadcast: true
+          });
+        }
+        notifyChange();
+        return {
+          ok: true, pending: true, enabled, permissionRevision,
+          message: enabled
+            ? "Permission enabled. Waiting for your Puppeteer to confirm."
+            : "Permission revoked."
+        };
+      }
+      if (type === "restrictPuppetControls") {
+        const target = memberNumber(action.puppetMemberNumber);
+        if (!target || target === ownId) {
+          return { ok: false, message: "Select one of your Puppets first." };
+        }
+        if (typeof action.enabled !== "boolean") {
+          return { ok: false, message: "A restriction state is required." };
+        }
+        const enabled = action.enabled === true;
+        if (typeof Engine.setControlRestriction !== "function") {
+          return { ok: false, message: "Control restrictions are unavailable." };
+        }
+        if (!world || !Engine.activeBond(world, ownId, target)) {
+          return { ok: false, message: "Only your currently tethered Puppet can be restricted." };
+        }
+        if (transportOnline === false) {
+          return { ok: false, message: "You are offline. The restriction request was not sent." };
+        }
+        if (!isVerifiedPuppet(target)) {
+          return { ok: false, message: "Connect and verify this Puppet before changing control restrictions." };
+        }
+        if (pendingRestrictions.has(target)) {
+          return { ok: false, message: "A restriction request for this Puppet is already pending." };
+        }
+        const own = localRecord();
+        const child = (own?.children || []).find(item =>
+          String(item.memberNumber) === target);
+        const peer = world.accounts[target];
+        if (!child || !peer || !peer.parent || String(peer.parent.memberNumber) !== ownId ||
+            String(child.bondId) !== String(peer.parent.bondId)) {
+          return { ok: false, message: "The tether session could not be verified." };
+        }
+        const connection = peerConnections.get(target);
+        if (connection && connection.state === "unavailable") {
+          return { ok: false, message: "This Puppet is temporarily unreachable. Try again when connected." };
+        }
+        if (enabled && peer.allowControlRestriction !== true) {
+          return { ok: false, message: "This Puppet has not allowed control restrictions." };
+        }
+        if (enabled && peer.controlRestriction && peer.controlRestriction.active === true) {
+          return { ok: false, message: "Control restrictions are already active for this Puppet." };
+        }
+        if (!enabled && !(peer.controlRestriction && peer.controlRestriction.active === true &&
+            String(peer.controlRestriction.by) === ownId)) {
+          return { ok: false, message: "Control restrictions are not active for this Puppet." };
+        }
+        const permissionRevision = Number.isSafeInteger(peer.restrictionPermissionRevision)
+          ? peer.restrictionPermissionRevision : 0;
+        const baseRevision = Number.isSafeInteger(peer.restrictionRevision)
+          ? peer.restrictionRevision : 0;
+        const bondId = String(child.bondId);
+        const operationId = "cr-" + ownId + "-" + target + "-" + nowValue.toString(36) + "-" +
+          Math.random().toString(36).slice(2, 8);
+        const packet = {
+          kind: "control-restriction",
+          puppet: target,
+          enabled,
+          operationId,
+          permissionRevision,
+          baseRevision,
+          bondId
+        };
+        if (!sendToPeer(packet, target, true)) {
+          restrictionErrors.set(target, "The restriction request could not be sent.");
+          notifyChange();
+          return { ok: false, message: "The restriction request could not be sent." };
+        }
+        knownRestrictionPeers.add(target);
+        pendingRestrictions.set(target, {
+          operationId, enabled, permissionRevision, baseRevision, bondId,
+          expiresAt: nowValue + RESTRICTION_CONFIRM_TIMEOUT_MS
+        });
+        restrictionErrors.delete(target);
+        notifyChange();
+        return {
+          ok: true, pending: true,
+          message: enabled
+            ? "Restriction requested. Waiting for the Puppet to apply and confirm."
+            : "Release requested. Waiting for the Puppet to confirm."
+        };
+      }
+
       if (type === "block") {
         const target = memberNumber(action.memberNumber || action.targetMemberNumber);
         if (!target) return false;
@@ -1006,15 +1290,50 @@
       if (!result || !result.ok) {
         return { ok: false, message: result?.message || result?.code || "The relationship action was rejected." };
       }
-      saveWorld(result.state);
+      if (type === "safeword") {
+        // Emergency release is local-first and must never depend on storage or
+        // transport. Apply the released state and restore controls before any
+        // persistence attempt, then keep cleanup running even if saving fails.
+        world = result.state;
+        pendingPermission = null;
+        pendingRestrictions.clear();
+        restrictionErrors.clear();
+        restrictionFailure = null;
+        syncRestrictionRuntime();
+        try { applyRestrictionRuntime(false); } catch {}
+        try { saveWorld(result.state); }
+        catch (error) {
+          console.warn("[Puppet Client] Safeword state could not be persisted; local release remains active.", error);
+          try { syncSealedState(); } catch {}
+          notifyChange();
+        }
+      } else {
+        saveWorld(result.state);
+      }
+      if (type === "swap" || type === "transfer") {
+        if (peerId) {
+          pendingRestrictions.delete(peerId);
+          restrictionErrors.delete(peerId);
+        }
+        syncRestrictionRuntime();
+      }
       if ((type === "release" || type === "safeword" || type === "dom-block") && peerId) {
         clearPeerControls(peerId);
       }
+      let eventId = null;
       if (message && (type === "release" || type === "safeword" ||
           type === "dom-block" || type === "dom-unblock")) {
-        const eventId = journalEvent(type, peerId,
-          { kind: type, puppet: type === "safeword" ? undefined : (type === "release" ? id : peerId) },
-          type === "release" ? `rel-${ownId}-${id}-${nowValue.toString(36)}-${Math.random().toString(36).slice(2, 7)}` : null);
+        try {
+          eventId = journalEvent(type, peerId,
+            { kind: type, puppet: type === "safeword" ? undefined : (type === "release" ? id : peerId) },
+            type === "release" ? `rel-${ownId}-${id}-${nowValue.toString(36)}-${Math.random().toString(36).slice(2, 7)}` : null);
+        } catch (error) {
+          console.warn("[Puppet Client] Relationship event could not be journaled; sending directly.", error);
+          eventId = null;
+        }
+        if (type === "safeword" && peerId && !eventId) {
+          eventId = "safeword-local-" + ownId + "-" + nowValue.toString(36);
+        }
         if (eventId) {
           message.eventId = eventId;
           // Same logical identity on first send and journal retries.
@@ -1224,6 +1543,248 @@
       return false;
     }
 
+    function sendControlRestrictionAck(sender, packet, accepted, extra = {}) {
+      const record = localRecord();
+      const parentId = record && record.parent &&
+        memberNumber(record.parent.memberNumber);
+      if (!parentId || parentId !== sender) return false;
+      const payload = {
+        kind: "control-restriction-ack",
+        operationId: packet && packet.operationId,
+        enabled: packet && packet.enabled === true,
+        accepted: accepted === true,
+        bondId: String(record.parent.bondId || ""),
+        restrictionRevision: Number.isSafeInteger(record.restrictionRevision)
+          ? record.restrictionRevision : 0,
+        permissionRevision: Number.isSafeInteger(record.restrictionPermissionRevision)
+          ? record.restrictionPermissionRevision : 0,
+        record
+      };
+      if (accepted !== true) {
+        payload.code = extra.code || "REJECTED";
+        payload.message = extra.message || "The restriction request was rejected.";
+      }
+      return sendToPeer(payload, sender, true);
+    }
+
+    function handleControlPermissionPacket(sender, packet) {
+      if (!world || !Engine.activeBond(world, ownId, sender)) return;
+      if (packet.puppet == null || memberNumber(packet.puppet) !== sender) return;
+      if (validAccountRecord(packet.record, sender)) {
+        processPeerRecord(sender, packet.record, "control-permission");
+      }
+      if (typeof Engine.validateControlPermissionNotification !== "function") return;
+      const valid = Engine.validateControlPermissionNotification(world, sender, ownId, packet);
+      if (!valid || !valid.ok) return;
+      sendToPeer({
+        kind: "control-permission-ack",
+        operationId: packet.operationId,
+        enabled: packet.enabled === true,
+        permissionRevision: packet.permissionRevision,
+        bondId: packet.bondId
+      }, sender, true);
+      lastNotice = {
+        title: packet.enabled === true
+          ? "Control restriction permission granted"
+          : "Control restriction permission revoked",
+        message: packet.enabled === true
+          ? "Your Puppet allows you to restrict their ordinary controls. Safeword remains available to them."
+          : "Your Puppet revoked control restriction permission.",
+        isError: false,
+        at: now()
+      };
+      notifyChange();
+    }
+
+    function handleControlPermissionAck(sender, packet) {
+      if (!world) return;
+      const record = localRecord();
+      const parentId = record && record.parent &&
+        memberNumber(record.parent.memberNumber);
+      if (!parentId || parentId !== sender || !Engine.activeBond(world, sender, ownId)) return;
+      if (!pendingPermission) return;
+      if (typeof Engine.validateControlPermissionAck !== "function") return;
+      const valid = Engine.validateControlPermissionAck(world, sender, ownId, packet);
+      if (!valid || !valid.ok) return;
+      if (String(packet.operationId) !== String(pendingPermission.operationId) ||
+          (packet.enabled === true) !== pendingPermission.enabled ||
+          Number(packet.permissionRevision) !== pendingPermission.permissionRevision ||
+          String(packet.bondId) !== pendingPermission.bondId) return;
+      pendingPermission = null;
+      restrictionFailure = null;
+      lastNotice = {
+        title: packet.enabled === true
+          ? "Permission confirmed"
+          : "Permission revocation confirmed",
+        message: packet.enabled === true
+          ? "Your Puppeteer confirmed that they can ask to restrict your ordinary controls."
+          : "Your Puppeteer confirmed that this permission is off.",
+        isError: false,
+        at: now()
+      };
+      notifyChange();
+    }
+
+    function handleControlRestrictionRequest(sender, packet) {
+      if (!world || !packet || packet.puppet == null ||
+          memberNumber(packet.puppet) !== ownId) return;
+      if (typeof Engine.setControlRestriction !== "function") return;
+      const operationValid = typeof packet.operationId === "string" &&
+        /^[A-Za-z0-9._:-]{1,128}$/.test(packet.operationId);
+      const result = Engine.receive(world, { sender }, {
+        version: VERSION,
+        kind: "control-restriction",
+        puppet: packet.puppet,
+        enabled: packet.enabled,
+        operationId: packet.operationId,
+        permissionRevision: packet.permissionRevision,
+        baseRevision: packet.baseRevision,
+        bondId: packet.bondId
+      }, now());
+      if (!result || !result.ok) {
+        const active = world && Engine.activeBond(world, sender, ownId);
+        if (active && operationValid) {
+          sendControlRestrictionAck(sender, packet, false, {
+            code: result?.code || "REJECTED",
+            message: result?.message || "The restriction request was rejected."
+          });
+          if (["PERMISSION_REQUIRED", "STALE_PERMISSION_REVISION", "STALE_SESSION"].includes(result?.code) &&
+              typeof logActivityLocal === "function") {
+            logActivityLocal({
+              type: "control-restriction-denied",
+              puppeteer: sender, puppet: ownId,
+              actor: sender, subject: ownId,
+              outcome: "denied", detail: String(result.code || "").slice(0, 60),
+              id: "restriction-denied-" + String(packet.operationId),
+              peerId: sender, broadcast: false
+            });
+          }
+          showStatus("Restriction request rejected",
+            result?.message || result?.code || "The restriction request was rejected.", true);
+          notifyChange();
+        }
+        return;
+      }
+      const requested = packet.enabled === true;
+      try {
+        saveWorld(result.state);
+      } catch (error) {
+        console.warn("[Puppet Client] Control restriction state could not be saved.", error);
+        restrictionFailure = "The control restriction change could not be saved.";
+        try { applyRestrictionRuntime(false); } catch {}
+        sendControlRestrictionAck(sender, packet, false, {
+          code: "PERSISTENCE_FAILED",
+          message: "The control restriction change could not be saved on the Puppet."
+        });
+        showStatus("Restriction not applied",
+          "The control restriction change could not be saved locally.", true);
+        notifyChange();
+        return;
+      }
+      const current = localRecord();
+      const verifiedState = requested
+        ? !!(current && current.controlRestriction &&
+            current.controlRestriction.active === true &&
+            String(current.controlRestriction.operationId) === String(packet.operationId))
+        : !(current && current.controlRestriction &&
+            current.controlRestriction.active === true);
+      let runtimeApplied = false;
+      try { runtimeApplied = applyRestrictionRuntime(requested); }
+      catch (error) {
+        console.warn("[Puppet Client] Control restriction runtime application failed.", error);
+        runtimeApplied = false;
+      }
+      if (!verifiedState || !runtimeApplied) {
+        try {
+          if (typeof Engine.releaseControlRestrictionLocal === "function") {
+            const rollback = Engine.releaseControlRestrictionLocal(world, ownId, now());
+            if (rollback && rollback.ok) {
+              world = rollback.state;
+              try { saveWorld(rollback.state); }
+              catch (saveError) {
+                console.warn("[Puppet Client] Restriction rollback could not be persisted; keeping local fail-closed state.", saveError);
+                notifyChange();
+              }
+            }
+          }
+        } catch (error) {
+          console.warn("[Puppet Client] Control restriction rollback failed.", error);
+        }
+        try { applyRestrictionRuntime(false); } catch {}
+        restrictionFailure = "The control restriction could not be applied.";
+        sendControlRestrictionAck(sender, packet, false, {
+          code: "ENFORCEMENT_FAILED",
+          message: "The control restriction could not be applied on the Puppet."
+        });
+        showStatus("Restriction not applied",
+          "The control restriction could not be applied locally.", true);
+        notifyChange();
+        return;
+      }
+      if (result.duplicate !== true) {
+        logActivityLocal({
+          type: requested ? "control-restriction-enabled" : "control-restriction-released",
+          puppeteer: sender, puppet: ownId,
+          actor: sender, subject: ownId,
+          outcome: "ok",
+          id: "restriction-" + String(packet.operationId),
+          peerId: sender, broadcast: true
+        });
+      }
+      restrictionFailure = null;
+      sendControlRestrictionAck(sender, packet, true);
+      sendToPeer({ kind: "bond-sync", record: localRecord() }, sender, true);
+      showStatus(requested ? "Controls restricted" : "Control restrictions released",
+        requested
+          ? "Your Puppeteer is now restricting your ordinary controls. Safeword remains available."
+          : "Ordinary controls are available again.", false);
+      notifyChange();
+    }
+
+    function handleControlRestrictionAck(sender, packet) {
+      if (!world || !Engine.activeBond(world, ownId, sender)) return;
+      const pending = pendingRestrictions.get(sender);
+      if (!pending) return;
+      if (String(packet.operationId) !== String(pending.operationId) ||
+          (packet.enabled === true) !== pending.enabled ||
+          String(packet.bondId) !== pending.bondId) return;
+      if (validAccountRecord(packet.record, sender)) {
+        processPeerRecord(sender, packet.record, "restriction-ack");
+      }
+      if (typeof Engine.validateControlRestrictionAck !== "function") return;
+      const valid = Engine.validateControlRestrictionAck(world, sender, ownId, packet);
+      if (!valid || !valid.ok) return;
+      pendingRestrictions.delete(sender);
+      if (packet.accepted === true) {
+        restrictionErrors.delete(sender);
+        logActivityLocal({
+          type: pending.enabled ? "control-restriction-enabled" : "control-restriction-released",
+          puppeteer: ownId, puppet: sender,
+          actor: ownId, subject: sender,
+          outcome: "ok", id: "restriction-" + String(pending.operationId),
+          peerId: sender, broadcast: true
+        });
+        lastNotice = {
+          title: pending.enabled ? "Controls restricted" : "Control restrictions released",
+          message: pending.enabled
+            ? "Your Puppet applied and confirmed the control restrictions. Their Safeword remains available."
+            : "Your Puppet applied and confirmed the release of control restrictions.",
+          isError: false,
+          at: now()
+        };
+      } else {
+        restrictionErrors.set(sender,
+          String(packet.message || "The Puppet rejected the restriction request.").slice(0, 160));
+        lastNotice = {
+          title: "Control restriction failed",
+          message: restrictionErrors.get(sender),
+          isError: true,
+          at: now()
+        };
+      }
+      notifyChange();
+    }
+
     function handleRelationshipPacket(message) {
       const sender = memberNumber(message.sender);
       const packet = message.packet;
@@ -1295,6 +1856,23 @@
         return;
       }
 
+      if (packet.kind === "control-permission") {
+        handleControlPermissionPacket(sender, packet);
+        return;
+      }
+      if (packet.kind === "control-permission-ack") {
+        handleControlPermissionAck(sender, packet);
+        return;
+      }
+      if (packet.kind === "control-restriction") {
+        handleControlRestrictionRequest(sender, packet);
+        return;
+      }
+      if (packet.kind === "control-restriction-ack") {
+        handleControlRestrictionAck(sender, packet);
+        return;
+      }
+
       if (packet.kind === "request-denied") {
         const txId = String(packet.transactionId || "");
         const current = transactionFor(ownId);
@@ -1361,8 +1939,16 @@
         }
         if (currentTx && currentTx.phase === "completed") {
           pendingOutgoing.delete(sender);
+          if (currentTx.kind === "swap") {
+            pendingPermission = null;
+            pendingRestrictions.clear();
+            restrictionErrors.clear();
+            restrictionFailure = null;
+            syncRestrictionRuntime();
+          }
           publishCompleted(currentTx);
         }
+        if (currentTx && currentTx.kind === "swap") syncRestrictionRuntime();
         return;
       }
 
@@ -1397,7 +1983,12 @@
           }
           return;
         }
-        saveWorld(result.state);
+        try { saveWorld(result.state); }
+        catch (error) {
+          world = result.state;
+          console.warn("[Puppet Client] Relationship event state could not be persisted; applying it locally.", error);
+          notifyChange();
+        }
         if (packet.kind === "release" || packet.kind === "safeword" ||
             packet.kind === "dom-block") clearPeerControls(sender);
         if (packet.kind === "release" || packet.kind === "safeword") verifiedPeers.delete(sender);
@@ -1486,6 +2077,7 @@
       peerRetryAt.delete(sender);
       saveWorld();
       if (!Engine.activeBond(world, pair[0], pair[1])) clearPeerControls(sender);
+      else syncRestrictionRuntime();
       if (verifiedNow && !wasVerified) {
         const kind = seenVerifiedPeers.has(sender)
           ? "participant-reconnected" : "participant-connected";
@@ -1498,7 +2090,8 @@
       lastPeerSyncAt.set(sender, now());
       if (reconciled.status === "one_sided_bond_cleared" ||
           reconciled.status === "seal_mismatch_cleared" ||
-          reconciled.status === "dom_block_cleared") {
+          reconciled.status === "dom_block_cleared" ||
+          reconciled.status === "restriction_cleared") {
         sendToPeer({ kind: "bond-sync", record: localRecord() }, sender, true);
       }
       if (packetKind === "bond-active") {
@@ -1780,6 +2373,26 @@
             verificationChanged = true;
             if (verifiedPeers.has(peer)) logConnectionChange(peer, "participant-disconnected");
           }
+          // Release restrictions tied to an unreachable parent and fail
+          // pending restriction operations for unreachable peers.
+          const ownRecord = localRecord();
+          const parentId = ownRecord?.parent && memberNumber(ownRecord.parent.memberNumber);
+          if (parentId === peer) {
+            if (ownRecord.controlRestriction && ownRecord.controlRestriction.active === true &&
+                typeof Engine.releaseControlRestrictionLocal === "function") {
+              const cleared = Engine.releaseControlRestrictionLocal(world, ownId, current);
+              if (cleared && cleared.ok) { world = cleared.state; saveWorld(cleared.state); }
+            }
+            if (pendingPermission) pendingPermission = null;
+            restrictionFailure = null;
+            syncRestrictionRuntime();
+            verificationChanged = true;
+          }
+          if (pendingRestrictions.delete(peer)) {
+            restrictionErrors.set(peer,
+              "The Puppet is unreachable; the restriction was not confirmed.");
+            verificationChanged = true;
+          }
           const previousRetry = peerRetryAt.get(peer) || { attempts: 0, nextAt: 0 };
           const attempts = previousRetry.attempts + 1;
           peerRetryAt.set(peer, {
@@ -1793,6 +2406,18 @@
         if (current >= pending.expiresAt) {
           pendingOutgoing.delete(peer);
           showStatus("Request expired", "No answer arrived within 60 seconds. No bond was created.");
+        }
+      }
+      if (pendingPermission && current >= pendingPermission.expiresAt) {
+        pendingPermission = null;
+        notifyChange();
+      }
+      for (const [peer, pending] of [...pendingRestrictions]) {
+        if (current >= pending.expiresAt) {
+          pendingRestrictions.delete(peer);
+          restrictionErrors.set(peer,
+            "The Puppet did not confirm the restriction request.");
+          notifyChange();
         }
       }
       reconcileKnownPeers();
@@ -1815,6 +2440,12 @@
         if (Number.isFinite(expiry)) nextAt = Math.min(nextAt, expiry);
       }
       for (const pending of pendingOutgoing.values()) {
+        if (Number.isFinite(pending?.expiresAt)) nextAt = Math.min(nextAt, pending.expiresAt);
+      }
+      if (pendingPermission && Number.isFinite(pendingPermission.expiresAt)) {
+        nextAt = Math.min(nextAt, pendingPermission.expiresAt);
+      }
+      for (const pending of pendingRestrictions.values()) {
         if (Number.isFinite(pending?.expiresAt)) nextAt = Math.min(nextAt, pending.expiresAt);
       }
       for (const peer of reconciliationPeerIds()) {
@@ -1862,6 +2493,24 @@
           changed = true;
         }
       }
+      if (world) {
+        const ownRecord = localRecord();
+        if (ownRecord && ownRecord.controlRestriction &&
+            ownRecord.controlRestriction.active === true &&
+            typeof Engine.releaseControlRestrictionLocal === "function") {
+          const cleared = Engine.releaseControlRestrictionLocal(world, ownId, now());
+          if (cleared && cleared.ok) { world = cleared.state; saveWorld(cleared.state); }
+          changed = true;
+        }
+      }
+      if (pendingPermission) { pendingPermission = null; changed = true; }
+      for (const peer of [...pendingRestrictions.keys()]) {
+        pendingRestrictions.delete(peer);
+        restrictionErrors.set(peer, "Connection was lost before confirmation.");
+        changed = true;
+      }
+      restrictionFailure = null;
+      syncRestrictionRuntime();
       if (changed) notifyChange();
     }
 
@@ -1874,6 +2523,24 @@
         for (const peer of [...waitingForRecords.keys()]) waitingForRecords.delete(peer);
         for (const peer of verifiedPeers) setPeerConnection(peer, "reconnecting");
         journalRetryAt.clear();
+        // Reconnect state is authoritative from the other client. Pending
+        // handshakes from before the disconnect are obsolete and restrictions
+        // are never silently restored; the Puppeteer must request again.
+        if (pendingPermission) pendingPermission = null;
+        for (const peer of [...pendingRestrictions.keys()]) {
+          pendingRestrictions.delete(peer);
+          restrictionErrors.set(peer,
+            "Reconnected before the restriction was confirmed.");
+        }
+        const ownRecord = localRecord();
+        if (ownRecord && ownRecord.controlRestriction &&
+            ownRecord.controlRestriction.active === true &&
+            typeof Engine.releaseControlRestrictionLocal === "function") {
+          const cleared = Engine.releaseControlRestrictionLocal(world, ownId, now());
+          if (cleared && cleared.ok) { world = cleared.state; saveWorld(cleared.state); }
+        }
+        restrictionFailure = null;
+        syncRestrictionRuntime();
       }
       scanRoomPresence();
       retryJournal(reason === "online");
@@ -1917,7 +2584,19 @@
       const reconciled = Engine.reconcileAll(world, now());
       if (!reconciled.ok) throw new Error(reconciled.message || reconciled.code);
       world = reconciled.state;
+      const staleRecord = world.accounts[ownId];
+      if (staleRecord && staleRecord.controlRestriction &&
+          staleRecord.controlRestriction.active === true &&
+          typeof Engine.releaseControlRestrictionLocal === "function") {
+        const cleared = Engine.releaseControlRestrictionLocal(world, ownId, now());
+        if (cleared && cleared.ok) world = cleared.state;
+      }
+      pendingPermission = null;
+      pendingRestrictions.clear();
+      restrictionErrors.clear();
+      restrictionFailure = null;
       saveWorld();
+      syncRestrictionRuntime();
       verifiedPeers.clear();
       installRecoveryListeners();
       installRoomHook();
@@ -1956,6 +2635,12 @@
       peerRetryAt.clear();
       seenMessages.clear();
       journalRetryAt.clear();
+      pendingRestrictions.clear();
+      restrictionErrors.clear();
+      knownRestrictionPeers.clear();
+      pendingPermission = null;
+      restrictionFailure = null;
+      try { ROOT.PuppetClientPuppeteer?.setControlsRestricted?.(false); } catch {}
       previousRoomIds = new Set();
       lastRoomSnapshot = new Set();
       lastRoomNames = new Map();
