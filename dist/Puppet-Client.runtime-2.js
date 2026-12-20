@@ -11132,6 +11132,8 @@
       const unregisterCommands = [];
       let lastReconcileAt = 0;
       let lastReconcileFailure = null;
+      let safewordRevertDepth = 0;
+      let pendingRollback = null;
 
       // ---- Capabilities and game reads -----------------------------------
 
@@ -11580,10 +11582,117 @@
         }
       }
 
+      function storedRecord() {
+        try {
+          const store = ROOT.PuppetClientAccountStore;
+          if (!store || !activePuppeteerId || typeof store.getImposedControl !== "function") return null;
+          return store.getImposedControl(activePuppeteerId, CONTROL_ID) || null;
+        } catch (error) {
+          return null;
+        }
+      }
+
+      function pendingRollbackMatchesStore(rollback) {
+        if (!rollback) return false;
+        const record = storedRecord();
+        if (!record) return rollback.previousRevision === null;
+        if (rollback.previousRevision === null) return false;
+        if (record.revision !== rollback.previousRevision) return false;
+        if (rollback.previousPayload &&
+            JSON.stringify(record.payload) !== JSON.stringify(rollback.previousPayload)) {
+          return false;
+        }
+        if (rollback.relationshipId && record.relationshipId &&
+            record.relationshipId !== rollback.relationshipId) {
+          return false;
+        }
+        return true;
+      }
+
+      // Native Bondage Club Safeword can restore its own saved pose while a
+      // tether still exists. Release enforcement immediately, persist a
+      // disabled tombstone when possible, and never reconcile the old lock back
+      // over the emergency pose.
+      function releaseForSafeword() {
+        const didLock = config.lockEnabled === true;
+        pendingRollback = null;
+        const nextConfig = {
+          positionId: isObject(SHARED.getPosition(config.positionId)) ? config.positionId : SHARED.DEFAULT_POSITION_ID,
+          lockEnabled: false
+        };
+        if (didLock) {
+          const store = ROOT.PuppetClientAccountStore;
+          try {
+            const Controls = ROOT.PuppetClientControls;
+            if (store && Controls && activePuppeteerId &&
+                typeof store.getImposedControl === "function" &&
+                typeof store.saveImposedControl === "function" &&
+                typeof Controls.createRecord === "function") {
+              const existing = store.getImposedControl(activePuppeteerId, CONTROL_ID);
+              if (existing && existing.enabled === true &&
+                  (!activeRelationshipId || existing.relationshipId === activeRelationshipId)) {
+                const nextRevision = existing.revision + 1;
+                const record = Controls.createRecord({
+                  controlId: CONTROL_ID,
+                  enabled: false,
+                  puppetAccountId: store.memberNumber,
+                  puppeteerAccountId: activePuppeteerId,
+                  relationshipId: existing.relationshipId,
+                  revision: nextRevision,
+                  updatedAt: Date.now(),
+                  updatedBy: activePuppeteerId,
+                  source: "puppeteer",
+                  status: "disabled",
+                  payload: nextConfig,
+                  applied: false,
+                  appliedAt: null,
+                  lastError: null,
+                  operationId: "safeword-" + String(Date.now())
+                });
+                store.saveImposedControl(record);
+                currentRevision = nextRevision;
+              }
+            }
+          } catch (error) {
+            console.warn("[Puppet Client Position Controller] Safeword lock release could not be persisted.", error);
+            // Never leave an enabled lock record that could restore after reload.
+            // Removing the old record is the safe fallback when tombstone persistence fails.
+            try {
+              if (store && activePuppeteerId &&
+                  typeof store.removeImposedControl === "function" &&
+                  store.removeImposedControl(activePuppeteerId, CONTROL_ID)) {
+                currentRevision = null;
+              }
+            } catch (removeError) {
+              console.warn("[Puppet Client Position Controller] Safeword lock release could not remove the stale stored lock.", removeError);
+            }
+          }
+        }
+        config = nextConfig;
+        runtimeLockState = "disabled";
+        reason = null;
+        lastReconcileFailure = null;
+        if (didLock) {
+          lastResult = {
+            ok: true,
+            code: "SAFEWORD_RELEASED",
+            message: "Position Lock released by Safeword.",
+            positionId: config.positionId,
+            lockEnabled: false,
+            at: Date.now(),
+            operationId: null
+          };
+          announce();
+        }
+      }
+
       // ---- Hooks ---------------------------------------------------------
 
       function isLockActiveForHooks() {
-        if (closed || !lockHookInstalled || config.lockEnabled !== true || internalApply) return false;
+        if (closed || safewordRevertDepth > 0 || !lockHookInstalled ||
+            config.lockEnabled !== true || internalApply) {
+          return false;
+        }
         return relationshipStillValid();
       }
 
@@ -11599,7 +11708,7 @@
       }
 
       function reconcileLockedPose() {
-        if (closed || config.lockEnabled !== true || !lockHookInstalled) return;
+        if (closed || safewordRevertDepth > 0 || config.lockEnabled !== true || !lockHookInstalled) return;
         if (!relationshipStillValid()) return;
         const caps = capabilitySnapshot();
         if (!caps.poseApi || !caps.availabilityApi) {
@@ -11693,7 +11802,7 @@
             try {
               const character = args && args[0];
               if (isPlayerCharacter(character) && config.lockEnabled === true &&
-                  !internalApply && !closed) {
+                  !internalApply && !closed && safewordRevertDepth === 0) {
                 reconcileLockedPose();
               }
             } catch (error) {
@@ -11701,6 +11810,19 @@
             }
             return result;
           });
+          try {
+            addHook("ChatRoomSafewordRevert", (args, next) => {
+              safewordRevertDepth += 1;
+              try {
+                releaseForSafeword();
+                return next(args);
+              } finally {
+                safewordRevertDepth -= 1;
+              }
+            });
+          } catch (safewordHookError) {
+            console.warn("[Puppet Client Position Controller] Native Safeword hook could not be installed; the relationship check and clear path still protect the lock.", safewordHookError);
+          }
           hookRemovers = removers;
           lockHookInstalled = true;
         } catch (error) {
@@ -11720,6 +11842,7 @@
         const restoreMode = !!(context && context.isRestore);
         const raw = payload;
         let next;
+        pendingRollback = null;
 
         if (restoreMode) {
           const validStoredPosition = isObject(raw) && typeof raw.positionId === "string" &&
@@ -11904,6 +12027,14 @@
         }
 
         const previousConfig = clone(config);
+        const previousStored = storedRecord();
+        const rollbackSnapshot = {
+          previousRevision: previousStored ? previousStored.revision : null,
+          previousPayload: previousStored ? clone(previousStored.payload) : null,
+          relationshipId: activeRelationshipId || (previousStored && previousStored.relationshipId) || null,
+          previousConfig: clone(previousConfig),
+          previousActive: clone(activeMapping())
+        };
         const alreadyCurrent = SHARED.matchesTarget(effectiveMapping(), target);
         if (alreadyCurrent) {
           config = { positionId: next.positionId, lockEnabled: next.lockEnabled === true };
@@ -11921,6 +12052,7 @@
             config,
             context
           );
+          pendingRollback = rollbackSnapshot;
           writeControlPayload(context, config);
           return snapshot();
         }
@@ -11950,12 +12082,40 @@
           config,
           context
         );
+        pendingRollback = rollbackSnapshot;
         writeControlPayload(context, config);
         return snapshot();
       }
 
       function onClear(payload, context) {
         updateIdentity(context);
+        const rollbackContext = !!(context && context.isRestore && !context.puppeteerId);
+        if (rollbackContext && pendingRollback && relationshipStillValid() &&
+            pendingRollbackMatchesStore(pendingRollback)) {
+          const previous = pendingRollback;
+          pendingRollback = null;
+          if (isObject(previous.previousActive) &&
+              mappingSignature(effectiveMapping()) !== mappingSignature(previous.previousActive)) {
+            if (restoreActiveMapping(previous.previousActive)) {
+              if (ROOT.CurrentScreen === "ChatRoom" && typeof ROOT.ServerSend === "function") {
+                try {
+                  ROOT.ServerSend("ChatRoomCharacterPoseUpdate", { Pose: activePoseList() });
+                } catch (error) {
+                  console.warn("[Puppet Client Position Controller] Rolled-back pose sync failed.", error);
+                }
+              }
+            }
+          }
+          config = clone(previous.previousConfig) ||
+            SHARED.sanitisePayload(SHARED.defaultPayload());
+          setRuntimeState(config.lockEnabled ? "active" : "disabled", null, false);
+          lastResult = null;
+          lastReconcileFailure = null;
+          currentRevision = previous.previousRevision !== null ? previous.previousRevision : null;
+          writeControlPayload(context, config);
+          return snapshot();
+        }
+        pendingRollback = null;
         config = SHARED.sanitisePayload(SHARED.defaultPayload());
         setRuntimeState("disabled", null, false);
         lastResult = null;
@@ -12003,6 +12163,8 @@
         activeRelationshipId = null;
         currentRevision = null;
         lastReconcileFailure = null;
+        safewordRevertDepth = 0;
+        pendingRollback = null;
       }
 
       try {
