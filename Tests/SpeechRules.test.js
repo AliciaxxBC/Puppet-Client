@@ -259,3 +259,133 @@ test("forced speech validation accepts plain chat and rejects commands, syntax a
   assert.equal(RULES.validateForcedMessage("ok", 20).ok, true);
   assert.equal(RULES.validateForcedMessage(123, 20).ok, false);
 });
+
+test("replacement rules validate and sanitise chance and every-N fields with backward compatibility", () => {
+  const legacyString = RULES.validateConfig({ replacements: ["hate:like"] });
+  assert.equal(legacyString.ok, true);
+  assert.deepEqual(plain(legacyString.config.replacements[0]), {
+    from: "hate", to: "like", mode: "chance", chance: 100, everyN: 2
+  });
+  const legacyObject = RULES.validateConfig({ replacements: [{ from: "hate", to: "like" }] });
+  assert.equal(legacyObject.ok, true);
+  assert.equal(legacyObject.config.replacements[0].mode, "chance");
+  assert.equal(legacyObject.config.replacements[0].chance, 100);
+
+  const custom = RULES.validateConfig({ replacements: [
+    { from: "I", to: "this slut", mode: "chance", chance: 50 },
+    { from: "bad", to: "good", mode: "every", everyN: 3 }
+  ] });
+  assert.equal(custom.ok, true, custom.errors?.join(" "));
+  assert.equal(custom.config.replacements[0].chance, 50);
+  assert.equal(custom.config.replacements[1].mode, "every");
+  assert.equal(custom.config.replacements[1].everyN, 3);
+
+  for (const bad of [
+    { from: "a", to: "b", mode: "sometimes" },
+    { from: "a", to: "b", chance: -1 },
+    { from: "a", to: "b", chance: 101 },
+    { from: "a", to: "b", chance: 50.5 },
+    { from: "a", to: "b", chance: "50" },
+    { from: "a", to: "b", everyN: 0 },
+    { from: "a", to: "b", everyN: 101 },
+    { from: "a", to: "b", everyN: 2.5 }
+  ]) {
+    assert.equal(RULES.validateConfig({ replacements: [bad] }).ok, false, JSON.stringify(bad));
+  }
+
+  const sanitised = RULES.sanitiseConfig({ replacements: [
+    { from: "hate", to: "like", mode: "every", chance: 999, everyN: 999 },
+    { from: "bad", to: "good", mode: "invalid", chance: -5 }
+  ] });
+  assert.equal(sanitised.replacements[0].mode, "every");
+  assert.equal(sanitised.replacements[0].chance, 100);
+  assert.equal(sanitised.replacements[0].everyN, 100);
+  assert.equal(sanitised.replacements[1].mode, "chance");
+  assert.equal(sanitised.replacements[1].chance, 0);
+});
+
+test("chance replacement is bounded, deterministic with a seed and roughly follows the configured percentage", () => {
+  const always = RULES.createEngine(configWith({ replacements: [
+    { from: "I", to: "this slut", mode: "chance", chance: 100 }
+  ] }));
+  assert.equal(always.applyReplacements("I like this", "seed-1").text, "This slut like this",
+    "existing case-preserving replacement behaviour is unchanged");
+  assert.equal(always.evaluate("I like this", "seed-1").output, "This slut like this");
+
+  const never = RULES.createEngine(configWith({ replacements: [
+    { from: "I", to: "this slut", mode: "chance", chance: 0 }
+  ] }));
+  assert.equal(never.applyReplacements("I like this", "seed-1").text, "I like this");
+  assert.equal(never.evaluate("I like this", "seed-1").ok, true);
+
+  const half = () => RULES.createEngine(configWith({ replacements: [
+    { from: "I", to: "this slut", mode: "chance", chance: 50 }
+  ] }));
+  const first = half().evaluate("I said I am here", { seed: "retry-op-1" });
+  const retry = half().evaluate("I said I am here", { seed: "retry-op-1" });
+  assert.equal(first.output, retry.output, "same operation seed returns the same transformation");
+  assert.deepEqual(plain(first.changes), plain(retry.changes));
+
+  let replacedOccurrences = 0;
+  let totalOccurrences = 0;
+  for (let index = 0; index < 600; index += 1) {
+    const outcome = half().evaluate("I said I am here", { seed: "seed-" + index });
+    totalOccurrences += 2;
+    replacedOccurrences += outcome.changes.length;
+  }
+  const ratio = replacedOccurrences / totalOccurrences;
+  assert.ok(ratio > 0.4 && ratio < 0.6, "expected about 50% replacements, got " + ratio);
+
+  // Overlapping rules resolve before chance selection; the longer phrase wins.
+  const overlap = RULES.createEngine(configWith({ replacements: [
+    { from: "bad", to: "good", mode: "chance", chance: 100 },
+    { from: "bad word", to: "nice", mode: "chance", chance: 0 }
+  ] }));
+  assert.equal(overlap.evaluate("that bad word", { seed: "overlap" }).output, "that bad word",
+    "the longer phrase keeps priority even when its chance is zero");
+});
+
+test("every-N replacement counts per rule, advances only accepted evaluations and resets with a new config", () => {
+  const make = () => RULES.createEngine(configWith({ replacements: [
+    { from: "hate", to: "like", mode: "every", everyN: 2 },
+    { from: "bad", to: "good", mode: "every", everyN: 3 }
+  ] }));
+  const engine = make();
+  assert.equal(engine.evaluate("I hate this").output, "I hate this", "1st hate is not replaced");
+  assert.equal(engine.evaluate("I hate this").output, "I like this", "2nd hate is replaced");
+  assert.equal(engine.evaluate("I hate this").output, "I hate this", "3rd hate is not replaced");
+  assert.equal(engine.evaluate("I hate this").output, "I like this", "4th hate is replaced");
+  // One message with two eligible occurrences advances the shared counter twice.
+  assert.equal(engine.evaluate("hate and hate").output, "hate and like", "5th is kept, 6th is replaced");
+  // A different rule has its own independent counter.
+  assert.equal(engine.evaluate("bad").output, "bad", "1st bad is kept");
+  assert.equal(engine.evaluate("bad").output, "bad", "2nd bad is kept");
+  assert.equal(engine.evaluate("bad").output, "good", "3rd bad is replaced");
+
+  // Rejected messages must not advance the counter.
+  const blockedEngine = RULES.createEngine(configWith({
+    blockedWords: ["blocked"],
+    replacements: [{ from: "hate", to: "like", mode: "every", everyN: 2 }]
+  }));
+  const rejected = blockedEngine.evaluate("hate blocked");
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.reason, "blocked-word");
+  assert.equal(blockedEngine.evaluate("hate").output, "hate",
+    "the rejected message did not consume the 1st occurrence");
+  assert.equal(blockedEngine.evaluate("hate").output, "like", "the 2nd accepted occurrence is replaced");
+
+  // A limited message that gets rejected after transformation also rolls back.
+  const limitedEngine = RULES.createEngine(configWith({
+    maxWords: { enabled: true, value: 1 },
+    replacements: [{ from: "hate", to: "like", mode: "every", everyN: 2 }]
+  }));
+  assert.equal(limitedEngine.evaluate("hate and hate").ok, false);
+  assert.equal(limitedEngine.evaluate("hate").output, "hate",
+    "rejected transformation did not consume the 1st occurrence");
+  assert.equal(limitedEngine.evaluate("hate").output, "like",
+    "the 2nd accepted occurrence is replaced");
+
+  // A fresh engine (new config, clear, reload or tether reset) starts at 1.
+  const reset = make();
+  assert.equal(reset.evaluate("hate").output, "hate");
+});

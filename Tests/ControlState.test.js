@@ -219,7 +219,26 @@ test("shared control-state module classifies every existing command and validate
   assert.equal(Controls.classifyCommand("textOverlay.watermark.get").action, "get");
   assert.equal(Controls.classifyCommand("textOverlay.get").persistent, false);
   assert.equal(Controls.classifyCommand("future.set", { controlId: "future-control" }).controlId, "future-control");
+  assert.equal(Controls.classifyCommand("orgasmController.set", { controlId: "orgasm-controller", action: "set" }).controlId, "orgasm-controller");
   assert.equal(Controls.classifyCommand("invalid command"), null);
+
+  // Multi-overlay and orgasm-controller records stay active when any of
+  // their independent parts are enabled.
+  assert.equal(Controls.effectiveEnabled("text-overlay", {
+    enabled: false, overlays: [{ enabled: false }, { enabled: true }]
+  }, "set"), true);
+  assert.equal(Controls.effectiveEnabled("text-overlay", {
+    enabled: false, overlays: [{ enabled: false }]
+  }, "set"), false);
+  assert.equal(Controls.effectiveEnabled("orgasm-controller", {
+    lockEnabled: false, permissionMode: "ask-puppet", timer: { enabled: false }
+  }, "set"), true);
+  assert.equal(Controls.effectiveEnabled("orgasm-controller", {
+    lockEnabled: false, permissionMode: "none", timer: { enabled: false }
+  }, "set"), false);
+  assert.equal(Controls.effectiveEnabled("orgasm-controller", {
+    lockEnabled: true, permissionMode: "none", timer: { enabled: false }
+  }, "set"), true);
 
   // Sub side needs an active parent bond id.
   assert.equal(Controls.imposedRelationshipFor(store, "2", "1").ok, false);

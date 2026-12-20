@@ -408,11 +408,12 @@ test("Blindness UI applies, preserves and removes timers with honest statuses an
   assert.equal(ui.sent[2].payload.timer.id, firstTimerId, "visual mode change preserves the timer operation");
   assert.equal(ui.sent[2].payload.blackoutEnabled, true);
 
-  // Updating duration creates a new timer operation.
+  // Replacing the duration creates a new timer operation without removing blindness.
   timerToggle.checked = true;
   const durationButton = findAll(timerSection, node => node.tagName === "BUTTON" && node.textContent === "5m")[0];
   durationButton.click();
-  const updateButton = findAll(timerSection, node => node.tagName === "BUTTON" && node.textContent === "Update Timer")[0];
+  const updateButton = findAll(timerSection, node => node.tagName === "BUTTON" && node.textContent === "Set new duration")[0];
+  assert.ok(updateButton, "the active timer primary action is clearly renamed");
   updateButton.click();
   assert.equal(ui.sent.length, 4);
   assert.notEqual(ui.sent[3].payload.timer.id, firstTimerId);
@@ -1407,3 +1408,308 @@ test("Timed Blindness expiry does not interfere with Text Overlay, Watermark or 
   env.stop();
 });
 
+test("shared timer model accepts signed adjustments and rejects invalid deltas", () => {
+  const { timer: T } = createTimerWindow();
+  assert.equal(T.validateAdjustment(30000).ok, true);
+  assert.equal(T.validateAdjustment(-30000).ok, true);
+  assert.equal(T.validateAdjustment(0).ok, false);
+  assert.equal(T.validateAdjustment(1.5).ok, false);
+  assert.equal(T.validateAdjustment("30000").ok, false);
+  assert.equal(T.validateAdjustment(T.LIMITS.MAX_ADJUSTMENT_MS + 1).ok, false);
+  const withDelta = T.validateTimer({ enabled: true, id: "adjust-1", durationMs: 30000, preset: "classic", adjustMs: 60000 });
+  assert.equal(withDelta.ok, true);
+  assert.equal(withDelta.timer.adjustMs, 60000);
+  assert.equal(T.validateTimer({ enabled: true, id: "adjust-2", durationMs: 30000, preset: "classic", adjustMs: 0 }).ok, false);
+  assert.equal(T.sanitiseTimer({ enabled: true, id: "adjust-store", durationMs: 30000, preset: "minimal", adjustMs: 5000 }).adjustMs, undefined, "stored timer config never keeps a one-shot adjustment command");
+  assert.deepEqual(Array.from(T.ADJUSTMENT_PRESETS, item => item.label), ["+30 seconds", "+1 minute", "-30 seconds"]);
+});
+
+test("Puppet adjusts an active timer immediately without removing blindness and remains authoritative", async () => {
+  const env = createExecutorEnv();
+  const base = await startBlindnessTimer(env, {
+    visual: { blackoutEnabled: true, blackoutOpacity: 100 },
+    timer: { durationMs: 30000 }, timerId: "adjust-base"
+  });
+  assert.equal(base.reply.status, "ok");
+  const original = env.store.getImposedControl("2", "blindness");
+  const sessionId = original.payload.timerState.sessionId;
+  await env.advance(10000);
+  assert.equal(env.node("pc-blindness-timer").textContent, "00:20");
+
+  const increased = await env.send(commandFields("req-adjust-plus", 2, "op-adjust-plus", {
+    ...visualPayload({ blackoutEnabled: true, blackoutOpacity: 100 }),
+    timer: { enabled: true, id: "adjust-plus", durationMs: 30000, preset: "classic", adjustMs: 60000 }
+  }));
+  assert.equal(increased.status, "ok");
+  assert.equal(increased.result.timer.id, "adjust-plus");
+  assert.equal(increased.result.timer.adjustMs, undefined, "applied timer config does not retain the delta command");
+  assert.equal(increased.result.timerState.status, "active");
+  assert.equal(increased.result.timerState.sessionId, sessionId, "adjustment keeps the same blindness session");
+  assert.equal(increased.result.timerState.deadlineAt, env.wall() + 80000, "20s remaining plus 60s");
+  assert.equal(increased.result.timerState.remainingMs, 80000);
+  assert.ok(env.node("pc-blindness-blackout"), "blackout stays mounted while the timer changes");
+  assert.equal(env.node("pc-blindness-timer").textContent, "01:20");
+  assert.equal(env.store.getImposedControl("2", "blindness").payload.timerState.timerId, "adjust-plus");
+
+  await env.advance(30000);
+  assert.equal(env.store.getImposedControl("2", "blindness").enabled, true, "old deadline does not expire the adjusted timer");
+  assert.equal(env.node("pc-blindness-timer").textContent, "00:50");
+
+  const decreased = await env.send(commandFields("req-adjust-minus", 3, "op-adjust-minus", {
+    ...visualPayload({ blackoutEnabled: true, blackoutOpacity: 100 }),
+    timer: { enabled: true, id: "adjust-minus", durationMs: 80000, preset: "bold", adjustMs: -30000 }
+  }));
+  assert.equal(decreased.status, "ok");
+  assert.equal(decreased.result.timer.id, "adjust-minus");
+  assert.equal(decreased.result.timerState.deadlineAt, env.wall() + 20000, "50s remaining minus 30s");
+  assert.equal(decreased.result.timerState.remainingMs, 20000);
+  assert.equal(env.node("pc-blindness-timer").textContent, "00:20");
+  assert.ok(env.node("pc-blindness-blackout"), "decreasing the timer never removes blindness");
+  assert.equal(env.store.getImposedControl("2", "blindness").payload.timer.preset, "bold");
+
+  await env.advance(19000);
+  assert.equal(env.store.getImposedControl("2", "blindness").enabled, true);
+  await env.advance(1000);
+  const expired = env.store.getImposedControl("2", "blindness");
+  assert.equal(expired.enabled, false, "adjusted timer expires at its new deadline");
+  assert.equal(expired.payload.timerState.timerId, "adjust-minus");
+  assert.equal(env.node("pc-blindness-blackout"), null);
+  assert.equal(env.node("pc-blindness-timer"), null);
+  env.stop();
+});
+
+test("timer adjustment clamps at one second, rejects stale or missing timers and never restarts an ended session", async () => {
+  const env = createExecutorEnv();
+  const missing = await env.send(commandFields("req-missing", 1, "op-missing", {
+    ...visualPayload({ blurEnabled: true }),
+    timer: { enabled: true, id: "no-base", durationMs: 30000, preset: "classic", adjustMs: 30000 }
+  }));
+  assert.equal(missing.status, "error");
+  assert.equal(missing.error.code, "EXECUTION_ERROR");
+  assert.equal(env.store.getImposedControl("2", "blindness"), null, "a rejected adjustment does not apply blindness or a timer");
+
+  const started = await startBlindnessTimer(env, { visual: { blurEnabled: true }, timer: { durationMs: 10000 }, timerId: "clamp-base" });
+  assert.equal(started.reply.status, "ok");
+  const tooSmall = await env.send(commandFields("req-clamp", 2, "op-clamp", {
+    ...visualPayload({ blurEnabled: true }),
+    timer: { enabled: true, id: "clamp-next", durationMs: 10000, preset: "classic", adjustMs: -60000 }
+  }));
+  assert.equal(tooSmall.status, "ok");
+  assert.equal(tooSmall.result.timerState.durationMs, 1000, "an underflowing decrease clamps to one second instead of failing silently");
+  assert.equal(tooSmall.result.timerState.remainingMs, 1000);
+  assert.ok(env.node("pc-blindness-blur"));
+  const sameId = await env.send(commandFields("req-same-id", 3, "op-same-id", {
+    ...visualPayload({ blurEnabled: true }),
+    timer: { enabled: true, id: "clamp-next", durationMs: 1000, preset: "classic", adjustMs: 30000 }
+  }));
+  assert.equal(sameId.status, "error");
+  assert.equal(sameId.error.code, "EXECUTION_ERROR");
+  await env.advance(1000);
+  assert.equal(env.store.getImposedControl("2", "blindness").enabled, false);
+  const reuseEnded = await env.send(commandFields("req-reuse", 4, "op-reuse", {
+    ...visualPayload({ blurEnabled: true }),
+    timer: { enabled: true, id: "clamp-next", durationMs: 1000, preset: "classic", adjustMs: 30000 }
+  }));
+  assert.equal(reuseEnded.status, "error", "an ended timer ID cannot be reused by an adjustment");
+  assert.equal(env.store.getImposedControl("2", "blindness").enabled, false);
+  env.stop();
+});
+
+test("Blur timed blindness expires correctly and removes only its own overlays", async () => {
+  const env = createExecutorEnv();
+  const other = new FakeElement("div", env.doc); other.id = "pc-text-overlay";
+  env.documentElement.append(other);
+  const started = await startBlindnessTimer(env, {
+    visual: { blurEnabled: true, blurCoverage: "both", blurStrength: 70 },
+    timer: { durationMs: 5000, preset: "minimal" }, timerId: "blur-expire"
+  });
+  assert.equal(started.reply.status, "ok");
+  assert.ok(env.node("pc-blindness-blur"));
+  assert.ok(env.node("pc-blindness-timer"));
+  await env.advance(5000);
+  const record = env.store.getImposedControl("2", "blindness");
+  assert.equal(record.enabled, false);
+  assert.equal(record.payload.blurEnabled, false);
+  assert.equal(record.payload.timerState.status, "expired");
+  assert.equal(record.payload.timerState.timerId, "blur-expire");
+  assert.equal(record.payload.timerState.remainingMs, 0);
+  assert.equal(env.node("pc-blindness-blur"), null);
+  assert.equal(env.node("pc-blindness-timer"), null);
+  assert.ok(env.node("pc-text-overlay"), "unrelated overlays are untouched");
+  assert.ok(env.sent.some(packet => packet.kind === "presence" && packet.metadata?.blindnessTimer?.status === "expired"));
+  env.stop();
+});
+
+test("missed callbacks and wall-clock drift cannot leave blindness stuck: tick and blindness.get expire overdue timers", async () => {
+  const env = createExecutorEnv();
+  await startBlindnessTimer(env, { visual: { blackoutEnabled: true, blackoutOpacity: 100 }, timer: { durationMs: 10000 }, timerId: "wall-timer" });
+  // Simulate a suspended/throttled environment where wall time passed but
+  // the scheduled timeout has not fired yet.
+  await env.setWallClock(env.wall() + 11000);
+  const status = await env.send({ requestId: "probe-1", command: "blindness.get", payload: {} });
+  assert.equal(status.status, "ok");
+  assert.equal(status.result.timerState.status, "expired");
+  assert.equal(status.result.timerState.timerId, "wall-timer");
+  assert.equal(status.result.blurEnabled, false);
+  assert.equal(status.result.blackoutEnabled, false);
+  const record = env.store.getImposedControl("2", "blindness");
+  assert.equal(record.enabled, false);
+  assert.equal(record.payload.timerState.status, "expired");
+  assert.equal(env.node("pc-blindness-blackout"), null);
+  assert.equal(env.node("pc-blindness-timer"), null);
+  // A second status request stays expired and cannot resurrect the timer.
+  const again = await env.send({ requestId: "probe-2", command: "blindness.get", payload: {} });
+  assert.equal(again.status, "ok");
+  assert.equal(again.result.timerState.status, "expired");
+  assert.equal(env.store.getImposedControl("2", "blindness").enabled, false);
+  env.stop();
+});
+
+test("Blindness UI shows confirmed remaining time, adjusts immediately and probes the Puppet once at zero", () => {
+  const ui = createUiHarness();
+  const root = ui.root();
+  const timerSection = findAll(root, node => (node.className || "").includes("tb-section"))[0];
+  const timerStatus = findAll(timerSection, node => node.dataset && node.dataset.timerState)[0];
+  const enableBlur = findToggle(root, "Enable blur");
+  enableBlur.checked = true;
+  enableBlur.dispatch("change");
+  const timerToggle = findToggle(timerSection, "Enable timer");
+  timerToggle.checked = true;
+  timerToggle.dispatch("change");
+  findAll(timerSection, node => node.tagName === "BUTTON" && node.textContent === "1m")[0].click();
+  const applyButton = findAll(timerSection, node => node.tagName === "BUTTON" && node.textContent === "Apply Timer")[0];
+  applyButton.click();
+  assert.equal(ui.sent.length, 2);
+  const firstId = ui.sent[1].payload.timer.id;
+  ui.setRecord(makeRecord({ revision: 1, payload: { ...ui.sent[1].payload, timerState: { status: "active", timerId: firstId, deadlineAt: Date.now() + 60000, remainingMs: 60000, durationMs: 60000, sessionId: "s1", controlRevision: 1 } } }));
+  ui.emitResponse({ command: "blindness.set", from: "2", status: "ok", controlRevision: 1, result: { timer: ui.sent[1].payload.timer, timerState: { status: "active", timerId: firstId, deadlineAt: Date.now() + 60000, remainingMs: 60000, durationMs: 60000, sessionId: "s1", controlRevision: 1 } } });
+  assert.equal(timerStatus.dataset.timerState, "active");
+  assert.match(timerStatus.textContent, /remaining/i);
+  assert.ok(timerStatus.textContent.includes("01:00") || timerStatus.textContent.includes("00:59"), "countdown is anchored to Puppet-confirmed remaining time");
+
+  const plus = findAll(timerSection, node => node.tagName === "BUTTON" && node.textContent === "+30 seconds")[0];
+  assert.ok(plus && !plus.disabled, "+30 seconds adjustment is available for a confirmed active timer");
+  plus.click();
+  assert.equal(ui.sent.length, 3);
+  const plusTimer = ui.sent[2].payload.timer;
+  assert.equal(plusTimer.adjustMs, 30000);
+  assert.notEqual(plusTimer.id, firstId);
+  assert.equal(ui.sent[2].payload.blurEnabled, true, "adjustment preserves active blindness");
+  assert.equal(timerStatus.dataset.timerState, "updating");
+  ui.setRecord(makeRecord({ revision: 2, payload: { ...ui.sent[2].payload, timerState: { status: "active", timerId: plusTimer.id, deadlineAt: Date.now() + 90000, remainingMs: 90000, durationMs: 90000, sessionId: "s1", controlRevision: 2 } } }));
+  ui.emitResponse({ command: "blindness.set", from: "2", status: "ok", controlRevision: 2, result: { timer: { enabled: true, id: plusTimer.id, durationMs: 90000, preset: "classic", style: plusTimer.style }, timerState: { status: "active", timerId: plusTimer.id, deadlineAt: Date.now() + 90000, remainingMs: 90000, durationMs: 90000, sessionId: "s1", controlRevision: 2 } } });
+  assert.equal(timerStatus.dataset.timerState, "active");
+  assert.equal(ui.settings["2:timerPrefs"].durationMs, 90000, "confirmed adjusted duration is reflected locally");
+
+  const minus = findAll(timerSection, node => node.tagName === "BUTTON" && node.textContent === "-30 seconds")[0];
+  minus.click();
+  assert.equal(ui.sent.length, 4);
+  assert.equal(ui.sent[3].payload.timer.adjustMs, -30000);
+  const customInput = findAll(timerSection, node => node.tagName === "INPUT" && node.getAttribute("aria-label") === "Custom timer adjustment in seconds")[0];
+  const customButton = findAll(timerSection, node => node.tagName === "BUTTON" && node.textContent === "Apply adjustment")[0];
+  assert.ok(customInput && customButton);
+  // Another adjustment is blocked while the previous one awaits confirmation.
+  assert.equal(plus.disabled, true);
+  assert.equal(minus.disabled, true);
+
+  // Confirm the -30s adjustment, then send a custom +15s adjustment.
+  const thirdId = ui.sent[3].payload.timer.id;
+  ui.setRecord(makeRecord({ revision: 3, payload: { ...ui.sent[3].payload, timerState: { status: "active", timerId: thirdId, deadlineAt: Date.now() + 15000, remainingMs: 15000, durationMs: 15000, sessionId: "s1", controlRevision: 3 } } }));
+  ui.emitResponse({ command: "blindness.set", from: "2", status: "ok", controlRevision: 3, result: { timer: { enabled: true, id: thirdId, durationMs: 15000, preset: "classic", style: ui.sent[3].payload.timer.style }, timerState: { status: "active", timerId: thirdId, deadlineAt: Date.now() + 15000, remainingMs: 15000, durationMs: 15000, sessionId: "s1", controlRevision: 3 } } });
+  assert.equal(timerStatus.dataset.timerState, "active");
+  customInput.value = "15";
+  customButton.click();
+  assert.equal(ui.sent.length, 5);
+  assert.equal(ui.sent[4].command, "blindness.set");
+  assert.equal(ui.sent[4].payload.timer.adjustMs, 15000);
+  const fourthId = ui.sent[4].payload.timer.id;
+  assert.equal(timerStatus.dataset.timerState, "updating");
+  ui.setRecord(makeRecord({ revision: 4, payload: { ...ui.sent[4].payload, timerState: { status: "active", timerId: fourthId, deadlineAt: Date.now() + 30000, remainingMs: 30000, durationMs: 30000, sessionId: "s1", controlRevision: 4 } } }));
+  ui.emitResponse({ command: "blindness.set", from: "2", status: "ok", controlRevision: 4, result: { timer: { enabled: true, id: fourthId, durationMs: 30000, preset: "classic", style: ui.sent[4].payload.timer.style }, timerState: { status: "active", timerId: fourthId, deadlineAt: Date.now() + 30000, remainingMs: 30000, durationMs: 30000, sessionId: "s1", controlRevision: 4 } } });
+  assert.equal(timerStatus.dataset.timerState, "active");
+
+  // Confirmed zero starts exactly one authoritative status request.
+  const zeroParticipant = { id: "2", label: "Alice", bonded: true, metadata: { blindnessTimer: { status: "active", timerId: fourthId, deadlineAt: Date.now(), remainingMs: 0, durationMs: 30000, sessionId: "s1", controlRevision: 5 } } };
+  ui.setParticipant(zeroParticipant);
+  ui.emitStatus(zeroParticipant);
+  const probes = ui.sent.filter(item => item.command === "blindness.get");
+  assert.equal(probes.length, 1, "the UI asks the Puppet once when the confirmed countdown reaches zero");
+  // Emit the same presence again: no second probe while one is pending.
+  ui.emitStatus(zeroParticipant);
+  assert.equal(ui.sent.filter(item => item.command === "blindness.get").length, 1);
+  ui.emitResponse({ command: "blindness.get", from: "2", status: "ok", result: { timer: null, timerState: { status: "expired", timerId: fourthId, sessionId: "s1", durationMs: 30000, deadlineAt: Date.now(), expiredAt: Date.now(), remainingMs: 0 } } });
+  assert.equal(timerStatus.dataset.timerState, "expired");
+  assert.match(timerStatus.textContent, /expired/i);
+
+  // Disconnected state disables adjustment controls and shows the honest status.
+  const offline = { id: "2", label: "Alice", bonded: false, metadata: {} };
+  ui.setParticipant(offline);
+  ui.emitStatus(offline);
+  assert.equal(timerStatus.dataset.timerState, "disconnected");
+  assert.equal(plus.disabled, true);
+  assert.equal(minus.disabled, true);
+  ui.cleanup();
+});
+
+
+test("Blindness UI accepts a newer active presence with a new timer ID before the response arrives", () => {
+  const ui = createUiHarness();
+  const root = ui.root();
+  const timerSection = findAll(root, node => (node.className || "").includes("tb-section"))[0];
+  const timerStatus = findAll(timerSection, node => node.dataset && node.dataset.timerState)[0];
+  const enableBlur = findToggle(root, "Enable blur");
+  enableBlur.checked = true;
+  enableBlur.dispatch("change");
+  const timerToggle = findToggle(timerSection, "Enable timer");
+  timerToggle.checked = true;
+  timerToggle.dispatch("change");
+  findAll(timerSection, node => node.tagName === "BUTTON" && node.textContent === "1m")[0].click();
+  findAll(timerSection, node => node.tagName === "BUTTON" && node.textContent === "Apply Timer")[0].click();
+  const firstId = ui.sent[1].payload.timer.id;
+  ui.setRecord(makeRecord({ revision: 1, payload: { ...ui.sent[1].payload, timerState: { status: "active", timerId: firstId, deadlineAt: Date.now() + 60000, remainingMs: 60000, durationMs: 60000, sessionId: "s1", controlRevision: 1 } } }));
+  ui.emitResponse({ command: "blindness.set", from: "2", status: "ok", controlRevision: 1, result: { timer: ui.sent[1].payload.timer, timerState: { status: "active", timerId: firstId, deadlineAt: Date.now() + 60000, remainingMs: 60000, durationMs: 60000, sessionId: "s1", controlRevision: 1 } } });
+  assert.equal(timerStatus.dataset.timerState, "active");
+
+  findAll(timerSection, node => node.tagName === "BUTTON" && node.textContent === "+30 seconds")[0].click();
+  const plusTimer = ui.sent[2].payload.timer;
+  assert.equal(timerStatus.dataset.timerState, "updating");
+
+  // Authoritative presence from revision 2 arrives before the response packet.
+  const newer = {
+    id: "2", label: "Alice", bonded: true,
+    metadata: { blindnessTimer: { status: "active", timerId: plusTimer.id, deadlineAt: Date.now() + 90000, remainingMs: 90000, durationMs: 90000, sessionId: "s1", controlRevision: 2 } }
+  };
+  ui.setParticipant(newer);
+  ui.emitStatus(newer);
+  assert.equal(timerStatus.dataset.timerState, "active", "newer presence with a new timer ID is accepted");
+  assert.match(timerStatus.textContent, /01:30|01:29/);
+  const plus = findAll(timerSection, node => node.tagName === "BUTTON" && node.textContent === "+30 seconds")[0];
+  assert.equal(plus.disabled, false, "pending marker clears once the authoritative timer presence arrives");
+
+  // Older presence for the previous timer ID cannot overwrite the newer state.
+  const stale = {
+    id: "2", label: "Alice", bonded: true,
+    metadata: { blindnessTimer: { status: "active", timerId: firstId, deadlineAt: Date.now() + 5000, remainingMs: 5000, durationMs: 60000, sessionId: "s1", controlRevision: 1 } }
+  };
+  ui.emitStatus(stale);
+  assert.equal(timerStatus.dataset.timerState, "active");
+  assert.doesNotMatch(timerStatus.textContent, /00:05/);
+  ui.cleanup();
+});
+
+test("blindness.get fails closed when verified tether storage or controls are unavailable", async () => {
+  const env = createExecutorEnv();
+  await startBlindnessTimer(env, { visual: { blurEnabled: true }, timer: { durationMs: 60000 }, timerId: "auth-timer" });
+  const savedControls = env.window.PuppetClientControls;
+  env.window.PuppetClientControls = null;
+  try {
+    const denied = await env.send({ requestId: "probe-no-controls", command: "blindness.get", payload: {} });
+    assert.equal(denied.status, "error");
+    assert.match(String(denied.error && denied.error.message || ""), /tether|unavailable|verified/i);
+  } finally {
+    env.window.PuppetClientControls = savedControls;
+  }
+  const ok = await env.send({ requestId: "probe-with-controls", command: "blindness.get", payload: {} });
+  assert.equal(ok.status, "ok");
+  env.stop();
+});

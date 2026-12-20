@@ -32,6 +32,12 @@ Run these with two accounts on a supported Bondage Club domain after installing 
 11. Check the game DOM for the panel, popup, overlays, watermark, chat input and logs at normal and narrow window sizes.
 12. Check browser console for the single `Puppet Client health:` summary and confirm it reports READY after login without exposing private data.
 13. Deliberately block or modify a game capability in a test account and confirm only the affected feature reports degraded/unsupported while unrelated features keep working.
+14. Text Overlay: activate three independent messages with different text, sizes, colours and positions; edit one, remove another, reload/reconnect both accounts, and confirm no duplicate elements and the saved library still loads.
+15. Watermark: move every slider, observe live value labels and preview changes (opacity, size, rotation, spacing, text, colour), resize the game window, apply and compare against the Puppet screen; reset to defaults.
+16. Safemode: toggle own Safemode ON/OFF, confirm state after reload; as permitted Puppeteer toggle it remotely; verify failed/rejected changes revert and that Safeword still releases immediately while Safemode/Dom block is active.
+17. Speech replacement: test Chance 50%, 0% and 100% rules plus Every 2nd/3rd through real room chat and Forced Speech; retry a failed send and confirm the same text is produced.
+18. Timed Blindness: apply Black and Blur with timers, use +30s/+1m/-30s/custom adjustments, confirm synchronized countdown, expiry removes both blindness and timer after Puppeteer disconnect, reload/reconnect does not restart expired timers, and Safeword/manual removal cleans up.
+19. Orgasm Controller with two accounts: verify Orgasm Lock actually blocks natural orgasm in game and reports unsupported if APIs are absent; Forced Orgasm shows Completed only when an orgasm starts; Automatic Timer start/pause/resume/stop/interval changes create no duplicate events and survive reload without bursts; test both Ask Puppet Before Orgasm and Puppet Asks Puppeteer popups, denial, timeout, cancellation, stale decisions and reconnect; confirm Safeword is never blocked.
 
 ## Honest reporting rule
 

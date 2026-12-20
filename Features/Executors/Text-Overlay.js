@@ -18,7 +18,11 @@
   const WATERMARK_Z = Number(LAYERS.WATERMARK) || 2147483200;
   const MAX_TEXT_CHARS = SHARED.MAX_TEXT_CHARS;
 
-  function validateCommand(payload) {
+  function clone(value) {
+    return value == null ? value : JSON.parse(JSON.stringify(value));
+  }
+
+  function validateSingleOverlay(payload) {
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
       throw new TypeError("Text Overlay settings must be an object.");
     }
@@ -55,10 +59,53 @@
     }
     // Advanced fields are optional; missing or invalid values get safe defaults.
     const next = SHARED.normaliseOverlay(payload);
-    if (!next) {
+    if (!next && payload.enabled) {
       throw new RangeError("Text Overlay settings exceed the safe message size.");
     }
     return next;
+  }
+
+  function validateCommand(payload) {
+    if (!payload || typeof payload !== "object") {
+      throw new TypeError("Text Overlay settings must be an object.");
+    }
+    if (Array.isArray(payload) || Object.prototype.hasOwnProperty.call(payload, "overlays")) {
+      if (!Array.isArray(payload.overlays)) {
+        throw new TypeError("Text Overlay messages must be a list.");
+      }
+      if (payload.overlays.length > SHARED.MAX_OVERLAYS) {
+        throw new RangeError("Text Overlay can show up to " + SHARED.MAX_OVERLAYS + " messages at once.");
+      }
+      const seen = new Set();
+      for (const item of payload.overlays) {
+        if (!item || typeof item !== "object" || Array.isArray(item)) {
+          throw new TypeError("Each Text Overlay message must be an object.");
+        }
+        if (!SHARED.validInstanceId(item.id)) {
+          throw new TypeError("Each Text Overlay message needs a valid stable ID.");
+        }
+        if (seen.has(item.id)) {
+          throw new TypeError("Text Overlay message IDs must be unique.");
+        }
+        seen.add(item.id);
+        if (item.enabled === false && !String(item.text || "").trim()) {
+          // Disabled empty placeholders are allowed in the list but never rendered.
+          continue;
+        }
+        validateSingleOverlay(item);
+      }
+      const state = SHARED.normaliseOverlayPayload(payload);
+      if (!state) {
+        throw new RangeError("Text Overlay settings exceed the safe message size.");
+      }
+      return state;
+    }
+    validateSingleOverlay(payload);
+    const state = SHARED.normaliseOverlayPayload(payload);
+    if (!state) {
+      throw new RangeError("Text Overlay settings exceed the safe message size.");
+    }
+    return state;
   }
 
   function validateWatermarkCommand(payload) {
@@ -116,11 +163,11 @@
           typeof accountStore.setFeatureState !== "function") {
         throw new Error("Puppet Client account storage must be ready before Text Overlay installs.");
       }
-      let state = SHARED.defaults();
+      let state = SHARED.buildOverlayState([]);
       let revision = 0;
       let closed = false;
       let layer = null;
-      let textNode = null;
+      const nodes = new Map();
       let watermark = SHARED.watermarkDefaults();
       let watermarkRevision = 0;
       let watermarkLayer = null;
@@ -134,7 +181,7 @@
         try {
           const stored = accountStore.getFeatureState("text-overlay");
           if (stored) {
-            state = SHARED.sanitiseOverlay(stored);
+            state = SHARED.sanitiseOverlayState(stored);
             if (Number.isSafeInteger(stored.revision) && stored.revision >= 0) revision = stored.revision;
           }
           const storedWatermark = accountStore.getFeatureState("text-overlay-watermark");
@@ -150,62 +197,99 @@
       }
 
       function snapshot() {
-        return { ...state, revision };
+        return { ...clone(state), overlays: clone(state.overlays), revision };
       }
 
       function save(next, nextRevision) {
         if (sharedControls) return;
         try {
-          accountStore.setFeatureState("text-overlay", { ...next, revision: nextRevision });
+          accountStore.setFeatureState("text-overlay", {
+            ...clone(next),
+            overlays: clone(next.overlays),
+            revision: nextRevision
+          });
         } catch (error) {
           throw new Error("Could not save Text Overlay to this Puppet account: " +
             (error && error.message ? error.message : "account synchronisation is unavailable."));
         }
       }
 
-      function render() {
-        if (closed || !state.enabled) {
-          removeOverlay();
-          return;
+      function ensureLayer() {
+        if (layer) return;
+        layer = document.createElement("div");
+        layer.id = "pc-text-overlay";
+        layer.setAttribute("aria-hidden", "true");
+        Object.assign(layer.style, {
+          position: "fixed",
+          inset: "0",
+          zIndex: String(TEXT_OVERLAY_Z),
+          pointerEvents: "none",
+          overflow: "hidden"
+        });
+        document.documentElement.appendChild(layer);
+      }
+
+      function removeNode(id) {
+        const node = nodes.get(id);
+        if (node) {
+          try { node.remove?.(); } catch {}
+          nodes.delete(id);
         }
-
-        if (!layer) {
-          layer = document.createElement("div");
-          layer.id = "pc-text-overlay";
-          layer.setAttribute("aria-hidden", "true");
-          Object.assign(layer.style, {
-            position: "fixed",
-            inset: "0",
-            zIndex: String(TEXT_OVERLAY_Z),
-            pointerEvents: "none",
-            overflow: "hidden"
-          });
-
-          textNode = document.createElement("div");
-          textNode.id = "pc-text-overlay-text";
-          textNode.style.position = "absolute";
-          layer.appendChild(textNode);
-          document.documentElement.appendChild(layer);
-        }
-
-        const { styles, coords } = SHARED.textStyles(state, ROOT.innerHeight || 900, 1);
-        Object.assign(textNode.style, styles);
-        textNode.textContent = state.text;
-        textNode.style.left = coords.x + "%";
-        textNode.style.top = coords.y + "%";
-        textNode.style.transform = "translate(" + coords.tx + "," + coords.ty + ")";
       }
 
       function removeOverlay() {
-        layer?.remove();
+        for (const id of [...nodes.keys()]) removeNode(id);
+        nodes.clear();
+        if (layer) {
+          try { layer.remove?.(); } catch {}
+        }
         layer = null;
-        textNode = null;
+      }
+
+      function isActiveOverlay(instance) {
+        return !!instance && instance.enabled === true && String(instance.text || "").trim().length > 0;
+      }
+
+      function render() {
+        const active = closed
+          ? []
+          : (state.overlays || []).filter(isActiveOverlay);
+        if (!active.length) {
+          removeOverlay();
+          return;
+        }
+        ensureLayer();
+        const activeIds = new Set(active.map(item => item.id));
+        for (const id of [...nodes.keys()]) {
+          if (!activeIds.has(id)) removeNode(id);
+        }
+        const viewportHeight = ROOT.innerHeight || 900;
+        for (const instance of active) {
+          let node = nodes.get(instance.id);
+          if (!node) {
+            node = document.createElement("div");
+            node.className = "pc-text-overlay-item";
+            node.id = instance.id === "primary" ? "pc-text-overlay-text" : "pc-text-overlay-text-" + instance.id;
+            node.setAttribute("data-overlay-id", instance.id);
+            node.setAttribute("aria-hidden", "true");
+            layer.appendChild(node);
+            nodes.set(instance.id, node);
+          }
+          const config = SHARED.sanitiseOverlay(instance);
+          const { styles, coords } = SHARED.textStyles(config, viewportHeight, 1);
+          Object.assign(node.style, styles);
+          node.textContent = instance.text;
+          node.style.left = coords.x + "%";
+          node.style.top = coords.y + "%";
+          node.style.transform = "translate(" + coords.tx + "," + coords.ty + ")";
+        }
       }
 
       function apply(next) {
         const nextRevision = revision + 1;
-        save(next, nextRevision);
-        state = next;
+        const normalised = SHARED.sanitiseOverlayState(next);
+        save(normalised, nextRevision);
+        state = normalised;
         revision = nextRevision;
         render();
         return snapshot();
@@ -284,7 +368,7 @@
 
       const unregisterClear = Puppet.registerCommand("textOverlay.clear", () => {
         if (closed) throw new Error("Text Overlay is unavailable.");
-        return apply(SHARED.defaults());
+        return apply(SHARED.buildOverlayState([]));
       }, { controlId: "text-overlay", action: "clear" });
 
       const unregisterGet = Puppet.registerCommand("textOverlay.get", () => snapshot(), {

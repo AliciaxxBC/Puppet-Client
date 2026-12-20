@@ -924,3 +924,388 @@ test("saved overlay rows are reused when status or pending state changes", () =>
   assert.equal(applyBefore.disabled, false);
   env.unmount();
 });
+
+function activeRows(env) {
+  const list = env.find(node => node.className === "lto-active-list");
+  return list.children.filter(node => node.className === "lto-active-row");
+}
+
+function activePreviewItems(env) {
+  const preview = env.find(node => node.className === "lto-active-preview");
+  return preview.children;
+}
+
+function rowButton(env, row, label) {
+  return collect(row).find(node => node.tagName === "BUTTON" && node.textContent === label);
+}
+
+function watermarkLabel(env, label) {
+  const input = env.byLabel(label);
+  assert.ok(input && input.parent, "watermark control not found: " + label);
+  return input.parent.children[0].children[1];
+}
+
+function selectByOption(env, optionValue) {
+  return env.find(node => node.tagName === "SELECT" &&
+    (node.children || []).some(child => child.value === optionValue));
+}
+
+test("executor renders multiple independent overlays with stable IDs, multi-line text, updates, removal and reload", () => {
+  const env = createExecutorHarness();
+  const one = { id: "msg-one", ...CORE_PAYLOAD, text: "First", position: "top-left", color: "#ff0000" };
+  const two = {
+    id: "msg-two", ...CORE_PAYLOAD, text: "Second line one\nSecond line two", position: "bottom-right",
+    color: "#00ff00", fontSize: 6, opacity: 70, weight: "bold", effect: "outline"
+  };
+  const result = env.set({ overlays: [one, two] });
+  assert.equal(result.enabled, true);
+  assert.equal(result.text, "First", "legacy top-level fields mirror the first instance");
+  assert.equal(result.overlays.length, 2);
+  const layer = env.layer();
+  assert.ok(layer);
+  assert.equal(layer.children.length, 2);
+  const firstNode = layer.children.find(node => node.id === "pc-text-overlay-text-msg-one");
+  const secondNode = layer.children.find(node => node.id === "pc-text-overlay-text-msg-two");
+  assert.ok(firstNode && secondNode, "each instance gets its own stable DOM node");
+  assert.equal(firstNode.textContent, "First");
+  assert.equal(secondNode.textContent, "Second line one\nSecond line two", "multiple lines inside one overlay are preserved");
+  assert.equal(firstNode.style.color, "#ff0000");
+  assert.equal(secondNode.style.opacity, "0.7");
+  assert.equal(secondNode.style.fontSize, "54px");
+  assert.equal(secondNode.style.whiteSpace, "pre-wrap");
+  assert.ok(secondNode.style.textShadow.includes("#000"));
+
+  // Updating one message reuses both nodes and never rebuilds the other.
+  env.set({ overlays: [one, { ...two, text: "Changed", color: "#0000ff" }] });
+  assert.equal(env.layer(), layer);
+  assert.equal(env.layer().children.length, 2);
+  assert.equal(env.layer().children.find(node => node.id === "pc-text-overlay-text-msg-one"), firstNode);
+  assert.equal(env.layer().children.find(node => node.id === "pc-text-overlay-text-msg-two"), secondNode);
+  assert.equal(firstNode.textContent, "First");
+  assert.equal(secondNode.textContent, "Changed");
+  assert.equal(secondNode.style.color, "#0000ff");
+
+  // Removing one message removes only that node.
+  env.set({ overlays: [{ ...two, text: "Changed", color: "#0000ff" }] });
+  assert.equal(env.layer().children.length, 1);
+  assert.equal(env.layer().children.find(node => node.id === "pc-text-overlay-text-msg-one"), undefined);
+  assert.equal(env.layer().children.find(node => node.id === "pc-text-overlay-text-msg-two"), secondNode);
+
+  // Invalid collections fail closed.
+  assert.throws(() => env.set({ overlays: [one, { ...two, id: "msg-one" }] }), /unique|Text Overlay|ID/i);
+  assert.throws(() => env.set({ overlays: [{ ...one, id: "bad id!" }] }), /ID|Text Overlay/i);
+  assert.throws(() => env.set({
+    overlays: Array.from({ length: 21 }, (_, index) => ({ ...one, id: "m" + index, text: "T" + index }))
+  }), /20|up to/i);
+
+  // Reload persists every instance; applying the same collection again does not duplicate DOM.
+  env.set({ overlays: [one, { ...two, text: "Changed", color: "#0000ff" }] });
+  const stored = plain(env.featureState.get("text-overlay"));
+  assert.equal(stored.overlays.length, 2);
+  env.cleanup();
+  const restored = createExecutorHarness({ stored: { "text-overlay": stored } });
+  assert.equal(restored.layer().children.length, 2);
+  assert.ok(restored.layer().children.find(node => node.id === "pc-text-overlay-text-msg-one"));
+  assert.ok(restored.layer().children.find(node => node.id === "pc-text-overlay-text-msg-two"));
+  assert.equal(restored.get().overlays.length, 2);
+  restored.set({ overlays: [one, { ...two, text: "Changed", color: "#0000ff" }] });
+  assert.equal(restored.layer().children.length, 2, "reconnect must not duplicate overlay nodes");
+  restored.cleanup();
+});
+
+test("control adds, edits and removes independent active messages with combined preview and overlap warning", () => {
+  const env = createControlHarness();
+  env.textInput().value = "First message";
+  env.textInput().dispatch("input");
+  env.button("Add message").click();
+  assert.equal(env.sent.length, 1);
+  assert.equal(env.sent[0].command, "textOverlay.set");
+  let payload = env.sent[0].payload;
+  assert.equal(payload.enabled, true);
+  assert.equal(payload.overlays.length, 1);
+  const firstId = payload.overlays[0].id;
+  assert.equal(payload.overlays[0].text, "First message");
+  env.response(env.sent[0].requestId, payload);
+  assert.equal(activeRows(env).length, 1);
+  assert.equal(activePreviewItems(env).length, 1);
+  assert.equal(env.find(node => node.className === "lto-overlap-warning").hidden, true);
+
+  // A second message is added beside the first and auto-placed to avoid accidental overlap.
+  env.textInput().value = "Second message";
+  env.textInput().dispatch("input");
+  env.button("Add message").click();
+  assert.equal(env.sent.length, 2);
+  payload = env.sent[1].payload;
+  assert.equal(payload.overlays.length, 2);
+  assert.equal(payload.overlays[0].text, "First message");
+  assert.equal(payload.overlays[1].text, "Second message");
+  const secondId = payload.overlays[1].id;
+  assert.notEqual(secondId, firstId);
+  assert.notEqual(payload.overlays[1].position, payload.overlays[0].position,
+    "default same-position add is moved to a free anchor instead of overlapping");
+  env.response(env.sent[1].requestId, payload);
+  assert.equal(activeRows(env).length, 2);
+  assert.equal(activePreviewItems(env).length, 2);
+  const warning = env.find(node => node.className === "lto-overlap-warning");
+  assert.equal(warning.hidden, true);
+
+  // Edit only the second message; the combined preview updates while typing.
+  const secondRow = activeRows(env).find(row => row.getAttribute("data-overlay-id") === secondId);
+  rowButton(env, secondRow, "Edit").click();
+  assert.equal(env.textInput().value, "Second message");
+  env.textInput().value = "Second edited";
+  env.textInput().dispatch("input");
+  assert.equal(activePreviewItems(env).find(item => item.getAttribute("data-overlay-id") === secondId).textContent,
+    "Second edited");
+  const opacity = env.byLabel("Text opacity");
+  opacity.value = "40";
+  opacity.dispatch("input");
+  // Deliberately place it on the same anchor as the first: overlap is allowed
+  // only after the user changes the placement explicitly.
+  const positionSelect = selectByOption(env, "top-left");
+  positionSelect.value = payload.overlays[0].position;
+  positionSelect.dispatch("change");
+  env.button("Update message").click();
+  assert.equal(env.sent.length, 3);
+  payload = env.sent[2].payload;
+  assert.equal(payload.overlays.length, 2);
+  assert.equal(payload.overlays[0].text, "First message");
+  assert.equal(payload.overlays[1].text, "Second edited");
+  assert.equal(payload.overlays[1].opacity, 40);
+  env.response(env.sent[2].requestId, payload);
+  assert.equal(activeRows(env).length, 2);
+  assert.equal(warning.hidden, false);
+  assert.ok(warning.textContent.includes("overlap"));
+
+  // Removing the first message leaves the edited second message intact.
+  const firstRow = activeRows(env).find(row => row.getAttribute("data-overlay-id") === firstId);
+  rowButton(env, firstRow, "Remove").click();
+  assert.equal(env.sent.length, 4);
+  payload = env.sent[3].payload;
+  assert.equal(payload.overlays.length, 1);
+  assert.equal(payload.overlays[0].id, secondId);
+  assert.equal(payload.overlays[0].text, "Second edited");
+  env.response(env.sent[3].requestId, payload);
+  assert.equal(activeRows(env).length, 1);
+  assert.equal(activeRows(env)[0].getAttribute("data-overlay-id"), secondId);
+  assert.equal(activePreviewItems(env).length, 1);
+  assert.equal(warning.hidden, true);
+  env.unmount();
+});
+
+test("control watermark sliders update labels and shared preview live, resize, send latest values and reset", () => {
+  const env = createControlHarness();
+  assert.equal(env.byLabel("Watermark opacity").value, "12");
+  assert.equal(watermarkLabel(env, "Watermark opacity").textContent, "12%");
+  env.button("Preview").click();
+  assert.equal(env.watermarkPreview().hidden, false);
+  const previewLayer = env.watermarkPreviewLayer();
+  assert.equal(previewLayer.style.backgroundSize, "112px 40px");
+  assert.equal(previewLayer.style.opacity, "0.12");
+
+  const text = env.byLabel("Watermark text");
+  text.value = "LIVE TEXT";
+  text.dispatch("input");
+  assert.ok(decodeURIComponent(previewLayer.style.backgroundImage).includes("LIVE TEXT"));
+  const opacity = env.byLabel("Watermark opacity");
+  opacity.value = "40";
+  opacity.dispatch("input");
+  assert.equal(watermarkLabel(env, "Watermark opacity").textContent, "40%", "value label updates while dragging");
+  assert.equal(previewLayer.style.opacity, "0.4");
+
+  const size = env.byLabel("Watermark text size");
+  size.value = "7.5";
+  size.dispatch("input");
+  assert.equal(watermarkLabel(env, "Watermark text size").textContent, "7.5%");
+  assert.ok(decodeURIComponent(previewLayer.style.backgroundImage).includes('font-size="13.5"'));
+
+  const angle = env.byLabel("Watermark angle");
+  angle.value = "-15";
+  angle.dispatch("input");
+  assert.equal(watermarkLabel(env, "Watermark angle").textContent, "-15°");
+  assert.ok(previewLayer.style.transform.includes("rotate(-15deg)"));
+
+  const spacingX = env.byLabel("Watermark horizontal spacing");
+  spacingX.value = "50";
+  spacingX.dispatch("input");
+  assert.equal(watermarkLabel(env, "Watermark horizontal spacing").textContent, "50%");
+  assert.equal(previewLayer.style.backgroundSize, "160px 40px", "horizontal spacing changes only tile width");
+  const spacingY = env.byLabel("Watermark vertical spacing");
+  spacingY.value = "25";
+  spacingY.dispatch("input");
+  assert.equal(watermarkLabel(env, "Watermark vertical spacing").textContent, "25%");
+  assert.equal(previewLayer.style.backgroundSize, "160px 45px", "vertical spacing changes only tile height");
+
+  const colour = env.find(node => node.getAttribute("aria-label") === "Watermark colour");
+  colour.value = "#ff00aa";
+  colour.dispatch("input");
+  assert.ok(decodeURIComponent(previewLayer.style.backgroundImage).includes('fill="#ff00aa"'));
+  const weight = env.byLabel("Watermark font weight");
+  weight.value = "normal";
+  weight.dispatch("change");
+  assert.ok(decodeURIComponent(previewLayer.style.backgroundImage).includes('font-weight="400"'));
+  const effect = env.byLabel("Watermark outline or shadow");
+  effect.value = "outline";
+  effect.dispatch("change");
+  assert.ok(decodeURIComponent(previewLayer.style.backgroundImage).includes("stroke="));
+  const offsetX = env.byLabel("Watermark horizontal position");
+  offsetX.value = "10";
+  offsetX.dispatch("input");
+  const offsetY = env.byLabel("Watermark vertical position");
+  offsetY.value = "-10";
+  offsetY.dispatch("input");
+  assert.equal(watermarkLabel(env, "Watermark horizontal position").textContent, "10%");
+  assert.equal(watermarkLabel(env, "Watermark vertical position").textContent, "-10%");
+  assert.equal(previewLayer.style.backgroundPosition, "32px -18px");
+  assert.equal(env.sent.length, 0, "preview and slider changes never send commands");
+
+  // Resizing the game window updates the preview with the same scaled maths.
+  const previewBox = env.watermarkPreview();
+  previewBox.clientWidth = 420;
+  previewBox.clientHeight = 236;
+  env.fireResize();
+  for (const frame of env.window.__frames.splice(0)) frame();
+  assert.equal(previewLayer.style.backgroundSize, "210px 59px", "preview recalculates for its real size");
+
+  // Rapid slider movement then Apply sends the final values, never an earlier one.
+  opacity.value = "55";
+  opacity.dispatch("input");
+  opacity.value = "33";
+  opacity.dispatch("input");
+  env.button("Activate on Puppet").click();
+  assert.equal(env.sent.length, 1);
+  const payload = env.sent[0].payload;
+  assert.equal(payload.enabled, true);
+  assert.equal(payload.text, "LIVE TEXT");
+  assert.equal(payload.color, "#ff00aa");
+  assert.equal(payload.fontSize, 7.5);
+  assert.equal(payload.opacity, 33);
+  assert.equal(payload.angle, -15);
+  assert.equal(payload.spacingX, 50);
+  assert.equal(payload.spacingY, 25);
+  assert.equal(payload.weight, "normal");
+  assert.equal(payload.effect, "outline");
+  assert.equal(payload.offsetX, 10);
+  assert.equal(payload.offsetY, -10);
+  env.response(env.sent[0].requestId, { ...payload });
+
+  // Reset restores defaults locally without sending another command.
+  env.button("Restore defaults").click();
+  assert.equal(env.byLabel("Watermark text").value, "");
+  assert.equal(env.byLabel("Watermark opacity").value, "12");
+  assert.equal(watermarkLabel(env, "Watermark opacity").textContent, "12%");
+  assert.equal(watermarkLabel(env, "Watermark angle").textContent, "-30°");
+  assert.ok(previewLayer.style.transform.includes("rotate(-30deg)"));
+  assert.equal(env.sent.length, 1);
+  env.unmount();
+});
+
+async function createOverlayRevisionEnv() {
+  const ownId = "1";
+  const puppeteerId = "2";
+  const player = { MemberNumber: 1, ExtensionSettings: {} };
+  const window = {
+    console,
+    Player: player,
+    localStorage: { getItem: () => null },
+    ServerPlayerExtensionSettingsSync() {},
+    innerWidth: 1600,
+    innerHeight: 900,
+    document: { createElement: tag => new FakeElement(tag), documentElement: new FakeElement("html") },
+    addEventListener() {},
+    removeEventListener() {},
+    setTimeout,
+    clearTimeout,
+    PuppetClientLayers: { TEXT_OVERLAY: 1234, WATERMARK: 1200 },
+    PuppetClientAccountStore: null
+  };
+  let moduleDefinition = null;
+  window.PuppetClientPuppetFeatures = {
+    registerModule(definition) { moduleDefinition = definition; return () => { moduleDefinition = null; }; }
+  };
+  const context = vm.createContext({ window, document: window.document, console, Date, Math, setTimeout, clearTimeout });
+  for (const file of [
+    "Core/Control-State.js", "Core/Storage.js", "Core/Puppet-Core.js",
+    "Features/Text-Overlay-Shared.js", "Features/Executors/Text-Overlay.js"
+  ]) {
+    vm.runInContext(fs.readFileSync(path.join(root, file), "utf8"), context, { filename: file });
+  }
+  const store = window.PuppetClientStorage.create(ownId);
+  window.PuppetClientAccountStore = store;
+  const rel = store.getRelationshipRecord();
+  rel.parent = { memberNumber: puppeteerId, bondId: "bond:r1" };
+  store.saveRelationshipRecord(rel);
+  assert.ok(moduleDefinition && moduleDefinition.id === "text-overlay");
+  const sent = [];
+  const puppet = window.PuppetClientPuppetCore.create({
+    id: ownId,
+    authorizePuppeteer: id => String(id) === puppeteerId
+  });
+  const cleanup = moduleDefinition.register(puppet);
+  let handler = null;
+  puppet.attachTransport({
+    subscribe(fn) { handler = fn; return () => { if (handler === fn) handler = null; }; },
+    send(packet) { sent.push(plain(packet)); return true; }
+  });
+  const layer = () => window.document.documentElement.children.find(node => node.id === "pc-text-overlay") || null;
+  return {
+    window, store, puppet, cleanup, layer, sent,
+    async send(fields) {
+      assert.ok(handler);
+      handler({
+        protocol: "PUPPET/1", version: 1, kind: "command",
+        from: puppeteerId, to: ownId, feature: "textOverlay", sentAt: Date.now(), ...fields
+      });
+      for (let i = 0; i < 8; i += 1) await new Promise(resolve => setImmediate(resolve));
+      return sent[sent.length - 1];
+    }
+  };
+}
+
+test("stale overlay commands cannot restore a removed message through the control revision gate", async () => {
+  const env = await createOverlayRevisionEnv();
+  const one = { id: "msg-one", ...CORE_PAYLOAD, text: "First" };
+  const two = { id: "msg-two", ...CORE_PAYLOAD, text: "Second", position: "top-left" };
+  const first = await env.send({
+    requestId: "req-1", command: "textOverlay.set", controlRevision: 1, operationId: "op-1",
+    payload: { overlays: [one, two] }
+  });
+  assert.equal(first.status, "ok", JSON.stringify(first.error));
+  assert.equal(env.layer().children.length, 2);
+  const removed = await env.send({
+    requestId: "req-2", command: "textOverlay.set", controlRevision: 2, operationId: "op-2",
+    payload: { overlays: [two] }
+  });
+  assert.equal(removed.status, "ok");
+  assert.equal(env.layer().children.length, 1);
+  assert.ok(env.layer().children.find(node => node.id === "pc-text-overlay-text-msg-two"));
+
+  const stale = await env.send({
+    requestId: "req-stale", command: "textOverlay.set", controlRevision: 1, operationId: "op-stale",
+    payload: { overlays: [one, two] }
+  });
+  assert.equal(stale.status, "error");
+  assert.equal(stale.error.code, "STALE_CONTROL_REVISION");
+  assert.equal(env.layer().children.length, 1, "stale command must not restore the removed message");
+  assert.equal(env.layer().children.find(node => node.id === "pc-text-overlay-text-msg-one"), undefined);
+  assert.equal(env.store.getImposedControl("2", "text-overlay").revision, 2);
+  env.cleanup();
+  env.puppet.stop();
+});
+
+test("control watermark keeps user edits when an unrelated remote sync reply arrives", () => {
+  const env = createControlHarness();
+  env.select({ id: "5", label: "Bob", bonded: true });
+  const overlayRequest = env.sent.find(item => item.command === "textOverlay.get");
+  assert.ok(overlayRequest);
+  env.response(overlayRequest.requestId, overlayResult({ enabled: false, text: "" }));
+  const watermarkRequest = env.sent.find(item => item.command === "textOverlay.watermark.get");
+  assert.ok(watermarkRequest, "watermark state request is sent after overlay sync");
+  const opacity = env.byLabel("Watermark opacity");
+  opacity.value = "65";
+  opacity.dispatch("input");
+  env.response(watermarkRequest.requestId, watermarkResult({ enabled: false, opacity: 12 }));
+  assert.equal(env.byLabel("Watermark opacity").value, "65", "sync reply must not overwrite edits made meanwhile");
+  assert.equal(watermarkLabel(env, "Watermark opacity").textContent, "65%");
+  env.unmount();
+});

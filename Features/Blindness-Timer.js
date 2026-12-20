@@ -13,8 +13,17 @@
     MAX_FONT_SIZE: 72,
     DEFAULT_FONT_SIZE: 28,
     MAX_SAVED_PRESETS: 12,
-    MAX_PRESET_NAME_CHARS: 24
+    MAX_PRESET_NAME_CHARS: 24,
+    ADJUST_STEP_MIN_MS: 1,
+    ADJUST_STEP_MAX_MS: 24 * 60 * 60 * 1000,
+    MAX_ADJUSTMENT_MS: 24 * 60 * 60 * 1000
   });
+
+  const ADJUSTMENT_PRESETS = Object.freeze([
+    Object.freeze({ id: "plus-30s", label: "+30 seconds", adjustMs: 30000 }),
+    Object.freeze({ id: "plus-1m", label: "+1 minute", adjustMs: 60000 }),
+    Object.freeze({ id: "minus-30s", label: "-30 seconds", adjustMs: -30000 })
+  ]);
 
   const POSITIONS = Object.freeze([
     "top-left", "top-center", "top-right",
@@ -148,6 +157,22 @@
     return { ok: true, durationMs: value };
   }
 
+  // A signed delta that changes the active timer without replacing blindness.
+  // Positive values add time, negative values remove time. Zero is rejected
+  // because an adjustment must actually change the timer.
+  function validateAdjustment(value) {
+    if (!Number.isFinite(value) || !Number.isInteger(value)) {
+      return { ok: false, error: "Timer adjustment must be a whole number of milliseconds." };
+    }
+    if (value === 0) {
+      return { ok: false, error: "Timer adjustment cannot be zero." };
+    }
+    if (Math.abs(value) > LIMITS.MAX_ADJUSTMENT_MS) {
+      return { ok: false, error: "Timer adjustment cannot exceed 24 hours." };
+    }
+    return { ok: true, adjustMs: value };
+  }
+
   // Strict validation for timer configuration from the Puppeteer.
   function validateTimer(input) {
     if (input === undefined || input === null) return { ok: true, errors: [], timer: null };
@@ -162,6 +187,12 @@
     if (!duration.ok) errors.push(duration.error);
     if (typeof input.preset !== "string" || !PRESET_NAMES.includes(input.preset)) {
       errors.push("Timer appearance preset is not supported.");
+    }
+    let adjustMs;
+    if (input.adjustMs !== undefined) {
+      const adjustment = validateAdjustment(input.adjustMs);
+      if (!adjustment.ok) errors.push(adjustment.error);
+      else adjustMs = adjustment.adjustMs;
     }
     let style = null;
     if (typeof input.preset === "string" && PRESET_NAMES.includes(input.preset)) {
@@ -183,7 +214,8 @@
         id: input.id,
         durationMs: duration.durationMs,
         preset: input.preset,
-        style
+        style,
+        ...(adjustMs !== undefined ? { adjustMs } : {})
       }
     };
   }
@@ -250,6 +282,8 @@
     presetStyle,
     validateStyle,
     validateDuration,
+    validateAdjustment,
+    ADJUSTMENT_PRESETS,
     validateTimer,
     sanitiseTimer,
     formatCountdown,

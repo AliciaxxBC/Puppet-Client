@@ -38,8 +38,6 @@
       const unregisterCommands = [];
       const operations = new Map();
       const recentFeedback = new Map();
-      const toastTimers = new Set();
-      let toastEl = null;
 
       function playerName() {
         try {
@@ -122,31 +120,6 @@
         }
       }
 
-      function showPuppetNotice(message) {
-        try {
-          const document = ROOT.document;
-          if (!document || !document.body || typeof document.createElement !== "function") return;
-          if (toastEl && typeof toastEl.remove === "function") toastEl.remove();
-          const node = document.createElement("div");
-          node.className = "pc-forced-speech-toast";
-          node.setAttribute("role", "status");
-          node.textContent = message;
-          node.style.cssText =
-            "position:fixed;right:18px;bottom:18px;z-index:2147483645;" +
-            "max-width:300px;padding:10px 12px;border-radius:8px;" +
-            "background:#161216;color:#f5edf2;border:1px solid #e85a9e;" +
-            "font:12px/1.45 sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.45)";
-          document.body.appendChild(node);
-          toastEl = node;
-          const timer = setTimeout(() => {
-            toastTimers.delete(timer);
-            if (toastEl === node && typeof node.remove === "function") node.remove();
-            if (toastEl === node) toastEl = null;
-          }, 4000);
-          toastTimers.add(timer);
-        } catch {}
-      }
-
       function setConfig(raw) {
         const validated = RULES.validateConfig(raw);
         if (!validated.ok) {
@@ -165,8 +138,8 @@
 
       const integration = Object.freeze({
         getConfig,
-        evaluate(text) {
-          return engine.evaluate(String(text == null ? "" : text));
+        evaluate(text, options) {
+          return engine.evaluate(String(text == null ? "" : text), options);
         }
       });
       ROOT.PuppetClientSpeechControlsIntegration = integration;
@@ -179,6 +152,13 @@
           if (!draft && typeof args?.[0] === "string") draft = args[0];
           if (!draft || !isOrdinaryChat(draft)) return next(args);
 
+          const counterSnapshot = typeof engine.snapshotCounters === "function"
+            ? engine.snapshotCounters() : null;
+          const restoreCounters = () => {
+            if (counterSnapshot && typeof engine.restoreCounters === "function") {
+              engine.restoreCounters(counterSnapshot);
+            }
+          };
           const outcome = engine.evaluate(draft);
           if (!outcome.ok) {
             // Keep the unsent message in the chat input. Returning true
@@ -192,11 +172,19 @@
             } else if (Array.isArray(args) && typeof args[0] === "string") {
               args[0] = outcome.output;
             } else {
+              restoreCounters();
               notify(RULES.feedbackFor("blocked-word", playerName()), draft);
               return true;
             }
           }
-          return next(args);
+          try {
+            return next(args);
+          } catch (error) {
+            // A failed send must not advance Every-N counters: the same
+            // message can then be retried with the unchanged transformation.
+            restoreCounters();
+            throw error;
+          }
         });
 
         unregisterCommands.push(Puppet.registerCommand("speech-controls.set", payload => setConfig(payload), {
@@ -287,17 +275,6 @@
             respond("error", null, { code: validated.code, message: validated.error });
             return;
           }
-          const outcome = engine.evaluate(validated.text);
-          if (!outcome.ok) {
-            // Forced Speech is rejected back to the Puppeteer without a
-            // room-visible rejection message.
-            respond("error", null, {
-              code: "SPEECH_REJECTED",
-              reason: outcome.reason,
-              message: RULES.feedbackFor(outcome.reason, playerName(), outcome.value)
-            });
-            return;
-          }
           if (typeof ROOT.ServerSend !== "function" ||
               !ROOT.Player || typeof ROOT.Player.MemberNumber !== "number") {
             respond("error", null, {
@@ -325,10 +302,34 @@
             });
             return;
           }
+          // Evaluate after relationship/environment checks, and restore the
+          // counters if the send throws, so a retried operation ID produces the
+          // same Every-N transformation and advances counters only once.
+          const counterSnapshot = typeof engine.snapshotCounters === "function"
+            ? engine.snapshotCounters() : null;
+          const restoreCounters = () => {
+            if (counterSnapshot && typeof engine.restoreCounters === "function") {
+              engine.restoreCounters(counterSnapshot);
+            }
+          };
+          // The operation ID is the deterministic seed: a retried transport
+          // delivery gets the same chance/every-N transformation.
+          const outcome = engine.evaluate(validated.text, { seed: operationId });
+          if (!outcome.ok) {
+            // Forced Speech is rejected back to the Puppeteer without a
+            // room-visible rejection message.
+            respond("error", null, {
+              code: "SPEECH_REJECTED",
+              reason: outcome.reason,
+              message: RULES.feedbackFor(outcome.reason, playerName(), outcome.value)
+            });
+            return;
+          }
           try {
             suppressed += 1;
             ROOT.ServerSend("ChatRoomChat", { Content: outcome.output, Type: "Chat" });
           } catch (error) {
+            restoreCounters();
             console.warn("[Puppet Client Speech Controls] Forced Speech send failed:", error);
             respond("error", null, {
               code: "SEND_FAILED",
@@ -349,7 +350,6 @@
           while (operations.size > MAX_OPERATIONS) {
             operations.delete(operations.keys().next().value);
           }
-          showPuppetNotice("Your Puppeteer used Forced Speech (" + operationId + ").");
           respond("ok", result, null);
         }, {}));
       } catch (error) {
@@ -365,10 +365,6 @@
         if (ROOT.PuppetClientSpeechControlsIntegration === integration) {
           delete ROOT.PuppetClientSpeechControlsIntegration;
         }
-        for (const timer of toastTimers) clearTimeout(timer);
-        toastTimers.clear();
-        if (toastEl && typeof toastEl.remove === "function") toastEl.remove();
-        toastEl = null;
         operations.clear();
         recentFeedback.clear();
         for (let index = hookRemovers.length - 1; index >= 0; index -= 1) {

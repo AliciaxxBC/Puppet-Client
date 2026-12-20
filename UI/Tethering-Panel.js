@@ -712,11 +712,37 @@
       container.appendChild(row);
     }
 
-    function renderSafetySection(permissionOn, permissionLocked, hasParent, forcedSpeechOn = true) {
+    function renderSafetySection(permissionOn, permissionLocked, hasParent, forcedSpeechOn = true, safemodeStatus = null) {
       const safety = section("Safety");
       safety.appendChild(make("p", "pc-tether-meta",
-        "Safeword is an emergency escape. It clears your tether and Dom Client block immediately, even if your Puppeteer is offline."));
+        "Safemode is your self-protection state and blocks new tether requests and accepts. Safeword is an emergency escape. It clears your tether and Dom Client block immediately, even if your Puppeteer is offline."));
       const actions = make("div", "pc-tether-safety");
+      const safemodeOn = !!(safemodeStatus && safemodeStatus.enabled === true);
+      const safemodeWrap = make("label", "pc-tether-perm pc-tether-safemode");
+      const safemodeToggle = make("input", "pc-toggle pc-tether-switch");
+      safemodeToggle.type = "checkbox";
+      safemodeToggle.id = "pc-tether-safemode-toggle";
+      safemodeToggle.checked = safemodeOn;
+      safemodeToggle.disabled = !ownIdNow();
+      safemodeToggle.setAttribute("aria-label", "Safemode");
+      safemodeToggle.title = "Turn your Safemode protection on or off.";
+      safemodeToggle.addEventListener("change", () => {
+        const next = safemodeToggle.checked === true;
+        const result = act({ type: "safemode", enabled: next }, {
+          title: next ? "Safemode enabled" : "Safemode disabled",
+          message: next
+            ? "Safemode protection is on. New tether requests and accepts are blocked."
+            : "Safemode protection is off.",
+          isError: false
+        });
+        if (!result) safemodeToggle.checked = safemodeOn;
+      });
+      const safemodePill = make("span",
+        "pc-pill pc-tether-status " + (safemodeOn ? "pc-pill--ok" : "pc-pill--muted"),
+        safemodeOn ? (safemodeStatus && safemodeStatus.overridden ? "On · override" : "On") : "Off");
+      safemodeWrap.append(safemodeToggle, make("span", "pc-tether-perm-label", "Safemode"), safemodePill);
+      actions.appendChild(safemodeWrap);
+
       const safeword = make("button", "pc-button pc-button--danger", "Safeword");
       safeword.type = "button";
       safeword.disabled = !hasParent;
@@ -886,7 +912,7 @@
 
       if (blocked) {
         // Only Puppet-side status, Puppeteer information and emergency safety remain.
-        mainView.appendChild(renderSafetySection(permissionOn, permissionLocked, !!record?.parent, record?.allowForcedSpeech !== false));
+        mainView.appendChild(renderSafetySection(permissionOn, permissionLocked, !!record?.parent, record?.allowForcedSpeech !== false, snapshot?.safemode));
         return;
       }
 
@@ -992,25 +1018,31 @@
         controlButtons.set(puppetId, view);
         actions.appendChild(view);
 
-        const safemodeOnButton = make("button", "pc-button", "Safemode On");
-        safemodeOnButton.type = "button";
-        safemodeOnButton.title = !safemodeAllowed
+        const safemodeWrap = make("label", "pc-tether-perm pc-tether-puppet-safemode");
+        const safemodeToggle = make("input", "pc-toggle pc-tether-switch");
+        safemodeToggle.type = "checkbox";
+        safemodeToggle.id = "pc-tether-puppet-safemode-" + puppetId;
+        safemodeToggle.checked = safemodeOn;
+        safemodeToggle.disabled = !connected || !safemodeAllowed || !!pending;
+        safemodeToggle.setAttribute("aria-label", "Safemode for " + name);
+        safemodeToggle.title = !safemodeAllowed
           ? "This Puppet has not allowed their Puppeteer to change Safemode."
-          : (!connected ? "Connect and verify this Puppet first." : "Turn this Puppet's Safemode on.");
-        safemodeOnButton.disabled = !connected || !safemodeAllowed || !!pending;
-        safemodeOnButton.addEventListener("click", () => {
-          act({ type: "puppet-safemode", puppetMemberNumber: Number(puppetId), enabled: true });
+          : (!connected
+            ? "Connect and verify this Puppet first."
+            : (safemodeOn
+              ? "Turn this Puppet's Safemode off."
+              : "Turn this Puppet's Safemode on."));
+        safemodeToggle.addEventListener("change", () => {
+          const next = safemodeToggle.checked === true;
+          const result = act({
+            type: "puppet-safemode",
+            puppetMemberNumber: Number(puppetId),
+            enabled: next
+          });
+          if (!result) safemodeToggle.checked = safemodeOn;
         });
-        const safemodeOffButton = make("button", "pc-button", "Safemode Off");
-        safemodeOffButton.type = "button";
-        safemodeOffButton.title = !safemodeAllowed
-          ? "This Puppet has not allowed their Puppeteer to change Safemode."
-          : (!connected ? "Connect and verify this Puppet first." : "Turn this Puppet's Safemode off.");
-        safemodeOffButton.disabled = !connected || !safemodeAllowed || !!pending;
-        safemodeOffButton.addEventListener("click", () => {
-          act({ type: "puppet-safemode", puppetMemberNumber: Number(puppetId), enabled: false });
-        });
-        actions.append(safemodeOnButton, safemodeOffButton);
+        safemodeWrap.append(safemodeToggle, make("span", "pc-tether-perm-label", "Safemode"));
+        actions.appendChild(safemodeWrap);
 
         const transfer = make("button", "pc-button", "Transfer Control");
         transfer.type = "button";
@@ -1152,7 +1184,7 @@
       }
 
       // Safety: always separate and always available while tethered.
-      mainView.appendChild(renderSafetySection(permissionOn, permissionLocked, !!record?.parent, record?.allowForcedSpeech !== false));
+      mainView.appendChild(renderSafetySection(permissionOn, permissionLocked, !!record?.parent, record?.allowForcedSpeech !== false, snapshot?.safemode));
       refreshControlButtons();
     }
 

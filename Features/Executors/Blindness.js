@@ -15,10 +15,10 @@
     register(Puppet){
       const validCoverage=v=>["room","chat","both"].includes(v)?v:"room";
       const clone=value=>{try{return value==null?value:JSON.parse(JSON.stringify(value));}catch{return null;}};
-      const setTimer=typeof ROOT.setTimeout==="function"?ROOT.setTimeout:(typeof setTimeout==="function"?setTimeout:null);
-      const clearTimer=typeof ROOT.clearTimeout==="function"?ROOT.clearTimeout:(typeof clearTimeout==="function"?clearTimeout:null);
-      const setTicker=typeof ROOT.setInterval==="function"?ROOT.setInterval:(typeof setInterval==="function"?setInterval:null);
-      const clearTicker=typeof ROOT.clearInterval==="function"?ROOT.clearInterval:(typeof clearInterval==="function"?clearInterval:null);
+      const setTimer=typeof ROOT.setTimeout==="function"?(fn,ms)=>ROOT.setTimeout(fn,ms):(typeof setTimeout==="function"?(fn,ms)=>setTimeout(fn,ms):null);
+      const clearTimer=typeof ROOT.clearTimeout==="function"?id=>ROOT.clearTimeout(id):(typeof clearTimeout==="function"?id=>clearTimeout(id):null);
+      const setTicker=typeof ROOT.setInterval==="function"?(fn,ms)=>ROOT.setInterval(fn,ms):(typeof setInterval==="function"?(fn,ms)=>setInterval(fn,ms):null);
+      const clearTicker=typeof ROOT.clearInterval==="function"?id=>ROOT.clearInterval(id):(typeof clearInterval==="function"?id=>clearInterval(id):null);
       let state={blurEnabled:false,blackoutEnabled:false,blurCoverage:"room",blackoutCoverage:"room",blurStrength:50,blackoutOpacity:100};
       let style=null,blurLayer=null,blackoutLayer=null,timerLayer=null,closed=false,unregister=null,stopPresence=null;
       let activeSessionId=null,activeTimer=null,lastTimerState=null;
@@ -56,11 +56,12 @@
       }
       function remainingMs(timer){
         if(!timer)return 0;
+        const wallRemaining=Math.max(0,timer.deadlineAt-Date.now());
         if(timer.monotonicDeadline!==null){
           const mono=nowMono();
-          if(mono!==null)return Math.max(0,timer.monotonicDeadline-mono);
+          if(mono!==null)return Math.max(0,Math.min(Math.max(0,timer.monotonicDeadline-mono),wallRemaining));
         }
-        return Math.max(0,timer.deadlineAt-Date.now());
+        return wallRemaining;
       }
       function getRegions(){
         const width=window.innerWidth,height=window.innerHeight,split=Math.round(width/2);
@@ -93,9 +94,11 @@
         timerLayer=null;
       }
       function unmount(){
-        window.removeEventListener("resize",render,true);
+        try{window.removeEventListener("resize",render,true);}catch(error){console.warn("[Puppet Client Blindness] Resize cleanup failed.",error);}
         removeTimerLayer();
-        blurLayer?.remove();blackoutLayer?.remove();style?.remove();
+        for(const node of [blurLayer,blackoutLayer,style]){
+          try{node?.remove?.();}catch(error){console.warn("[Puppet Client Blindness] Layer cleanup failed.",error);}
+        }
         blurLayer=blackoutLayer=style=null;
       }
       function clearTimerSchedules(){
@@ -153,17 +156,17 @@
           timerLayer=null;
         }
       }
-      function publicTimerState(){
+      function currentTimerState(){
         if(activeTimer){
-          return {status:"active",timerId:activeTimer.id,sessionId:activeTimer.sessionId,durationMs:activeTimer.config.durationMs,startedAt:activeTimer.startedAt,deadlineAt:activeTimer.deadlineAt,controlRevision:activeTimer.controlRevision};
+          return {status:"active",timerId:activeTimer.id,sessionId:activeTimer.sessionId,durationMs:activeTimer.config.durationMs,startedAt:activeTimer.startedAt,deadlineAt:activeTimer.deadlineAt,remainingMs:Math.max(0,Math.ceil(remainingMs(activeTimer))),controlRevision:activeTimer.controlRevision};
         }
         return lastTimerState?clone(lastTimerState):null;
       }
+      function publicTimerState(){
+        return currentTimerState();
+      }
       function persistedTimerState(){
-        if(activeTimer){
-          return {status:"active",timerId:activeTimer.id,sessionId:activeTimer.sessionId,durationMs:activeTimer.config.durationMs,startedAt:activeTimer.startedAt,deadlineAt:activeTimer.deadlineAt,controlRevision:activeTimer.controlRevision};
-        }
-        return lastTimerState?clone(lastTimerState):null;
+        return currentTimerState();
       }
       function announceTimer(puppeteerId){
         try{
@@ -266,9 +269,12 @@
           activeTimer=null;
           activeSessionId=null;
           const expiredAt=Date.now();
-          const timerState={status:"expired",timerId:timer.id,sessionId:timer.sessionId,durationMs:timer.config.durationMs,deadlineAt:timer.deadlineAt,expiredAt,reason:reason||"elapsed"};
+          const timerState={status:"expired",timerId:timer.id,sessionId:timer.sessionId,durationMs:timer.config.durationMs,deadlineAt:timer.deadlineAt,expiredAt,remainingMs:0,reason:reason||"elapsed"};
           lastTimerState=timerState;
           state={...state,blurEnabled:false,blackoutEnabled:false};
+          // Remove the effect and countdown independently so one DOM failure
+          // cannot leave blindness stuck after the deadline has elapsed.
+          try{render();}catch(error){console.warn("[Puppet Client Blindness] Timer expiry render cleanup failed.",error);}
           removeTimerLayer();
           unmount();
           try{Puppet.setControlApplied?.("blindness",false);}catch{}
@@ -335,7 +341,7 @@
         const config=recovery&&recovery.config;
         const timerId=config?config.id:null;
         const nextRevision=Number.isSafeInteger(context&&context.controlRevision)?context.controlRevision+1:null;
-        lastTimerState={status:"expired",timerId,sessionId:null,durationMs:config?config.durationMs:null,deadlineAt:Number.isFinite(recovery&&recovery.deadline)?recovery.deadline:null,expiredAt,reason:recovery?recovery.reason:"elapsed",...(nextRevision!==null?{controlRevision:nextRevision}:{})};
+        lastTimerState={status:"expired",timerId,sessionId:null,durationMs:config?config.durationMs:null,deadlineAt:Number.isFinite(recovery&&recovery.deadline)?recovery.deadline:null,expiredAt,remainingMs:0,reason:recovery?recovery.reason:"elapsed",...(nextRevision!==null?{controlRevision:nextRevision}:{})};
         const nextPayload={...state,timer:null,timerState:lastTimerState};
         writeControlPayload(context,nextPayload);
         context?.markControlInactive?.("timer-expired");
@@ -403,6 +409,17 @@
           return resultState();
         }
 
+        const isTimerAdjustment=!!(requestedTimer&&requestedTimer.adjustMs!==undefined);
+        if(isTimerAdjustment){
+          if(!activeTimer||!activeTimer.sessionId||!(previousState.blurEnabled||previousState.blackoutEnabled)){
+            throw new RangeError("There is no active Timed Blindness timer to adjust.");
+          }
+          if(activeTimer.sessionId!==activeSessionId)throw new RangeError("The active timer session is not valid.");
+          if(requestedTimer.id===activeTimer.id)throw new RangeError("A timer adjustment needs a fresh timer operation ID.");
+          if(isEndedTimerId(context,requestedTimer.id))throw new RangeError("This timer operation ID has already ended.");
+          if(remainingMs(activeTimer)<=0)throw new RangeError("The active timer has already reached zero.");
+        }
+
         const sessionContinues=!!activeSessionId&&(previousState.blurEnabled||previousState.blackoutEnabled);
         if(!sessionContinues){activeSessionId=newSessionId();lastTimerState=null;}
         const sessionId=activeSessionId;
@@ -411,6 +428,22 @@
 
         if(!requestedTimer){
           cancelActiveTimer("timer-disabled");
+          writeControlPayload(context,schemaPayload());
+          return resultState();
+        }
+        if(isTimerAdjustment){
+          // Adjust the remaining time without removing blindness. The Puppet
+          // is authoritative: it adds the validated delta to its own live
+          // remaining time, clamps it to the safe range, and starts a new
+          // timer operation with the same session association.
+          const currentRemaining=remainingMs(activeTimer);
+          const adjustedRemaining=Math.max(TIMER_MODEL.LIMITS.MIN_DURATION_MS,
+            Math.min(TIMER_MODEL.LIMITS.MAX_DURATION_MS,Math.round(currentRemaining+requestedTimer.adjustMs)));
+          const freshConfig={enabled:true,id:requestedTimer.id,durationMs:adjustedRemaining,preset:requestedTimer.preset,...(requestedTimer.style?{style:clone(requestedTimer.style)}:{})};
+          rememberTimerId(freshConfig.id);
+          const adjustedTimer=createTimer(freshConfig,sessionId,adjustedRemaining,adjustedRemaining,Date.now(),context&&context.controlRevision,context&&context.puppeteerId);
+          activeTimer=adjustedTimer;lastTimerState=null;
+          scheduleTimer(adjustedTimer);mountTimerOverlay(adjustedTimer);
           writeControlPayload(context,schemaPayload());
           return resultState();
         }
@@ -439,6 +472,18 @@
           blurStrength: 50, blackoutOpacity: 100
         }
       });
+      const unregisterGet=Puppet.registerCommand("blindness.get",(payload,context)=>{
+        const store=ROOT.PuppetClientAccountStore,Controls=ROOT.PuppetClientControls;
+        if(!store||!Controls||typeof Controls.imposedRelationshipFor!=="function"||!context||!context.puppeteerId){
+          throw new Error("The verified tether store is unavailable; timer status was not read.");
+        }
+        const relation=Controls.imposedRelationshipFor(store,context.puppeteerId,String(Puppet.id));
+        if(!relation.ok)throw new Error("Only the verified Puppeteer of an active tether can read timer status.");
+        // Authoritative catch-up: if the live timeout was throttled or missed,
+        // a status request still expires an overdue timer before replying.
+        if(activeTimer&&remainingMs(activeTimer)<=0){expireActiveTimer(activeTimer,"elapsed");}
+        return resultState();
+      },{controlId:"blindness",action:"get"});
       try{
         if(typeof Puppet.registerPresenceProvider==="function"){
           stopPresence=Puppet.registerPresenceProvider(()=>({blindnessTimer:publicTimerState()}));
@@ -449,6 +494,7 @@
         clearTimerSchedules();
         removeTimerLayer();
         unregister?.();
+        unregisterGet?.();
         stopPresence?.();
         unmount();
         try{Puppet.setControlApplied?.("blindness",false);}catch{}
