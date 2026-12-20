@@ -1002,7 +1002,6 @@
         child.controlRestriction = null;
         child.restrictionRevision = (Number.isSafeInteger(child.restrictionRevision) && child.restrictionRevision >= 0 ? child.restrictionRevision : 0) + 1;
         child.lastRestrictionOperationId = null;
-        parent.revision += 1;
         child.revision += 1;
         return success(state, { status: "restriction_cleared" });
       }
@@ -1258,10 +1257,9 @@
     }
     record.allowControlRestriction = enabledRaw;
     record.restrictionPermissionRevision = (Number.isSafeInteger(record.restrictionPermissionRevision) && record.restrictionPermissionRevision >= 0 ? record.restrictionPermissionRevision : 0) + 1;
+    // Only the Puppet's own record changes; the Puppeteer peer snapshot must
+    // keep the same revision as the Puppeteer's authoritative own record.
     record.revision += 1;
-    const parentId = record.parent && memberNumber(record.parent.memberNumber);
-    const parent = parentId ? state.accounts[parentId] : null;
-    if (parent) parent.revision += 1;
     return success(state, {
       allowControlRestriction: enabledRaw,
       restrictionPermissionRevision: record.restrictionPermissionRevision,
@@ -1325,8 +1323,9 @@
       };
       puppet.restrictionRevision = (puppet.restrictionRevision || 0) + 1;
       puppet.lastRestrictionOperationId = operationId;
+      // Do not bump the peer Puppeteer copy here: the Puppet is authoritative
+      // for its own restriction fields, and the Puppeteer's own record did not change.
       puppet.revision += 1;
-      puppeteer.revision += 1;
       return success(state, {
         changed: true,
         restriction: clone(puppet.controlRestriction),
@@ -1343,7 +1342,6 @@
       puppet.restrictionRevision = (puppet.restrictionRevision || 0) + 1;
       puppet.lastRestrictionOperationId = operationId;
       puppet.revision += 1;
-      puppeteer.revision += 1;
       return success(state, {
         changed: true,
         restriction: null,
@@ -1379,9 +1377,6 @@
     record.controlRestriction = null;
     record.restrictionRevision = (record.restrictionRevision || 0) + 1;
     record.revision += 1;
-    const parentId = record.parent && memberNumber(record.parent.memberNumber);
-    const parent = parentId ? state.accounts[parentId] : null;
-    if (parent && activeBond(state, parentId, actor)) parent.revision += 1;
     return success(state, {
       changed: true,
       released: true,

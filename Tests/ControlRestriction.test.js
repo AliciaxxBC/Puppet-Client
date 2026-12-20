@@ -852,13 +852,9 @@ test("Session reconnect/reload releases active restriction while keeping permiss
       baseRevision: oldRecord.restrictionRevision,
       bondId: oldRecord.parent.bondId
     }, 2_000_002);
-  // Either stale revision or duplicate/session rejection is acceptable; activation must fail or be non-mutating.
-  if (delayed.ok) {
-    assert.equal(delayed.state.accounts["2"].restrictionRevision,
-      restarted.session.getLocalRecord().restrictionRevision);
-  } else {
-    assert.equal(restarted.session.getUiSnapshot().restrictionActive, false);
-  }
+  assert.equal(delayed.ok, false, "old-session activation after reload is rejected");
+  assert.equal(delayed.code, "STALE_RESTRICTION_REVISION");
+  assert.equal(restarted.session.getUiSnapshot().restrictionActive, false);
 
   // A fresh request through the live session still works after reconnect.
   const request = fresh.session.handleAction({
@@ -1063,4 +1059,121 @@ test("Permission changes are rejected while a transfer transaction is pending", 
   allowed = must(Bond.requestSwap(allowed, "1", "2", now, "perm-swap-2",
     now - Bond.TRANSFER_CONFIRM_DELAY_MS));
   mustFail(Bond.setControlRestrictionPermission(allowed, "2", false, now + 1), "TRANSACTION_BUSY");
+});
+
+test("Two-session handshake, restriction release and Puppeteer Transfer Control complete without revision desync", () => {
+  const { env1, env2 } = createPair({ txId: "handshake-then-transfer" });
+  try {
+    env2.session.handleAction({ type: "restrictionPermission", enabled: true });
+    env2.exchange(env1);
+    assert.equal(env1.session.getUiSnapshot().restrictionPeers["2"].allowed, true);
+    assert.equal(env2.session.getWorld().accounts["1"].revision,
+      env1.session.getLocalRecord().revision,
+      "permission grant does not inflate the Puppet's copy of the Puppeteer record");
+
+    env1.session.handleAction({
+      type: "restrictPuppetControls", puppetMemberNumber: 2, enabled: true
+    });
+    env1.exchange(env2);
+    assert.equal(env2.session.getUiSnapshot().restrictionActive, true);
+    assert.equal(env2.session.getWorld().accounts["1"].revision,
+      env1.session.getLocalRecord().revision,
+      "restriction activation does not desynchronise peer revisions");
+
+    env1.session.handleAction({
+      type: "restrictPuppetControls", puppetMemberNumber: 2, enabled: false
+    });
+    env1.exchange(env2);
+    assert.equal(env2.session.getUiSnapshot().restrictionActive, false);
+    assert.equal(env2.session.getWorld().accounts["1"].revision,
+      env1.session.getLocalRecord().revision,
+      "restriction release does not desynchronise peer revisions");
+
+    const transfer = env1.session.handleAction({
+      type: "transfer", puppetMemberNumber: 2,
+      initiatedAt: env1.clock.now - Bond.TRANSFER_CONFIRM_DELAY_MS
+    });
+    assert.equal(transfer.ok, true, String(transfer.message || transfer.code || ""));
+    env1.exchange(env2);
+    const tx = Object.values(env2.session.getWorld().transactions).find(item =>
+      item.kind === "swap" && item.phase !== "cancelled" && item.phase !== "completed");
+    assert.ok(tx, "Puppet receives Transfer Control after permission/restriction use");
+    const accepted = env2.session.handleAction({ type: "accept", transactionId: tx.id });
+    assert.equal(accepted.ok, true, String(accepted.message || accepted.code || ""));
+    for (let round = 0; round < 8 && !env1.session.getLocalRecord().parent; round += 1) {
+      env2.exchange(env1);
+    }
+    assert.equal(env1.session.getLocalRecord().parent?.memberNumber, "2",
+      "Transfer Control completes after the handshake");
+    assert.ok(env2.session.getLocalRecord().children.some(child =>
+      String(child.memberNumber) === "1"));
+    assert.equal(env1.session.getLocalRecord().allowControlRestriction, false,
+      "transfer clears the old Puppet permission");
+    assert.equal(env1.session.getLocalRecord().controlRestriction, null);
+    assert.equal(env2.session.getLocalRecord().controlRestriction, null);
+    const freshRequest = env2.session.handleAction({
+      type: "restrictPuppetControls", puppetMemberNumber: 1, enabled: true
+    });
+    assert.equal(freshRequest.ok, false,
+      "new Puppeteer must obtain fresh explicit permission");
+  } finally {
+    env1.stop();
+    env2.stop();
+  }
+});
+
+test("Release persistence failure keeps runtime and authoritative restriction state consistent", () => {
+  const { env1, env2 } = createPair({ txId: "release-save-failure" });
+  try {
+    env2.session.handleAction({ type: "restrictionPermission", enabled: true });
+    env2.exchange(env1);
+    env1.session.handleAction({
+      type: "restrictPuppetControls", puppetMemberNumber: 2, enabled: true
+    });
+    env1.exchange(env2);
+    assert.equal(env2.session.getUiSnapshot().restrictionActive, true);
+    assert.equal(env2.controlsRestricted(), true);
+    env2.store.saveWorldRecords = () => { throw new Error("simulated storage failure"); };
+    const acksBefore = env2.sent.filter(item =>
+      item.packet.kind === "control-restriction-ack").length;
+    env1.session.handleAction({
+      type: "restrictPuppetControls", puppetMemberNumber: 2, enabled: false
+    });
+    env1.pump(env1, env2);
+    const acks = env2.sent.filter(item =>
+      item.packet.kind === "control-restriction-ack").slice(acksBefore);
+    assert.ok(acks.some(item => item.packet.accepted === false &&
+      item.packet.code === "PERSISTENCE_FAILED"), "release failure is rejected");
+    assert.equal(env2.session.getLocalRecord().controlRestriction?.active, true,
+      "active record remains authoritative after failed release save");
+    assert.equal(env2.session.getUiSnapshot().restrictionActive, true);
+    assert.equal(env2.controlsRestricted(), true,
+      "runtime controls still match the authoritative active record");
+  } finally {
+    env1.stop();
+    env2.stop();
+  }
+});
+
+test("Reconnect cleanup restores ordinary controls even if persistence fails", () => {
+  const { env1, env2 } = createPair({ txId: "reconnect-save-failure" });
+  try {
+    env2.session.handleAction({ type: "restrictionPermission", enabled: true });
+    env2.exchange(env1);
+    env1.session.handleAction({
+      type: "restrictPuppetControls", puppetMemberNumber: 2, enabled: true
+    });
+    env1.exchange(env2);
+    assert.equal(env2.controlsRestricted(), true);
+    env2.store.saveWorldRecords = () => { throw new Error("simulated storage failure"); };
+    env2.emitWindow("online");
+    assert.equal(env2.session.getLocalRecord().controlRestriction, null,
+      "reconnect releases the restriction in memory despite save failure");
+    assert.equal(env2.session.getUiSnapshot().restrictionActive, false);
+    assert.equal(env2.controlsRestricted(), false,
+      "ordinary controls are restored despite save failure");
+  } finally {
+    env1.stop();
+    env2.stop();
+  }
 });

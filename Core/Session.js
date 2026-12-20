@@ -257,6 +257,30 @@
       return active;
     }
 
+    // Local safety cleanup for disconnect/reconnect/reload/peer loss. The
+    // in-memory release and runtime restore happen even when persistence fails.
+    function releaseLocalControlRestriction() {
+      const record = localRecord();
+      if (!record || !record.controlRestriction ||
+          record.controlRestriction.active !== true) return false;
+      if (typeof Engine.releaseControlRestrictionLocal !== "function") return false;
+      try {
+        const cleared = Engine.releaseControlRestrictionLocal(world, ownId, now());
+        if (!cleared || !cleared.ok) return false;
+        world = cleared.state;
+        try { saveWorld(cleared.state); }
+        catch (error) {
+          console.warn("[Puppet Client] Control restriction release could not be persisted; local cleanup remains active.", error);
+          try { syncSealedState(); } catch {}
+          notifyChange();
+        }
+        return true;
+      } catch (error) {
+        console.warn("[Puppet Client] Local control restriction cleanup failed.", error);
+        return false;
+      }
+    }
+
     function puppetRestrictionState() {
       if (!world) return "disconnected";
       const record = localRecord();
@@ -1070,8 +1094,7 @@
         };
         restrictionFailure = null;
         saveWorld(result.state);
-        sendToPeer({
-          kind: "control-permission",
+                sendToPeer({ kind: "control-permission",
           puppet: ownId,
           enabled,
           permissionRevision,
@@ -1079,7 +1102,6 @@
           operationId,
           record: localRecord()
         }, parentId, true);
-        sendToPeer({ kind: "bond-sync", record: localRecord() }, parentId, true);
         if (changed) {
           logActivityLocal({
             type: "control-restriction-permission",
@@ -1671,7 +1693,7 @@
       } catch (error) {
         console.warn("[Puppet Client] Control restriction state could not be saved.", error);
         restrictionFailure = "The control restriction change could not be saved.";
-        try { applyRestrictionRuntime(false); } catch {}
+        syncRestrictionRuntime();
         sendControlRestrictionAck(sender, packet, false, {
           code: "PERSISTENCE_FAILED",
           message: "The control restriction change could not be saved on the Puppet."
@@ -1710,7 +1732,7 @@
         } catch (error) {
           console.warn("[Puppet Client] Control restriction rollback failed.", error);
         }
-        try { applyRestrictionRuntime(false); } catch {}
+        syncRestrictionRuntime();
         restrictionFailure = "The control restriction could not be applied.";
         sendControlRestrictionAck(sender, packet, false, {
           code: "ENFORCEMENT_FAILED",
@@ -1733,7 +1755,6 @@
       }
       restrictionFailure = null;
       sendControlRestrictionAck(sender, packet, true);
-      sendToPeer({ kind: "bond-sync", record: localRecord() }, sender, true);
       showStatus(requested ? "Controls restricted" : "Control restrictions released",
         requested
           ? "Your Puppeteer is now restricting your ordinary controls. Safeword remains available."
@@ -2378,11 +2399,7 @@
           const ownRecord = localRecord();
           const parentId = ownRecord?.parent && memberNumber(ownRecord.parent.memberNumber);
           if (parentId === peer) {
-            if (ownRecord.controlRestriction && ownRecord.controlRestriction.active === true &&
-                typeof Engine.releaseControlRestrictionLocal === "function") {
-              const cleared = Engine.releaseControlRestrictionLocal(world, ownId, current);
-              if (cleared && cleared.ok) { world = cleared.state; saveWorld(cleared.state); }
-            }
+            releaseLocalControlRestriction();
             if (pendingPermission) pendingPermission = null;
             restrictionFailure = null;
             syncRestrictionRuntime();
@@ -2496,10 +2513,8 @@
       if (world) {
         const ownRecord = localRecord();
         if (ownRecord && ownRecord.controlRestriction &&
-            ownRecord.controlRestriction.active === true &&
-            typeof Engine.releaseControlRestrictionLocal === "function") {
-          const cleared = Engine.releaseControlRestrictionLocal(world, ownId, now());
-          if (cleared && cleared.ok) { world = cleared.state; saveWorld(cleared.state); }
+            ownRecord.controlRestriction.active === true) {
+          releaseLocalControlRestriction();
           changed = true;
         }
       }
@@ -2534,10 +2549,8 @@
         }
         const ownRecord = localRecord();
         if (ownRecord && ownRecord.controlRestriction &&
-            ownRecord.controlRestriction.active === true &&
-            typeof Engine.releaseControlRestrictionLocal === "function") {
-          const cleared = Engine.releaseControlRestrictionLocal(world, ownId, now());
-          if (cleared && cleared.ok) { world = cleared.state; saveWorld(cleared.state); }
+            ownRecord.controlRestriction.active === true) {
+          releaseLocalControlRestriction();
         }
         restrictionFailure = null;
         syncRestrictionRuntime();
