@@ -26,7 +26,8 @@ Documentation can be stale. Check the source, `package.json` and `dist/manifest.
 ## When to use parallel agents
 
 - Small or single-file task: the lead does it directly. Do not spawn workers just to look busy.
-- Substantial feature: normally 3–5 workers plus the lead.
+- Substantial feature: the default team is 6 workers plus the lead when six independent work packages exist. Actively use all six. Do not restrict a substantial task to three or four workers without a clear reason.
+- If fewer than six independent work packages exist, use fewer agents. Do not create artificial work.
 - Very large task: up to 6 workers in one `spawn_agents` call, with extra batches where justified. Never exceed 20 running agents.
 - Spawn only independent work packages. If two packages need the same file, redesign the split or do those changes sequentially.
 - Never assign the same file to two concurrent agents.
@@ -41,7 +42,7 @@ Assign only the roles a task needs. One agent may cover several roles on a small
 3. **UI Specialist** — components, styling, interactions, dashboard and settings UI, consistency and accessibility.
 4. **Integration and Compatibility Specialist** — cross-module analysis, interface compatibility, dependency checks, regression investigation, fixes only in assigned files.
 5. **Testing and Quality Specialist** — unit, integration and regression tests, build checks, failure reproduction, coverage.
-6. **Independent Auditor** — read-only review of architecture, security, reliability, unintended behavior and requirement coverage. An auditor does not edit the files it reviews unless the lead explicitly reassigns it after the report.
+6. **Independent Auditor and Optimiser** — independent review of architecture, security, reliability, unintended behavior, requirement coverage and optimisation opportunities. It is read-only and does not edit the files it reviews unless the lead explicitly reassigns it after the report.
 
 ## Task protocol
 
@@ -148,8 +149,27 @@ For development tasks:
 - Do not claim per-agent worktree isolation. Agents share the same directory.
 - Inspect changed files before committing. Use meaningful commit messages.
 - Commit only when asked or when the task requires it.
-- Do not push, do not force-push, do not rewrite history.
-- Do not merge into `main` or deploy without explicit user approval.
+- Do not force-push or rewrite existing history.
+- The user has given standing approval for the automatic deployment rule below. It applies only to fully tested, completed feature work. Never push incomplete, untested or broken work.
+
+### Automatic deployment to main
+
+For substantial feature work, finish the task with these steps:
+
+1. Wait until every spawned agent has finished and returned its report.
+2. Integrate all completed changes and check that they are wired into the runtime.
+3. Run the full test suite (`npm test`) and the production build (`npm run build:bundles`, then `git diff --exit-code -- dist`).
+4. Perform an independent regression and quality review.
+5. Fix all issues and repeat validation until every required check passes.
+6. Update the relevant documentation, including `PROGRESS.md` and `AI_STATE.txt` where applicable.
+7. Review the complete `git diff`. Ensure no unrelated existing user changes are included.
+8. Commit the intended changes with a clear, descriptive message.
+9. Merge the task branch into `main` and push `main` to the GitHub repository (`origin`).
+10. Verify that remote `main` contains the new commit.
+
+- Do not stop after a local commit. Pushing tested, successful work to `main` is part of task completion.
+- Never discard unrelated user changes. Never force-push or rewrite history.
+- If a merge conflict, failing test, authentication problem, permission limit or other blocker prevents a safe push, stop and report the exact issue. Do not claim success.
 
 ## Testing and build checks
 
@@ -183,7 +203,7 @@ Every substantial task ends with these sections:
 3. **Files changed** — important modified and created files.
 4. **Architecture** — significant decisions and interfaces.
 5. **Testing** — exact commands and actual results, split into Passed / Failed / Not run / Blocked.
-6. **Git** — current branch, commit hash if committed, whether anything was pushed, whether `main` changed.
+6. **Git** — current branch, commit hash, confirmation that the push succeeded, confirmation that remote `main` contains the commit (or the exact blocker), and whether `main` changed.
 7. **Remaining work** — honest list of open problems.
 
 Never fabricate agent activity, test results, commits or deployment status.
