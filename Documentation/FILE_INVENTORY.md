@@ -15,31 +15,32 @@
 - `Core/Compatibility.js` — capability probes, safe calls, owned de-duplicated hooks with cleanup, bounded DOM waits and feature states.
 - `Core/Contracts.js` — documented internal module contracts, instance validation and structured missing-member errors.
 - `Core/Health.js` — privacy-safe startup/runtime health report, essential vs optional checks, concise non-spam summary.
-- `Core/Branding.js` — generated local branding data URI from the supplied root `puppetlogo.png` (exact PNG bytes).
+- `Core/Logo.js` — small eager 96×96 real logo PNG data URI (10,146-byte PNG) generated from `puppetlogo.png`; loaded in `runtime-1` before `Puppeteer-Core` so the first minimised control renders the real logo immediately.
+- `Core/Branding.js` — full generated local branding data URI from the supplied root `puppetlogo.png` (exact PNG bytes); deferred in `runtime-3` to upgrade logo elements when the UI bundle loads.
 - `puppetlogo.png` — authoritative supplied Puppet Client logo PNG at the repository root; retained unchanged.
-- `Core/Bond-Engine.js` — pure relationship state machine: immediate Yes, three-second Confirm/Transfer/Release gates, Safemode overrides, Puppet-owned `allowPuppeteerSafemode`, remote Safemode authority, Safeword, Swap/Transfer Control, Dom Client blocking and `allowForcedSpeech`.
-- `Core/Activity-Log.js` — shared DOM/SUB activity event schema, strict validation, readable descriptions, command labels and retention constants; observational only.
+- `Core/Bond-Engine.js` — pure relationship state machine: immediate Yes, three-second Confirm/Transfer/Release gates, Safeword, Swap/Transfer Control, Allow/Block Tether Requests, Dom Client blocking and reconnect reconciliation; legacy Safemode/Forced Speech permission fields are stripped on hydration.
+- `Core/Activity-Log.js` — shared DOM/SUB activity event schema, strict validation, readable descriptions, command labels and retention constants; observational only; removed Safemode/permission types are rejected and old entries pruned.
 - `Core/Control-State.js` — shared versioned control records, command classification, relationship ownership checks and control status facade.
-- `Core/Storage.js` — account-owned ExtensionSettings store (schema 3), additive migration from schema 1/2, unknown-field preservation, write verification/rollback, durable journal, bounded activity log, Safemode state, permissions, last-controlled peer and per-account control libraries.
+- `Core/Storage.js` — account-owned ExtensionSettings store (schema 3), additive migration from schema 1/2, unknown-field preservation, write verification/rollback, durable journal, bounded activity log, permissions/block lists, last-controlled peer and per-account control libraries; legacy Safemode/Forced Speech permission fields stripped safely.
 - `Core/Transport.js` — versioned `PUPPET/1` room/account-beep transport, supported protocol/version policy, accepted/rejected/malformed counters and server-envelope sender identity.
-- `Core/Session.js` — relationship protocol/session, peer verification, journal retry, Safemode expiry, permission actions, remembered-peer reconciliation, Safeword propagation and automatic reconciliation.
+- `Core/Session.js` — relationship protocol/session, peer verification, journal retry, remembered-peer reconciliation, Safeword propagation and automatic reconciliation; no Safemode expiry or permission actions.
 - `Core/Mod-SDK.js`, `Core/Vendor-Mod-SDK.js` — one SDK registration and bundled SDK dependency.
 - `Core/Puppeteer-Core.js`, `Core/Puppet-Core.js` — shared local runtime roles, panel, dashboard confirmation controls, remembered selection restoration, atomic `selectParticipantAndOpen`, shared design tokens and logo rendering.
 - `Core/Puppeteer-Features.js`, `Core/Puppet-Features.js` — feature composers with error isolation, status reporting and cleanup.
 
 ## UI and features
 
-- `UI/Tethering-Panel.js` — Tethering tab, Safety section, Safeword/Safemode controls, same-button countdowns, independent request popup and Open Control.
-- `UI/Control-Panel.js` — searchable controls workspace with Current Target panel and aligned feature grid; `getLibrary`/`setLibrary` keyed by control id.
+- `UI/Tethering-Panel.js` — Tethering tab, Safety section containing only Safeword, Block/Disable Tether Requests in their intended locations, same-button countdowns, independent request popup and Open Control; no Safemode or Forced Speech permission UI.
+- `UI/Control-Panel.js` — compact fixed Control top area (single title row, compact target row, search) above the independently scrollable searchable controls workspace; `getLibrary`/`setLibrary` keyed by control id.
 - `UI/Logs-Panel.js` — read-only Logs tab with strict per-pair history isolation and live Session updates.
-- `Features/Controls/` — nine control surfaces: Luck, Blindness (with Timed Blindness adjustments), Sedate, Speech Controls (neutral `word:replacementword` examples plus Chance/Every-N replacements), Text Overlay (multiple messages + Watermark), Orgasm Controller, Position Controller (25-position themed pose grid and Position Lock toggle), Type, Words.
-- `Features/Executors/` — local effects and command handlers, including Speech Controls enforcement on ordinary room chat and validated Forced Speech delivery, Timed Blindness adjustments/expiry, Orgasm Controller lock/forced/timer/permission workflow, and Position Controller real pose application, Position Lock enforcement (six owned hooks including native Safeword release) and persistence rollback.
+- `Features/Controls/` — nine control surfaces: Luck, Blindness (with Timed Blindness adjustments), Sedate, Speech Controls (neutral `word:replacementword` examples plus Chance/Every-N replacements), Text Overlay (multiple messages + Watermark), Orgasm Controller, Position Controller (compact independent six-arm/four-leg columns plus All Fours and Position Lock), Type, Words.
+- `Features/Executors/` — local effects and command handlers, including Speech Controls enforcement on ordinary room chat and active-tether-authorised Forced Speech delivery, Timed Blindness adjustments/expiry, Orgasm Controller lock/forced/timer/permission workflow, and Position Controller compact independent arm/leg/All Fours application, Position Lock enforcement (six owned hooks including native Safeword release) and persistence rollback.
 - `Features/Speech-Rules.js` — shared pure Speech Controls rules, validation, chance/every-N replacement selection and forced-speech validation.
 - `Features/Text-Overlay-Shared.js` — shared multi-instance overlay/watermark schema, validation, coordinates and style/SVG helpers shared by preview and renderer.
 - `Features/Blindness-Timer.js` — shared Timed Blindness validation, presets, adjustment bounds, countdown formatting and timer IDs.
 - `Features/Orgasm-Controller-Shared.js` — shared Orgasm Controller config/payload validation, request IDs and countdown formatting.
 - `Features/Orgasm-Request-Popup.js` — independent Puppeteer popup for `Puppet Asks Puppeteer` approval requests.
-- `Features/Position-Controller-Shared.js` — shared 25-position verified pose catalogue, strict payload/position validation, pose mapping helpers, labels and group ordering used by the Position Controller UI and executor.
+- `Features/Position-Controller-Shared.js` — shared compact Position model: six arm positions (`down`, `yoked`, `up`, `back`, `elbows`, `wrists`), four leg positions (`stand`, `closed`, `kneel`, `kneelspread`), combined All Fours, strict payload validation, legacy `positionId` migration and authoritative mapping helpers.
 - `Features/Controls/assets/` — Blindness preview images (not bundled).
 
 ## Build, tests and documentation
@@ -53,7 +54,7 @@
 - `Tests/Protocol.test.js` — old/new `PUPPET/1` compatibility, unsupported protocol/version, malformed packets, sender spoofing and limits.
 - `Tests/Health.test.js` — pre-login/account health, essential/optional failures and non-spam logging.
 - `Tests/FeatureRegression.test.js` — feature/test existence, fail-soft loading, isolated dependency failures and control registration.
-- `Tests/Bond-Engine.test.js`, `Tests/Connectivity.test.js`, `Tests/Persistence.test.js`, `Tests/Session-Reconcile.test.js`, `Tests/UI.test.js`, `Tests/Core-DomBlock.test.js`, `Tests/ActivityLog.test.js`, `Tests/Logs-UI.test.js`, `Tests/Layers.test.js`, `Tests/TextOverlay.test.js`, `Tests/ControlState.test.js`, `Tests/ControlPersistence.test.js`, `Tests/ControlSync.test.js`, `Tests/SpeakingEnforcement.test.js`, `Tests/SpeechRules.test.js`, `Tests/SpeechControls.test.js`, `Tests/TimedBlindness.test.js`, `Tests/Words.test.js`, `Tests/FeatureInstaller.test.js`, `Tests/OrgasmController.test.js`, `Tests/OrgasmUI.test.js`, `Tests/FeaturePolishIntegration.test.js`, `Tests/PositionController.test.js`, `Tests/PositionUI.test.js`, `Tests/PositionIntegration.test.js` — feature, subsystem and cross-feature regression coverage (34 test files, 345 tests).
+- `Tests/Bond-Engine.test.js`, `Tests/Connectivity.test.js`, `Tests/Persistence.test.js`, `Tests/Session-Reconcile.test.js`, `Tests/UI.test.js`, `Tests/Core-DomBlock.test.js`, `Tests/ActivityLog.test.js`, `Tests/Logs-UI.test.js`, `Tests/Layers.test.js`, `Tests/TextOverlay.test.js`, `Tests/ControlState.test.js`, `Tests/ControlPersistence.test.js`, `Tests/ControlSync.test.js`, `Tests/SpeakingEnforcement.test.js`, `Tests/SpeechRules.test.js`, `Tests/SpeechControls.test.js`, `Tests/TimedBlindness.test.js`, `Tests/Words.test.js`, `Tests/FeatureInstaller.test.js`, `Tests/OrgasmController.test.js`, `Tests/OrgasmUI.test.js`, `Tests/FeaturePolishIntegration.test.js`, `Tests/PositionController.test.js`, `Tests/PositionUI.test.js`, `Tests/PositionIntegration.test.js` — feature, subsystem and cross-feature regression coverage (34 test files, 344 tests).
 - `AI_STATE.txt` — compact source of truth for future agents.
 - `README.md`, `Documentation/PROJECT_SPEC.md`, `Documentation/TETHERING_SPEC.md`, `Documentation/VIOLENTMONKEY_LOADERS.md` — install, loader, architecture and feature documentation.
 - `Documentation/UPDATE-ARCHITECTURE.md` — ten compatibility boundaries, version concepts, failure taxonomy and recovery.

@@ -404,9 +404,8 @@
         "createWorld", "snapshot", "hydrateWorld", "activeBond", "requestBond", "acceptRequest",
         "confirmTransaction", "prepareTransaction", "finalizeTransaction", "releaseBond",
         "reconcileAll", "reconcilePair", "authorizeCommand", "receive", "emergencyRelease",
-        "getSafemode", "setSafemode", "setDomBlock", "canBlockDom"
-      ],
-      optionalMethods: ["setAllowForcedSpeech", "setAllowPuppeteerSafemode", "setPuppetSafemode"]
+        "setDomBlock", "canBlockDom"
+      ]
     },
     PuppetClientSession: {
       required: true,
@@ -838,7 +837,7 @@
 /* Puppet Client shared activity log schema.
  * Pure shared definitions used by Session, Storage validation and the UI.
  * Entries describe observable relationship events only. Nothing in this
- * module can change permissions, tethers, Safemode, Safeword or commands.
+ * module can change permissions, tethers, Safeword or commands.
  */
 (() => {
   "use strict";
@@ -855,7 +854,6 @@
     tether: "Tether",
     safety: "Safety",
     permission: "Permission",
-    safemode: "Safemode",
     connection: "Connection",
     control: "Control"
   });
@@ -910,26 +908,6 @@
     "dom-client-unblocked": {
       category: "safety",
       describe: (e, actor, subject) => actor + " unblocked the Dom Client for " + subject
-    },
-    "permission-granted": {
-      category: "permission",
-      describe: (e, actor, subject) => actor + " allowed " + subject + " to turn Safemode on and off"
-    },
-    "permission-revoked": {
-      category: "permission",
-      describe: (e, actor, subject) => actor + " revoked the Safemode permission for " + subject
-    },
-    "safemode-enabled": {
-      category: "safemode",
-      describe: (e, actor, subject) => "Safemode enabled by " + actor + (subject && subject !== actor ? " for " + subject : "")
-    },
-    "safemode-disabled": {
-      category: "safemode",
-      describe: (e, actor, subject) => "Safemode disabled by " + actor + (subject && subject !== actor ? " for " + subject : "")
-    },
-    "safemode-overridden": {
-      category: "safemode",
-      describe: (e, actor) => "Safemode override set by " + actor
     },
     "participant-connected": {
       category: "connection",
@@ -1461,8 +1439,6 @@
       sealedPuppets: [],
       blocked: false,
       domBlocked: null,
-      allowPuppeteerSafemode: false,
-      safemode: { enabled: false, override: null, highWater: 0 },
       allowRequests: true,
       blockedMembers: [],
       cooldowns: {},
@@ -1479,25 +1455,15 @@
         (value.at === undefined || Number.isFinite(value.at)));
   }
 
-  function validSafemode(value) {
-    if (value === undefined || value === null) return true;
-    if (!isObject(value)) return false;
-    if (value.enabled !== undefined && typeof value.enabled !== "boolean") return false;
-    if (value.highWater !== undefined &&
-        (typeof value.highWater !== "number" || !Number.isFinite(value.highWater))) return false;
-    if (value.override !== undefined && value.override !== null) {
-      if (!isObject(value.override)) return false;
-      if (value.override.mode === "permanent") return true;
-      if (value.override.mode === "temporary") {
-        return Number.isFinite(value.override.expiresAt);
-      }
-      return false;
-    }
-    return true;
-  }
+  const LEGACY_RELATIONSHIP_FIELDS = Object.freeze([
+    "allowPuppeteerSafemode", "allowForcedSpeech", "safemode"
+  ]);
 
-  function permissionLocked(record) {
-    return !!(isObject(record) && record.allowPuppeteerSafemode === true && record.domBlocked);
+  function stripLegacyRelationshipFields(record) {
+    if (!isObject(record)) return record;
+    const copy = clone(record);
+    for (const key of LEGACY_RELATIONSHIP_FIELDS) delete copy[key];
+    return copy;
   }
 
   function validRelationship(record, expectedMember) {
@@ -1510,11 +1476,6 @@
       Array.isArray(record.sealedPuppets) &&
       (record.blocked === undefined || typeof record.blocked === "boolean") &&
       validDomBlock(record.domBlocked) &&
-      (record.allowPuppeteerSafemode === undefined ||
-        typeof record.allowPuppeteerSafemode === "boolean") &&
-      (record.allowForcedSpeech === undefined ||
-        typeof record.allowForcedSpeech === "boolean") &&
-      validSafemode(record.safemode) &&
       (record.allowRequests === undefined || typeof record.allowRequests === "boolean") &&
       Array.isArray(record.blockedMembers) &&
       isObject(record.cooldowns) &&
@@ -1634,12 +1595,18 @@
       (entry.payload === undefined || isObject(entry.payload));
   }
 
+  const OBSOLETE_ACTIVITY_TYPES = new Set([
+    "safemode-enabled", "safemode-disabled", "safemode-overridden",
+    "permission-granted", "permission-revoked"
+  ]);
+
   function validActivityEntry(entry) {
     if (!isObject(entry)) return false;
     if (typeof entry.id !== "string" || !/^[A-Za-z0-9._:-]{1,160}$/.test(entry.id)) return false;
     if (typeof entry.ts !== "number" || !Number.isFinite(entry.ts) || entry.ts < 0) return false;
     if (typeof entry.type !== "string" || !/^[a-z][a-z0-9-]{0,60}$/.test(entry.type)) return false;
     if (typeof entry.category !== "string" || !/^[a-z][a-z0-9-]{0,40}$/.test(entry.category)) return false;
+    if (entry.category === "safemode" || OBSOLETE_ACTIVITY_TYPES.has(entry.type)) return false;
     if (!validMember(entry.puppeteer) || !validMember(entry.puppet) ||
         String(entry.puppeteer) === String(entry.puppet)) return false;
     const validActor = value => value === null || value === undefined || !!validMember(value);
@@ -1839,14 +1806,6 @@
       data.relationship.domBlocked = null;
       migrationChanged = true;
     }
-    if (data.relationship.allowPuppeteerSafemode === undefined) {
-      data.relationship.allowPuppeteerSafemode = false;
-      migrationChanged = true;
-    }
-    if (data.relationship.safemode === undefined) {
-      data.relationship.safemode = { enabled: false, override: null, highWater: 0 };
-      migrationChanged = true;
-    }
     if (data.lastControlledPeer === undefined) {
       data.lastControlledPeer = null;
       migrationChanged = true;
@@ -1856,8 +1815,19 @@
         peer.domBlocked = null;
         migrationChanged = true;
       }
-      if (peer && peer.allowPuppeteerSafemode === undefined) {
-        peer.allowPuppeteerSafemode = false;
+    }
+    // One-time cleanup of obsolete Safemode and Forced Speech permission fields.
+    // Unrelated settings, peers, controls, journal and logs stay untouched.
+    const cleanedOwn = stripLegacyRelationshipFields(data.relationship);
+    if (JSON.stringify(cleanedOwn) !== JSON.stringify(data.relationship)) {
+      data.relationship = cleanedOwn;
+      migrationChanged = true;
+    }
+    for (const [peerId, peer] of Object.entries(data.peers)) {
+      if (!isObject(peer)) continue;
+      const cleanedPeer = stripLegacyRelationshipFields(peer);
+      if (JSON.stringify(cleanedPeer) !== JSON.stringify(peer)) {
+        data.peers[peerId] = cleanedPeer;
         migrationChanged = true;
       }
     }
@@ -2035,20 +2005,12 @@
         if (!validRelationship(record, memberNumber)) {
           throw new TypeError("Relationship snapshot does not belong to this account or has an invalid shape.");
         }
-        if (permissionLocked(data.relationship) && record.domBlocked &&
-            record.allowPuppeteerSafemode !== true) {
-          throw new Error("Locked while your Safeword is blocked by your DOM.");
-        }
-        mutate(next => { next.relationship = clone(record); });
+        mutate(next => { next.relationship = stripLegacyRelationshipFields(record); });
         return true;
       },
       saveWorldRecords(ownRecord, peerRecords) {
         if (!validRelationship(ownRecord, memberNumber) || !Array.isArray(peerRecords)) {
           throw new TypeError("World snapshots are invalid or do not belong to this account.");
-        }
-        if (permissionLocked(data.relationship) && ownRecord.domBlocked &&
-            ownRecord.allowPuppeteerSafemode !== true) {
-          throw new Error("Locked while your Safeword is blocked by your DOM.");
         }
         const peers = {};
         for (const record of peerRecords) {
@@ -2056,10 +2018,10 @@
           if (!peer || peer === memberNumber || !validRelationship(record, peer)) {
             throw new TypeError("A peer world snapshot has an invalid identity or shape.");
           }
-          peers[peer] = clone(record);
+          peers[peer] = stripLegacyRelationshipFields(record);
         }
         mutate(next => {
-          next.relationship = clone(ownRecord);
+          next.relationship = stripLegacyRelationshipFields(ownRecord);
           next.peers = peers;
         });
         return true;
@@ -2073,7 +2035,7 @@
         if (!peer || peer === memberNumber || !validRelationship(record, peer)) {
           throw new TypeError("Peer snapshot has an invalid member number or account-record shape.");
         }
-        mutate(next => { next.peers[peer] = clone(record); });
+        mutate(next => { next.peers[peer] = stripLegacyRelationshipFields(record); });
         return true;
       },
       removePeerRecord(peerRaw) {
@@ -2421,6 +2383,21 @@
     maxControlHistory: MAX_CONTROL_HISTORY
   });
   console.info("[Puppet Client Storage] ExtensionSettings account store ready.");
+})();
+
+/* ===== Puppet Client source: Core/Logo.js ===== */
+/* Puppet Client early logo asset.
+ * Generated from the supplied root file puppetlogo.png (do not redesign).
+ * Small 96x96 optimized PNG data URI for immediate minimised-control and
+ * header rendering. Full Core/Branding.js remains deferred in runtime-3.
+ */
+(() => {
+  "use strict";
+  const ROOT = typeof window !== "undefined" ? window : globalThis;
+  ROOT.PuppetClientLogo = Object.freeze({
+    dataUri: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAACc3SURBVHhe7XwHdJvXleYfBEEQGI1oBEAUAiBINAIE2Hun2MXeiyg2SVQn1ShRUbOaJcuqrnGvcovieB0ntlMmxWnOZGayyYwnmWQndZLMTJJNNuP/o/899wGgKFhOdvesXBLec95hA8D37nf7ve/nuBVaoRVaoRVaoRVaoRVaoRVaoRVaoRVaoRV6G7qJ47gUjuPcHMdlchwXiS0fx3FWjuPkiW9Yof93snMc126UJN1cbgw+O5Ze//W9kYEf31a47ncfK9v+xqMVu4WnavcJl2vmhftKty6ey5/+/UKo/6drXTXfKjUErhglqps5jmuNAbZC/4eUoxTLDnQ5y75ya9G633+l64Lwy/FnhN9PfFL49zXPCv8y8KDwWucl4bONJ4XnG44IT9ctCM/WfVT4dOPNwldbzgivd9wt/Hvf48IfBp8RftnxkPD5ssPCEV//71bps16Wij44F9OUFUogDcdxM822/Ffvrdkp/GztM8Lvp/6b8Lc9dwjnSzcu9rsrEdI4oZMoIeZE4DjubZeI46CVKBBKcmAktQr3RmYWX191Qfhtw4PCSwX7hRZ9hOc47rmYZpg5jnNyHOfhOC4tto+/KjJIONHBTZntP/37vvuEP65/Ufh8+xlhnb8FdrkhzlRiGC1IODGknAQykRRykRSK6OLpK/0sE0l5+vsykNj7aNUYs3CsaAL3tu4R7mjfLRwuWiuMW6t/02sr++OO3AGcq9j0xvG8yV+NuGu/rBXLDv+la4qY47gdGwPtv/jhyBPCryafE04Xr0eG2rrENJJkmUjCGKwUyXhVdEEtkiFJLF9aGrGc1yz7mf4ef51UJEGRLYgn+0/it7tfwe/2vozXpx7F3w7chW90X1z8XtddwmNFO4WI3i3U2nKES2Wbhdc77xV+0vWwcDp3irdJtQ/HHPtfFFWtMke+9a3ue4TfTr8oLOSOQC2RLZmQGNOhFEn5KLNlxGBeI1ZAK1ZAL1bBIFbDKEmCUZyEZLbU7Hv6Hf2cxEU/zyzTYEfZMLYVDuBg5The6LoFX2o+g0s50zgVHsPBwAAeKZnDQ/mbIeXE7D2kZSNp1fhu613Cr1ofEybs1b/gOG514iHejyQScdyJW/KmhMXpV4QHKnfBJE1asttkVojxJOlqMZNyXidW8gaxik8Wq2lBK1JCxkkg4UQxcySGjJNCwUkh56RR88RJ4NGkYn/FBL655j4813gzZpxNqNQG4JAbMRNuw2ebT2B/Zj92+7uxNWM1f2vOOC5kjb/FdG12N+P37ZeFE/5hgeO4wcQDvZ/IFFBYXn6t7S7hZ8NPCbUp4eUSz8uZmZES45m068RKJInkxExewomZXdeJVQjp3BjLasE9nfvwQMd+HK1Zhw35XViT1YTJ8GrsrxjH5d6j+M6Gx/Gd0QfxUMkOfNQzwM97ezAf6MFWbxvMUg2qU8L4ePUCtgc6sM3Xxk94GnAxbx26TflxgYj7HT5dbsI/VJ4RDrq7FzmOK0s82PuBgg3myA/+58gnhU+tOk4mhR1SKhLzxHyy8UzqRcR8BU8mhKQ4XW1DX+YqHKiaxANtC3h55CK+M/0ofrDuMv52zcfw6sBFfHP4Tnxt9C58dfh2fLn3PF5qvwWXa/fi1uwJ7PX08fO+fn4+0Mfv8nXx231t/HZ/B7b429n/H3VV4t6iLSDmb/C1YNrXhFPBEchFEqYBBEIcCNrns+E5od9U+GOO49SJB3wvU+GArexXwtqXhFO5k0vqTc5xGfOZ8yT7TjaczEt/oA7f3/wMvjHyMXy+5yyuNBzCveXbcbF4BvuCfei3l2HCWYdb86bxSPUeXCrehINZg1gI9bG/7w32Ym+wn58P9vM7g93YGeji5/ydPEn8QtYg/Eob28u58ATmQ72M+WOeOhwPjaBInX4NAHEQFGIpf9o7LHjlKecTD/lepbwRe8V/CmteFma9UakTcSJiPk/hYlzyiflk65Mlaig5KfxaB3605Vk8UDGLE5E1uC1vErflT+FM4TR6HWWoc+XhePUMXltzP7699gE8vmofThRO4EDOEPZF+jEf6sOeUC/mw73YHe7Frqwe7CIQQj3YE+7HtLuJgU37aUjOwh3567HWW48N/hYcyh7GsK08EYA34iDYpbrF1uTsNz7EfYhyhvc0udotBb8Qxj8rbPG2ssOKl5i/XPJlvJbMjkTN68jBiqT4wtpLuNJ8BCdy12JHqBtD7ip0pBYjR5+Ozbk9+OH25/Dd6cfwSM0exrAD2YM4lDuM/dlD2Jc9gAPZQ9gfGcTeSD/7mb7OR/pxKG8Ua9Lr4JGxUJctg1iBC1mTWO9vRoMtF52OEpRoM5b8QOIiEBwf0QsGsYJKHO9Zkuep0v5eGH1R2B/s/xPMZ2aHohwWWlIEcn/rPL7YfwGnCicZ06RiZo/ZKrEG8Zudn8bHyrfhWO4anCmexrmS9ThbvB7nijfgbMl6nCgYx55IL3Zm9eBw7ggO54zgUM4wDuWO4GThBMIa19LnxfaF85Fx1Fuyccjfh0uhaZzOHIFWIr8uADEQKCL6B47jPph48PcEaT8kf+LnHQ8LjxbNxc3OksOlaCdudhjzJWpoxEoWUt7RtAOvjd6D0/kTDAC7YikThlgkwqtr7sZzzTfjXPF63F6+GfPZ/Vjnb8aAuwoN1jxEdG5Y5XoENA7sDffjRP5aHC9Yi2P5YwyYYwVroZeqmHmJfy453APpPdhPPsPXRfvEOmcdbvYPsNfFwtKliCi2BKlI/DvK4hPP/l6gtc+W7RX+ue2exXhMTYci6Y+GmsT8qNmh+F4jkkMpluHR9oP4xtBdOF+8ARdKZ+BVR51kXEqHgqvwo3VP4ULxRjxaswdN9mi4uIwpS9/7kuy4t2qWacex/LU4VTSFMyXrcKxwnGXGXqUVRzKHUar1wShRo0Lnx9nIOMp0XvaZ6XIz7o9sYp9HwqMSy2CX6hFWOjBgKsHDmZvwUHCjIOa404mHf7fJMuas+g9h5EXBp7Kww7BkKWp6opkti/MVvC6WXFF8/1TXzfjm4F24r2IOp4vXIVVphFgkhldlxWpbEbI0Lnx28DxeaDnBIp6b88eWwKGVLFVBI5Ff87ticwC3V25hpujW4mlcLN+MM6XrYZCqYZHqsNPXiY+X7cXzZfsx7+5EmykfjxfPYthRhUdyNqPJmM0AINOplyhRrPGg21SI9uQ8lCZ58A9lpxY32VaRKSpIZMK7RgaJ+vIfep8U9gd62OYlzO4z08MyXCorUKwfDTc1EHMcthb3419nnsVjtXtxonASVpke5cmZ2OBpxnxmL9pTCjGcWc+k/8GqXXiq4SBCWhd0YjVcMgus0mRYpHr02kqxNb0V3dYSVBqDSJOZkCLTojolgo9VzOLOim24t2oOwSQHVJwMYk7MIiGP3AKTJIlpWVBlx9NFe1ClCzAQSVskIjHL0hM0De2GXLxefl5Il5m+nsiHd4tKzkUmhR+33bdIakubllxNtJgm0O+oxEBlAyohWGR6/PeZx/FK+224s3IWcrEU2Ro3zuVvwK5gDxpTcpj5+vzIJXyu6xzTgEl/M3TiJOSovMhWefhstZfPUqbDITOj2hDG+rQmTLhWIUedxhhlkCXhhdYTjPlP1C2g21XOkjyrRAe9WMn2EWMwWw26LAYGaSZpLgkQnYM0gRaF0XEgHsvasnjRt5a0oDeRGe84pcvNrwh9V4ROa0HU9Cyz+8TEsNaNi6t34R+3PoXvb7uCQ5VT2FM6ih9PP4MHa/bAJNOw9xEIIY1rqTi3NqsFP1v/cTzffAx3Vm+HUaIFMTxb5UFE7eHDai8fUXuQo/bBp3DBKjXzFqkJbpkNXpkDCpEMT7cfxoutJ/FI7Tyo4kqST1pAgYBPaUOrvRD7cofxSN1ePFi1Aw0puQyYGADsLNeCEAUgU27F98rOCDlKx3fe7Ygo72J4Svhew0WqlbCoZ5n0kwRh2lyLcWcDJr1NOFo+jZ2FQ/i76UfxYP1uVFhC2OJrxy15FI+3oMDgYfWaJIkcrw7fhS92nseLq29Btj4DaVIb8pMCKNBEV06Sj89W0/KCwKCVpfLwmUo375WlQidSo9Dkxw8mHmcacKX5KKsDrfO24hMtx/ClrnP44urb8GzdIdyatw47/T24OWMIZomatJZl7DEQrtGCOAh3B6YXz3nHSAvevWppikR93//qeFwYtJfFpT9u+1mBjQ6wOikHlTI/MsQmpHAqeOUW9KfXsNJDhsyCIVc1tvk6cDpvCveWbMUFyk4DTfju+CP4ctcF7MzpZ84zqHTBKUtBqtQMt9SGkCIdeWo/ijRBFCRlMqlPk1nhlttQnBxEn6sabakli4fLJxZfH38UzzUfw/7cUXQ6SjGZ0YgSnR8+er3YCJ/YggKpGyPGchgkypgGsMXORICIOdEby7SAz1G58FrxScEtNbycyJd3inRb3S3/+eu2hwSSdOZ8GQAS1qGisJPsPiVeFHK6pSbYJFqYxEnQcQq4JEakSU3sZ4NICb1ICatEywp2x6rX418mn8Qn206i0ODDc/WH8MPhh/GPIw/gStMRHMhfg67UchTo/EiX2eCSmtHjrsTx/AlcbjiAK41H8GDVbmzP7EKqLBmvTdyHL3Sew53Vc8wP0f+yiXVwSJKRKjWwZZfomY+gwCHaYYv6grcCcNUXfCJnl7DRvoq0n9qa7ziNfaPmlHAxPLEUtsXMz1Jtn7pV1EwhxzacVgufyr48KmKOmV5DJWjKiAkoOvznBi/i9TWPoc1VysxagcGHTcE2XCzegM+1nsb3+u7Hvw49ih8OPYxv9NyOK21HcUfVNhwqWsuASJFor3Gwj7QewD+OPYqzpZugiu6N7YP+F9n8DJWV+QN6D5lOqleRFl8LgHgJgLgWjFurcCV7hyDiRPOJzLnh5LvJcuWPHU8IBVr3EgBkcpaFnqy+rxcreZKsAXct6lPyGJMtEh2sEj3MYi3UnJyFhnFmVTtz8KP1T2NDsA1FBh/2BHpxJDyC7b5OjKRWoyTJh4DMhgpdEBsyWnBf1Ry+2XsHfrPlBby570v43Y6X8Nrk/ThbsRH9ripYZDrcXD6Fn059HMeKptj/UHIyUBmE8hEylSUGP/pcFQwA+pkCiEQAJDEAlpshStL+pvCwEJJZv5jInxtNio3Ohn/714Y7hXjKHqv5LHW3YnE/rxereAUn5Zttheh1VVEUwrpdJHkpUh3KrWHM5vbj4+3H8YOJyzhUvBbTodWYyGjEhYIZ7PH3YdBWhTp9NgpVXoRkTnilVt4hTkaKSAsTpwF9n5uUjm5nBY6WTOK51cfw7cF78Z2h+3G5dh9msjrw6y3PY3ukF0GNC/kGD7RiJWM47bvSGEJXainlJwyQOABREJYASIyGmBl6KjwrjJkr/0DJaCKTbiRVPpk/J1zOn2XRD4EQt/8EAB2C2opxAJJEcr5I78eEt4nlBVlaFx5sO4hf7/kM3rz5W3hz4ev4+cwn8JnOM5gL9KDBlIcGQx6y5W74pXYEpHb2NU1qRqokGXay3bFlk5D9NjAQUkV6WERa2MR6BOSpqEoOY9LdgHydBy8PnV08VDCGO6tn8eber+Gnm57D/W37WdZdpg+g1VrIwLgKwDVawCKj60RD/IKzA7d5Rika6kxk0g2jD3Ki3d9vuCRsSKtnKr0MALbxaN3nKgBasZL3KWzYGuhgNn3IXIY787biTNUWjAeaUWkMs4jEJtIhTWyCR2KBR2qBW2qGTaJn2TPlAVapkcX5AUUaqnURjNnrkErOXWpEskTD/AhFV5RsOcnJS8xs0eeWmIKLG8LtCKjsGPHU43z1VjxcuQd9+gIUJ/vRaMlbAiDRD8S0gP19mRa8QQA06cL4RHhOkHCio4l8umHkl1kf+XXz/UKeJpp1xh1wvOwcByBa+1EyEMgx7gj2MOdbowlgVF+JdJERyZwyyqyYdJtjjNRJ1DBJtCzT9ckdCKnSEVZlIEuVjkxFGmqTc7Er1M9C0ixVBjKVabxHbmevN0t10JJTFyvZFAX5GyObnlDDLTHBKtLCKtKgS1WAcnkGas0R1BjDTMpp728DAC+O5QTLNSBDZsJLOfuEDJnx2UQ+3TBqMeR85cer7hLihTAGQDR5WcoBEgFIEsn4rf4OpMssUIvlcEmNcEiTYaAmfCxa0kuoYGZgtR6PPBUBhZMWH1C4+IDSxWcq05CpcCGgcKHSEMauyABcUivvV7p4n8LJe+WpvE+eyr6my6y8U2pGilTPPpc+n8Cn/2djQYAOXqmFRUFUdyrV+en7JQDiZmh5WeJ6foCiqhez54Uqjf+1RD7dKJJO22r/x7crTpHdu44GxEyQKGqC4gDQlMNUehPytR4WgWhECqTLU9BtK2UjJy6ZGWkyC++WWRjzMuR23qdIZYylRUyOMtrF+xUuvkDrx86sfqTJbOx3PoWD98rtfIbMxqfLbOxzXLIU3iE18Q6pkbdLk6EVKVCmz0StKcJ8UbxW1W0pRoHGQxVa1rNYDsCSI35LbWiZIw5tFXqS83/yTk1nm/e6On77cuECAyAeSVwLABusio+ZLAHQ56hEgzmHjZ2YJBoEFKmY9XexcJRsuVNq5qMgEAA2MikxqXYsAeFTOOFVOPmIOh17I8PIkMVBcvAe2fUBSJUm8zapgYXAXbYy9NjL2SwR9SUoR+m3liJb5WLMvj4AbESG1YaWO+I4AB/zTwnT5qrfcxxnS2TWjSDvLZ5BXI5sjQEgSvQByxMxNudDIMg5KU/FrgFnJWvAm8m+S43YEegGSWeq1HgtADICwMZnyKIgeBUEQhQIv8LJ2yTJ6LaXQ8XJoePUcEhMoNcRcPR++hwGgMxE0k8AMK3sc1Sg1VJAGTFrDJFgDFsrkCm3UWLGAIg74uVmiAGQYILidaEzGcPCnL2JIsJgIrNuBEUu+saFe4JTBACThFgUFG/ALG8/Lpkh0og8TQam0huZ9JEGkFPc7mN+gTHJKTMzpjEzJCdJvqoJHtIEhYPPiBXaurzVuK91Hz4+chq3NmxDoSnAfk+ApclS2OfQ55EGxAFQi+T8qKsG9aYcJiAEAAnGWls1PLIUxvi3ApCYEUfPuxyAY2l9wn5HB/EjN5FZN4Jybw9MCBf9rBIYB4DFyvGZn+sBQF/dMjNmMlqYM6R5TjIJW7xtCCqdvFWiZ7baKTUxBpIUEwDLQSDmJku0uH/1Pvxm92fxi7nn8W9zn8SbR76ON45+DRNZLUjiFGAOmJgvI/Nj5G3SZN4q1fMqkZyfTKtHpSHIEkUDy4Rl/JSzjgUFywGgMyQCIH4bDTiS1it81NlJ/MhLZNaNoNzzvjHhom/NtSaIRUFXG/DLc4E4CDTjuSVjNQs1aQqOavPkmAu0Xt4s0TJJJYl1ycgUxTSBgWBjZkgjUuFo6RS+v+4y7l41hzvqZnFv/S483X4EP9n6HBYPfxWF5gBMYm3U+S4BYAABQBqwzlGPYo2XwGcakCSSYSK1hkVGsSnst9WAOPMTAOAPu3qFhagGvCMABI+m9y3eE5i8LgC02SgAsT6wSBGfbmYdsk3uZjafQ5GQgpOx+k61Pos3iJNiABh5lzRqigiEuBY4pSl8WJeBV/rPsib7qbJ1uK1iIy7VbMc9q3bg8aYFvLn/K7iwajsN7VIIypi/BIBEzyeJFPwGVxPrmsWHA6hJM2GrhlmSxLQiCsByR/xnAcDJtAFhh435ALq3dsMpdZez9Q+Xs7bEo6CoCVrmiJcDEM0HojkBRRxjqdUo1HhYGEqH7bQUo8WYB71YzaIVYljUF8S1wMqWSazjO5zluK9mJ3Zn9+NgwSiOFo3jdPl6XKrZhrvr5vDDqct4ofs0c8xxAGL2HxaJnoSB9Y8zFXYWGBAAJAgEAOUHBEBiHnA9AOKJWByAOz3jwpSJRUF0r+2Gk2IipeJnn8mdvwaAmB+gzS5driAGx8bNY2VpMTpTitBozKF+AQtHVyWH0WcpowloBgDzAzIyQ6QBFt4oJmdNfQQdVtuLcLRgLWbD3diV3Y/9+SM4WjKOWys24FzVJnx39CE80rhA1U4GYhQAA3PAZIIoHN7ibIJbZmJ9YYNYyZskaoxZK1lZnATm7aT/Oj7gark7sFHoMeT/nOM4ZSKzbgg16MKvfb3oqECMjldCEwGIa0FsEo5pAZmGal0QfZZSFglRRbJY68WovZolYxSOUmjqkJngkqWw+k57Whmr8XsUdviUdsxHBrA11Im5SA/mcwdxqGgNTpROMk340fRlDGbUQitSLQEQZ75FouON4iR+q7uFGjCsTE7LKtVh1FLBegR/yvwsD0FjURBjPpnV50I7hGqV7+8T+XTDyCNLeeKbJScFj8x0HQCuOuKlSxcxh0zfZykdGLdWs41TzSekcGDMXkMmCHbqTFE+IDNDLZJjV94gXuo6g8cb92N/7giMUjWbiJvN6sb2rC7sivRib94wDheN4cnmg3ii5SC7SxCL/ym3WAIgRaIlELAlrZkaNsz8EABOaTKGLeVMYKIm6C0OeFlb8powlAGQLjPihcguwSU10OW/d4Y+yIkWXszdK3Qnsym1qwAsc8SxKWjWmmQhqUjOQKAmxkZnI/MBFBVRW3LCXodksQZWZi6SeYtED7/agSutR7GQM4iD+WvQ6izGlLcJAa0DdLVpT3Y/dkX6cLhwDOcrN+FC9RakykwwiDQsDI3G/9EQlOx/NMoyYENqPSvQJVPBj4XGJvSnlLALISoxk34GRqL9f5tyNFp1ETwR3CyIOO5gIp9uJNXckj4knM4Yjk9DJJohtnmSpDgA8RswZGs3pjWzYhgBQFI5Ya1hUQoxihwm1WxaU4txT9UcdmT1YDrQjObUAtxfswtmmRY+jR0bg+3YldOP6cwW9Lor4VenLga0LmQnk4NXUp84BoAhBoCGd8kIbDJRilg9Sk4JGLpNRdQ2TShDLKuEvtUELQFwwNm5eNjVRf6wMZFJN5LkHYa8n7+cuxDviC3VSK7VgmtBIA2g9uSUow5+uTVadharMG6pZJqQItFRQoYkkQLdjgpcKtuMfTlDaLDlYchTx/q++/KG2KAtmQCNVMnAGEyvQou9AHfXbMene06jw13OWp0OqSkGrI43SpJ4j8zCj1qrYklYtFFE++gwFrCiXEwD/pz9j9eBWB/k6dA2oU2f/e8cxyUlMumGUrJE+eCXCg4LBWrWE44DwA6yTAtiExJRZ6wWy9lh+s0lKFZnUBTEkqMhUyn8MhtMYg0DQCdSscvZvWnl6HCVIlufzqKeQwVrcLx4AocLxjATXI2t4S6644vtkS60pBaysXS6L/B85wl41Pbo5zH7r6PrT3xAbuOHU8qYQBAABERIYUeLIYfte3k3LCr9yyOga6SfnTmsSMWnwrsFi0T9zvUCllHTrZ4R4WTGEJkhppIxAJY746VoiMJOdn+Xk/CrtEHUa0Pxi9Z8Z3I+shUuss1MWik62hMZxJSvGVlaJ4JaJw7nrcHOSC92Zw/gYP4oThZP4UTxFI4VT2J9sBVVKWEczh3F9lAn7q7ajtlIL4u0CACy/8TwLKWD7zOXsD2RA6Z9RZQONOrDTJqvAhA3P28LANOAefvqxVvcA+/aiOKHS5QZ//Ll/MOCNnr5bmmDV0G4xhmziIgOl6dKQ3dyIXN8BECjPoJilYe1Lsk5Fxj8uLtyFlsz29HtLGcmZy7ci52RPrb25AxiX94wFvJG2Gjh7sgAghoHJnyNOEA3ZnKHMJvVycZhSPoJAPrsXHUa32UsYJkyZcKknbSXOm2IAUB7ubYT9lYTFC9DK0QSPB+cE8rU3l9yHKdKZM47RTufCG+j4aRr/AAD4dqcYAkAOmS6zIxRMxuWpdwAlZpMYgIzR5SszQTacEvBJGZD3SgzBZm9b3EUMWZvz+rGjkgfducMYE/uIHZm9+NAzihWWXOhksgwFWjGKlsOxjPqMRNYzYatTBIN8z+F6nS06LPZ/yUAiNEFKjfK1V4ajWF7+/MAROs/I6ZSPBaguwKik4lMeSdJXasN/voL+YcElVh6rTOOmqFYhTQ6qhJ3xnQpb8JSxRhL4GQq7ShSZ7CDEQDnimawkD2I7aEupMqToRepoZOosCFzNeYjg0wb5sI9sXygG8cLJxlQNPVGklxhDuJ4/lo8VLsbfe5KdvuSWqKlSV6s0oYYABSRkTksUXtQrMpYAuB6EdBywaI9klB9Mmun0KTNesfHUa5HOx8IbRTmXVdvQyaYoaVrqfFOGTEpV+nEyYr1+OepZ3GhcjPqrDmYDfVg2t2IXlcFpv0tsZFyKRs9IcdMY+0EwkLOMIuOFnKHsSd7AC3OIlZKoMY/hZdGaRI2BduxkD2Axxr2IVefwcCu0vhRq81kfkgjkrE9liV5UaBKY8NhxPzYWOKfkn5Mp1TjQd96uilzSyIz3g2SZKlS/+mrJcfp0sJ1MuOrTRoCgaINutN1tmYrNoc78XL7Gdxethm9zgpcKt6Mi0UbsTvcR7NDi3qJCgaRmtnwaHSkZOOMhUY/6u25qLSEkWfwoMyUyUbPyd5Tlkvmzq1Mwc6sXjaWvjd/CEqJDMVaD+yxscU4MwtV6chVupjmRs1PXAPeGn7S660SDV4J7xXylS56jsR75uJ206yjWbgc2roYt5HLzNASCAQAHeKWihl8d+RhNo854alnV4/yDV7Mhboxl9WD/TkjaLKz2JwxlGw4gUDfU97QYMljoyS02uxFuLVoHXJ16WzkkF5LixxwrsGDDcFW1FizcalyC+6u3oGTFetQYvSz+8HHy9ZjzFUDU/Sm5p/MfuP93zs8axf3Odoo8lmTyIR3lSSc6M4nQ9uoN8q0gEzR1RJ1tD7EnK5Iiqdab8bjdfsw5K6BW5WCQJIdbpkRmRoHi+eH0muQpkxheQIV0Iih9JV8CDGh3BhkV5mG06rZ/d+92QNYbS+MP8iD3UGjkJbMiVaqwMbMNuzN7meXt8+XbcSYZxVebT+LN2e/TPcUFgsNGey91zjf65ieUWMpngluFRSiD78rcf+fo4+4pcZvfyH/gFCvCy6ZouUhKR3Eq7HjoVXzOFu0Hi226K0aOSdBr7E4ej0o9iQUMiPJkiSWwZIfoJ+pjD2d3oSQ1olKUwhTnkb0uMqRqUnFRn8rXm6+BYOO6JAtNYIo0iGTV2UJY1OoDVtC7SxUrUmJ4I7STdgd6kFHWin+qfdeTDlq2Z7j0n+V+VHTk61w4NNZe4Qsme0H73jW+39B6VVa/398Mf+AQNd4lpkidl+YDhJIcuBM8TrcWjQNv9oef+wMP2gq4aktSPUZnVjBGiZUqqCIo0zvx8PFc7ireAu2ZXZiTfoq5miT2VKz2zWnCidwW9E0vt12EQcDvQxYajvS1Vg2AySWsmuxNqkOTlkyC1G708pB44rPNh7Eg/lb2F6W2/x4zG+RaPB8cJfQqM36Y+wpje9pquwy5vOv5OylEm08NGWmgQ5kkmpxtnSGlZJjV1jZ31p12fBJU1g2SpJLpQt6b0Ttwpcbz+BozhgG06sxml6HCU8jGq157O8UPZ0qmsa+nAFmihZyB/F3Lecxaq1gf6f4nyKvuP9p1oSZI6XvSTA608rx6Kq9eLhkNv77ayRfK5bjycBWYdhYSna/PfGw71XqGjKVLL4Y2S2kSZOXawIdjBXXaEKagKG8gP5G4WG+Mo3F6PR7inboCSm3Fa9j4+R9aVVM0snmD6ZVs6tNJNG9aZU4mDPMHm9wJH8MRwrW4GDeCF6oOsCuG1EiFq/xk43vNOSx5gvlKMTgoNaFB2p34c6STaDuWHyv9JU08WHfBmHSXEnMn0w85HudunuMBW98KndeCCtT45rAQIgfMpb4MA2gLLVKE72n61Nb8ZXVZ/Fyy0nMZw+wiCXXkLG41lOPEXcN+hzlGE2rhVNhQmtqEasB0esG02tQb8tFlTWM4bQqFCRFC4Vx5pNmNeuzGfBkEtkexFLcVraBgRir7LL9OaUGPOLfKAwbS4j544mHe79QTYM+61dXInNCgzaLHY4c8fL8IL60Ijnyk9Jhk+nx1dazeKxmN+gJijOBVmwJdqDemotqcxhr3HUYdddi0FUFusmen+zFgbxRZor6nBX8XKiLJzNEWvBS7RE0m9jNdwYyNYNqtSG2DxYccFFhmAm2saSPXkeLShMP+2eEBl3Wb2KPuHxfk9cnt37rfv96YdbeRPep2KHp8PHwlA495K3FTzc9j2P5E4yZ20Kd2JzZxh6oNOltRJezDEVGP2b8q9FkzV96+IZNrkeTowDdzjLsifRjLtzNyhS0DueP4tX6U6jWZTLGWsRJyJLZl8xMLMRk12LjPmGjrV44lzEmBGQWmnYOJB7m/Uo3KUTSu3c7Vgu3+8YFvzz6PIl4RupSmfGT8adxuWEBR/LWoMwcRE9aBTYG2jDhbcB6fyszPd4kW/xhHvHEiC1/kp09G2ImsxVbsjoYeFRH2pbVgdMFkzgRHEGdJRuf7TzL/EncHMbje1p5StfiqYxhYdpSI0g48RkKqxMP8ZdAfbW64I8u+caFdda6+FQFq+s/33ocmwNt2JsziC5XGatu7gz3YdzbwDTCIWfO/C3Mp6UQy3h63VxWNzZmrmY3KreGOjCb1cWAKEj2YiFnCH/TcRafaDwSb6iz97plxsVZe7Owz9EuRG6yf43juOrETf+lkVYuktw2Yq74r4/aO4RctWuRWo9Ut9lJjxqL9KHTWYZsvRvl5iB7QAc9hmaZg6SrQYmLJ5M06K7GbKgLm4Nt2BRqZ/ND5MApETtcsIaFvi80H4NTQVeaVHS5TthmbRTK1V565MAEx3EfSNzsXzJlpnxI/UiDMfuNw7mji8xkBDtYLF+U7GNdsGF3NXqd5awRnyj1y8BY+plAouIc+QwCk6YmBt1VrBZ0IG8Eu7L7cFvJBjJHi2kfSRZKVZ6vcBw3zHHchxI391dD5cnBXxzOHhW2hTrYc97I5peYAsK2YKdQaoo6z+swfrkmJP6eF4lEiBjcrHQ9k7kaNZZs7M8dZi3Nw/ljQpezhF73vo9u/r+QS25+dXuwW1jIHRJGM2oF6016wZ+U+juVRPZfkg98UEiTGQW3zCiYJUmLSnG04ZLI8Lgjpd6DQaJcdEoNQugmm+BXWoUKc1DIN3iE2XC3cCBvGCeKpoRyY/C/3s024nuN0pOlSQ+lKyz00At6Lic9Jpi6TN6bPijd4ZNbX6hI8v+y21AgTJqrhY3mVcIWa6OwyVIvbEypE9an1Anr2KoVplKqhQFjiVCvCf2hQJH2mlYsPxcrG9+Tobb9dirQLAyl1wgaierRxE2s0J8merZ/0Qc4btIglh9LkybfF5BZngzL7M8GZbZn0qXGh8wS9ZkPiz60jUZX32ZKOZXjuPUxgOkJ7iu0Qiu0Qiu0Qiu0Qiu0Qiu0Qiu0Qiu0Qiu0Qiu0Qiu0Qiu0Qiv010D/G7sHlTL4zVQzAAAAAElFTkSuQmCC"
+  });
+  console.info("[Puppet Client Logo] Early logo asset ready.");
 })();
 
 /* ===== Puppet Client source: Core/Puppeteer-Core.js ===== */
@@ -4049,10 +4026,17 @@
     }
 
     function brandingSource() {
-      const branding = ROOT.PuppetClientBranding;
-      return branding && typeof branding.dataUri === "string" &&
-        branding.dataUri.startsWith("data:image/png;base64,")
-        ? branding.dataUri : "";
+      // Prefer the full deferred branding asset once runtime-3 has loaded. The
+      // small eager logo in runtime-1 is available before panel creation so the
+      // minimised control never shows the placeholder P first.
+      const candidates = [ROOT.PuppetClientBranding, ROOT.PuppetClientLogo];
+      for (const branding of candidates) {
+        if (branding && typeof branding.dataUri === "string" &&
+            branding.dataUri.startsWith("data:image/png;base64,")) {
+          return branding.dataUri;
+        }
+      }
+      return "";
     }
 
     function applyBrandingImages() {
@@ -4064,6 +4048,7 @@
       for (const img of images) {
         if (img.src !== src) img.src = src;
         img.hidden = false;
+        if (img.dataset) img.dataset.brandFailed = "";
         const parent = img.parentElement || img.parent;
         const fallback = parent && typeof parent.querySelector === "function"
           ? parent.querySelector(".pc-brand-fallback") : null;
@@ -4082,8 +4067,22 @@
       if (img.dataset) img.dataset.pcBrandLogo = "";
       img.setAttribute?.("data-pc-brand-logo", "");
       const src = brandingSource();
-      if (src) img.src = src;
-      else img.hidden = true;
+      if (src) {
+        img.src = src;
+        img.hidden = false;
+      } else {
+        img.hidden = true;
+      }
+      // The logo is the primary visual. The P fallback is only revealed when
+      // the real image fails to load.
+      img.addEventListener("error", () => {
+        img.hidden = true;
+        if (img.dataset) img.dataset.brandFailed = "true";
+        const parent = img.parentElement || img.parent;
+        const fallback = parent && typeof parent.querySelector === "function"
+          ? parent.querySelector(".pc-brand-fallback") : null;
+        if (fallback) fallback.hidden = false;
+      });
       return img;
     }
 
@@ -5853,8 +5852,6 @@
   const RELEASE_CONFIRM_DELAY_MS = 3_000;
   const TRANSFER_CONFIRM_DELAY_MS = 3_000;
   const REQUEST_COOLDOWN_MS = 15_000;
-  const SAFEMODE_MIN_OVERRIDE_MS = 60_000;
-  const SAFEMODE_MAX_OVERRIDE_MS = 30 * 24 * 60 * 60 * 1000;
 
   function clone(value) {
     return JSON.parse(JSON.stringify(value));
@@ -5889,8 +5886,6 @@
       sealedPuppets: [],
       blocked: false,
       domBlocked: null,
-      allowPuppeteerSafemode: false,
-      safemode: { enabled: false, override: null, highWater: 0 },
       allowRequests: true,
       blockedMembers: [],
       cooldowns: {},
@@ -5927,79 +5922,6 @@
   function account(state, rawId) {
     const id = memberNumber(rawId);
     return id ? state.accounts[id] || null : null;
-  }
-
-  function safemodeDefaults() {
-    return { enabled: false, override: null, highWater: 0 };
-  }
-
-  function normalizeSafemode(raw) {
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return safemodeDefaults();
-    const enabled = raw.enabled === true;
-    let override = null;
-    if (raw.override && typeof raw.override === "object" && !Array.isArray(raw.override)) {
-      if (raw.override.mode === "permanent") {
-        override = { mode: "permanent", setAt: Number.isFinite(raw.override.setAt) ? raw.override.setAt : 0 };
-      } else if (raw.override.mode === "temporary" && Number.isFinite(raw.override.expiresAt)) {
-        override = {
-          mode: "temporary",
-          setAt: Number.isFinite(raw.override.setAt) ? raw.override.setAt : 0,
-          expiresAt: raw.override.expiresAt
-        };
-      }
-    }
-    return {
-      enabled,
-      override: enabled ? override : null,
-      highWater: Number.isFinite(raw.highWater) && raw.highWater > 0 ? raw.highWater : 0
-    };
-  }
-
-  function safemodeStatusFor(record, now) {
-    const sm = normalizeSafemode(record && record.safemode);
-    const effectiveNow = Math.max(now, sm.highWater || 0);
-    let override = null;
-    if (sm.enabled && sm.override) {
-      if (sm.override.mode === "permanent") override = sm.override;
-      else if (effectiveNow < sm.override.expiresAt) override = sm.override;
-    }
-    return {
-      enabled: sm.enabled,
-      protected: sm.enabled && !override,
-      overridden: !!override,
-      mode: override ? override.mode : null,
-      expiresAt: override && override.mode === "temporary" ? override.expiresAt : null,
-      remainingMs: override && override.mode === "temporary"
-        ? Math.max(0, override.expiresAt - effectiveNow) : null,
-      highWater: sm.highWater || 0
-    };
-  }
-
-  function isSafemodeProtected(record, now) {
-    return safemodeStatusFor(record, now).protected;
-  }
-
-  function touchSafemodeMutable(state, now) {
-    let changed = false;
-    const restored = [];
-    for (const [id, record] of Object.entries(state.accounts)) {
-      if (!record || !record.safemode) continue;
-      const sm = normalizeSafemode(record.safemode);
-      const highWater = Math.max(sm.highWater || 0, Number.isFinite(now) ? now : 0);
-      if (highWater !== sm.highWater) {
-        sm.highWater = highWater;
-        changed = true;
-      }
-      if (sm.enabled && sm.override && sm.override.mode === "temporary" &&
-          highWater >= sm.override.expiresAt) {
-        sm.override = null;
-        record.revision += 1;
-        changed = true;
-        restored.push(id);
-      }
-      record.safemode = sm;
-    }
-    return { changed, restored };
   }
 
   function transaction(state, rawId) {
@@ -6227,12 +6149,6 @@
     if (requester.domBlocked) {
       return failure(state, "DOM_BLOCKED", "Your Puppeteer has blocked your Dom Client. You cannot start new tether requests until it is removed.");
     }
-    if (isSafemodeProtected(requester, now)) {
-      return failure(state, "SAFEMODE_ACTIVE", "Safemode is active. Use a temporary or permanent override before sending tether requests.");
-    }
-    if (isSafemodeProtected(target, now)) {
-      return failure(state, "TARGET_SAFEMODE_ACTIVE", "This player's Safemode is active and blocks new tether requests.");
-    }
     if (locked(requester) || locked(target)) return failure(state, "TRANSACTION_BUSY", "One player already has a pending relationship transaction.");
     if (requester.seal) return failure(state, "SEALED", "A sealed Puppet cannot use Puppeteer features.");
     if (target.seal) return failure(state, "TARGET_SEALED", "A sealed Puppet cannot become a Puppeteer.");
@@ -6313,12 +6229,6 @@
     if (puppeteer.domBlocked) {
       return failure(world, "DOM_BLOCKED", "Your Puppeteer has blocked your Dom Client. You cannot start Transfer Control until it is removed.");
     }
-    if (isSafemodeProtected(puppeteer, now)) {
-      return failure(world, "SAFEMODE_ACTIVE", "Safemode is active. Use a temporary or permanent override before transferring control.");
-    }
-    if (isSafemodeProtected(puppet, now)) {
-      return failure(world, "TARGET_SAFEMODE_ACTIVE", "This player's Safemode is active and blocks control transfers.");
-    }
     if (!activeBond(state, puppeteerId, puppetId)) return failure(world, "NOT_BONDED", "Only an existing Puppeteer can propose a swap with their Puppet.");
     if (puppeteer.seal) return failure(world, "SEALED", "A sealed Puppet cannot use Puppeteer features.");
     if (puppet.seal) return failure(world, "TARGET_SEALED", "The Puppet is sealed and cannot become a Puppeteer.");
@@ -6364,9 +6274,6 @@
     const { actor, tx } = found;
     if (state.accounts[actor].blocked) {
       return failure(world, "BLOCKED", "Block Puppeteer prevents accepting requests.");
-    }
-    if (isSafemodeProtected(state.accounts[actor], now)) {
-      return failure(world, "SAFEMODE_ACTIVE", "Safemode is active. Use a temporary or permanent override before accepting requests.");
     }
 
     if (tx.kind === "bond") {
@@ -6531,10 +6438,12 @@
     puppeteer.children = puppeteer.children.filter(item => item.memberNumber !== puppetId);
     const hadParent = puppet.parent && puppet.parent.memberNumber === puppeteerId;
     if (hadParent) puppet.parent = null;
-    // A permission belongs to one relationship only; a released/new Puppet
-    // must never inherit an old Puppeteer's Safemode permission.
-    if (hadParent) puppet.allowPuppeteerSafemode = false;
-    if (hadParent) delete puppet.allowForcedSpeech;
+    // Legacy permission fields are never retained across tether changes.
+    if (hadParent) {
+      delete puppet.allowPuppeteerSafemode;
+      delete puppet.allowForcedSpeech;
+      delete puppet.safemode;
+    }
     const hadSeal = puppet.seal && puppet.seal.puppeteer === puppeteerId;
     if (hadSeal) puppet.seal = null;
     const hadDomBlock = puppet.domBlocked && puppet.domBlocked.by === puppeteerId;
@@ -6549,8 +6458,9 @@
       const puppet = state.accounts[tx.target];
       puppeteer.children.push({ memberNumber: tx.target, bondId: tx.bondId });
       puppet.parent = { memberNumber: tx.requester, bondId: tx.bondId };
-      puppet.allowPuppeteerSafemode = false;
+      delete puppet.allowPuppeteerSafemode;
       delete puppet.allowForcedSpeech;
+      delete puppet.safemode;
       puppeteer.children.sort((a, b) => Number(a.memberNumber) - Number(b.memberNumber));
       puppeteer.revision += 1;
       puppet.revision += 1;
@@ -6562,8 +6472,9 @@
       const newPuppet = state.accounts[puppeteerId];
       newPuppeteer.children.push({ memberNumber: puppeteerId, bondId: tx.bondId });
       newPuppet.parent = { memberNumber: puppetId, bondId: tx.bondId };
-      newPuppet.allowPuppeteerSafemode = false;
+      delete newPuppet.allowPuppeteerSafemode;
       delete newPuppet.allowForcedSpeech;
+      delete newPuppet.safemode;
       newPuppeteer.children.sort((a, b) => Number(a.memberNumber) - Number(b.memberNumber));
       newPuppeteer.revision += 1;
       newPuppet.revision += 1;
@@ -6713,185 +6624,9 @@
   }
 
   // The authoritative DOM-imposed block is domBlocked (Block Dom Client).
-  // While that block exists, an already-enabled Safemode permission is locked
-  // ON and the Puppet cannot revoke it. Unblocking unlocks without clearing it.
+  // Safeword always clears it; it is independent of any other feature.
   function isSafewordBlocked(record) {
     return !!(record && record.domBlocked);
-  }
-
-  function isSafemodePermissionLocked(record) {
-    return !!(record && record.allowPuppeteerSafemode === true && isSafewordBlocked(record));
-  }
-
-  function setAllowPuppeteerSafemode(world, actorRaw, enabledRaw, now) {
-    const actor = memberNumber(actorRaw);
-    if (!actor || typeof enabledRaw !== "boolean" || !validNow(now)) {
-      return failure(world, "INVALID_ARGUMENT", "A valid member number, boolean permission state and timestamp are required.");
-    }
-    const state = clone(world);
-    const record = ensureAccount(state, actor);
-    const current = record.allowPuppeteerSafemode === true;
-    if (current === enabledRaw) {
-      return success(state, {
-        allowPuppeteerSafemode: current,
-        changed: false,
-        locked: isSafemodePermissionLocked(record)
-      });
-    }
-    if (!enabledRaw && isSafemodePermissionLocked(record)) {
-      return failure(world, "PERMISSION_LOCKED",
-        "Locked while your Safeword is blocked by your DOM.");
-    }
-    const parentId = record.parent && memberNumber(record.parent.memberNumber);
-    if (enabledRaw && (!parentId || !activeBond(state, parentId, actor))) {
-      return failure(world, "NOT_BONDED", "Allow this only while you have an active Puppeteer.");
-    }
-    record.allowPuppeteerSafemode = enabledRaw;
-    record.revision += 1;
-    return success(state, {
-      allowPuppeteerSafemode: enabledRaw,
-      changed: true,
-      locked: isSafemodePermissionLocked(record)
-    });
-  }
-
-  // Puppet-owned Forced Speech permission. Missing means allowed for an
-  // active tether; only the Puppet itself can set it to false.
-  function setAllowForcedSpeech(world, actorRaw, enabledRaw, now) {
-    const actor = memberNumber(actorRaw);
-    if (!actor || typeof enabledRaw !== "boolean" || !validNow(now)) {
-      return failure(world, "INVALID_ARGUMENT", "A valid member number, boolean permission state and timestamp are required.");
-    }
-    const state = clone(world);
-    const record = ensureAccount(state, actor);
-    const parentId = record.parent && memberNumber(record.parent.memberNumber);
-    if (!parentId || !activeBond(state, parentId, actor)) {
-      return failure(world, "NOT_BONDED", "Change Forced Speech permission only while you have an active Puppeteer.");
-    }
-    record.allowForcedSpeech = enabledRaw;
-    record.revision += 1;
-    return success(state, { allowForcedSpeech: enabledRaw, changed: true });
-  }
-
-  function getSafemode(world, actorRaw, now) {
-    const actor = memberNumber(actorRaw);
-    if (!actor || !validNow(now)) {
-      return failure(world, "INVALID_ARGUMENT", "A valid member number and timestamp are required.");
-    }
-    const record = world && world.accounts ? world.accounts[actor] : null;
-    if (!record) return failure(world, "ACCOUNT_MISSING", "The account record is required.");
-    return { ok: true, code: "OK", message: "", ...safemodeStatusFor(record, now) };
-  }
-
-  function setSafemode(world, actorRaw, enabledRaw, now) {
-    const actor = memberNumber(actorRaw);
-    if (!actor || typeof enabledRaw !== "boolean" || !validNow(now)) {
-      return failure(world, "INVALID_ARGUMENT", "A valid member number, boolean state and timestamp are required.");
-    }
-    const state = clone(world);
-    const record = ensureAccount(state, actor);
-    const sm = normalizeSafemode(record.safemode);
-    const cancelledTransactions = [];
-    if (sm.enabled === enabledRaw && (enabledRaw || !sm.override)) {
-      sm.highWater = Math.max(sm.highWater || 0, now);
-      record.safemode = sm;
-      return success(state, {
-        safemode: safemodeStatusFor(record, now),
-        cancelledTransactions
-      });
-    }
-    sm.enabled = enabledRaw;
-    sm.override = null;
-    sm.highWater = Math.max(sm.highWater || 0, now);
-    if (enabledRaw) {
-      // Enabling Safemode cancels any pending request involving this account.
-      for (const tx of Object.values(state.transactions)) {
-        if (!tx || tx.phase === "completed" || tx.phase === "cancelled") continue;
-        if (tx.requester !== actor && tx.target !== actor) continue;
-        cancelMutable(state, tx, "SAFEMODE", now);
-        cancelledTransactions.push(tx.id);
-      }
-    }
-    record.safemode = sm;
-    record.revision += 1;
-    return success(state, {
-      safemode: safemodeStatusFor(record, now),
-      cancelledTransactions
-    });
-  }
-
-  // Remote Puppeteer operation: the receiving Puppet client validates the
-  // authenticated sender, the active bond, and the currently enabled Puppet
-  // permission. Both ON and OFF require that permission.
-  function setPuppetSafemode(world, puppeteerRaw, puppetRaw, enabledRaw, now) {
-    const puppeteerId = memberNumber(puppeteerRaw);
-    const puppetId = memberNumber(puppetRaw);
-    if (!puppeteerId || !puppetId || puppeteerId === puppetId ||
-        typeof enabledRaw !== "boolean" || !validNow(now)) {
-      return failure(world, "INVALID_ARGUMENT",
-        "Valid accounts, a boolean Safemode state and timestamp are required.");
-    }
-    const authority = authorizeCommand(world, puppeteerId, puppetId);
-    if (!authority.ok) return failure(world, authority.code, authority.message);
-    const puppet = world.accounts[puppetId];
-    if (!puppet || puppet.allowPuppeteerSafemode !== true) {
-      return failure(world, "PERMISSION_DENIED",
-        "This Puppet has not allowed their Puppeteer to change Safemode.");
-    }
-    return setSafemode(world, puppetId, enabledRaw, now);
-  }
-
-  function setSafemodeOverride(world, actorRaw, modeRaw, durationRaw, now) {
-    const actor = memberNumber(actorRaw);
-    const mode = String(modeRaw || "");
-    if (!actor || !validNow(now) ||
-        !["temporary", "permanent", "off"].includes(mode)) {
-      return failure(world, "INVALID_ARGUMENT", "A valid member number, override mode and timestamp are required.");
-    }
-    const state = clone(world);
-    const record = ensureAccount(state, actor);
-    const sm = normalizeSafemode(record.safemode);
-    const effectiveNow = Math.max(now, sm.highWater || 0);
-    sm.highWater = effectiveNow;
-    if (mode === "off") {
-      if (!sm.override) {
-        record.safemode = sm;
-        return success(state, { safemode: safemodeStatusFor(record, now), changed: false });
-      }
-      sm.override = null;
-      record.safemode = sm;
-      record.revision += 1;
-      return success(state, { safemode: safemodeStatusFor(record, now), changed: true });
-    }
-    if (!sm.enabled) {
-      return failure(world, "SAFEMODE_DISABLED", "Enable Safemode before selecting an override.");
-    }
-    if (mode === "permanent") {
-      sm.override = { mode: "permanent", setAt: effectiveNow };
-    } else {
-      const duration = Number(durationRaw);
-      if (!Number.isFinite(duration) || duration < SAFEMODE_MIN_OVERRIDE_MS ||
-          duration > SAFEMODE_MAX_OVERRIDE_MS) {
-        return failure(world, "INVALID_DURATION", "Choose a temporary override from one minute to thirty days.");
-      }
-      sm.override = {
-        mode: "temporary",
-        setAt: effectiveNow,
-        expiresAt: effectiveNow + Math.round(duration)
-      };
-    }
-    record.safemode = sm;
-    record.revision += 1;
-    return success(state, { safemode: safemodeStatusFor(record, now), changed: true });
-  }
-
-  // Updates the rollback high-water mark and restores Safemode when a timed
-  // override has expired. High-water changes do not bump revision; expiry does.
-  function touchSafemode(world, now) {
-    if (!validNow(now)) return failure(world, "INVALID_ARGUMENT", "A valid timestamp is required.");
-    const state = clone(world);
-    const result = touchSafemodeMutable(state, now);
-    return success(state, { changed: result.changed, restored: result.restored });
   }
 
   function emergencyRelease(world, actorRaw, now) {
@@ -7087,7 +6822,9 @@
     if (pointsToParent) {
       child.parent = null;
       child.seal = null;
-      child.allowPuppeteerSafemode = false;
+      delete child.allowPuppeteerSafemode;
+      delete child.allowForcedSpeech;
+      delete child.safemode;
       changed = true;
     } else if (child.seal && child.seal.puppeteer === parentId) {
       child.seal = null;
@@ -7148,12 +6885,10 @@
       }
     }
     const clearedDomBlocks = revalidateDomBlocksMutable(state);
-    const safemodeTouch = touchSafemodeMutable(state, now);
     const consistencyIssue = graphError(state);
     if (consistencyIssue) return failure(state, "RECONCILE_INCOMPLETE", "Relationship reconciliation remains inconsistent: " + consistencyIssue);
     return success(state, {
-      cleared, cyclesCleared, cancelled, orphanedLocks, clearedDomBlocks,
-      safemodeRestored: safemodeTouch.restored
+      cleared, cyclesCleared, cancelled, orphanedLocks, clearedDomBlocks
     });
   }
 
@@ -7306,8 +7041,6 @@
         return setDomBlock(world, sender, packet.puppet, true, now);
       case "dom-unblock":
         return setDomBlock(world, sender, packet.puppet, false, now);
-      case "safemode-set":
-        return setPuppetSafemode(world, sender, packet.puppet, packet.enabled, now);
       default:
         return failure(world, "UNKNOWN_MESSAGE", "Unsupported relationship message.");
     }
@@ -7348,25 +7081,14 @@
           at: Number.isFinite(rawRecord.domBlocked.at) ? rawRecord.domBlocked.at : 0
         };
       }
-      if (rawRecord.allowPuppeteerSafemode === undefined) {
-        state.accounts[id].allowPuppeteerSafemode = false;
-      } else if (typeof rawRecord.allowPuppeteerSafemode !== "boolean") {
-        return failure(state, "ACCOUNT_RECORD_INVALID", "An account record has an invalid Allow Puppeteer to turn off Safemode value.");
-      }
-      if (rawRecord.allowForcedSpeech !== undefined &&
-          typeof rawRecord.allowForcedSpeech !== "boolean") {
-        return failure(state, "ACCOUNT_RECORD_INVALID", "An account record has an invalid Allow Forced Speech value.");
-      }
+      // Legacy Safemode and Forced Speech permission fields are obsolete.
+      // Ignore them on hydrate so old saved records never break startup.
+      delete state.accounts[id].allowPuppeteerSafemode;
+      delete state.accounts[id].allowForcedSpeech;
+      delete state.accounts[id].safemode;
       if (rawRecord.allowRequests === undefined) state.accounts[id].allowRequests = true;
       else if (typeof rawRecord.allowRequests !== "boolean") {
         return failure(state, "ACCOUNT_RECORD_INVALID", "An account record has an invalid Allow Tether Requests value.");
-      }
-      if (rawRecord.safemode === undefined || rawRecord.safemode === null) {
-        state.accounts[id].safemode = safemodeDefaults();
-      } else if (typeof rawRecord.safemode !== "object" || Array.isArray(rawRecord.safemode)) {
-        return failure(state, "ACCOUNT_RECORD_INVALID", "An account record has an invalid Safemode value.");
-      } else {
-        state.accounts[id].safemode = normalizeSafemode(rawRecord.safemode);
       }
     }
 
@@ -7423,8 +7145,6 @@
     RELEASE_CONFIRM_DELAY_MS,
     TRANSFER_CONFIRM_DELAY_MS,
     REQUEST_COOLDOWN_MS,
-    SAFEMODE_MIN_OVERRIDE_MS,
-    SAFEMODE_MAX_OVERRIDE_MS,
     createWorld,
     memberNumber,
     snapshot,
@@ -7447,14 +7167,6 @@
     releaseBond,
     setAllowRequests,
     isSafewordBlocked,
-    isSafemodePermissionLocked,
-    setAllowPuppeteerSafemode,
-    setAllowForcedSpeech,
-    getSafemode,
-    setSafemode,
-    setPuppetSafemode,
-    setSafemodeOverride,
-    touchSafemode,
     setLocalBlock,
     setDomBlock,
     canBlockDom,

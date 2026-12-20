@@ -28,7 +28,7 @@ This document records the existing Puppet Client communication path before any p
 - Incoming `record-request`, `record-response`, `bond-active`, `bond-sync` are processed by `processPeerRecord`: stale/conflicting records are rejected, one-sided corrections are allowed only when the local pair edge is absent, and `Engine.reconcilePair` produces verification state. `verifiedPeers` contains only independently reconciled peers in the live session.
 - Duplicate packets are rejected by sender + message ID for `120000 ms` with a `512` entry bound, except `request`/`swap` which use transaction IDs. Journaled event kinds are re-acknowledged on duplicates.
 - Room presence is polled by `scheduleRoomScan` every `ROOM_SCAN_MS = 2000 ms`. On room membership change it clears retry/cooldown/waiting state for newly present players, names players, reconciles and notifies UI.
-- Maintenance runs on `scheduleMaintenance` (base `15000 ms`, bounded `50 ms` minimum). It expires transactions/temporary Safemode/requests, retries journal entries and reconciles peers.
+- Maintenance runs on `scheduleMaintenance` (base `15000 ms`, bounded `50 ms` minimum). It expires transactions/requests, retries journal entries and reconciles peers. Safemode and its timed override were removed; legacy stored fields are stripped during hydration.
 - `visibilitychange` (visible), `online` and `offline` listeners trigger recovery/backoff reset. `stop()` clears both timers, listeners, transport subscription, peer/seen/journal state and global session references.
 
 ## 4. Relationship events, journal and acknowledgements

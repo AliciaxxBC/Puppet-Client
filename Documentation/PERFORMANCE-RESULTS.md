@@ -9,7 +9,7 @@ Changes:
 - Moved shared Speech rules, Text Overlay shared helpers and essential executors (`Speech-Controls`, `Words`, `Text-Overlay`) into `runtime-2` so Puppet-side execution and safety features are available immediately after the core startup bundles.
 - Kept the manifest shape and allow-list unchanged. The new loader validates manifests as before, downloads only required bundles before startup, and exposes `PuppetClientRuntime.loadOptionalBundles()` for the manifest-listed optional bundle. The deferred download uses the same pinned commit, exact byte size, UTF-8 SHA-256, HTML check and isolated execution check as required bundles.
 - Opening the full panel or the Control workspace requests the optional bundle once. Concurrent requests share one operation. Network failures can be retried; integrity/manifest/compatibility/execution failures fail closed and prompt a page reload instead of executing the bundle twice.
-- Without branding loaded, the header and bubble show the `P` placeholder; when Branding executes, it fills the existing logo elements.
+- Without branding loaded, the header and bubble show the `P` placeholder; when Branding executes, it fills the existing logo elements. **Historical note (Task 16):** a small eager `Core/Logo.js` real-logo data URI now loads in `runtime-1` before `Puppeteer-Core`, so the first minimised render shows the real logo while full Branding and control UIs remain deferred in `runtime-3`. The Stage 1 numbers below are retained as historical measurements and were not re-benchmarked for Task 16.
 
 | Metric | Baseline | Stage 1 | Change |
 |---|---:|---:|---:|

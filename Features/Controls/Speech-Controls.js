@@ -773,7 +773,7 @@
         } else if (!bonded) {
           forcedStatus.textContent = "The Puppet tether is not verified. Forced Speech is disabled.";
         } else {
-          forcedStatus.textContent = "Ready. The Puppet validates the tether, permission and Speech Controls before sending.";
+          forcedStatus.textContent = "Ready. The Puppet validates the active tether and Speech Controls before sending.";
         }
       }
 
