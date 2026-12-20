@@ -35,6 +35,7 @@
       let closed = false;
       let suppressed = 0;
       const hookRemovers = [];
+      const unregisterCommands = [];
       const operations = new Map();
       const recentFeedback = new Map();
       const toastTimers = new Set();
@@ -198,22 +199,22 @@
           return next(args);
         });
 
-        Puppet.registerCommand("speech-controls.set", payload => setConfig(payload), {
+        unregisterCommands.push(Puppet.registerCommand("speech-controls.set", payload => setConfig(payload), {
           controlId: "speech-controls",
           action: "set",
           defaultPayload: RULES.defaultConfig()
-        });
+        }));
 
-        Puppet.registerCommand("speech-controls.clear", () => {
+        unregisterCommands.push(Puppet.registerCommand("speech-controls.clear", () => {
           config = RULES.defaultConfig();
           engine = RULES.createEngine(config);
           return { cleared: true };
         }, {
           controlId: "speech-controls",
           action: "clear"
-        });
+        }));
 
-        Puppet.registerCommand("speech-controls.say", (payload, context) => {
+        unregisterCommands.push(Puppet.registerCommand("speech-controls.say", (payload, context) => {
           const respond = (status, result, error) => {
             if (context && typeof context.respond === "function") {
               context.respond(status, result, error);
@@ -350,7 +351,7 @@
           }
           showPuppetNotice("Your Puppeteer used Forced Speech (" + operationId + ").");
           respond("ok", result, null);
-        }, {});
+        }, {}));
       } catch (error) {
         cleanup();
         throw error;
@@ -375,6 +376,11 @@
           catch (error) { console.warn("[Puppet Client Speech Controls] Hook cleanup failed:", error); }
         }
         hookRemovers.length = 0;
+        for (let index = unregisterCommands.length - 1; index >= 0; index -= 1) {
+          try { unregisterCommands[index]?.(); }
+          catch (error) { console.warn("[Puppet Client Speech Controls] Command cleanup failed:", error); }
+        }
+        unregisterCommands.length = 0;
       }
 
       return cleanup;

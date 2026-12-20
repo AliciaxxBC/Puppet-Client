@@ -47,11 +47,11 @@ const BUNDLES = Object.freeze({
     "Features/Speech-Rules.js",
     "Features/Text-Overlay-Shared.js",
     "Features/Blindness-Timer.js",
+    "Features/Executors/Sedate.js",
     "Features/Executors/Speech-Controls.js",
     "Features/Executors/Words.js",
     "Features/Executors/Text-Overlay.js",
     "Features/Executors/Luck.js",
-    "Features/Executors/Sedate.js",
     "Features/Executors/Blindness.js",
     "Features/Executors/Type.js"
   ]),
