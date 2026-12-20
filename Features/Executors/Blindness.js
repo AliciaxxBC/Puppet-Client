@@ -24,6 +24,26 @@
       let activeSessionId=null,activeTimer=null,lastTimerState=null;
       let timerTimeout=null,timerInterval=null;
       let expiryInProgress=false;
+      const usedTimerIds=new Set();
+      function rememberTimerId(id){
+        if(typeof id!=="string"||!id)return;
+        usedTimerIds.delete(id);usedTimerIds.add(id);
+        while(usedTimerIds.size>32)usedTimerIds.delete(usedTimerIds.values().next().value);
+      }
+      function isEndedTimerId(context,id){
+        if(typeof id!=="string"||!id)return false;
+        if(usedTimerIds.has(id))return true;
+        try{
+          const store=ROOT.PuppetClientAccountStore;
+          const owner=context&&context.puppeteerId;
+          if(store&&owner&&typeof store.getImposedControl==="function"){
+            const record=store.getImposedControl(owner,"blindness");
+            const ended=record&&record.payload&&record.payload.timerState;
+            if(ended&&(ended.status==="expired"||ended.status==="cancelled")&&ended.timerId===id)return true;
+          }
+        }catch{}
+        return false;
+      }
 
       function nowMono(){
         try{
@@ -191,6 +211,7 @@
       }
       function startTimer(config,sessionId,context){
         const timer=createTimer(config,sessionId,config.durationMs,config.durationMs,Date.now(),context&&context.controlRevision,context&&context.puppeteerId);
+        rememberTimerId(timer.id);
         activeTimer=timer;lastTimerState=null;
         scheduleTimer(timer);
         mountTimerOverlay(timer);
@@ -206,7 +227,7 @@
         return true;
       }
       function persistExpiry(timer,expiredAt,timerState){
-        let saved=false;
+        let effectiveState=timerState;
         try{
           const store=ROOT.PuppetClientAccountStore;
           if(store&&typeof store.getImposedControl==="function"&&typeof store.saveImposedControl==="function"){
@@ -215,10 +236,11 @@
             if(current&&current.enabled===true&&current.payload&&current.payload.timerState){
               const persisted=current.payload.timerState;
               if(persisted.timerId===timer.id&&persisted.sessionId===timer.sessionId){
-                const nextPayload={...current.payload,blurEnabled:false,blackoutEnabled:false,timer:null,timerState:clone(timerState)};
-                const nextRecord={...current,revision:current.revision+1,enabled:false,status:"disabled",applied:false,appliedAt:null,lastError:null,updatedAt:expiredAt,operationId:"timer-expire-"+String(timer.id).slice(0,80)+"-"+String(expiredAt).slice(-8),payload:nextPayload};
+                const tombstoneRevision=current.revision+1;
+                effectiveState={...timerState,controlRevision:tombstoneRevision};
+                const nextPayload={...current.payload,blurEnabled:false,blackoutEnabled:false,timer:null,timerState:clone(effectiveState)};
+                const nextRecord={...current,revision:tombstoneRevision,enabled:false,status:"disabled",applied:false,appliedAt:null,lastError:null,updatedAt:expiredAt,operationId:"timer-expire-"+String(timer.id).slice(0,80)+"-"+String(expiredAt).slice(-8),payload:nextPayload};
                 store.saveImposedControl(nextRecord);
-                saved=true;
                 try{
                   if(typeof store.appendControlHistory==="function"){
                     store.appendControlHistory({
@@ -233,7 +255,7 @@
             }
           }
         }catch(error){console.warn("[Puppet Client Blindness] Timer expiry state could not be saved; it will be retried on restore.",error);}
-        return saved;
+        return effectiveState;
       }
       function expireActiveTimer(timer,reason){
         if(closed||!timer||!activeTimer||activeTimer!==timer||activeTimer.id!==timer.id||activeTimer.sessionId!==timer.sessionId)return false;
@@ -250,7 +272,7 @@
           removeTimerLayer();
           unmount();
           try{Puppet.setControlApplied?.("blindness",false);}catch{}
-          persistExpiry(timer,expiredAt,timerState);
+          lastTimerState=persistExpiry(timer,expiredAt,timerState);
           announceTimer(timer.puppeteerId);
           return true;
         }finally{expiryInProgress=false;}
@@ -312,7 +334,8 @@
         const expiredAt=Date.now();
         const config=recovery&&recovery.config;
         const timerId=config?config.id:null;
-        lastTimerState={status:"expired",timerId,sessionId:null,durationMs:config?config.durationMs:null,deadlineAt:Number.isFinite(recovery&&recovery.deadline)?recovery.deadline:null,expiredAt,reason:recovery?recovery.reason:"elapsed"};
+        const nextRevision=Number.isSafeInteger(context&&context.controlRevision)?context.controlRevision+1:null;
+        lastTimerState={status:"expired",timerId,sessionId:null,durationMs:config?config.durationMs:null,deadlineAt:Number.isFinite(recovery&&recovery.deadline)?recovery.deadline:null,expiredAt,reason:recovery?recovery.reason:"elapsed",...(nextRevision!==null?{controlRevision:nextRevision}:{})};
         const nextPayload={...state,timer:null,timerState:lastTimerState};
         writeControlPayload(context,nextPayload);
         context?.markControlInactive?.("timer-expired");
@@ -350,6 +373,7 @@
             const sessionId=recovery.sessionId;
             activeSessionId=sessionId;
             const timer=createTimer(recovery.config,sessionId,recovery.remainingMs,recovery.duration,recovery.startedAt,context.controlRevision,context.puppeteerId);
+            rememberTimerId(timer.id);
             activeTimer=timer;lastTimerState=null;
             mount();render();
             scheduleTimer(timer);mountTimerOverlay(timer);
@@ -392,6 +416,11 @@
           activeTimer.controlRevision=context&&context.controlRevision!==undefined?context.controlRevision:activeTimer.controlRevision;
           activeTimer.puppeteerId=(context&&context.puppeteerId)||activeTimer.puppeteerId;
           mountTimerOverlay(activeTimer);
+        }else if(isEndedTimerId(context,requestedTimer.id)){
+          // A stale resend of an expired/cancelled timer ID must never start a
+          // second countdown; apply the visual change and keep the timer ended.
+          writeControlPayload(context,schemaPayload());
+          return resultState();
         }else{
           startTimer(requestedTimer,sessionId,context);
         }

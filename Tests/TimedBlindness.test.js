@@ -10,7 +10,12 @@ const root = path.resolve(__dirname, "..");
 const sharedSource = fs.readFileSync(path.join(root, "Features/Blindness-Timer.js"), "utf8");
 const controlSource = fs.readFileSync(path.join(root, "Features/Controls/Blindness.js"), "utf8");
 const executorSource = fs.readFileSync(path.join(root, "Features/Executors/Blindness.js"), "utf8");
+const textOverlaySharedSource = fs.readFileSync(path.join(root, "Features/Text-Overlay-Shared.js"), "utf8");
+const textOverlayExecutorSource = fs.readFileSync(path.join(root, "Features/Executors/Text-Overlay.js"), "utf8");
 const coreSource = fs.readFileSync(path.join(root, "Core/Puppet-Core.js"), "utf8");
+const puppeteerSource = fs.readFileSync(path.join(root, "Core/Puppeteer-Core.js"), "utf8");
+const storageSource = fs.readFileSync(path.join(root, "Core/Storage.js"), "utf8");
+const layersSource = fs.readFileSync(path.join(root, "Core/Layers.js"), "utf8");
 const stateSource = fs.readFileSync(path.join(root, "Core/Control-State.js"), "utf8");
 
 class FakeElement {
@@ -593,8 +598,13 @@ function createExecutorEnv(options = {}) {
     registerModule(definition) { modules.push(definition); }
   };
   vm.runInContext(executorSource, context, { filename: "Features/Executors/Blindness.js" });
-  assert.equal(modules.length, 1, "blindness executor module registered");
-  const cleanup = modules[0].register(puppet);
+  if (options.withTextOverlay) {
+    vm.runInContext(textOverlaySharedSource, context, { filename: "Features/Text-Overlay-Shared.js" });
+    vm.runInContext(textOverlayExecutorSource, context, { filename: "Features/Executors/Text-Overlay.js" });
+  }
+  assert.ok(modules.some(module => module.id === "blindness"), "blindness executor module registered");
+  const cleanups = modules.map(module => module.register(puppet));
+  const cleanup = () => { for (const fn of cleanups) { try { fn?.(); } catch {} } };
   let subscriber = null;
   let sendEnabled = true;
   const sent = [];
@@ -1166,7 +1176,7 @@ test("expiry keeps working when the countdown overlay fails to mount", async () 
   env.stop();
 });
 
-test("the next Puppeteer command can safely supersede an automatic expiry tombstone", async () => {
+test("a delayed command cannot regain blindness at the expiry revision; a newer revision and fresh timer ID work", async () => {
   const env = createExecutorEnv();
   await startBlindnessTimer(env, { visual: { blurEnabled: true }, timer: { durationMs: 5000 }, timerId: "first-timer" });
   await env.advance(5000);
@@ -1174,23 +1184,217 @@ test("the next Puppeteer command can safely supersede an automatic expiry tombst
   assert.equal(tombstone.enabled, false);
   assert.equal(tombstone.revision, 2);
   assert.equal(tombstone.payload.timerState.status, "expired");
-  // Puppeteer still has requested revision 1, so its next command uses 2.
-  const next = await env.send(commandFields("req-after-expiry", 2, "op-after-expiry", {
+  assert.equal(tombstone.payload.timerState.controlRevision, 2);
+  // An old replay is stale.
+  const oldReplay = await env.send(commandFields("req-old-replay", 1, "op-1", {
+    ...visualPayload({ blurEnabled: true }), timer: timerConfig("first-timer", { durationMs: 5000 })
+  }));
+  assert.equal(oldReplay.status, "error");
+  assert.equal(oldReplay.error.code, "STALE_CONTROL_REVISION");
+  // A delayed command using the same revision as the expiry tombstone is rejected.
+  const delayedSameRevision = await env.send(commandFields("req-after-expiry-same", 2, "op-after-expiry", {
+    ...visualPayload({ blackoutEnabled: true, blackoutOpacity: 100 }),
+    timer: timerConfig("second-timer", { durationMs: 10000 })
+  }));
+  assert.equal(delayedSameRevision.status, "error");
+  assert.equal(delayedSameRevision.error.code, "CONTROL_REVISION_CONFLICT");
+  assert.equal(env.store.getImposedControl("2", "blindness").enabled, false, "late command does not regain blindness");
+  // A newer revision that reuses the expired timer ID applies only the visual change.
+  const staleTimerId = await env.send(commandFields("req-stale-id", 3, "op-stale-id", {
+    ...visualPayload({ blackoutEnabled: true, blackoutOpacity: 100 }),
+    timer: timerConfig("first-timer", { durationMs: 5000 })
+  }));
+  assert.equal(staleTimerId.status, "ok");
+  const visualOnly = env.store.getImposedControl("2", "blindness");
+  assert.equal(visualOnly.enabled, true);
+  assert.equal(visualOnly.payload.timer, null, "ended timer ID is not restarted");
+  assert.ok(env.node("pc-blindness-blackout"));
+  assert.equal(env.node("pc-blindness-timer"), null);
+  // A genuinely new timer ID on a newer revision starts a new countdown.
+  const next = await env.send(commandFields("req-after-expiry", 4, "op-new-session", {
     ...visualPayload({ blackoutEnabled: true, blackoutOpacity: 100 }),
     timer: timerConfig("second-timer", { durationMs: 10000 })
   }));
   assert.equal(next.status, "ok");
-  assert.equal(next.controlRevision, 2);
+  assert.equal(next.controlRevision, 4);
   const active = env.store.getImposedControl("2", "blindness");
   assert.equal(active.enabled, true);
-  assert.equal(active.revision, 2);
+  assert.equal(active.revision, 4);
   assert.equal(active.payload.timer.id, "second-timer");
   assert.equal(active.payload.timerState.status, "active");
-  assert.ok(env.node("pc-blindness-blackout"));
   assert.ok(env.node("pc-blindness-timer"));
   await env.advance(10000);
   assert.equal(env.store.getImposedControl("2", "blindness").enabled, false);
   assert.equal(env.store.getImposedControl("2", "blindness").payload.timerState.timerId, "second-timer");
+  env.stop();
+});
+
+function createPuppeteerTimerHarness() {
+  const player = { MemberNumber: 1, ExtensionSettings: {} };
+  const window = {
+    console: { info() {}, warn() {}, error() {} },
+    Player: player,
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    ServerPlayerExtensionSettingsSync() {},
+    PuppetClientAccountStore: null,
+    PuppetBondSession: null
+  };
+  window.window = window;
+  const context = vm.createContext({ window, console: window.console, Date, Math, setTimeout, clearTimeout });
+  vm.runInContext(layersSource, context, { filename: "Core/Layers.js" });
+  vm.runInContext(stateSource, context, { filename: "Core/Control-State.js" });
+  vm.runInContext(storageSource, context, { filename: "Core/Storage.js" });
+  vm.runInContext(puppeteerSource, context, { filename: "Core/Puppeteer-Core.js" });
+  const store = window.PuppetClientStorage.create("1");
+  const rel = store.getRelationshipRecord();
+  rel.children = [{ memberNumber: "2", bondId: "bond:out" }];
+  store.saveRelationshipRecord(rel);
+  window.PuppetClientAccountStore = store;
+  let handler = null;
+  const sent = [];
+  const transport = {
+    subscribe(fn) { handler = fn; return () => { if (handler === fn) handler = null; }; },
+    send(packet) { sent.push(plain(packet)); return true; }
+  };
+  const journal = new Map();
+  window.PuppetBondSession = {
+    queueControlCommand(input) {
+      const id = "ctrl-" + input.requestId;
+      journal.set(id, { ...plain(input.packet), kind: "command", to: input.puppetId });
+      return id;
+    },
+    acknowledgeControlCommand(requestId) {
+      return journal.delete("ctrl-" + requestId);
+    },
+    cancelControlCommand(requestId) {
+      return journal.delete("ctrl-" + requestId);
+    }
+  };
+  const puppeteer = window.PuppetClientPuppeteerCore.create({ id: "1" });
+  context.document = { getElementById: () => null };
+  puppeteer.setAuthorization(id => id === "2");
+  puppeteer.attachTransport(transport);
+  puppeteer.syncBondedParticipants([{ memberNumber: "2", name: "Puppet Two" }]);
+  sent.length = 0;
+  return {
+    window, store, puppeteer, sent, journal,
+    deliver(packet) {
+      assert.ok(handler);
+      handler({ protocol: "PUPPET/1", version: 1, ...packet });
+    },
+    stop() { puppeteer.stop(); }
+  };
+}
+
+test("Puppeteer requests a timer, confirms activation and merges the Puppet's expired snapshot", async () => {
+  const env = createPuppeteerTimerHarness();
+  const payload = {
+    ...visualPayload({ blurEnabled: true }), timer: timerConfig("ui-timer", { durationMs: 60000, preset: "elegant" })
+  };
+  const requestId = env.puppeteer.sendCommand("blindness.set", payload, "2");
+  assert.equal(typeof requestId, "string");
+  const requested = env.store.getRequestedControl("2", "blindness");
+  assert.equal(requested.revision, 1);
+  assert.equal(requested.status, "pending");
+  const packet = env.sent.find(item => item.requestId === requestId);
+  assert.ok(packet);
+  assert.equal(packet.controlRevision, 1);
+  assert.equal(packet.payload.timer.id, "ui-timer");
+  const deadline = Date.now() + 60000;
+  const timerState = { status: "active", timerId: "ui-timer", sessionId: "bs-1", durationMs: 60000, startedAt: Date.now(), deadlineAt: deadline, controlRevision: 1 };
+  env.deliver({
+    kind: "response", from: "2", to: "1", requestId, feature: "",
+    command: "blindness.set", status: "ok", controlId: "blindness",
+    controlRevision: 1, relationshipId: "bond:out",
+    result: { ...visualPayload({ blurEnabled: true }), timer: payload.timer, timerState }
+  });
+  const confirmed = env.store.getRequestedControl("2", "blindness");
+  assert.equal(confirmed.status, "confirmed");
+  assert.equal(confirmed.applied, true);
+  assert.equal(confirmed.payload.timer.id, "ui-timer");
+  assert.equal(env.journal.size, 0, "journal acknowledged after Puppeteer confirmation");
+
+  const expiredPresence = {
+    status: "expired", timerId: "ui-timer", sessionId: "bs-1",
+    durationMs: 60000, deadlineAt: deadline, expiredAt: Date.now() + 60000, controlRevision: 2
+  };
+  env.deliver({
+    kind: "presence", from: "2", to: "1",
+    metadata: { blindnessTimer: expiredPresence }
+  });
+  const syncPacket = env.sent.filter(item => item.command === "controlState.get").pop();
+  assert.ok(syncPacket, "expiry presence automatically asks the Puppet for authoritative control state");
+  env.deliver({
+    kind: "response", from: "2", to: "1", requestId: syncPacket.requestId,
+    feature: "control-sync", command: "controlState.get", status: "ok",
+    result: {
+      relationshipId: "bond:out", puppetAccountId: "2",
+      controls: [{
+        controlId: "blindness", enabled: false, revision: 2, status: "disabled",
+        applied: false, appliedAt: null, updatedAt: Date.now() + 60000,
+        operationId: "timer-expire-ui-timer-12345678",
+        payload: { ...visualPayload({ blurEnabled: false }), timer: null, timerState: { status: "expired", timerId: "ui-timer", sessionId: "bs-1", expiredAt: Date.now() + 60000 } }
+      }]
+    }
+  });
+  await flush();
+  const merged = env.store.getRequestedControl("2", "blindness");
+  assert.equal(merged.enabled, false, "Puppeteer records blindness removed after expiry");
+  assert.equal(merged.revision, 2, "expired tombstone revision is merged");
+  assert.equal(merged.payload.timerState.status, "expired");
+  assert.equal(merged.payload.timerState.timerId, "ui-timer");
+  const next = env.puppeteer.sendCommand("blindness.set", {
+    ...visualPayload({ blackoutEnabled: true, blackoutOpacity: 100 }),
+    timer: timerConfig("ui-timer-2", { durationMs: 30000 })
+  }, "2");
+  const nextPacket = env.sent.filter(item => item.requestId === next).pop();
+  assert.equal(nextPacket.controlRevision, 3, "new timer request follows the merged revision");
+  env.stop();
+});
+
+test("Timed Blindness expiry does not interfere with Text Overlay, Watermark or other control executors", async () => {
+  const env = createExecutorEnv({ withTextOverlay: true });
+  const overlayPayload = {
+    enabled: true, text: "Timer-safe overlay", color: "#ffffff", font: "system",
+    fontSize: 4, position: "center", offsetX: 0, offsetY: 0
+  };
+  const watermarkPayload = {
+    enabled: true, text: "PUPPET WATERMARK", color: "#ffffff", fontSize: 4,
+    opacity: 12, angle: -30, spacingX: 35, spacingY: 18
+  };
+  const overlayReply = await env.send({
+    requestId: "overlay-1", command: "textOverlay.set", feature: "text-overlay",
+    controlRevision: 1, operationId: "op-overlay-1", payload: overlayPayload
+  });
+  assert.equal(overlayReply.status, "ok");
+  const watermarkReply = await env.send({
+    requestId: "watermark-1", command: "textOverlay.watermark.set", feature: "text-overlay",
+    controlRevision: 1, operationId: "op-watermark-1", payload: watermarkPayload
+  });
+  assert.equal(watermarkReply.status, "ok");
+  assert.ok(env.node("pc-text-overlay"));
+  assert.ok(env.node("pc-watermark-overlay"));
+  assert.equal(env.node("pc-text-overlay").children[0].textContent, "Timer-safe overlay");
+  await startBlindnessTimer(env, { visual: { blurEnabled: true }, timer: { durationMs: 5000 }, timerId: "coexist-timer" });
+  assert.ok(env.node("pc-blindness-timer"));
+  await env.advance(5000);
+  assert.equal(env.store.getImposedControl("2", "blindness").enabled, false);
+  assert.ok(env.node("pc-text-overlay"), "Text Overlay survives blindness timer expiry");
+  assert.ok(env.node("pc-watermark-overlay"), "Watermark survives blindness timer expiry");
+  assert.equal(env.node("pc-text-overlay").children[0].textContent, "Timer-safe overlay");
+  const overlayRecord = env.store.getImposedControl("2", "text-overlay");
+  assert.equal(overlayRecord.enabled, true);
+  assert.equal(overlayRecord.payload.text, "Timer-safe overlay");
+  const watermarkRecord = env.store.getImposedControl("2", "text-overlay-watermark");
+  assert.equal(watermarkRecord.enabled, true);
+  assert.equal(watermarkRecord.payload.text, "PUPPET WATERMARK");
+  const cleared = await env.send({
+    requestId: "overlay-clear", command: "textOverlay.clear", feature: "text-overlay",
+    controlRevision: 2, operationId: "op-overlay-clear", payload: {}
+  });
+  assert.equal(cleared.status, "ok");
+  assert.equal(env.node("pc-text-overlay"), null, "Text Overlay control still works after timer expiry");
+  assert.ok(env.node("pc-watermark-overlay"));
   env.stop();
 });
 

@@ -780,13 +780,10 @@
           if (existing.revision === record.revision &&
               (existing.enabled !== record.enabled ||
                 JSON.stringify(existing.payload) !== JSON.stringify(record.payload))) {
-            const expiredTombstone = existing.enabled === false &&
-              existing.status === "disabled" && existing.payload &&
-              existing.payload.timerState && existing.payload.timerState.status === "expired";
             const restoreStateCorrection = options.allowRestoreState === true &&
               existing.operationId === record.operationId &&
               existing.enabled === record.enabled;
-            if (!((options.replaceExpiredTombstone === true && expiredTombstone) || restoreStateCorrection)) {
+            if (!restoreStateCorrection) {
               const error = new Error("The same control revision cannot change payload or enabled state.");
               error.code = "CONTROL_REVISION_CONFLICT";
               throw error;

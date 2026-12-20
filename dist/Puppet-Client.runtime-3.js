@@ -1253,7 +1253,7 @@
       if(!TIMER){console.error("[Puppet Client Blindness] Shared timer model unavailable.");return()=>{};}
       const state={blurEnabled:false,blackoutEnabled:false,blurCoverage:"room",blackoutCoverage:"room",blurStrength:50,blackoutOpacity:100};
       const draft={enabled:false,durationMs:TIMER.LIMITS.DEFAULT_DURATION_MS,preset:"classic",style:TIMER.presetStyle("classic"),savedPresets:[],savedPresetName:null};
-      let selectedId=null,lastBonded=false,attachedTimer=null,remoteTimerState=null,pendingTimerId=null,pendingTimerStatus=null,lastTimerError=null,statusTicker=null;
+      let selectedId=null,lastBonded=false,attachedTimer=null,remoteTimerState=null,pendingTimerId=null,pendingTimerCancel=false,pendingTimerStatus=null,lastTimerError=null,statusTicker=null;
       const el=(tag,cls,txt)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=txt;return n;};
       const clone=value=>value==null?value:JSON.parse(JSON.stringify(value));
       const root=el("div","pc-feature pc-blindness"),target=el("div","pc-control-target","No Puppet selected."),status=el("p","pc-feature-status pc-control-state","Choose a Puppet.");
@@ -1647,7 +1647,7 @@
             const deadline=Number(remoteTimerState.deadlineAt);
             const remaining=Number.isFinite(deadline)?Math.max(0,deadline-Date.now()):null;
             const timerStyle=attachedTimer&&attachedTimer.preset?TIMER.PRESETS[attachedTimer.preset]?.label:"";
-            const remainingText=remaining===null?"Active timer":remaining>0?TIMER.formatCountdown(remaining)+" remaining":"Finishing on Puppet…";
+            const remainingText=remaining===null?"Active timer":remaining>0?"~"+TIMER.formatCountdown(remaining)+" remaining":"Finishing on Puppet…";
             setTimerStatus("Active","Timer active on Puppet · "+remainingText+(timerStyle?" · "+timerStyle:"")+".",remaining===0?"active":"active");
             ensureTicker();return;
           }
@@ -1700,6 +1700,7 @@
         }catch(e){
           status.textContent="Could not send settings: "+(e.message||e);
           if(options.timerAction){pendingTimerId=null;lastTimerError=e.message||String(e);refreshTimerStatus();}
+          else if(pendingTimerCancel){pendingTimerCancel=false;pendingTimerStatus=null;lastTimerError=e.message||String(e);refreshTimerStatus();}
           return false;
         }
       }
@@ -1724,7 +1725,7 @@
       function cancelTimer(){
         const p=context.getSelectedParticipant();if(!p||!p.bonded){setTimerStatus("Puppet disconnected","Select a verified Puppet tether first.","disconnected");return;}
         if(!attachedTimer){setTimerStatus("Cancelled","No timer is attached to this blindness session.","cancelled");return;}
-        attachedTimer=null;pendingTimerId=null;lastTimerError=null;remoteTimerState=null;
+        attachedTimer=null;pendingTimerId=null;pendingTimerCancel=true;lastTimerError=null;remoteTimerState=null;
         pendingTimerStatus={label:"Cancelled",detail:"Removing timer — blindness remains active.",tone:"cancelled"};
         refreshTimerControls();
         send(true,{status:"Removing timer; blindness remains active…",timerAction:false});
@@ -1755,7 +1756,7 @@
         Object.assign(state,{blurEnabled:false,blackoutEnabled:false,blurCoverage:"room",blackoutCoverage:"room",blurStrength:50,blackoutOpacity:100});
         if(saved){Object.assign(state,{blurEnabled:saved.blurEnabled===true,blackoutEnabled:saved.blackoutEnabled===true,blurCoverage:["room","chat","both"].includes(saved.blurCoverage)?saved.blurCoverage:"room",blackoutCoverage:["room","chat","both"].includes(saved.blackoutCoverage)?saved.blackoutCoverage:"room",blurStrength:Math.max(0,Math.min(100,Number(saved.blurStrength)||0)),blackoutOpacity:Math.max(0,Math.min(100,Number(saved.blackoutOpacity)||0))});}
         loadPrefs(p);
-        lastTimerError=null;pendingTimerId=null;pendingTimerStatus=null;
+        lastTimerError=null;pendingTimerId=null;pendingTimerCancel=false;pendingTimerStatus=null;
         const record=rememberRemoteTimer(p);
         attachedTimer=null;
         const expiredOrCancelled=remoteTimerState&&(remoteTimerState.status==="expired"||remoteTimerState.status==="cancelled");
@@ -1800,7 +1801,7 @@
         if(m.status==="ok"){
           status.textContent="Blindness settings saved and confirmed on Puppet.";
           const result=m.result||{};
-          pendingTimerStatus=null;
+          pendingTimerCancel=false;pendingTimerStatus=null;
           if(Object.prototype.hasOwnProperty.call(result,"timerState")){
             pendingTimerId=null;lastTimerError=null;
             remoteTimerState=result.timerState&&typeof result.timerState==="object"?clone(result.timerState):null;
@@ -1811,12 +1812,18 @@
           refreshTimerControls();refreshTimerStatus();
         }else if(["queued","pending","timeout"].includes(m.status)){
           status.textContent="Saved locally — pending delivery. Waiting for Puppet confirmation; delivery retries automatically.";
-          pendingTimerStatus=null;
-          if(pendingTimerId)setTimerStatus("Awaiting confirmation","Saved locally — awaiting Puppet confirmation. Delivery retries automatically.","awaiting-confirmation");
+          if(pendingTimerCancel){
+            pendingTimerStatus={label:"Cancelled",detail:"Timer removal saved locally — awaiting Puppet confirmation. Blindness remains active.",tone:"cancelled"};
+            refreshTimerStatus();
+          }else{
+            pendingTimerStatus=null;
+            if(pendingTimerId)setTimerStatus("Awaiting confirmation","Saved locally — awaiting Puppet confirmation. Delivery retries automatically.","awaiting-confirmation");
+          }
         }else{
           status.textContent="Could not apply Blindness: "+(m.error?.message||m.status);
           pendingTimerStatus=null;
-          if(pendingTimerId||attachedTimer){
+          if(pendingTimerCancel){pendingTimerCancel=false;lastTimerError=m.error?.message||m.status||"rejected";refreshTimerControls();refreshTimerStatus();}
+          else if(pendingTimerId||attachedTimer){
             pendingTimerId=null;lastTimerError=m.error?.message||m.status||"rejected";
             attachedTimer=null;refreshTimerControls();refreshTimerStatus();
           }

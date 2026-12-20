@@ -2168,13 +2168,10 @@
           if (existing.revision === record.revision &&
               (existing.enabled !== record.enabled ||
                 JSON.stringify(existing.payload) !== JSON.stringify(record.payload))) {
-            const expiredTombstone = existing.enabled === false &&
-              existing.status === "disabled" && existing.payload &&
-              existing.payload.timerState && existing.payload.timerState.status === "expired";
             const restoreStateCorrection = options.allowRestoreState === true &&
               existing.operationId === record.operationId &&
               existing.enabled === record.enabled;
-            if (!((options.replaceExpiredTombstone === true && expiredTombstone) || restoreStateCorrection)) {
+            if (!restoreStateCorrection) {
               const error = new Error("The same control revision cannot change payload or enabled state.");
               error.code = "CONTROL_REVISION_CONFLICT";
               throw error;
@@ -2884,6 +2881,13 @@
         const metadata = packet.metadata;
         if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return;
         updateParticipant(sender, { metadata: { ...metadata } });
+        // An automatic Puppet-side timer expiry advances the authoritative
+        // control record to a disabled tombstone revision. Fetch the snapshot
+        // immediately so the next user command uses a newer revision and a
+        // delayed command cannot reapply blindness after expiry.
+        if (metadata.blindnessTimer && metadata.blindnessTimer.status === "expired") {
+          syncControlsForParticipant(sender, true);
+        }
         return;
       }
       const requestId = packet.requestId == null ? "" : String(packet.requestId);
@@ -4948,20 +4952,11 @@
               respond("ok", clonePayload(existing.payload), null, { ...extra, duplicate: true });
               return;
             }
-            // An automatic runtime expiry advances the revision into a disabled
-            // tombstone. The Puppeteer's next command may still use that same
-            // revision (based on the previous requested record) and supersede
-            // only that expired tombstone; stale and conflicting changes remain rejected.
-            const expiredTombstone = existing.enabled === false &&
-              existing.status === "disabled" && existing.payload &&
-              existing.payload.timerState && existing.payload.timerState.status === "expired";
-            if (!expiredTombstone) {
-              respond("error", null, controlError(
-                "CONTROL_REVISION_CONFLICT",
-                "A different control change already used this revision."
-              ), { ...extra, controlRevision: existing.revision });
-              return;
-            }
+            respond("error", null, controlError(
+              "CONTROL_REVISION_CONFLICT",
+              "A different control change already used this revision."
+            ), { ...extra, controlRevision: existing.revision });
+            return;
           }
         }
         const payload = packet.payload ?? {};
@@ -5024,7 +5019,7 @@
             operationId: controlPlan.operationId
           });
           try {
-            const saved = controlPlan.store.saveImposedControl(record, { replaceExpiredTombstone: true });
+            const saved = controlPlan.store.saveImposedControl(record);
             extra = {
               ...extra,
               controlId: saved.controlId,

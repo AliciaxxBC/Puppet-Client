@@ -469,6 +469,13 @@
         const metadata = packet.metadata;
         if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return;
         updateParticipant(sender, { metadata: { ...metadata } });
+        // An automatic Puppet-side timer expiry advances the authoritative
+        // control record to a disabled tombstone revision. Fetch the snapshot
+        // immediately so the next user command uses a newer revision and a
+        // delayed command cannot reapply blindness after expiry.
+        if (metadata.blindnessTimer && metadata.blindnessTimer.status === "expired") {
+          syncControlsForParticipant(sender, true);
+        }
         return;
       }
       const requestId = packet.requestId == null ? "" : String(packet.requestId);

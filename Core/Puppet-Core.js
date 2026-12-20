@@ -353,20 +353,11 @@
               respond("ok", clonePayload(existing.payload), null, { ...extra, duplicate: true });
               return;
             }
-            // An automatic runtime expiry advances the revision into a disabled
-            // tombstone. The Puppeteer's next command may still use that same
-            // revision (based on the previous requested record) and supersede
-            // only that expired tombstone; stale and conflicting changes remain rejected.
-            const expiredTombstone = existing.enabled === false &&
-              existing.status === "disabled" && existing.payload &&
-              existing.payload.timerState && existing.payload.timerState.status === "expired";
-            if (!expiredTombstone) {
-              respond("error", null, controlError(
-                "CONTROL_REVISION_CONFLICT",
-                "A different control change already used this revision."
-              ), { ...extra, controlRevision: existing.revision });
-              return;
-            }
+            respond("error", null, controlError(
+              "CONTROL_REVISION_CONFLICT",
+              "A different control change already used this revision."
+            ), { ...extra, controlRevision: existing.revision });
+            return;
           }
         }
         const payload = packet.payload ?? {};
@@ -429,7 +420,7 @@
             operationId: controlPlan.operationId
           });
           try {
-            const saved = controlPlan.store.saveImposedControl(record, { replaceExpiredTombstone: true });
+            const saved = controlPlan.store.saveImposedControl(record);
             extra = {
               ...extra,
               controlId: saved.controlId,
