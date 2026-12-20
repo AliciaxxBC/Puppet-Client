@@ -10,7 +10,8 @@ Stable feature specification for the in-GUI tethering system. It describes inten
 - **Request Tether**: ask another player to become your Puppet.
 - **Transfer Control** (engine transaction kind `swap`): consensual reversal of who controls whom.
 - **Release**: the Puppeteer removes one Puppet from the tether.
-- **Safeword**: emergency release, always available to the Puppet, independent of Position Lock and Dom blocking.
+- **Safeword**: emergency release, always available to the Puppet, independent of Position Lock, Dom blocking, permission and active control restrictions.
+- **Control restriction permission**: explicit Puppet opt-in that allows the current verified Puppeteer to request a consensual restriction of the Puppet's ordinary Puppet Client controls.
 - **Block Tether Requests / Disable Tether Requests**: independent request controls retained after Safemode removal; blocking/disable never accepts requests.
 - **Safemode**: removed feature; legacy stored fields are stripped during hydration. No active state, control, badge, notice, permission or hook remains.
 - **Block Requests**: stop new tether requests from one selected player.
@@ -25,14 +26,14 @@ The Tethering tab has these sections:
 
 - **Your Relationship Status**: name, member ID, role, request availability, Dom Client block notice, connection summary, and essential pending-event or synchronisation-error feedback.
 - **Your Puppeteer**: the current Puppeteer's display name, stable ID, actual status badge and tether explanation.
-- **Your Puppets**: one row per saved Puppet with display name, stable ID, status badge and management actions: Open Control, Transfer Control, Release, Block/Unblock Dom Client.
+- **Your Puppets**: one row per saved Puppet with display name, stable ID, status badge and management actions: Open Control, Restrict Puppet Controls (when permitted), Transfer Control, Release, Block/Unblock Dom Client.
 
 ## Open Control
 
 When a connected, verified Puppet row is shown, **Open Control** selects that exact Puppet (by stable member ID) and opens the Control tab in one synchronous operation (`selectParticipantAndOpen`). The active-player state updates immediately, the panel is restored if minimised, and the Control workspace shows the correct player without a manual Dashboard selection. The button is disabled until the Puppet is connected and verified, and the core re-checks stopped/sealed/Dom-blocked state, bond, authorisation and workspace availability before changing selection. Already-selected Puppets simply reopen Control. Ineligible, revoked or disconnected players are not selected and a clear message is shown. Selection alone never sends a control command.
 - **Manage Tethers**: room-player selector built from live `ChatRoomCharacter` with stable member numbers, Request Tether, and a separate **Selected Player Management** area for Block Requests/Unblock Requests.
 - **Preferences**: Allow/Disable Tether Requests. Hidden while the player has an active Puppeteer; the saved preference is preserved and restored when untethered.
-- **Safety**: Safeword only, always separate and always available while the Puppet-side interface is shown, including while Dom Client blocked. Safemode controls and the Forced Speech permission checkbox are removed; no empty card or placeholder remains.
+- **Safety**: **Safeword** and, directly beside it, **Allow Puppeteer to restrict controls**. Safeword stays available while Dom Client is blocked and while restrictions are active. Safemode controls and the Forced Speech permission checkbox are removed; no empty card or placeholder remains.
 
 The old bottom **Synchronisation** section is removed. The automatic synchronisation engine, durable journal, peer verification, recovery and reconciliation remain. Pending or unhealthy event information appears in Your Relationship Status only.
 
@@ -68,14 +69,36 @@ The engine enforces the three-second Confirm gate (`CONFIRM_NOT_READY`). Request
 - Normal **Release** is Puppeteer-only. The Puppet does not accept or confirm.
 - Clicking Release starts a same-button three-second countdown and changes the button to **Confirm Release**. A second click is required. No automatic release occurs. The engine enforces the same three-second gate (`RELEASE_NOT_READY`) and expiry.
 - The authenticated current Puppeteer only may release. A stale or duplicate release cannot remove a newer relationship. If the Puppet is offline, the release is journaled and reconciled on return, and invalidates automatic reconnect for that relationship.
-- **Safeword** is separate from normal Release. It is the Puppet's emergency escape and is never disabled by ordinary control restrictions or an active Position Lock. It clears the local parent tether and Dom block immediately, journals the event and reconciles when possible. It never removes unrelated relationships. There is no timed Safeword-disable feature in this repository.
+- **Safeword** is separate from normal Release. It is the Puppet's emergency escape and is never disabled by ordinary control restrictions or an active Position Lock. It clears the local parent tether, Dom block, active control restriction and pending restriction operations immediately in memory, restores ordinary controls, then attempts persistence and the journal/direct notification; storage or journal failure never blocks the local release or control restore. It reconciles when possible and never removes unrelated relationships. There is no timed Safeword-disable feature in this repository.
+
+## Control restriction permission
+
+### Puppet-side permission
+
+The Safety section shows a button switch labelled **Allow Puppeteer to restrict controls** directly beside **Safeword**. Permission starts OFF and is explicit for the current tether session; being tethered never grants it. The Puppet can turn it ON while tethered. Turning it ON shows a pending-confirmation state until the Puppeteer acknowledges the validated notification (`control-permission` / `control-permission-ack`); the Puppet's revisioned permission record is authoritative. When restrictions are OFF the Puppet can revoke permission at any time. When restrictions are active the toggle stays visibly ON, greyed, disabled and marked **Locked** with a tooltip explaining that the Puppeteer must release restrictions first. The toggle is never permanently stuck: release unlocks it, disconnect/reconnect clears active restrictions, and Safeword clears both restriction and permission on bond removal.
+
+### Puppeteer-side restriction
+
+The Puppeteer row shows **Restrict Puppet Controls** next to **Transfer Control**. It is enabled only for a connected, verified, currently tethered Puppet whose validated record allows control restrictions, when the current tether is authenticated and no restriction request is already pending. Without permission, disconnection or an invalid session it is disabled with an explanatory title. Enabling shows a pending state and does not claim success until the Puppet applies the state locally and returns an accepted `control-restriction-ack` with the updated record. Releasing works the same way (`restriction-releasing`). Rejection or timeout displays a failure state and re-enables retry; a confirmed active state shows an active indication and allows release. Pending requests use bounded timeouts (10 seconds) and are cleared on disconnect/reconnect/release/Safeword/transfer.
+
+### Scope of restriction
+
+Active restrictions apply to the Puppet's ordinary Puppet Client control commands (`Puppeteer-Core.sendCommand`): commands are rejected with a clear error and a persistent in-panel notice is shown. The Puppet's Tethering tab, Puppet-side interface, Dom Client block state and **Safeword** remain available. Restrictions do not block native Bondage Club interactions or the Position Lock Safeword hook; the existing native `ChatRoomSafewordRevert` integration releases Position Lock only. Live Bondage Club verification of this feature is **NOT TESTED**.
+
+### State machine and validation
+
+States: `permission-disabled`, `permission-pending`, `permission-enabled`, `restriction-pending`, `restriction-active`, `restriction-releasing`, `restriction-failed`, `disconnected`. Only the Puppet can grant/revoke permission (local action/engine; no inbound packet can grant it). Only the current authorised Puppeteer can activate/release after explicit permission. Every request/ack validates envelope sender identity, active tether, current Puppet/Puppeteer, session `bondId`, `operationId`, `permissionRevision`, `restrictionRevision`/base revision, packet schema and explicit permission; duplicate operation IDs are idempotent only for the same state; stale, forged, misdirected, previous-Puppeteer and previous-session commands are rejected. Permission changes are rejected while a transfer transaction locks the pair. The Puppet applies and verifies local enforcement before persisting and acknowledging; persistence or enforcement failure returns an accepted-false ack and leaves controls unrestricted.
+
+### Persistence, reconnect, untethering and transfer
+
+Relationship fields `allowControlRestriction`, `restrictionPermissionRevision`, `controlRestriction`, `restrictionRevision` and `lastRestrictionOperationId` are additive on relationship schema 1 within storage schema 3, with validation and migration defaults; legacy Safemode fields remain stripped. On startup/reload/offline/reconnect, active restrictions are released locally and obsolete pending operations are cleared; permission persists for the same authenticated tether, but restrictions are never silently re-enabled and the Puppeteer must request again. Untethering, Release, Safeword, one-sided reconciliation and control transfer clear permission and restriction, restore controls and invalidate old operation/session IDs; the new Puppeteer must obtain fresh permission. Event/listener/pending cleanup remains owned by the session and stops with it.
 
 ## Safemode removal, Block Tether Requests and Forced Speech
 
 Safemode is **removed** from Puppet Client: no GUI control, blue status chip, badge, notice, notification, setting, engine state, pending action, packet handler, timer, background hook or feature registration remains. Legacy `safemode` / `allowPuppeteerSafemode` / `allowForcedSpeech` fields in saved records are stripped safely during hydration and repeated saves; unrelated relationships, peers, control records, block lists and settings are preserved. Old Safemode and permission activity types are rejected from new logs and pruned from stored logs.
 
 - **Block Tether Requests remains** in its intended places: **Selected Player Management** has **Block Requests/Unblock Requests** (`blockedMembers`) and **Preferences** has **Disable Tether Requests/Enable Tether Requests** (`allowRequests`). Disabling requests cancels pending incoming requests and rejects new ones. Incoming requests are never automatically accepted; Yes/Accept and the separate bond Confirm gate are unchanged.
-- **Tethering Safety** contains only Safeword. Redundant Safemode and Block Tether Requests controls are removed from the Safety box; no empty cards, dead controls or status placeholders remain.
+- **Tethering Safety** contains Safeword with the control-restriction permission toggle directly beside it. Redundant Safemode and Block Tether Requests controls are removed from the Safety box; no empty cards, dead controls or status placeholders remain.
 - **Forced Speech** is authorised by a valid active tether: the Puppet executor verifies the current verified Puppeteer, correct Puppet, active non-sealed relationship and no Dom block through `imposedRelationshipFor`. Non-tethered players, previous or transferred Puppeteers and commands targeting the wrong Puppet are rejected. All existing plain-chat syntax, message limit, blocked-word, replacement, shouting, Sedate block, room presence, operation ID, deduplication and acknowledgement checks remain. There is no separate permission checkbox or stored permission field.
 - Independent security protections remain in the engine and session: sender identity from the server envelope, tether authentication, relationship and permission checks, request acceptance rules, transfer protections and gates, Dom Client blocking, untethering cleanup and Safeword.
 

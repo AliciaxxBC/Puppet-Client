@@ -2,7 +2,7 @@
 // @name         Puppet Client
 // @namespace    https://github.com/AliciaxxBC/Puppet-Client
 // @description  One shared Bondage Club client for Puppeteer/Puppet features.
-// @version      0.19.1
+// @version      0.20.0
 // @include      /^https:\/\/(?:[a-z0-9-]+\.)*(?:bondageprojects\.elementfx\.com|bondage-europe\.com|bondageeurope\.com|bondageprojects\.com|bondage-asia\.com)(?:\/.*)?$/
 // @exclude      *://*/changelog.html*
 // @run-at       document-end
@@ -25,7 +25,7 @@
   const API_URL="https://api.github.com/repos/"+REPOSITORY+"/git/ref/heads/"+CHANNEL;
   const RAW_BASE="https://raw.githubusercontent.com/"+REPOSITORY;
   const BOOTSTRAP_KEY="__PUPPET_CLIENT_REMOTE_LOADER__";
-  const LOADER_VERSION="0.17.1";
+  const LOADER_VERSION="0.18.0";
   const MANIFEST_PATH="dist/manifest.json";
   const MANIFEST_VERSION=1;
   const RUNTIME_CONTRACT_VERSION=1;
@@ -479,6 +479,8 @@
       puppeteer.setSealed(relationshipSession.isSealed());
       puppeteer.setBlocked?.(record?.blocked === true);
       puppeteer.setDomBlocked?.(!!record?.domBlocked);
+      puppeteer.setControlsRestricted?.(snapshot?.restrictionActive === true ||
+        record?.controlRestriction?.active === true);
     }
 
     function detachAccountRuntime() {
@@ -489,6 +491,7 @@
       try { puppeteer?.syncBondedParticipants?.([]); } catch {}
       try { puppeteer?.setBlocked?.(false); } catch {}
       try { puppeteer?.setDomBlocked?.(false); } catch {}
+      try { puppeteer?.setControlsRestricted?.(false); } catch {}
       if (puppeteer && puppeteer.getTransport?.()) {
         try { puppeteer.attachTransport(null); } catch (error) {
           console.warn("[Puppet Client] Puppeteer transport cleanup failed:", error);
@@ -629,6 +632,7 @@
         try { puppeteer?.syncBondedParticipants?.([]); } catch {}
         try { puppeteer?.setBlocked?.(false); } catch {}
         try { puppeteer?.setDomBlocked?.(false); } catch {}
+        try { puppeteer?.setControlsRestricted?.(false); } catch {}
         try { relationshipSession?.stop?.(); } catch {}
         relationshipSession = null;
         try { puppeteer?.setAuthorization?.(() => false); } catch {}

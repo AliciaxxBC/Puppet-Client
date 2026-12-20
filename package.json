@@ -1,11 +1,11 @@
 {
   "name": "puppet-client",
   "private": true,
-  "version": "0.19.1",
+  "version": "0.20.0",
   "description": "Bondage Club Puppet Client",
   "scripts": {
     "build:bundles": "node scripts/build-bundles.js",
-    "test": "node --test Tests/Bond-Engine.test.js Tests/Loader.test.js Tests/Layers.test.js Tests/UI.test.js Tests/Persistence.test.js Tests/StorageCoalesce.test.js Tests/Core-DomBlock.test.js Tests/Session-Reconcile.test.js Tests/TextOverlay.test.js Tests/ActivityLog.test.js Tests/Logs-UI.test.js Tests/Connectivity.test.js Tests/ControlState.test.js Tests/ControlPersistence.test.js Tests/ControlSync.test.js Tests/SpeakingEnforcement.test.js Tests/SpeechRules.test.js Tests/SpeechControls.test.js Tests/Build.test.js Tests/Compatibility.test.js Tests/Contracts.test.js Tests/Migration.test.js Tests/Protocol.test.js Tests/Health.test.js Tests/FeatureRegression.test.js Tests/FeatureInstaller.test.js Tests/Words.test.js Tests/TimedBlindness.test.js Tests/OrgasmController.test.js Tests/OrgasmUI.test.js Tests/FeaturePolishIntegration.test.js Tests/PositionController.test.js Tests/PositionUI.test.js Tests/PositionIntegration.test.js",
+    "test": "node --test Tests/Bond-Engine.test.js Tests/Loader.test.js Tests/Layers.test.js Tests/UI.test.js Tests/Persistence.test.js Tests/StorageCoalesce.test.js Tests/Core-DomBlock.test.js Tests/Session-Reconcile.test.js Tests/TextOverlay.test.js Tests/ActivityLog.test.js Tests/Logs-UI.test.js Tests/Connectivity.test.js Tests/ControlState.test.js Tests/ControlPersistence.test.js Tests/ControlSync.test.js Tests/SpeakingEnforcement.test.js Tests/SpeechRules.test.js Tests/SpeechControls.test.js Tests/Build.test.js Tests/Compatibility.test.js Tests/Contracts.test.js Tests/Migration.test.js Tests/Protocol.test.js Tests/Health.test.js Tests/FeatureRegression.test.js Tests/FeatureInstaller.test.js Tests/Words.test.js Tests/TimedBlindness.test.js Tests/OrgasmController.test.js Tests/OrgasmUI.test.js Tests/FeaturePolishIntegration.test.js Tests/PositionController.test.js Tests/PositionUI.test.js Tests/PositionIntegration.test.js Tests/ControlRestriction.test.js Tests/SafewordRegression.test.js Tests/UI-Restriction.test.js",
     "benchmark": "node scripts/benchmark.js",
     "test:bond-engine": "node --test Tests/Bond-Engine.test.js",
     "test:ui": "node --test Tests/UI.test.js"

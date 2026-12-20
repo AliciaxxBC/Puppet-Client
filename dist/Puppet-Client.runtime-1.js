@@ -897,6 +897,24 @@
       category: "tether",
       describe: (e, actor, subject) => actor + " restricted Puppeteer access for " + subject
     },
+    "control-restriction-permission": {
+      category: "permission",
+      describe: (e, actor, subject) => actor + (e.detail === "revoked"
+        ? " revoked control restriction permission for "
+        : " allowed control restriction for ") + subject
+    },
+    "control-restriction-enabled": {
+      category: "permission",
+      describe: (e, actor, subject) => actor + " restricted controls for " + subject
+    },
+    "control-restriction-released": {
+      category: "permission",
+      describe: (e, actor, subject) => actor + " released control restrictions for " + subject
+    },
+    "control-restriction-denied": {
+      category: "permission",
+      describe: (e, actor, subject) => actor + " tried to restrict controls for " + subject + " without permission"
+    },
     "safeword-used": {
       category: "safety",
       describe: (e, actor) => actor + " used Safeword and released the tether"
@@ -1439,6 +1457,11 @@
       sealedPuppets: [],
       blocked: false,
       domBlocked: null,
+      allowControlRestriction: false,
+      restrictionPermissionRevision: 0,
+      controlRestriction: null,
+      restrictionRevision: 0,
+      lastRestrictionOperationId: null,
       allowRequests: true,
       blockedMembers: [],
       cooldowns: {},
@@ -1453,6 +1476,44 @@
     return value === undefined || value === null ||
       (isObject(value) && !!validMember(value.by) &&
         (value.at === undefined || Number.isFinite(value.at)));
+  }
+
+  function validControlRestriction(value) {
+    if (value === undefined || value === null) return true;
+    return isObject(value) &&
+      value.active === true &&
+      !!validMember(value.by) &&
+      validRelationshipId(value.bondId) &&
+      typeof value.operationId === "string" &&
+        /^[A-Za-z0-9._:-]{1,128}$/.test(value.operationId) &&
+      Number.isSafeInteger(value.permissionRevision) && value.permissionRevision >= 0 &&
+      Number.isFinite(value.startedAt) && value.startedAt >= 0;
+  }
+
+  function ensureRestrictionDefaults(record) {
+    if (!isObject(record)) return false;
+    let changed = false;
+    if (record.allowControlRestriction === undefined) {
+      record.allowControlRestriction = false;
+      changed = true;
+    }
+    if (record.restrictionPermissionRevision === undefined) {
+      record.restrictionPermissionRevision = 0;
+      changed = true;
+    }
+    if (record.controlRestriction === undefined) {
+      record.controlRestriction = null;
+      changed = true;
+    }
+    if (record.restrictionRevision === undefined) {
+      record.restrictionRevision = 0;
+      changed = true;
+    }
+    if (record.lastRestrictionOperationId === undefined) {
+      record.lastRestrictionOperationId = null;
+      changed = true;
+    }
+    return changed;
   }
 
   const LEGACY_RELATIONSHIP_FIELDS = Object.freeze([
@@ -1476,6 +1537,15 @@
       Array.isArray(record.sealedPuppets) &&
       (record.blocked === undefined || typeof record.blocked === "boolean") &&
       validDomBlock(record.domBlocked) &&
+      (record.allowControlRestriction === undefined || typeof record.allowControlRestriction === "boolean") &&
+      (record.restrictionPermissionRevision === undefined ||
+        (Number.isSafeInteger(record.restrictionPermissionRevision) && record.restrictionPermissionRevision >= 0)) &&
+      validControlRestriction(record.controlRestriction) &&
+      (record.restrictionRevision === undefined ||
+        (Number.isSafeInteger(record.restrictionRevision) && record.restrictionRevision >= 0)) &&
+      (record.lastRestrictionOperationId === undefined || record.lastRestrictionOperationId === null ||
+        (typeof record.lastRestrictionOperationId === "string" &&
+          /^[A-Za-z0-9._:-]{1,128}$/.test(record.lastRestrictionOperationId))) &&
       (record.allowRequests === undefined || typeof record.allowRequests === "boolean") &&
       Array.isArray(record.blockedMembers) &&
       isObject(record.cooldowns) &&
@@ -1823,6 +1893,7 @@
       data.relationship = cleanedOwn;
       migrationChanged = true;
     }
+    if (ensureRestrictionDefaults(data.relationship)) migrationChanged = true;
     for (const [peerId, peer] of Object.entries(data.peers)) {
       if (!isObject(peer)) continue;
       const cleanedPeer = stripLegacyRelationshipFields(peer);
@@ -1830,6 +1901,7 @@
         data.peers[peerId] = cleanedPeer;
         migrationChanged = true;
       }
+      if (ensureRestrictionDefaults(data.peers[peerId])) migrationChanged = true;
     }
     // Older records have no Allow Tether Requests field: requests stay enabled.
     if (data.relationship.allowRequests === undefined) {
@@ -2506,6 +2578,7 @@
     let sealed = false;
     let locallyBlocked = false;
     let domBlocked = false;
+    let controlsRestricted = false;
     let authorizeParticipant = typeof options.authorizeParticipant === "function"
       ? options.authorizeParticipant : () => false;
     let requestSequence = 0;
@@ -2516,6 +2589,7 @@
     let navHost;
     let navHome;
     let dashboard;
+    let restrictionNotice;
     let statusLine;
 
     let minimized = false;
@@ -2651,6 +2725,19 @@
         restoreRememberedSelection();
       }
       applyDomBlockVisibility();
+      renderDashboard();
+      return changed;
+    }
+
+    // Consensual restriction: the Puppet's own client enforces this locally.
+    // Ordinary Dom controls stop sending commands; Tethering and Safeword stay.
+    function setControlsRestricted(value) {
+      const nextRestricted = value === true;
+      const changed = controlsRestricted !== nextRestricted;
+      controlsRestricted = nextRestricted;
+      if (restrictionNotice) {
+        restrictionNotice.hidden = !controlsRestricted;
+      }
       renderDashboard();
       return changed;
     }
@@ -2932,6 +3019,8 @@
       }
       if (puppeteerId === value) return false;
       puppeteerId = value;
+      controlsRestricted = false;
+      if (restrictionNotice) restrictionNotice.hidden = true;
       for (const request of pending.values()) clearTimeout(request.timer);
       pending.clear();
       if (selectedId !== null) setSelected(null);
@@ -3009,6 +3098,9 @@
       }
       if (sealed) {
         throw new Error("Puppeteer controls are sealed on this account.");
+      }
+      if (controlsRestricted) {
+        throw new Error("Your Puppeteer has restricted your controls. Safeword and Tethering remain available.");
       }
       if (!participantId) {
         throw new Error("Select a Puppet before sending a command.");
@@ -4253,6 +4345,7 @@
       .pc-empty{display:grid;gap:4px;padding:14px;border:1px dashed var(--pc-border-strong);border-radius:8px;background:var(--pc-bg-sidebar);color:var(--pc-text-2);font-size:11.5px;line-height:1.5}
       .pc-empty strong{color:var(--pc-text);font-size:12px;font-weight:600}
       .pc-empty span{color:var(--pc-text-3)}
+      .pc-restriction-notice{margin:0 0 10px;flex:0 0 auto}
 
       /* Floating restore bubble */
       #pc-bubble{position:fixed;z-index:${PANEL_Z + 1};right:24px;bottom:24px;width:42px;height:42px;border-radius:12px;display:grid;place-items:center;overflow:hidden;padding:0;background:var(--pc-surface-2);border:1px solid var(--pc-border-accent);color:var(--pc-accent-text);font:700 16px var(--pc-font);box-shadow:0 8px 24px rgba(0,0,0,.5);cursor:grab;touch-action:none;user-select:none;transition:background var(--pc-ease),border-color var(--pc-ease),transform var(--pc-ease)}
@@ -4412,8 +4505,15 @@
 
       dashboard.appendChild(participantsCard);
 
+      restrictionNotice = text("div",
+        "Controls restricted by your Puppeteer. Ordinary controls are unavailable. Safeword remains available in Tethering.",
+        "pc-notice pc-notice--warning pc-restriction-notice");
+      restrictionNotice.id = "pc-restriction-notice";
+      restrictionNotice.hidden = true;
+      restrictionNotice.setAttribute("role", "status");
+
       workspaceHost = stage;
-      stage.appendChild(dashboard);
+      stage.append(restrictionNotice, dashboard);
       main.append(navHost, stage);
 
       const footer = document.createElement("div");
@@ -4472,6 +4572,8 @@
 
       pending.clear();
       clearAllActionGates();
+      controlsRestricted = false;
+      if (restrictionNotice) restrictionNotice.hidden = true;
 
       for (const entry of [...features.values()]) {
         unregisterFeature(entry.id);
@@ -4578,6 +4680,8 @@
       restore: () => { if (!sealed && !locallyBlocked) setMinimized(false); },
       setSealed,
       setDomBlocked,
+      setControlsRestricted,
+      isControlsRestricted: () => controlsRestricted,
       get domBlocked() { return domBlocked; },
       setBlocked,
 
@@ -5886,6 +5990,11 @@
       sealedPuppets: [],
       blocked: false,
       domBlocked: null,
+      allowControlRestriction: false,
+      restrictionPermissionRevision: 0,
+      controlRestriction: null,
+      restrictionRevision: 0,
+      lastRestrictionOperationId: null,
       allowRequests: true,
       blockedMembers: [],
       cooldowns: {},
@@ -5927,6 +6036,28 @@
   function transaction(state, rawId) {
     const id = String(rawId || "");
     return id ? state.transactions[id] || null : null;
+  }
+
+  function resetRestrictionFields(record) {
+    if (!record) return;
+    record.allowControlRestriction = false;
+    record.restrictionPermissionRevision = 0;
+    record.controlRestriction = null;
+    record.restrictionRevision = 0;
+    record.lastRestrictionOperationId = null;
+  }
+
+  function clearRestrictionPermissionsMutable(record) {
+    if (!record) return;
+    record.allowControlRestriction = false;
+    record.restrictionPermissionRevision = (Number.isSafeInteger(record.restrictionPermissionRevision) && record.restrictionPermissionRevision >= 0 ? record.restrictionPermissionRevision : 0) + 1;
+    record.controlRestriction = null;
+    record.restrictionRevision = (Number.isSafeInteger(record.restrictionRevision) && record.restrictionRevision >= 0 ? record.restrictionRevision : 0) + 1;
+    record.lastRestrictionOperationId = null;
+  }
+
+  function validRestrictionBondId(value) {
+    return typeof value === "string" && value.length > 0 && value.length <= 200;
   }
 
   function pairEntry(parentRecord, childId) {
@@ -6443,6 +6574,7 @@
       delete puppet.allowPuppeteerSafemode;
       delete puppet.allowForcedSpeech;
       delete puppet.safemode;
+      clearRestrictionPermissionsMutable(puppet);
     }
     const hadSeal = puppet.seal && puppet.seal.puppeteer === puppeteerId;
     if (hadSeal) puppet.seal = null;
@@ -6461,6 +6593,7 @@
       delete puppet.allowPuppeteerSafemode;
       delete puppet.allowForcedSpeech;
       delete puppet.safemode;
+      resetRestrictionFields(puppet);
       puppeteer.children.sort((a, b) => Number(a.memberNumber) - Number(b.memberNumber));
       puppeteer.revision += 1;
       puppet.revision += 1;
@@ -6475,6 +6608,8 @@
       delete newPuppet.allowPuppeteerSafemode;
       delete newPuppet.allowForcedSpeech;
       delete newPuppet.safemode;
+      resetRestrictionFields(newPuppet);
+      resetRestrictionFields(newPuppeteer);
       newPuppeteer.children.sort((a, b) => Number(a.memberNumber) - Number(b.memberNumber));
       newPuppeteer.revision += 1;
       newPuppet.revision += 1;
@@ -6640,6 +6775,8 @@
       return failure(world, "NOT_BONDED", "No active Puppet bond can be released with the Safeword.");
     }
     // Safeword always clears the Dom Client block placed by this Puppeteer.
+    // It is never blocked by control restrictions or permissions. Since the
+    // bond is removed, the active restriction and permission are cleared too.
     record.domBlocked = null;
     const parent = state.accounts[parentId];
     if (parent) {
@@ -6647,6 +6784,10 @@
     } else {
       record.parent = null;
       record.seal = null;
+      delete record.allowPuppeteerSafemode;
+      delete record.allowForcedSpeech;
+      delete record.safemode;
+      clearRestrictionPermissionsMutable(record);
     }
     const cancelledTransactions = [];
     for (const tx of Object.values(state.transactions)) {
@@ -6663,6 +6804,7 @@
     return success(state, {
       released: { puppeteer: parentId, puppet: actor },
       cancelledTransactions,
+      restrictionReleased: true,
       emergency: true
     });
   }
@@ -6792,6 +6934,15 @@
     const matched = pointsToParent && !!listed &&
       child.parent.bondId === listed.bondId;
     if (matched) {
+      if (child.controlRestriction && (child.controlRestriction.by !== parentId ||
+          child.controlRestriction.bondId !== listed.bondId ||
+          child.allowControlRestriction !== true)) {
+        child.controlRestriction = null;
+        child.restrictionRevision = (Number.isSafeInteger(child.restrictionRevision) && child.restrictionRevision >= 0 ? child.restrictionRevision : 0) + 1;
+        child.lastRestrictionOperationId = null;
+        child.revision += 1;
+        return success(state, { status: "restriction_cleared" });
+      }
       const sealListed = parent.sealedPuppets.some(x => x.memberNumber === childId && x.bondId === listed.bondId);
       const sealPresent = !!(child.seal && child.seal.puppeteer === parentId && child.seal.bondId === listed.bondId);
       if (sealListed !== sealPresent) {
@@ -6825,9 +6976,16 @@
       delete child.allowPuppeteerSafemode;
       delete child.allowForcedSpeech;
       delete child.safemode;
+      resetRestrictionFields(child);
       changed = true;
     } else if (child.seal && child.seal.puppeteer === parentId) {
       child.seal = null;
+      changed = true;
+    }
+    if (child.controlRestriction && child.controlRestriction.by === parentId) {
+      child.controlRestriction = null;
+      child.restrictionRevision = (Number.isSafeInteger(child.restrictionRevision) && child.restrictionRevision >= 0 ? child.restrictionRevision : 0) + 1;
+      child.lastRestrictionOperationId = null;
       changed = true;
     }
     if (changed) {
@@ -6852,12 +7010,14 @@
       }
     }
     const cleared = [];
+    const clearedRestrictions = [];
     for (const pair of pairs) {
       const [parentId, childId] = pair.split(":");
       const result = reconcilePair(state, parentId, childId);
       if (!result.ok) return failure(world, result.code, result.message);
       state = result.state;
       if (result.status === "one_sided_bond_cleared" || result.status === "seal_mismatch_cleared") cleared.push(pair);
+      if (result.status === "restriction_cleared") clearedRestrictions.push(pair);
     }
     const cyclesCleared = findCycleEdges(state);
     for (const pair of cyclesCleared) {
@@ -6888,7 +7048,7 @@
     const consistencyIssue = graphError(state);
     if (consistencyIssue) return failure(state, "RECONCILE_INCOMPLETE", "Relationship reconciliation remains inconsistent: " + consistencyIssue);
     return success(state, {
-      cleared, cyclesCleared, cancelled, orphanedLocks, clearedDomBlocks
+      cleared, cyclesCleared, cancelled, orphanedLocks, clearedDomBlocks, clearedRestrictions
     });
   }
 
@@ -7005,6 +7165,268 @@
     return success(state, { domBlocked: null, changed: true });
   }
 
+  function setControlRestrictionPermission(world, actorRaw, enabledRaw, now) {
+    const actor = memberNumber(actorRaw);
+    if (!actor || typeof enabledRaw !== "boolean" || !validNow(now)) {
+      return failure(world, "INVALID_ARGUMENT", "A valid member number, boolean state and timestamp are required.");
+    }
+    const state = clone(world);
+    const record = state.accounts[actor];
+    if (!record) return failure(world, "ACCOUNT_MISSING", "The account record is required.");
+    const existingParentId = record.parent && memberNumber(record.parent.memberNumber);
+    const existingParent = existingParentId ? state.accounts[existingParentId] : null;
+    if (locked(record) || (existingParent && locked(existingParent))) {
+      return failure(world, "TRANSACTION_BUSY", "Finish or cancel the pending relationship transaction before changing restriction permission.");
+    }
+    if (enabledRaw) {
+      if (!existingParentId || !activeBond(state, existingParentId, actor)) {
+        return failure(world, "NOT_BONDED", "Control restriction permission requires an active Puppet tether.");
+      }
+    }
+    if (record.allowControlRestriction === enabledRaw) {
+      return success(state, {
+        allowControlRestriction: enabledRaw,
+        restrictionPermissionRevision: record.restrictionPermissionRevision || 0,
+        changed: false
+      });
+    }
+    if (!enabledRaw && record.controlRestriction && record.controlRestriction.active) {
+      return failure(world, "RESTRICTION_ACTIVE", "Restrictions are active. Ask your Puppeteer to release them first.");
+    }
+    record.allowControlRestriction = enabledRaw;
+    record.restrictionPermissionRevision = (Number.isSafeInteger(record.restrictionPermissionRevision) && record.restrictionPermissionRevision >= 0 ? record.restrictionPermissionRevision : 0) + 1;
+    // Only the Puppet's own record changes; the Puppeteer peer snapshot must
+    // keep the same revision as the Puppeteer's authoritative own record.
+    record.revision += 1;
+    return success(state, {
+      allowControlRestriction: enabledRaw,
+      restrictionPermissionRevision: record.restrictionPermissionRevision,
+      changed: true
+    });
+  }
+
+  function setControlRestriction(world, actorRaw, puppetRaw, enabledRaw, now, operationId, permissionRevision, baseRevision, bondIdRaw) {
+    const actor = memberNumber(actorRaw);
+    const puppetId = memberNumber(puppetRaw);
+    if (!actor || !puppetId || actor === puppetId || typeof enabledRaw !== "boolean" ||
+        !validNow(now) || !validTransactionId(operationId) ||
+        !Number.isSafeInteger(permissionRevision) || permissionRevision < 0 ||
+        !Number.isSafeInteger(baseRevision) || baseRevision < 0 ||
+        !validRestrictionBondId(bondIdRaw)) {
+      return failure(world, "INVALID_ARGUMENT",
+        "Valid member numbers, boolean state, timestamp, operation ID, revisions and bond ID are required.");
+    }
+    const state = clone(world);
+    const puppeteer = state.accounts[actor];
+    const puppet = state.accounts[puppetId];
+    if (!puppeteer || !puppet) return failure(world, "ACCOUNT_MISSING", "Both account records are required.");
+    const authorized = authorizeCommand(state, actor, puppetId);
+    if (!authorized.ok) return failure(world, authorized.code, authorized.message);
+    const currentBondId = puppet.parent && puppet.parent.bondId;
+    if (typeof currentBondId !== "string" || currentBondId !== bondIdRaw) {
+      return failure(world, "STALE_SESSION", "This restriction command belongs to a different tether session.");
+    }
+    const activeNow = !!(puppet.controlRestriction && puppet.controlRestriction.active === true);
+    if (puppet.lastRestrictionOperationId === operationId) {
+      if (activeNow === enabledRaw) {
+        return success(state, {
+          duplicate: true,
+          changed: false,
+          restriction: clone(puppet.controlRestriction),
+          restrictionRevision: puppet.restrictionRevision || 0,
+          permissionRevision: puppet.restrictionPermissionRevision || 0,
+          bondId: currentBondId
+        });
+      }
+      return failure(world, "DUPLICATE_OPERATION", "This operation ID was already used for a different restriction state.");
+    }
+    if (baseRevision !== (puppet.restrictionRevision || 0)) {
+      return failure(world, "STALE_RESTRICTION_REVISION", "The restriction state changed. Refresh and try again.");
+    }
+    if (enabledRaw) {
+      if (puppet.allowControlRestriction !== true) {
+        return failure(world, "PERMISSION_REQUIRED", "The Puppet has not allowed control restrictions.");
+      }
+      if ((puppet.restrictionPermissionRevision || 0) !== permissionRevision) {
+        return failure(world, "STALE_PERMISSION_REVISION", "The permission changed. Refresh and try again.");
+      }
+      if (activeNow) return failure(world, "ALREADY_RESTRICTED", "Control restrictions are already active for this Puppet.");
+      puppet.controlRestriction = {
+        active: true,
+        by: actor,
+        bondId: currentBondId,
+        operationId,
+        permissionRevision,
+        startedAt: now
+      };
+      puppet.restrictionRevision = (puppet.restrictionRevision || 0) + 1;
+      puppet.lastRestrictionOperationId = operationId;
+      // Do not bump the peer Puppeteer copy here: the Puppet is authoritative
+      // for its own restriction fields, and the Puppeteer's own record did not change.
+      puppet.revision += 1;
+      return success(state, {
+        changed: true,
+        restriction: clone(puppet.controlRestriction),
+        restrictionRevision: puppet.restrictionRevision,
+        permissionRevision: puppet.restrictionPermissionRevision || 0,
+        bondId: currentBondId
+      });
+    }
+    if (activeNow) {
+      if (puppet.controlRestriction.by !== actor) {
+        return failure(world, "FORBIDDEN", "Only the Puppet's current Puppeteer can release control restrictions.");
+      }
+      puppet.controlRestriction = null;
+      puppet.restrictionRevision = (puppet.restrictionRevision || 0) + 1;
+      puppet.lastRestrictionOperationId = operationId;
+      puppet.revision += 1;
+      return success(state, {
+        changed: true,
+        restriction: null,
+        restrictionRevision: puppet.restrictionRevision,
+        permissionRevision: puppet.restrictionPermissionRevision || 0,
+        bondId: currentBondId
+      });
+    }
+    return success(state, {
+      changed: false,
+      restriction: null,
+      restrictionRevision: puppet.restrictionRevision || 0,
+      permissionRevision: puppet.restrictionPermissionRevision || 0,
+      bondId: currentBondId
+    });
+  }
+
+  function releaseControlRestrictionLocal(world, actorRaw, now) {
+    const actor = memberNumber(actorRaw);
+    if (!actor || !validNow(now)) {
+      return failure(world, "INVALID_ARGUMENT", "A valid member number and timestamp are required.");
+    }
+    const state = clone(world);
+    const record = state.accounts[actor];
+    if (!record) return failure(world, "ACCOUNT_MISSING", "The account record is required.");
+    if (!record.controlRestriction || record.controlRestriction.active !== true) {
+      return success(state, {
+        changed: false,
+        released: false,
+        restrictionRevision: record.restrictionRevision || 0
+      });
+    }
+    record.controlRestriction = null;
+    record.restrictionRevision = (record.restrictionRevision || 0) + 1;
+    record.revision += 1;
+    return success(state, {
+      changed: true,
+      released: true,
+      restrictionRevision: record.restrictionRevision
+    });
+  }
+
+  function isControlRestricted(world, rawId) {
+    const id = memberNumber(rawId);
+    const record = id && world && world.accounts ? world.accounts[id] : null;
+    return !!(record && record.controlRestriction && record.controlRestriction.active === true);
+  }
+
+  function validateControlPermissionNotification(world, senderPuppetRaw, puppeteerRaw, packet) {
+    const puppetId = memberNumber(senderPuppetRaw);
+    const puppeteerId = memberNumber(puppeteerRaw);
+    if (!puppetId || !puppeteerId || !packet || typeof packet !== "object" || Array.isArray(packet) ||
+        !validTransactionId(packet.operationId) || typeof packet.enabled !== "boolean" ||
+        !Number.isSafeInteger(packet.permissionRevision) || packet.permissionRevision < 0 ||
+        !validRestrictionBondId(packet.bondId)) {
+      return failure(world, "INVALID_ARGUMENT", "The permission notification is malformed.");
+    }
+    if (!activeBond(world, puppeteerId, puppetId)) {
+      return failure(world, "NOT_BONDED", "Only the current Puppeteer can confirm control restriction permission.");
+    }
+    const puppet = world.accounts[puppetId];
+    if (!puppet.parent || puppet.parent.bondId !== packet.bondId) {
+      return failure(world, "STALE_SESSION", "This permission update belongs to a different tether session.");
+    }
+    if (puppet.allowControlRestriction !== packet.enabled) {
+      return failure(world, "STALE_PERMISSION_STATE", "The permission state does not match the Puppet's saved state.");
+    }
+    if ((puppet.restrictionPermissionRevision || 0) !== packet.permissionRevision) {
+      return failure(world, "STALE_PERMISSION_REVISION", "The permission revision is out of date.");
+    }
+    return success(world, {
+      operationId: packet.operationId,
+      enabled: packet.enabled,
+      permissionRevision: packet.permissionRevision,
+      bondId: packet.bondId
+    });
+  }
+
+  function validateControlPermissionAck(world, senderPuppeteerRaw, puppetRaw, packet) {
+    const puppeteerId = memberNumber(senderPuppeteerRaw);
+    const puppetId = memberNumber(puppetRaw);
+    if (!puppeteerId || !puppetId || !packet || typeof packet !== "object" || Array.isArray(packet) ||
+        !validTransactionId(packet.operationId) || typeof packet.enabled !== "boolean" ||
+        !Number.isSafeInteger(packet.permissionRevision) || packet.permissionRevision < 0 ||
+        !validRestrictionBondId(packet.bondId)) {
+      return failure(world, "INVALID_ARGUMENT", "The permission acknowledgement is malformed.");
+    }
+    if (!activeBond(world, puppeteerId, puppetId)) {
+      return failure(world, "NOT_BONDED", "Only the current Puppeteer can acknowledge control restriction permission.");
+    }
+    const puppet = world.accounts[puppetId];
+    if (!puppet.parent || puppet.parent.bondId !== packet.bondId) {
+      return failure(world, "STALE_SESSION", "This permission acknowledgement belongs to a different tether session.");
+    }
+    if (puppet.allowControlRestriction !== packet.enabled) {
+      return failure(world, "STALE_PERMISSION_STATE", "The permission state does not match the saved permission.");
+    }
+    if ((puppet.restrictionPermissionRevision || 0) !== packet.permissionRevision) {
+      return failure(world, "STALE_PERMISSION_REVISION", "The permission revision is out of date.");
+    }
+    return success(world, {
+      operationId: packet.operationId,
+      enabled: packet.enabled,
+      permissionRevision: packet.permissionRevision,
+      bondId: packet.bondId
+    });
+  }
+
+  function validateControlRestrictionAck(world, senderPuppetRaw, puppeteerRaw, packet) {
+    const puppetId = memberNumber(senderPuppetRaw);
+    const puppeteerId = memberNumber(puppeteerRaw);
+    if (!puppetId || !puppeteerId || !packet || typeof packet !== "object" || Array.isArray(packet) ||
+        !validTransactionId(packet.operationId) || typeof packet.enabled !== "boolean" ||
+        typeof packet.accepted !== "boolean" || !validRestrictionBondId(packet.bondId) ||
+        !Number.isSafeInteger(packet.restrictionRevision) || packet.restrictionRevision < 0) {
+      return failure(world, "INVALID_ARGUMENT", "The restriction acknowledgement is malformed.");
+    }
+    if (!activeBond(world, puppeteerId, puppetId)) {
+      return failure(world, "NOT_BONDED", "Only the current Puppet can acknowledge control restrictions.");
+    }
+    const puppet = world.accounts[puppetId];
+    if (!puppet.parent || puppet.parent.bondId !== packet.bondId) {
+      return failure(world, "STALE_SESSION", "This restriction acknowledgement belongs to a different tether session.");
+    }
+    if ((puppet.restrictionRevision || 0) !== packet.restrictionRevision) {
+      return failure(world, "STALE_RESTRICTION_REVISION", "The restriction revision is out of date.");
+    }
+    if (packet.accepted === true) {
+      const activeNow = !!(puppet.controlRestriction && puppet.controlRestriction.active === true);
+      if (packet.enabled) {
+        if (!activeNow || puppet.controlRestriction.operationId !== packet.operationId ||
+            puppet.controlRestriction.by !== puppeteerId) {
+          return failure(world, "STALE_RESTRICTION_STATE", "The acknowledged restriction is not active.");
+        }
+      } else if (activeNow) {
+        return failure(world, "STALE_RESTRICTION_STATE", "The acknowledged restriction is still active.");
+      }
+    }
+    return success(world, {
+      operationId: packet.operationId,
+      enabled: packet.enabled,
+      accepted: packet.accepted,
+      restrictionRevision: packet.restrictionRevision,
+      bondId: packet.bondId
+    });
+  }
+
   function receive(world, envelope, packet, now) {
     const sender = memberNumber(envelope && envelope.sender);
     if (!sender || !packet || typeof packet !== "object" || !validNow(now)) {
@@ -7041,6 +7463,9 @@
         return setDomBlock(world, sender, packet.puppet, true, now);
       case "dom-unblock":
         return setDomBlock(world, sender, packet.puppet, false, now);
+      case "control-restriction":
+        return setControlRestriction(world, sender, packet.puppet, packet.enabled, now,
+          packet.operationId, packet.permissionRevision, packet.baseRevision, packet.bondId);
       default:
         return failure(world, "UNKNOWN_MESSAGE", "Unsupported relationship message.");
     }
@@ -7079,6 +7504,45 @@
         state.accounts[id].domBlocked = {
           by: memberNumber(rawRecord.domBlocked.by),
           at: Number.isFinite(rawRecord.domBlocked.at) ? rawRecord.domBlocked.at : 0
+        };
+      }
+      const current = state.accounts[id];
+      if (rawRecord.allowControlRestriction === undefined) current.allowControlRestriction = false;
+      else if (typeof rawRecord.allowControlRestriction !== "boolean") {
+        return failure(state, "ACCOUNT_RECORD_INVALID", "An account record has an invalid control restriction permission value.");
+      }
+      if (rawRecord.restrictionPermissionRevision === undefined) current.restrictionPermissionRevision = 0;
+      else if (!Number.isSafeInteger(rawRecord.restrictionPermissionRevision) || rawRecord.restrictionPermissionRevision < 0) {
+        return failure(state, "ACCOUNT_RECORD_INVALID", "An account record has an invalid restriction permission revision.");
+      }
+      if (rawRecord.restrictionRevision === undefined) current.restrictionRevision = 0;
+      else if (!Number.isSafeInteger(rawRecord.restrictionRevision) || rawRecord.restrictionRevision < 0) {
+        return failure(state, "ACCOUNT_RECORD_INVALID", "An account record has an invalid restriction revision.");
+      }
+      if (rawRecord.lastRestrictionOperationId === undefined || rawRecord.lastRestrictionOperationId === null) {
+        current.lastRestrictionOperationId = null;
+      } else if (!validTransactionId(rawRecord.lastRestrictionOperationId)) {
+        return failure(state, "ACCOUNT_RECORD_INVALID", "An account record has an invalid restriction operation ID.");
+      }
+      if (rawRecord.controlRestriction === undefined || rawRecord.controlRestriction === null) {
+        current.controlRestriction = null;
+      } else if (typeof rawRecord.controlRestriction !== "object" || Array.isArray(rawRecord.controlRestriction) ||
+          rawRecord.controlRestriction.active !== true ||
+          !memberNumber(rawRecord.controlRestriction.by) ||
+          !validRestrictionBondId(rawRecord.controlRestriction.bondId) ||
+          !validTransactionId(rawRecord.controlRestriction.operationId) ||
+          !Number.isSafeInteger(rawRecord.controlRestriction.permissionRevision) ||
+          rawRecord.controlRestriction.permissionRevision < 0 ||
+          !validNow(rawRecord.controlRestriction.startedAt)) {
+        return failure(state, "ACCOUNT_RECORD_INVALID", "An account record has an invalid active control restriction value.");
+      } else {
+        current.controlRestriction = {
+          active: true,
+          by: memberNumber(rawRecord.controlRestriction.by),
+          bondId: rawRecord.controlRestriction.bondId,
+          operationId: rawRecord.controlRestriction.operationId,
+          permissionRevision: rawRecord.controlRestriction.permissionRevision,
+          startedAt: rawRecord.controlRestriction.startedAt
         };
       }
       // Legacy Safemode and Forced Speech permission fields are obsolete.
@@ -7172,6 +7636,13 @@
     canBlockDom,
     isDomBlocked,
     revalidateDomBlocks,
+    setControlRestrictionPermission,
+    setControlRestriction,
+    releaseControlRestrictionLocal,
+    isControlRestricted,
+    validateControlPermissionNotification,
+    validateControlPermissionAck,
+    validateControlRestrictionAck,
     emergencyRelease,
     sealPuppet,
     blockPlayer,
