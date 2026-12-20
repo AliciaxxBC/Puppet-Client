@@ -220,6 +220,10 @@ test("shared control-state module classifies every existing command and validate
   assert.equal(Controls.classifyCommand("textOverlay.get").persistent, false);
   assert.equal(Controls.classifyCommand("future.set", { controlId: "future-control" }).controlId, "future-control");
   assert.equal(Controls.classifyCommand("orgasmController.set", { controlId: "orgasm-controller", action: "set" }).controlId, "orgasm-controller");
+  assert.equal(Controls.classifyCommand("positionController.set").controlId, "position-controller");
+  assert.equal(Controls.classifyCommand("positionController.clear").action, "clear");
+  assert.equal(Controls.classifyCommand("positionController.get").persistent, false);
+  assert.equal(Controls.commandForControl("positionController", "set"), "positionController.set");
   assert.equal(Controls.classifyCommand("invalid command"), null);
 
   // Multi-overlay and orgasm-controller records stay active when any of
@@ -239,6 +243,15 @@ test("shared control-state module classifies every existing command and validate
   assert.equal(Controls.effectiveEnabled("orgasm-controller", {
     lockEnabled: true, permissionMode: "none", timer: { enabled: false }
   }, "set"), true);
+  assert.equal(Controls.effectiveEnabled("position-controller", {
+    positionId: "stand-down", lockEnabled: false
+  }, "set"), false, "unlocked one-shot position selections must not replay on reload");
+  assert.equal(Controls.effectiveEnabled("position-controller", {
+    positionId: "stand-down", lockEnabled: true
+  }, "set"), true);
+  assert.equal(Controls.effectiveEnabled("position-controller", {
+    positionId: "stand-down", lockEnabled: true
+  }, "clear"), false);
 
   // Sub side needs an active parent bond id.
   assert.equal(Controls.imposedRelationshipFor(store, "2", "1").ok, false);

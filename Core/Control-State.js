@@ -13,12 +13,14 @@
   const ALIASES = {
     textOverlay: "text-overlay",
     "textOverlay.watermark": "text-overlay-watermark",
-    orgasmController: "orgasm-controller"
+    orgasmController: "orgasm-controller",
+    positionController: "position-controller"
   };
   const COMMAND_ALIASES = {
     "text-overlay": "textOverlay",
     "text-overlay-watermark": "textOverlay.watermark",
-    "orgasm-controller": "orgasmController"
+    "orgasm-controller": "orgasmController",
+    "position-controller": "positionController"
   };
   let runtime = null;
 
@@ -170,6 +172,7 @@
         (!!data.timer && data.timer.enabled === true) ||
         (typeof data.permissionMode === "string" && data.permissionMode !== "none");
     }
+    if (controlId === "position-controller") return data.lockEnabled === true;
     return action === "set";
   }
 
