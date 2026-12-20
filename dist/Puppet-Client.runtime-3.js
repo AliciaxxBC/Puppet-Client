@@ -1801,9 +1801,10 @@
           status.textContent="Blindness settings saved and confirmed on Puppet.";
           const result=m.result||{};
           pendingTimerStatus=null;
-          if(result.timerState&&typeof result.timerState==="object"){
-            pendingTimerId=null;lastTimerError=null;remoteTimerState=clone(result.timerState);
-            if(remoteTimerState.status==="expired"||remoteTimerState.status==="cancelled")attachedTimer=null;
+          if(Object.prototype.hasOwnProperty.call(result,"timerState")){
+            pendingTimerId=null;lastTimerError=null;
+            remoteTimerState=result.timerState&&typeof result.timerState==="object"?clone(result.timerState):null;
+            if(remoteTimerState&&(remoteTimerState.status==="expired"||remoteTimerState.status==="cancelled"))attachedTimer=null;
           }else if(pendingTimerId){
             pendingTimerId=null;remoteTimerState={status:"active",timerId:attachedTimer?.id||null,deadlineAt:null};
           }
@@ -1823,8 +1824,11 @@
       });
       const offStatus=context.onParticipantStatus(p=>{
         if(!p||p.id!==selectedId)return;
-        const meta=p.metadata&&p.metadata.blindnessTimer;
-        if(meta&&typeof meta==="object"){
+        const hasMeta=p.metadata&&Object.prototype.hasOwnProperty.call(p.metadata,"blindnessTimer");
+        const meta=hasMeta?p.metadata.blindnessTimer:undefined;
+        if(hasMeta&&(meta===null||meta===undefined)){
+          if(!pendingTimerId){remoteTimerState=null;refreshTimerControls();refreshTimerStatus();}
+        }else if(meta&&typeof meta==="object"){
           remoteTimerState=clone(meta);pendingTimerStatus=null;
           if(remoteTimerState.status==="expired"||remoteTimerState.status==="cancelled")attachedTimer=null;
           if(remoteTimerState.status==="active"&&attachedTimer===null&&p.bonded){

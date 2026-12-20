@@ -470,3 +470,727 @@ test("Blindness UI applies, preserves and removes timers with honest statuses an
   cleanup();
   ui.cleanup();
 });
+
+function plain(value) {
+  return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+}
+
+async function flush() {
+  for (let i = 0; i < 8; i += 1) await new Promise(resolve => setImmediate(resolve));
+}
+
+function createExecutorEnv(options = {}) {
+  const ownId = String(options.ownId || "1");
+  const puppeteerId = String(options.puppeteerId || "2");
+  const layersSource = fs.readFileSync(path.join(root, "Core/Layers.js"), "utf8");
+  let wallNow = Number.isFinite(options.now) ? options.now : 1700000000000;
+  let monoNow = 0;
+  const timers = new Map();
+  let timerCounter = 0;
+  const schedule = (fn, delay, interval) => {
+    const id = ++timerCounter;
+    const wait = Math.max(0, Number(delay) || 0);
+    const every = interval ? Math.max(1, Number(delay) || 1) : null;
+    timers.set(id, { fn, time: monoNow + wait, every });
+    return id;
+  };
+  const fakeSetTimeout = (fn, delay) => schedule(fn, delay, false);
+  const fakeSetInterval = (fn, delay) => schedule(fn, delay, true);
+  const fakeClear = id => { timers.delete(id); };
+  function runDue() {
+    let guard = 0;
+    while (guard++ < 20000) {
+      let nextId = null;
+      let nextTimer = null;
+      for (const [id, timer] of timers) {
+        if (timer.time > monoNow) continue;
+        if (!nextTimer || timer.time < nextTimer.time || (timer.time === nextTimer.time && id < nextId)) {
+          nextId = id; nextTimer = timer;
+        }
+      }
+      if (!nextTimer) break;
+      if (nextTimer.every !== null) nextTimer.time = monoNow + nextTimer.every;
+      else timers.delete(nextId);
+      nextTimer.fn();
+    }
+  }
+  async function advance(ms) {
+    monoNow += ms; wallNow += ms;
+    runDue();
+    await flush();
+  }
+  async function setWallClock(value) {
+    wallNow = value;
+    await flush();
+  }
+  async function setMonoClock(value) {
+    monoNow = value;
+    runDue();
+    await flush();
+  }
+
+  const player = { MemberNumber: Number(ownId), ExtensionSettings: {} };
+  if (options.initial !== undefined) player.ExtensionSettings.PuppetClient = plain(options.initial);
+  let failuresRemaining = options.failSyncs || 0;
+  let syncCalls = 0;
+  const { doc, documentElement } = (() => {
+    const d = {
+      activeElement: null,
+      createElement(tag) { return new FakeElement(tag, d); }
+    };
+    d.documentElement = new FakeElement("html", d);
+    return { doc: d, documentElement: d.documentElement };
+  })();
+  const resizeListeners = new Set();
+  const window = {
+    console: { info() {}, warn() {}, error() {} },
+    Player: player,
+    document: doc,
+    localStorage: { getItem: () => null },
+    innerWidth: 1280,
+    innerHeight: 720,
+    PuppetClientAccountStore: null,
+    setTimeout: fakeSetTimeout,
+    clearTimeout: fakeClear,
+    setInterval: fakeSetInterval,
+    clearInterval: fakeClear,
+    performance: { now: () => monoNow },
+    addEventListener(type, fn) { if (type === "resize") resizeListeners.add(fn); },
+    removeEventListener(type, fn) { if (type === "resize") resizeListeners.delete(fn); },
+    ServerPlayerExtensionSettingsSync() {
+      syncCalls += 1;
+      if (failuresRemaining > 0) {
+        failuresRemaining -= 1;
+        throw new Error("simulated account sync failure");
+      }
+    }
+  };
+  window.window = window;
+  const context = vm.createContext({
+    window, console: window.console, Date: { now: () => wallNow },
+    Math, setTimeout: fakeSetTimeout, clearTimeout: fakeClear,
+    setInterval: fakeSetInterval, clearInterval: fakeClear, document: doc
+  });
+  vm.runInContext(stateSource, context, { filename: "Core/Control-State.js" });
+  vm.runInContext(fs.readFileSync(path.join(root, "Core/Storage.js"), "utf8"), context, { filename: "Core/Storage.js" });
+  vm.runInContext(layersSource, context, { filename: "Core/Layers.js" });
+  vm.runInContext(sharedSource, context, { filename: "Features/Blindness-Timer.js" });
+  vm.runInContext(coreSource, context, { filename: "Core/Puppet-Core.js" });
+  const store = window.PuppetClientStorage.create(ownId);
+  window.PuppetClientAccountStore = store;
+  const existing = player.ExtensionSettings.PuppetClient;
+  if (!options.skipRelationship && !(existing && existing.relationship && existing.relationship.parent)) {
+    const rel = store.getRelationshipRecord();
+    rel.parent = { memberNumber: puppeteerId, bondId: "bond:r1" };
+    store.saveRelationshipRecord(rel);
+  }
+  const puppet = window.PuppetClientPuppetCore.create({
+    id: ownId,
+    authorizePuppeteer: id => String(id) === puppeteerId
+  });
+  const modules = [];
+  window.PuppetClientPuppetFeatures = {
+    registerModule(definition) { modules.push(definition); }
+  };
+  vm.runInContext(executorSource, context, { filename: "Features/Executors/Blindness.js" });
+  assert.equal(modules.length, 1, "blindness executor module registered");
+  const cleanup = modules[0].register(puppet);
+  let subscriber = null;
+  let sendEnabled = true;
+  const sent = [];
+  const transport = {
+    subscribe(fn) { subscriber = fn; return () => { if (subscriber === fn) subscriber = null; }; },
+    send(packet) {
+      if (!sendEnabled) return false;
+      sent.push(plain(packet));
+      return true;
+    }
+  };
+  puppet.attachTransport(transport);
+  const env = {
+    window, context, doc, documentElement, player, store, puppet, sent, cleanup,
+    wall: () => wallNow,
+    mono: () => monoNow,
+    advance,
+    setWallClock,
+    setMonoClock,
+    snapshot: () => plain(player.ExtensionSettings.PuppetClient),
+    setFailures(value) { failuresRemaining = value; },
+    syncCalls: () => syncCalls,
+    setSendEnabled(value) { sendEnabled = value; },
+    attachTransport(next) { puppet.attachTransport(next); },
+    packets: () => plain(sent),
+    node: id => documentElement.children.find(child => child.id === id) || null,
+    nodes: id => documentElement.children.filter(child => child.id === id),
+    async send(fields) {
+      assert.ok(subscriber, "transport subscriber must be attached");
+      subscriber({
+        protocol: "PUPPET/1", version: 1, kind: "command",
+        from: puppeteerId, to: ownId, feature: "blindness", sentAt: wallNow,
+        ...fields
+      });
+      await flush();
+      const matches = sent.filter(packet => packet.kind === "response" && packet.requestId === fields.requestId);
+      return matches[matches.length - 1] || null;
+    },
+    async rawPacket(fields) {
+      assert.ok(subscriber, "transport subscriber must be attached");
+      subscriber({ protocol: "PUPPET/1", version: 1, kind: "command", to: ownId, sentAt: wallNow, ...fields });
+      await flush();
+      return sent.filter(packet => packet.kind === "response" && packet.requestId === fields.requestId).pop() || null;
+    },
+    stop() {
+      cleanup?.();
+      puppet.stop();
+    }
+  };
+  return env;
+}
+
+function visualPayload(overrides = {}) {
+  return {
+    blurEnabled: false, blackoutEnabled: false,
+    blurCoverage: "room", blackoutCoverage: "room",
+    blurStrength: 50, blackoutOpacity: 100,
+    ...overrides
+  };
+}
+
+function timerConfig(id, options = {}) {
+  const preset = options.preset || "classic";
+  const style = options.style || (preset === "custom"
+    ? { color: "#ffd6f0", fontSize: 36, position: "bottom-right", background: false, outline: true }
+    : undefined);
+  return {
+    enabled: true, id,
+    durationMs: options.durationMs === undefined ? 30000 : options.durationMs,
+    preset,
+    ...(style ? { style } : {})
+  };
+}
+
+function commandFields(requestId, revision, operationId, payload) {
+  return {
+    requestId, command: "blindness.set", operationId,
+    controlRevision: revision, payload
+  };
+}
+
+async function startBlindnessTimer(env, options = {}) {
+  const visual = visualPayload(options.visual || { blurEnabled: true });
+  const payload = { ...visual, timer: options.timer === null ? null : timerConfig(options.timerId || "timer-1", options.timer || { durationMs: 30000 }) };
+  const reply = await env.send(commandFields(options.requestId || "req-1", options.revision || 1, options.operationId || "op-1", payload));
+  return { reply, payload };
+}
+
+test("Puppet applies a timed Black blindness, renders countdown above it and expires once automatically", async () => {
+  const env = createExecutorEnv();
+  const otherOverlay = new FakeElement("div", env.doc); otherOverlay.id = "pc-text-overlay";
+  const watermark = new FakeElement("div", env.doc); watermark.id = "pc-watermark-overlay";
+  env.documentElement.append(otherOverlay, watermark);
+  const { reply } = await startBlindnessTimer(env, {
+    visual: { blackoutEnabled: true, blackoutOpacity: 100 },
+    timer: { durationMs: 30000, preset: "classic" }
+  });
+  assert.equal(reply.status, "ok");
+  assert.equal(reply.controlRevision, 1);
+  assert.equal(reply.result.timerState.status, "active");
+  assert.equal(reply.result.timerState.timerId, "timer-1");
+  assert.equal(reply.result.timerState.deadlineAt, env.wall() + 30000);
+  const record = env.store.getImposedControl("2", "blindness");
+  assert.equal(record.enabled, true);
+  assert.equal(record.status, "active");
+  assert.equal(record.payload.blackoutEnabled, true);
+  assert.equal(record.payload.timer.id, "timer-1");
+  assert.equal(record.payload.timerState.status, "active");
+  assert.ok(env.node("pc-blindness-blackout"), "blackout overlay is mounted");
+  const timerLayer = env.node("pc-blindness-timer");
+  assert.ok(timerLayer, "countdown is mounted over blindness");
+  assert.equal(timerLayer.textContent, "00:30");
+  assert.ok(Number(timerLayer.style.zIndex) > 2147483000, "timer sits above existing blindness layer");
+  assert.equal(timerLayer.style.color, "#ffffff");
+  assert.equal(timerLayer.style.pointerEvents, "none");
+  assert.ok(env.nodes("pc-blindness-timer").length === 1);
+  await env.advance(1000);
+  assert.equal(timerLayer.textContent, "00:29");
+  assert.equal(env.store.getImposedControl("2", "blindness").status, "active");
+  await env.advance(29000);
+  assert.equal(env.store.getImposedControl("2", "blindness").enabled, false);
+  const expired = env.store.getImposedControl("2", "blindness");
+  assert.equal(expired.status, "disabled");
+  assert.equal(expired.applied, false);
+  assert.equal(expired.payload.blurEnabled, false);
+  assert.equal(expired.payload.blackoutEnabled, false);
+  assert.equal(expired.payload.timer, null);
+  assert.equal(expired.payload.timerState.status, "expired");
+  assert.equal(expired.payload.timerState.timerId, "timer-1");
+  assert.equal(env.node("pc-blindness-blackout"), null);
+  assert.equal(env.node("pc-blindness-blur"), null);
+  assert.equal(env.node("pc-blindness-timer"), null);
+  assert.ok(env.node("pc-text-overlay"), "Text Overlay is untouched by blindness expiry");
+  assert.ok(env.node("pc-watermark-overlay"), "Watermark is untouched by blindness expiry");
+  assert.deepEqual(Array.from(env.puppet.getControlStatus()), []);
+  assert.ok(env.sent.some(packet => packet.kind === "presence" && packet.metadata?.blindnessTimer?.status === "expired" && packet.metadata.blindnessTimer.timerId === "timer-1"), "Puppet announces expiry status");
+  assert.ok(env.store.getControlHistory().some(entry => entry.action === "clear" && entry.status === "disabled"), "expiry is recorded in control history");
+  await env.advance(5000);
+  assert.equal(env.store.getImposedControl("2", "blindness").payload.timerState.expiredAt, expired.payload.timerState.expiredAt, "expiry happens exactly once");
+  env.stop();
+});
+
+test("Blur with timer works and every appearance preset and placement renders safely", async () => {
+  const env = createExecutorEnv();
+  const presets = env.window.PuppetClientBlindnessTimer.PRESETS;
+  let revision = 1;
+  for (const presetName of ["minimal", "classic", "bold", "elegant"]) {
+    const id = "preset-" + presetName;
+    const reply = await env.send(commandFields("req-" + revision, revision, "op-" + revision, {
+      ...visualPayload({ blurEnabled: true, blurCoverage: "both", blurStrength: 70 }),
+      timer: timerConfig(id, { preset: presetName, durationMs: 60000 })
+    }));
+    assert.equal(reply.status, "ok", presetName);
+    const layer = env.node("pc-blindness-timer");
+    assert.ok(layer);
+    const expected = plain(env.window.PuppetClientBlindnessTimer.presetStyle(presetName));
+    assert.equal(layer.style.fontSize, expected.fontSize + "px", presetName + " font size");
+    assert.equal(layer.style.color, expected.color, presetName + " colour");
+    assert.equal(layer.style.background, expected.background ? "rgba(8,7,12,.72)" : "transparent", presetName + " backing");
+    assert.equal(env.nodes("pc-blindness-timer").length, 1, "no duplicate countdown elements");
+    assert.ok(env.node("pc-blindness-blur"), "blur layer remains mounted under countdown");
+    revision += 1;
+  }
+  const customStyle = { color: "#ffd6f0", fontSize: 36, position: "bottom-right", background: false, outline: false };
+  let reply = await env.send(commandFields("req-custom", revision, "op-custom", {
+    ...visualPayload({ blurEnabled: true }),
+    timer: timerConfig("custom-timer", { preset: "custom", style: customStyle, durationMs: 60000 })
+  }));
+  assert.equal(reply.status, "ok");
+  let layer = env.node("pc-blindness-timer");
+  assert.equal(layer.style.color, "#ffd6f0");
+  assert.equal(layer.style.fontSize, "36px");
+  assert.equal(layer.style.background, "transparent");
+  assert.equal(layer.style.textShadow, "none");
+  assert.equal(layer.style.right, "12px");
+  assert.equal(layer.style.bottom, "12px");
+  revision += 1;
+  for (const position of Array.from(env.window.PuppetClientBlindnessTimer.POSITIONS)) {
+    reply = await env.send(commandFields("req-place-" + position, revision, "op-place-" + position, {
+      ...visualPayload({ blurEnabled: true }),
+      timer: timerConfig("place-" + position, { preset: "custom", style: { ...customStyle, position }, durationMs: 60000 })
+    }));
+    assert.equal(reply.status, "ok", position);
+    layer = env.node("pc-blindness-timer");
+    assert.ok(layer);
+    if (position === "top-left") { assert.equal(layer.style.top, "12px"); assert.equal(layer.style.left, "12px"); }
+    if (position === "top-center") { assert.equal(layer.style.top, "12px"); assert.equal(layer.style.left, "50%"); assert.equal(layer.style.transform, "translateX(-50%)"); }
+    if (position === "top-right") { assert.equal(layer.style.top, "12px"); assert.equal(layer.style.right, "12px"); }
+    if (position === "center") { assert.equal(layer.style.top, "50%"); assert.equal(layer.style.left, "50%"); assert.equal(layer.style.transform, "translate(-50%,-50%)"); }
+    if (position === "bottom-left") { assert.equal(layer.style.bottom, "12px"); assert.equal(layer.style.left, "12px"); }
+    if (position === "bottom-center") { assert.equal(layer.style.bottom, "12px"); assert.equal(layer.style.left, "50%"); assert.equal(layer.style.transform, "translateX(-50%)"); }
+    if (position === "bottom-right") { assert.equal(layer.style.bottom, "12px"); assert.equal(layer.style.right, "12px"); }
+    if (position === "middle-left") { assert.equal(layer.style.top, "50%"); assert.equal(layer.style.transform, "translateY(-50%)"); }
+    if (position === "middle-right") { assert.equal(layer.style.right, "12px"); assert.equal(layer.style.transform, "translateY(-50%)"); }
+    assert.equal(env.nodes("pc-blindness-timer").length, 1);
+    revision += 1;
+  }
+  env.stop();
+});
+
+test("switching Black and Blur keeps the timer deadline while a new timer replaces the old timer", async () => {
+  const env = createExecutorEnv();
+  const first = await startBlindnessTimer(env, { visual: { blurEnabled: true }, timer: { durationMs: 60000 }, timerId: "timer-A" });
+  assert.equal(first.reply.status, "ok");
+  const original = env.store.getImposedControl("2", "blindness");
+  const originalDeadline = original.payload.timerState.deadlineAt;
+  const originalSession = original.payload.timerState.sessionId;
+  await env.advance(10000);
+  const switched = await env.send(commandFields("req-switch", 2, "op-switch", {
+    ...visualPayload({ blackoutEnabled: true, blackoutOpacity: 100 }),
+    timer: timerConfig("timer-A", { durationMs: 60000 })
+  }));
+  assert.equal(switched.status, "ok");
+  const same = env.store.getImposedControl("2", "blindness");
+  assert.equal(same.payload.timerState.deadlineAt, originalDeadline, "mode switch does not restart timer");
+  assert.equal(same.payload.timerState.sessionId, originalSession, "session association is preserved");
+  assert.equal(same.payload.blackoutEnabled, true);
+  assert.equal(same.payload.blurEnabled, false);
+  assert.equal(env.node("pc-blindness-timer").textContent, "00:50");
+  await env.advance(5000);
+  const replacement = await env.send(commandFields("req-new-timer", 3, "op-new-timer", {
+    ...visualPayload({ blackoutEnabled: true, blackoutOpacity: 100 }),
+    timer: timerConfig("timer-B", { durationMs: 20000, preset: "bold" })
+  }));
+  assert.equal(replacement.status, "ok");
+  const replaced = env.store.getImposedControl("2", "blindness");
+  assert.equal(replaced.payload.timer.id, "timer-B");
+  assert.equal(replaced.payload.timerState.timerId, "timer-B");
+  assert.equal(replaced.payload.timerState.deadlineAt, env.wall() + 20000);
+  await env.advance(19000);
+  assert.equal(env.store.getImposedControl("2", "blindness").enabled, true);
+  assert.equal(env.node("pc-blindness-timer").textContent, "00:01");
+  await env.advance(1000);
+  const expired = env.store.getImposedControl("2", "blindness");
+  assert.equal(expired.enabled, false);
+  assert.equal(expired.payload.timerState.timerId, "timer-B");
+  assert.equal(env.node("pc-blindness-timer"), null);
+  env.stop();
+});
+
+test("duplicate timer delivery is idempotent and stale or conflicting revisions cannot alter the timer", async () => {
+  const env = createExecutorEnv();
+  const payload = {
+    ...visualPayload({ blurEnabled: true }),
+    timer: timerConfig("timer-1", { durationMs: 60000 })
+  };
+  const first = await env.send(commandFields("req-1", 1, "op-1", payload));
+  assert.equal(first.status, "ok");
+  const deadline = env.store.getImposedControl("2", "blindness").payload.timerState.deadlineAt;
+  await env.advance(5000);
+  const repeatRequest = await env.send(commandFields("req-1", 1, "op-1", payload));
+  assert.equal(repeatRequest.status, "ok");
+  assert.equal(repeatRequest.result.timerState.deadlineAt, deadline, "cached request replay does not restart timer");
+  const duplicateOperation = await env.send(commandFields("req-2", 1, "op-1", payload));
+  assert.equal(duplicateOperation.status, "ok");
+  assert.equal(duplicateOperation.duplicate, true, "same revision and operation is idempotent");
+  assert.equal(env.store.getImposedControl("2", "blindness").payload.timerState.deadlineAt, deadline);
+  assert.equal(env.nodes("pc-blindness-timer").length, 1);
+  const conflict = await env.send(commandFields("req-3", 1, "op-other", { ...payload, timer: timerConfig("timer-x", { durationMs: 10000 }) }));
+  assert.equal(conflict.status, "error");
+  assert.equal(conflict.error.code, "CONTROL_REVISION_CONFLICT");
+  assert.equal(env.store.getImposedControl("2", "blindness").payload.timer.id, "timer-1");
+  const next = await env.send(commandFields("req-4", 2, "op-2", {
+    ...visualPayload({ blurEnabled: true }),
+    timer: timerConfig("timer-2", { durationMs: 10000 })
+  }));
+  assert.equal(next.status, "ok");
+  const stale = await env.send(commandFields("req-5", 1, "op-old", {
+    ...visualPayload({ blurEnabled: true }),
+    timer: timerConfig("timer-old", { durationMs: 5000 })
+  }));
+  assert.equal(stale.status, "error");
+  assert.equal(stale.error.code, "STALE_CONTROL_REVISION");
+  const current = env.store.getImposedControl("2", "blindness");
+  assert.equal(current.revision, 2);
+  assert.equal(current.payload.timer.id, "timer-2");
+  assert.equal(current.payload.timerState.deadlineAt, env.wall() + 10000);
+  await env.advance(10000);
+  assert.equal(env.store.getImposedControl("2", "blindness").payload.timerState.timerId, "timer-2");
+  assert.equal(env.store.getImposedControl("2", "blindness").enabled, false);
+  env.stop();
+});
+
+test("a stale timer from an old blindness session cannot expire or affect a new session", async () => {
+  const env = createExecutorEnv();
+  const old = await startBlindnessTimer(env, { visual: { blurEnabled: true }, timer: { durationMs: 5000 }, timerId: "old-timer" });
+  assert.equal(old.reply.status, "ok");
+  const oldSession = env.store.getImposedControl("2", "blindness").payload.timerState.sessionId;
+  await env.advance(1000);
+  const removed = await env.send(commandFields("req-remove", 2, "op-remove", {
+    ...visualPayload({ blurEnabled: false, blackoutEnabled: false }), timer: null
+  }));
+  assert.equal(removed.status, "ok");
+  assert.equal(env.store.getImposedControl("2", "blindness").enabled, false);
+  const fresh = await env.send(commandFields("req-fresh", 3, "op-fresh", {
+    ...visualPayload({ blurEnabled: true }), timer: timerConfig("new-timer", { durationMs: 30000 })
+  }));
+  assert.equal(fresh.status, "ok");
+  const current = env.store.getImposedControl("2", "blindness");
+  assert.equal(current.payload.timer.id, "new-timer");
+  assert.notEqual(current.payload.timerState.sessionId, oldSession, "new blindness session has a new session ID");
+  const delayedOld = await env.send(commandFields("req-delayed-old", 1, "op-old", {
+    ...visualPayload({ blurEnabled: true }), timer: timerConfig("old-timer", { durationMs: 5000 })
+  }));
+  assert.equal(delayedOld.status, "error");
+  assert.equal(delayedOld.error.code, "STALE_CONTROL_REVISION");
+  await env.advance(10000);
+  const still = env.store.getImposedControl("2", "blindness");
+  assert.equal(still.enabled, true, "old timer expiry time passing does not remove the new session");
+  assert.equal(still.payload.timerState.timerId, "new-timer");
+  assert.equal(still.payload.timerState.status, "active");
+  assert.ok(env.node("pc-blindness-timer"));
+  await env.advance(20000);
+  const expired = env.store.getImposedControl("2", "blindness");
+  assert.equal(expired.enabled, false);
+  assert.equal(expired.payload.timerState.timerId, "new-timer");
+  env.stop();
+});
+
+test("removing a timer leaves blindness active while manual removal and Safeword reset clear both", async () => {
+  const env = createExecutorEnv();
+  await startBlindnessTimer(env, { visual: { blurEnabled: true }, timer: { durationMs: 30000 } });
+  const cancelledReply = await env.send(commandFields("req-cancel", 2, "op-cancel", {
+    ...visualPayload({ blurEnabled: true }), timer: null
+  }));
+  assert.equal(cancelledReply.status, "ok");
+  const cancelled = env.store.getImposedControl("2", "blindness");
+  assert.equal(cancelled.enabled, true, "timer cancellation does not remove blindness");
+  assert.equal(cancelled.payload.blurEnabled, true);
+  assert.equal(cancelled.payload.timer, null);
+  assert.equal(cancelled.payload.timerState.status, "cancelled");
+  assert.equal(env.node("pc-blindness-timer"), null);
+  assert.ok(env.node("pc-blindness-blur"));
+  assert.equal(env.node("pc-blindness-blur").style.display, "block");
+  await env.advance(40000);
+  assert.equal(env.store.getImposedControl("2", "blindness").enabled, true, "cancelled timer cannot expire blindness later");
+  assert.ok(env.node("pc-blindness-blur"));
+
+  const reattached = await env.send(commandFields("req-readd", 3, "op-readd", {
+    ...visualPayload({ blurEnabled: true }), timer: timerConfig("timer-2", { durationMs: 10000 })
+  }));
+  assert.equal(reattached.status, "ok");
+  assert.ok(env.node("pc-blindness-timer"));
+  const manual = await env.send(commandFields("req-manual-off", 4, "op-manual-off", {
+    ...visualPayload({ blurEnabled: false, blackoutEnabled: false }), timer: null
+  }));
+  assert.equal(manual.status, "ok");
+  const removed = env.store.getImposedControl("2", "blindness");
+  assert.equal(removed.enabled, false);
+  assert.equal(removed.payload.timer, null);
+  assert.equal(removed.payload.timerState.status, "cancelled");
+  assert.equal(env.node("pc-blindness-blur"), null);
+  assert.equal(env.node("pc-blindness-timer"), null);
+
+  const armed = await env.send(commandFields("req-armed", 5, "op-armed", {
+    ...visualPayload({ blackoutEnabled: true, blackoutOpacity: 100 }), timer: timerConfig("timer-3", { durationMs: 10000 })
+  }));
+  assert.equal(armed.status, "ok");
+  assert.ok(env.node("pc-blindness-timer"));
+  await env.puppet.resetPuppetControls("2");
+  env.store.clearControlsForPeer("2");
+  await flush();
+  assert.equal(env.node("pc-blindness-blackout"), null, "Safeword/release clears blindness immediately");
+  assert.equal(env.node("pc-blindness-timer"), null, "Safeword/release clears the timer immediately");
+  assert.equal(env.store.getImposedControl("2", "blindness"), null);
+  await env.advance(15000);
+  assert.equal(env.node("pc-blindness-blackout"), null, "a cleared timer never reapplies blindness");
+  assert.equal(env.node("pc-blindness-timer"), null);
+  env.stop();
+});
+
+test("reload during countdown preserves the remaining time and never restarts the timer", async () => {
+  const env = createExecutorEnv();
+  await startBlindnessTimer(env, { visual: { blurEnabled: true }, timer: { durationMs: 60000 }, timerId: "reload-timer" });
+  const deadline = env.store.getImposedControl("2", "blindness").payload.timerState.deadlineAt;
+  const sessionId = env.store.getImposedControl("2", "blindness").payload.timerState.sessionId;
+  await env.advance(20000);
+  const snapshot = env.snapshot();
+  const reloadWall = env.wall();
+  env.stop();
+
+  const restarted = createExecutorEnv({ initial: snapshot, skipRelationship: true, now: reloadWall });
+  const restored = await restarted.puppet.restorePersistedCommands();
+  assert.deepEqual(Array.from(restored), ["blindness"]);
+  const record = restarted.store.getImposedControl("2", "blindness");
+  assert.equal(record.enabled, true);
+  assert.equal(record.payload.timerState.status, "active");
+  assert.equal(record.payload.timerState.deadlineAt, deadline, "deadline survives reload unchanged");
+  assert.equal(record.payload.timerState.sessionId, sessionId);
+  assert.ok(restarted.node("pc-blindness-blur"));
+  const timerLayer = restarted.node("pc-blindness-timer");
+  assert.ok(timerLayer);
+  assert.equal(timerLayer.textContent, "00:40", "countdown resumes from remaining time, not 60 seconds");
+  await restarted.advance(1000);
+  assert.equal(restarted.node("pc-blindness-timer").textContent, "00:39");
+  await restarted.advance(38500);
+  assert.equal(restarted.store.getImposedControl("2", "blindness").enabled, true);
+  await restarted.advance(500);
+  assert.equal(restarted.store.getImposedControl("2", "blindness").enabled, false);
+  assert.equal(restarted.store.getImposedControl("2", "blindness").payload.timerState.status, "expired");
+  assert.equal(restarted.node("pc-blindness-timer"), null);
+  restarted.stop();
+});
+
+test("reload after the deadline expires immediately and clamps invalid persisted deadlines", async () => {
+  const base = createExecutorEnv();
+  await startBlindnessTimer(base, { visual: { blurEnabled: true }, timer: { durationMs: 60000 }, timerId: "elapsed-timer" });
+  const elapsedSnapshot = base.snapshot();
+  const baseWall = base.wall();
+  base.stop();
+
+  const afterDeadline = createExecutorEnv({ initial: elapsedSnapshot, skipRelationship: true, now: baseWall + 61000 });
+  const restored = await afterDeadline.puppet.restorePersistedCommands();
+  assert.deepEqual(Array.from(restored), [], "expired restore does not reapply blindness");
+  const expired = afterDeadline.store.getImposedControl("2", "blindness");
+  assert.equal(expired.enabled, false);
+  assert.equal(expired.status, "disabled");
+  assert.equal(expired.applied, false);
+  assert.equal(expired.payload.blurEnabled, false);
+  assert.equal(expired.payload.timer, null);
+  assert.equal(expired.payload.timerState.status, "expired");
+  assert.equal(expired.payload.timerState.reason, "elapsed");
+  assert.equal(expired.revision, 2, "expiry advances to a disabled tombstone revision");
+  assert.equal(afterDeadline.node("pc-blindness-blur"), null);
+  assert.equal(afterDeadline.node("pc-blindness-timer"), null);
+  await afterDeadline.advance(10000);
+  assert.equal(afterDeadline.node("pc-blindness-blur"), null);
+  afterDeadline.stop();
+
+  // A far-future deadline is clamped to the configured timer duration.
+  const clampSnapshot = plain(elapsedSnapshot);
+  clampSnapshot.controls["2"].blindness.payload.timerState.deadlineAt = baseWall + 60 * 60 * 1000;
+  const clamped = createExecutorEnv({ initial: clampSnapshot, skipRelationship: true, now: baseWall + 10000 });
+  await clamped.puppet.restorePersistedCommands();
+  const clampRecord = clamped.store.getImposedControl("2", "blindness");
+  assert.equal(clampRecord.enabled, true);
+  assert.ok(clampRecord.payload.timerState.deadlineAt <= clamped.wall() + 60000);
+  assert.ok(clampRecord.payload.timerState.deadlineAt >= clamped.wall() + 59000);
+  await clamped.advance(59000);
+  assert.equal(clamped.store.getImposedControl("2", "blindness").enabled, true);
+  await clamped.advance(1000);
+  assert.equal(clamped.store.getImposedControl("2", "blindness").enabled, false);
+  clamped.stop();
+
+  // Missing/invalid expiry data fails closed by expiring rather than running indefinitely.
+  const invalidSnapshot = plain(elapsedSnapshot);
+  invalidSnapshot.controls["2"].blindness.payload.timerState.deadlineAt = "not-a-number";
+  delete invalidSnapshot.controls["2"].blindness.payload.timerState.startedAt;
+  const invalid = createExecutorEnv({ initial: invalidSnapshot, skipRelationship: true, now: baseWall + 10000 });
+  await invalid.puppet.restorePersistedCommands();
+  const failClosed = invalid.store.getImposedControl("2", "blindness");
+  assert.equal(failClosed.enabled, false);
+  assert.equal(failClosed.payload.timerState.status, "expired");
+  assert.equal(invalid.node("pc-blindness-blur"), null);
+  invalid.stop();
+});
+
+test("expiry while the transport is offline persists and reconnects with an expired snapshot", async () => {
+  const env = createExecutorEnv();
+  const Controls = env.window.PuppetClientControls;
+  const relation = Controls.imposedRelationshipFor(env.store, "2", "1");
+  env.store.saveImposedControl(Controls.createRecord({
+    controlId: "luck", enabled: true, puppetAccountId: "1", puppeteerAccountId: "2",
+    relationshipId: relation.relationshipId, revision: 1, updatedAt: env.wall(),
+    updatedBy: "2", source: "puppeteer", status: "active", payload: { enabled: true },
+    applied: true, appliedAt: env.wall(), lastError: null, operationId: "op-luck"
+  }));
+  await startBlindnessTimer(env, { visual: { blackoutEnabled: true, blackoutOpacity: 100 }, timer: { durationMs: 5000 } });
+  env.setSendEnabled(false);
+  await env.advance(6000);
+  assert.equal(env.store.getImposedControl("2", "blindness").enabled, false);
+  assert.equal(env.store.getImposedControl("2", "blindness").payload.timerState.status, "expired");
+  assert.equal(env.node("pc-blindness-timer"), null);
+  assert.equal(env.store.getImposedControl("2", "luck").enabled, true, "unrelated controls are untouched by blindness expiry");
+  env.setSendEnabled(true);
+  const sync = await env.send({ requestId: "sync-1", command: "controlState.get", payload: {} });
+  assert.equal(sync.status, "ok");
+  const blindness = sync.result.controls.find(item => item.controlId === "blindness");
+  assert.equal(blindness.enabled, false);
+  assert.equal(blindness.applied, false);
+  assert.equal(blindness.payload.timerState.status, "expired");
+  assert.ok(sync.result.controls.some(item => item.controlId === "luck" && item.enabled === true));
+  env.stop();
+});
+
+test("persistence failure rolls back to the previous timer without restarting its deadline", async () => {
+  const env = createExecutorEnv();
+  await startBlindnessTimer(env, { visual: { blurEnabled: true }, timer: { durationMs: 60000 }, timerId: "rollback-timer" });
+  const original = env.store.getImposedControl("2", "blindness");
+  const deadline = original.payload.timerState.deadlineAt;
+  const sessionId = original.payload.timerState.sessionId;
+  await env.advance(10000);
+  env.setFailures(3);
+  const failed = await env.send(commandFields("req-fail", 2, "op-fail", {
+    ...visualPayload({ blackoutEnabled: true, blackoutOpacity: 100 }),
+    timer: timerConfig("rollback-timer", { durationMs: 60000 })
+  }));
+  assert.equal(failed.status, "error");
+  assert.equal(failed.error.code, "PERSISTENCE_FAILED");
+  const restored = env.store.getImposedControl("2", "blindness");
+  assert.equal(restored.revision, 1);
+  assert.equal(restored.enabled, true);
+  assert.equal(restored.payload.timerState.deadlineAt, deadline, "rollback keeps the original deadline");
+  assert.equal(restored.payload.timerState.sessionId, sessionId);
+  assert.equal(restored.payload.blurEnabled, true);
+  assert.equal(env.node("pc-blindness-timer").textContent, "00:50", "rollback resumes remaining time, not 60 seconds");
+  await env.advance(50000);
+  assert.equal(env.store.getImposedControl("2", "blindness").enabled, false);
+  env.stop();
+});
+
+test("invalid timer payloads and unauthorized senders do not change the active timer", async () => {
+  const env = createExecutorEnv();
+  await startBlindnessTimer(env, { visual: { blurEnabled: true }, timer: { durationMs: 30000 }, timerId: "valid-timer" });
+  const before = env.store.getImposedControl("2", "blindness");
+  const deadline = before.payload.timerState.deadlineAt;
+  const badPayloads = [
+    { ...visualPayload({ blurEnabled: true }), timer: timerConfig("bad-duration-neg", { durationMs: -1000 }) },
+    { ...visualPayload({ blurEnabled: true }), timer: timerConfig("bad-duration-zero", { durationMs: 0 }) },
+    { ...visualPayload({ blurEnabled: true }), timer: { enabled: true, id: "bad-string", durationMs: "60000", preset: "classic" } },
+    { ...visualPayload({ blurEnabled: true }), timer: { enabled: true, id: "bad-nan", durationMs: NaN, preset: "classic" } },
+    { ...visualPayload({ blurEnabled: true }), timer: { enabled: true, id: "bad-inf", durationMs: Infinity, preset: "classic" } },
+    { ...visualPayload({ blurEnabled: true }), timer: timerConfig("bad-colour", { preset: "custom", style: { color: "#000000", fontSize: 30, position: "center", background: true, outline: true }, durationMs: 30000 }) },
+    { ...visualPayload({ blurEnabled: true }), timer: timerConfig("bad-size", { preset: "custom", style: { color: "#ffffff", fontSize: 4, position: "center", background: true, outline: true }, durationMs: 30000 }) },
+    { ...visualPayload({ blurEnabled: true }), timer: timerConfig("bad-pos", { preset: "custom", style: { color: "#ffffff", fontSize: 30, position: "nowhere", background: true, outline: true }, durationMs: 30000 }) },
+    { ...visualPayload({ blurEnabled: true }), timer: { enabled: true, id: "bad preset", durationMs: 30000, preset: "classic" } },
+    { ...visualPayload({ blurEnabled: true }), timer: { enabled: true, id: "bad-preset-name", durationMs: 30000, preset: "sparkly" } },
+    { ...visualPayload({ blurEnabled: "yes" }), timer: null }
+  ];
+  for (let index = 0; index < badPayloads.length; index += 1) {
+    const reply = await env.send(commandFields("bad-req-" + index, 2, "bad-op-" + index, badPayloads[index]));
+    assert.equal(reply.status, "error", "invalid payload " + index + " must be rejected");
+    assert.equal(reply.error.code, "EXECUTION_ERROR");
+  }
+  const unchanged = env.store.getImposedControl("2", "blindness");
+  assert.equal(unchanged.revision, 1);
+  assert.equal(unchanged.payload.timer.id, "valid-timer");
+  assert.equal(unchanged.payload.timerState.deadlineAt, deadline);
+  assert.equal(env.nodes("pc-blindness-timer").length, 1);
+  assert.equal(env.node("pc-blindness-timer").textContent, "00:30");
+  const unauthorized = await env.rawPacket({
+    from: "9", requestId: "unauth-1", command: "blindness.set",
+    controlRevision: 2, operationId: "unauth-op",
+    payload: { ...visualPayload({ blurEnabled: true }), timer: timerConfig("unauth-timer", { durationMs: 5000 }) }
+  });
+  assert.equal(unauthorized, null, "unauthorized senders receive no response");
+  assert.equal(env.store.getImposedControl("2", "blindness").revision, 1);
+  assert.equal(env.store.getImposedControl("2", "blindness").payload.timer.id, "valid-timer");
+  await env.advance(30000);
+  assert.equal(env.store.getImposedControl("2", "blindness").payload.timerState.timerId, "valid-timer");
+  env.stop();
+});
+
+test("expiry keeps working when the countdown overlay fails to mount", async () => {
+  const env = createExecutorEnv();
+  const originalAppend = env.documentElement.append.bind(env.documentElement);
+  env.documentElement.append = (...nodes) => {
+    if (nodes.some(node => node.id === "pc-blindness-timer")) throw new Error("simulated timer mount failure");
+    return originalAppend(...nodes);
+  };
+  const started = await startBlindnessTimer(env, { visual: { blurEnabled: true }, timer: { durationMs: 5000 }, timerId: "headless-timer" });
+  assert.equal(started.reply.status, "ok");
+  assert.equal(env.node("pc-blindness-timer"), null, "timer display did not mount");
+  assert.ok(env.node("pc-blindness-blur"), "blindness still mounted");
+  await env.advance(5000);
+  assert.equal(env.store.getImposedControl("2", "blindness").enabled, false, "expiry still occurs without the timer display");
+  assert.equal(env.store.getImposedControl("2", "blindness").payload.timerState.status, "expired");
+  assert.equal(env.node("pc-blindness-blur"), null);
+  env.stop();
+});
+
+test("the next Puppeteer command can safely supersede an automatic expiry tombstone", async () => {
+  const env = createExecutorEnv();
+  await startBlindnessTimer(env, { visual: { blurEnabled: true }, timer: { durationMs: 5000 }, timerId: "first-timer" });
+  await env.advance(5000);
+  const tombstone = env.store.getImposedControl("2", "blindness");
+  assert.equal(tombstone.enabled, false);
+  assert.equal(tombstone.revision, 2);
+  assert.equal(tombstone.payload.timerState.status, "expired");
+  // Puppeteer still has requested revision 1, so its next command uses 2.
+  const next = await env.send(commandFields("req-after-expiry", 2, "op-after-expiry", {
+    ...visualPayload({ blackoutEnabled: true, blackoutOpacity: 100 }),
+    timer: timerConfig("second-timer", { durationMs: 10000 })
+  }));
+  assert.equal(next.status, "ok");
+  assert.equal(next.controlRevision, 2);
+  const active = env.store.getImposedControl("2", "blindness");
+  assert.equal(active.enabled, true);
+  assert.equal(active.revision, 2);
+  assert.equal(active.payload.timer.id, "second-timer");
+  assert.equal(active.payload.timerState.status, "active");
+  assert.ok(env.node("pc-blindness-blackout"));
+  assert.ok(env.node("pc-blindness-timer"));
+  await env.advance(10000);
+  assert.equal(env.store.getImposedControl("2", "blindness").enabled, false);
+  assert.equal(env.store.getImposedControl("2", "blindness").payload.timerState.timerId, "second-timer");
+  env.stop();
+});
+
