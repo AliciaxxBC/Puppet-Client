@@ -81,7 +81,13 @@ test("schema 2 data migrates to schema 3 and keeps controls, requests and histor
   const store = env.create();
   const snapshot = store.getSnapshot();
   assert.equal(snapshot.schemaVersion, 3);
-  assert.deepEqual(plain(snapshot.relationship), plain(old.relationship));
+  const migratedRelationship = plain(snapshot.relationship);
+  assert.equal("allowPuppeteerSafemode" in migratedRelationship, false, "legacy Safemode permission is stripped");
+  assert.equal("safemode" in migratedRelationship, false, "legacy Safemode state is stripped");
+  assert.equal("allowForcedSpeech" in migratedRelationship, false, "legacy Forced Speech permission is stripped");
+  assert.equal(migratedRelationship.parent.bondId, "bond:r1");
+  assert.equal(migratedRelationship.settings.custom, true);
+  assert.equal(migratedRelationship.allowRequests, true);
   assert.deepEqual(plain(snapshot.features), plain(old.features));
   assert.deepEqual(plain(snapshot.controlSettings), plain(old.controlSettings));
   assert.equal(snapshot.journal.length, 1, "pending journal is not lost in schema 2 -> 3 migration");
@@ -92,7 +98,9 @@ test("schema 2 data migrates to schema 3 and keeps controls, requests and histor
   assert.equal(first.revision, 1);
   const reloaded = loadStorage("1", plain(env.player.ExtensionSettings.PuppetClient)).create();
   assert.deepEqual(plain(reloaded.getImposedControl("2", "sedate")), plain(first));
-  assert.deepEqual(plain(reloaded.getRelationshipRecord()), plain(old.relationship));
+  const reloadedRelationship = plain(reloaded.getRelationshipRecord());
+  assert.equal("safemode" in reloadedRelationship, false);
+  assert.equal(reloadedRelationship.settings.custom, true, "unrelated settings survive reload");
 });
 
 test("imposed records are account/relationship scoped, revision monotonic and keep clear tombstones", () => {
@@ -244,13 +252,13 @@ test("shared control-state module classifies every existing command and validate
     lockEnabled: true, permissionMode: "none", timer: { enabled: false }
   }, "set"), true);
   assert.equal(Controls.effectiveEnabled("position-controller", {
-    positionId: "stand-down", lockEnabled: false
+    mode: "individual", armPosition: "down", legPosition: "stand", lockEnabled: false
   }, "set"), false, "unlocked one-shot position selections must not replay on reload");
   assert.equal(Controls.effectiveEnabled("position-controller", {
-    positionId: "stand-down", lockEnabled: true
+    mode: "individual", armPosition: "down", legPosition: "stand", lockEnabled: true
   }, "set"), true);
   assert.equal(Controls.effectiveEnabled("position-controller", {
-    positionId: "stand-down", lockEnabled: true
+    mode: "allfours", armPosition: null, legPosition: null, lockEnabled: true
   }, "clear"), false);
 
   // Sub side needs an active parent bond id.

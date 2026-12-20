@@ -1065,37 +1065,46 @@ test("Orgasm Controller deduplicates forced actions and never executes after den
 });
 
 // ---------------------------------------------------------------------------
-// 6. Safemode toggle and independent Safeword escape
+// 6. Complete Safemode removal and independent Safeword escape
 // ---------------------------------------------------------------------------
 
-test("Safemode has one confirmed toggle while Safeword remains an independent emergency escape", () => {
+test("Safemode and its controls are removed while Safeword remains an independent emergency escape", () => {
   const ui = read("UI/Tethering-Panel.js");
-  assert.ok(ui.includes("pc-tether-safemode-toggle"), "local Safemode toggle exists");
-  assert.ok(ui.includes("pc-tether-puppet-safemode-"), "Puppeteer confirmed toggle exists");
-  assert.equal(ui.includes("Safemode On"), false, "old separate Safemode On button is gone");
-  assert.equal(ui.includes("Safemode Off"), false, "old separate Safemode Off button is gone");
-  assert.ok(ui.includes("type: \"safemode\""), "local toggle uses the engine-backed Safemode action");
-  assert.ok(ui.includes("type: \"puppet-safemode\""), "Puppeteer toggle uses the validated remote Safemode action");
-  assert.ok(ui.includes("pc-tether-allow-safemode"), "permission checkbox remains");
+  assert.equal(/safemode/i.test(ui), false, "Tethering UI has no Safemode references");
+  assert.equal(/allow puppeteer to use forced speech/i.test(ui), false, "Forced Speech permission checkbox is removed");
   assert.ok(ui.includes("Safeword"), "Safeword action remains separate");
+  assert.ok(ui.includes("Block Requests"), "Block Tether Requests remains available");
+  assert.ok(ui.includes("Disable Tether Requests"), "Disable Tether Requests remains available");
+  const logsUi = read("UI/Logs-Panel.js");
+  assert.equal(/safemode/i.test(logsUi), false, "Logs UI has no Safemode text");
+  const bondSource = fs.readFileSync(path.join(root, "Core/Bond-Engine.js"), "utf8");
+  assert.equal(/setSafemode|getSafemode|setPuppetSafemode|setAllowPuppeteerSafemode|setAllowForcedSpeech/.test(bondSource), false,
+    "Safemode and permission engines are removed");
+  const sessionSource = fs.readFileSync(path.join(root, "Core/Session.js"), "utf8");
+  assert.equal(/safemode-set|safemode-result|puppet-safemode|allowSafemodePermission|type === \"safemode\"|type === \"allowForcedSpeech\"/.test(sessionSource), false,
+    "Session has no Safemode or Forced Speech permission actions");
+  const storageSource = fs.readFileSync(path.join(root, "Core/Storage.js"), "utf8");
+  assert.equal(/isSafemodePermissionLocked|permissionLocked/.test(storageSource), false,
+    "Storage has no Safemode permission lock guard");
+  const Speech = fs.readFileSync(path.join(root, "Features/Executors/Speech-Controls.js"), "utf8");
+  assert.equal(Speech.includes("allowForcedSpeech"), false, "Forced Speech no longer checks a checkbox permission");
 
   const Bond = require("../Core/Bond-Engine.js");
   const must = result => { assert.equal(result.ok, true, result.code + ": " + result.message); return result.state; };
   let world = Bond.createWorld(["1", "2"]);
-  world = must(Bond.requestBond(world, "1", "2", 0, "int-safemode"));
-  world = must(Bond.acceptRequest(world, "2", "int-safemode", Bond.ACCEPT_DELAY_MS));
+  world = must(Bond.requestBond(world, "1", "2", 0, "int-safeword"));
+  world = must(Bond.acceptRequest(world, "2", "int-safeword", Bond.ACCEPT_DELAY_MS));
   const readyAt = Bond.ACCEPT_DELAY_MS + Bond.CONFIRM_DELAY_MS;
-  world = must(Bond.confirmTransaction(world, "2", "int-safemode", readyAt));
-  world = must(Bond.prepareTransaction(world, "1", "int-safemode", readyAt + 1));
-  world = must(Bond.prepareTransaction(world, "2", "int-safemode", readyAt + 1));
-  world = must(Bond.finalizeTransaction(world, "1", "int-safemode", readyAt + 2));
-  world = must(Bond.finalizeTransaction(world, "2", "int-safemode", readyAt + 2));
+  world = must(Bond.confirmTransaction(world, "2", "int-safeword", readyAt));
+  world = must(Bond.prepareTransaction(world, "1", "int-safeword", readyAt + 1));
+  world = must(Bond.prepareTransaction(world, "2", "int-safeword", readyAt + 1));
+  world = must(Bond.finalizeTransaction(world, "1", "int-safeword", readyAt + 2));
+  world = must(Bond.finalizeTransaction(world, "2", "int-safeword", readyAt + 2));
   assert.equal(Bond.activeBond(world, "1", "2"), true);
-  world = must(Bond.setSafemode(world, "2", true, readyAt + 10));
-  assert.equal(Bond.getSafemode(world, "2", readyAt + 10).enabled, true);
-  assert.equal(Bond.activeBond(world, "1", "2"), true, "Safemode does not break an existing tether");
+  world = must(Bond.setDomBlock(world, "1", "2", true, readyAt + 10));
   world = must(Bond.emergencyRelease(world, "2", readyAt + 20));
-  assert.equal(Bond.activeBond(world, "1", "2"), false, "Safeword releases even while Safemode is on");
+  assert.equal(Bond.activeBond(world, "1", "2"), false, "Safeword releases the tether");
   assert.equal(world.accounts["2"].parent, null);
+  assert.equal(world.accounts["2"].domBlocked, null, "Safeword clears the Dom block");
   assert.equal(world.accounts["1"].children.length, 0);
 });

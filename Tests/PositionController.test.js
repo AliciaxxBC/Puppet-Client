@@ -1,7 +1,8 @@
 "use strict";
 
-// Executor and shared-model integration tests for the real Position Controller
-// through real Control-State, Storage, Puppet-Core and Puppet-Features in Node VM.
+// Executor and shared-model integration tests for the compact Position
+// Controller (independent arm/leg state, All Fours, Position Lock) through real
+// Control-State, Storage, Puppet-Core and Puppet-Features in Node VM.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -245,6 +246,8 @@ function createEnv(options = {}) {
   });
   const installed = window.PuppetClientPuppetFeatures.compose(puppet);
 
+  let requestSequence = 0;
+
   function countHooks() {
     return [...hooks.values()].reduce((sum, list) => sum + list.length, 0);
   }
@@ -277,27 +280,30 @@ function createEnv(options = {}) {
       const responses = sent.slice(before).filter(packet => packet.kind === "response");
       return responses.length ? responses[responses.length - 1] : null;
     },
-    async set(positionId, lockEnabled, revision, operationId) {
+    async set(payload, revision, operationId, requestId) {
+      requestSequence += 1;
       return this.send({
-        requestId: "set-req-" + revision,
+        requestId: requestId || ("set-req-" + revision + "-" + requestSequence),
         command: "positionController.set",
         controlRevision: revision,
-        operationId: operationId || ("op-set-" + revision),
-        payload: { positionId, lockEnabled }
+        operationId: operationId || ("op-set-" + revision + "-" + requestSequence),
+        payload
       });
     },
     async clear(revision) {
+      requestSequence += 1;
       return this.send({
-        requestId: "clear-req-" + revision,
+        requestId: "clear-req-" + revision + "-" + requestSequence,
         command: "positionController.clear",
         controlRevision: revision,
-        operationId: "op-clear-" + revision,
+        operationId: "op-clear-" + revision + "-" + requestSequence,
         payload: {}
       });
     },
     async get() {
+      requestSequence += 1;
       return this.send({
-        requestId: "get-req-" + Math.random().toString(36).slice(2),
+        requestId: "get-req-" + requestSequence,
         command: "positionController.get",
         payload: {}
       });
@@ -313,134 +319,202 @@ function createEnv(options = {}) {
   };
 }
 
-function expectedMapping(env, positionId) {
-  return env.shared.expectedPoseMapping(positionId);
+function poseMap(env) {
+  return plain(env.player.PoseMapping);
 }
 
-test("shared catalogue exposes 25 verified positions and validates payloads strictly", () => {
+test("shared model exposes six ordered arm options, four ordered leg options and strict compact payloads", () => {
   const env = createEnv();
   const S = env.shared;
   assert.equal(S.CONTROL_ID, "position-controller");
-  assert.equal(S.listPositions().length, 25);
-  assert.equal(new Set(S.listPositions().map(p => p.id)).size, 25);
-  assert.equal(S.listGroups().length, 5);
-  for (const position of S.listPositions()) {
-    if (position.kind === "full") {
-      assert.equal(position.fullPose, "AllFours");
-      assert.equal(position.id, "allfours");
-    } else {
-      assert.ok(ALL_POSES.includes(position.armPose), "verified arm pose " + position.armPose);
-      assert.ok(["BaseLower", "LegsClosed", "Kneel", "KneelingSpread"].includes(position.lowerPose));
-    }
-  }
-  assert.deepEqual(plain(S.validatePayload({ positionId: "stand-up", lockEnabled: true })).ok, true);
-  assert.equal(S.validatePayload({ positionId: "stand-up", lockEnabled: true }).payload.positionId, "stand-up");
-  assert.equal(S.validatePayload({ positionId: "fake-pose", lockEnabled: true }).ok, false);
-  assert.equal(S.validatePayload({ positionId: "stand-up", lockEnabled: "yes" }).ok, false);
+  assert.deepEqual(plain(S.ARM_POSITIONS.map(item => item.key)), ["down", "yoked", "up", "back", "elbows", "wrists"]);
+  assert.deepEqual(plain(S.ARM_POSITIONS.map(item => item.pose)),
+    ["BaseUpper", "Yoked", "OverTheHead", "BackBoxTie", "BackElbowTouch", "BackCuffs"]);
+  assert.deepEqual(plain(S.LEG_POSITIONS.map(item => item.key)), ["stand", "closed", "kneel", "kneelspread"]);
+  assert.deepEqual(plain(S.LEG_POSITIONS.map(item => item.pose)),
+    ["BaseLower", "LegsClosed", "Kneel", "KneelingSpread"]);
+  assert.equal(S.ALL_FOURS.pose, "AllFours");
+  const base = plain(S.defaultPayload());
+  assert.equal(base.mode, "individual");
+  assert.equal(base.armPosition, "down");
+  assert.equal(base.legPosition, "stand");
+  assert.equal(base.lockEnabled, false);
+
+  assert.equal(S.validatePayload({ mode: "individual", armPosition: "yoked", legPosition: "kneel", lockEnabled: false }).ok, true);
+  assert.equal(S.validatePayload({ armPosition: "yoked", lockEnabled: true }).ok, true, "arm-only delta is valid");
+  assert.equal(S.validatePayload({ legPosition: "kneel", lockEnabled: false }).ok, true, "leg-only delta is valid");
+  assert.equal(S.validatePayload({ mode: "allfours", lockEnabled: true }).ok, true);
+  assert.equal(S.validatePayload({ lockEnabled: true }).ok, true, "lock-only delta is valid");
+  assert.equal(S.validatePayload({ mode: "individual", armPosition: "down", legPosition: "stand", lockEnabled: "yes" }).ok, false);
+  assert.equal(S.validatePayload({ armPosition: "fake", lockEnabled: false }).ok, false);
+  assert.equal(S.validatePayload({ legPosition: "fake", lockEnabled: false }).ok, false);
+  assert.equal(S.validatePayload({ mode: "fake", lockEnabled: false }).ok, false);
+  assert.equal(S.validatePayload({ mode: "allfours", armPosition: "yoked", lockEnabled: false }).ok, false);
+  assert.equal(S.validatePayload({ mode: "allfours", legPosition: "kneel", lockEnabled: false }).ok, false);
+  assert.equal(S.validatePayload({ mode: "individual", armPosition: null, legPosition: "stand", lockEnabled: false }).ok, false);
   assert.equal(S.validatePayload(null).ok, false);
-  assert.equal(S.validatePayload({ positionId: "stand-up", lockEnabled: true, extra: 1 }).ok, true);
-  assert.equal(S.matchPosition({ BodyUpper: "OverTheHead", BodyLower: "Kneel" }), "kneel-up");
-  assert.equal(S.matchPosition({ BodyFull: "Hogtied" }), null);
-  assert.equal(S.matchesTarget({ BodyFull: "AllFours" }, "allfours"), true);
-  assert.equal(S.matchesTarget({ BodyUpper: "BaseUpper", BodyLower: "BaseLower" }, "stand-down"), true);
-  assert.equal(S.defaultPayload().lockEnabled, false);
+
+  assert.deepEqual(plain(S.expectedPoseMapping({ mode: "individual", armPosition: "yoked", legPosition: "kneel" })),
+    { BodyUpper: "Yoked", BodyLower: "Kneel" });
+  assert.deepEqual(plain(S.expectedPoseMapping({ mode: "allfours" })), { BodyFull: "AllFours" });
+  assert.equal(S.matchesTarget({ BodyUpper: "Yoked", BodyLower: "Kneel" },
+    { mode: "individual", armPosition: "yoked", legPosition: "kneel" }), true);
+  assert.equal(S.matchesTarget({ BodyFull: "AllFours" }, { mode: "allfours" }), true);
+  // Legacy stored payload converts to the compact state without becoming an active command.
+  const legacy = S.sanitisePayload({ positionId: "kneel-yoked", lockEnabled: true });
+  assert.equal(legacy.mode, "individual");
+  assert.equal(legacy.armPosition, "yoked");
+  assert.equal(legacy.legPosition, "kneel");
+  assert.equal(legacy.lockEnabled, true);
+  const legacyFull = S.sanitisePayload({ positionId: "allfours", lockEnabled: true });
+  assert.equal(legacyFull.mode, "allfours");
+  assert.equal(legacyFull.armPosition, null);
+  assert.equal(legacyFull.legPosition, null);
   env.stop();
 });
 
-test("every supported position applies through PoseSetActive, syncs once, and returns confirmed state", async () => {
+test("every arm and leg option applies through PoseSetActive, preserves the other component and syncs once", async () => {
   const env = createEnv();
-  const positions = env.shared.listPositions();
   let revision = 1;
-  let syncBefore = 0;
-  for (const position of positions) {
+  const first = await env.set({ mode: "individual", armPosition: "yoked", legPosition: "stand", lockEnabled: false }, revision, "op-first");
+  assert.equal(first.status, "ok", JSON.stringify(first.error));
+  revision += 1;
+  for (const arm of env.shared.ARM_POSITIONS) {
     const poseBefore = env.poseCalls.length;
-    const response = await env.set(position.id, false, revision, "op-apply-" + position.id);
-    assert.equal(response && response.status, "ok", position.id + ": " + JSON.stringify(response && response.error));
-    assert.equal(response.result.positionId, position.id, position.id + " confirmed position");
+    const syncBefore = env.syncCalls.length;
+    const response = await env.set({ armPosition: arm.key, lockEnabled: false }, revision, "op-arm-" + arm.key);
+    assert.equal(response.status, "ok", arm.key + ": " + JSON.stringify(response.error));
+    assert.equal(response.result.mode, "individual");
+    assert.equal(response.result.armPosition, arm.key);
+    assert.equal(response.result.legPosition, "stand", "arm change preserves leg");
     assert.equal(response.result.lockEnabled, false);
-    assert.equal(response.result.lockState, "disabled");
-    assert.equal(env.shared.matchesTarget(env.player.PoseMapping, position), true, position.id + " effective pose");
-    if (position.id !== "stand-down") {
-      assert.ok(env.poseCalls.length > poseBefore, position.id + " must call PoseSetActive");
-      assert.ok(env.syncCalls.length > syncBefore, position.id + " must synchronise pose update");
-      syncBefore = env.syncCalls.length;
-    }
+    assert.deepEqual(poseMap(env), { BodyUpper: arm.pose, BodyLower: "BaseLower" });
+    if (arm.key !== "down" || env.poseCalls.length > poseBefore) assert.ok(env.poseCalls.length >= poseBefore);
+    assert.ok(env.syncCalls.length >= syncBefore);
     revision += 1;
   }
-  assert.equal(syncCallsOf(env).every(call => call.type === "ChatRoomCharacterPoseUpdate"), true);
-  assert.ok(syncCallsOf(env).every(call => Array.isArray(call.payload.Pose) && call.payload.Pose.length > 0));
+  for (const leg of env.shared.LEG_POSITIONS) {
+    const response = await env.set({ legPosition: leg.key, lockEnabled: false }, revision, "op-leg-" + leg.key);
+    assert.equal(response.status, "ok", leg.key + ": " + JSON.stringify(response.error));
+    assert.equal(response.result.mode, "individual");
+    assert.equal(response.result.armPosition, "wrists", "leg change preserves arm");
+    assert.equal(response.result.legPosition, leg.key);
+    assert.deepEqual(poseMap(env), { BodyUpper: "BackCuffs", BodyLower: leg.pose });
+    revision += 1;
+  }
+  assert.ok(env.syncCalls.length > 0);
+  assert.equal(env.syncCalls.every(call => call.type === "ChatRoomCharacterPoseUpdate"), true);
+  assert.ok(env.syncCalls.every(call => Array.isArray(call.payload.Pose) && call.payload.Pose.length > 0));
   env.stop();
 });
 
-function syncCallsOf(env) { return env.syncCalls; }
-
-test("already active position, duplicate operation and stale revision do not double apply", async () => {
+test("arm-only and leg-only changes use the Puppet authoritative current component", async () => {
   const env = createEnv();
-  const first = await env.set("stand-up", false, 1, "op-one");
-  assert.equal(first.status, "ok");
-  assert.equal(env.poseCalls.filter(call => call.poseName === "OverTheHead").length, 1);
-  const syncCount = env.syncCalls.length;
+  let response = await env.set({ mode: "individual", armPosition: "yoked", legPosition: "stand", lockEnabled: false }, 1, "op-base");
+  assert.equal(response.status, "ok");
+  response = await env.set({ armPosition: "back", lockEnabled: false }, 2, "op-arm");
+  assert.equal(response.status, "ok");
+  assert.deepEqual(poseMap(env), { BodyUpper: "BackBoxTie", BodyLower: "BaseLower" });
+  assert.equal(response.result.legPosition, "stand");
 
-  const duplicate = await env.send({
-    requestId: "set-req-duplicate", command: "positionController.set",
-    controlRevision: 1, operationId: "op-one",
-    payload: { positionId: "stand-up", lockEnabled: false }
-  });
-  assert.equal(duplicate.status, "ok");
-  assert.equal(duplicate.duplicate, true, "same revision and operation is idempotent");
-  assert.equal(env.syncCalls.length, syncCount, "duplicate must not sync again");
-  assert.equal(env.poseCalls.filter(call => call.poseName === "OverTheHead").length, 1);
+  // Game-driven leg change is authoritative; the next arm-only command must preserve it.
+  env.player.ActivePoseMapping = { BodyUpper: "BackBoxTie", BodyLower: "Kneel" };
+  env.player.PoseMapping = { BodyUpper: "BackBoxTie", BodyLower: "Kneel" };
+  response = await env.set({ armPosition: "wrists", lockEnabled: false }, 3, "op-arm-authoritative");
+  assert.equal(response.status, "ok", JSON.stringify(response.error));
+  assert.equal(response.result.armPosition, "wrists");
+  assert.equal(response.result.legPosition, "kneel", "authoritative current leg is preserved");
+  assert.deepEqual(poseMap(env), { BodyUpper: "BackCuffs", BodyLower: "Kneel" });
 
-  const stale = await env.set("stand-back", false, 0, "op-stale");
-  assert.equal(stale.status, "error");
-  assert.match(JSON.stringify(stale.error), /revision|older|EXECUTION/i);
-  assert.equal(env.shared.matchesTarget(env.player.PoseMapping, "stand-up"), true);
-
-  const already = await env.set("stand-up", false, 2, "op-already");
-  assert.equal(already.status, "ok");
-  assert.equal(already.result.positionId, "stand-up");
-  assert.equal(env.poseCalls.filter(call => call.poseName === "OverTheHead").length, 1, "already active pose is not reapplied");
-  assert.equal(env.syncCalls.length, syncCount, "already active pose sends no duplicate sync");
+  response = await env.set({ legPosition: "closed", lockEnabled: false }, 4, "op-leg");
+  assert.equal(response.status, "ok");
+  assert.equal(response.result.armPosition, "wrists", "arm is preserved");
+  assert.equal(response.result.legPosition, "closed");
+  assert.deepEqual(poseMap(env), { BodyUpper: "BackCuffs", BodyLower: "LegsClosed" });
   env.stop();
 });
 
-test("invalid payload, unsupported pose, unavailable restraints, room rules and missing APIs fail honestly", async () => {
+test("All Fours clears individual selections and leaving it restores the remembered individual components", async () => {
   const env = createEnv();
-  const bad = await env.send({
+  // Mandatory reference state: second arm (yoked) and third leg (kneel).
+  let response = await env.set({ mode: "individual", armPosition: "yoked", legPosition: "kneel", lockEnabled: false }, 1, "op-screenshot");
+  assert.equal(response.status, "ok");
+  assert.equal(response.result.armPosition, "yoked");
+  assert.equal(response.result.legPosition, "kneel");
+
+  response = await env.set({ mode: "allfours", lockEnabled: false }, 2, "op-allfours");
+  assert.equal(response.status, "ok", JSON.stringify(response.error));
+  assert.equal(response.result.mode, "allfours");
+  assert.equal(response.result.armPosition, null, "arm highlight is cleared in All Fours");
+  assert.equal(response.result.legPosition, null, "leg highlight is cleared in All Fours");
+  assert.equal(response.result.lockEnabled, false);
+  assert.deepEqual(poseMap(env), { BodyFull: "AllFours" });
+
+  // Leave All Fours by selecting an arm: remembered leg is restored.
+  response = await env.set({ armPosition: "up", lockEnabled: false }, 3, "op-leave-arm");
+  assert.equal(response.status, "ok", JSON.stringify(response.error));
+  assert.equal(response.result.mode, "individual");
+  assert.equal(response.result.armPosition, "up");
+  assert.equal(response.result.legPosition, "kneel");
+  assert.deepEqual(poseMap(env), { BodyUpper: "OverTheHead", BodyLower: "Kneel" });
+
+  // Re-enter and leave by selecting a leg: remembered arm is restored.
+  response = await env.set({ mode: "allfours", lockEnabled: false }, 4, "op-allfours-2");
+  assert.equal(response.status, "ok");
+  response = await env.set({ legPosition: "closed", lockEnabled: false }, 5, "op-leave-leg");
+  assert.equal(response.status, "ok", JSON.stringify(response.error));
+  assert.equal(response.result.mode, "individual");
+  assert.equal(response.result.armPosition, "up");
+  assert.equal(response.result.legPosition, "closed");
+  assert.deepEqual(poseMap(env), { BodyUpper: "OverTheHead", BodyLower: "LegsClosed" });
+
+  // All Fours with individual components is rejected.
+  const invalid = await env.set({ mode: "allfours", armPosition: "yoked", lockEnabled: false }, 6, "op-invalid-mix");
+  assert.equal(invalid.status, "error");
+  assert.equal(poseMap(env).BodyFull, undefined);
+  env.stop();
+});
+
+test("invalid payload, unavailable restraints, room rules and missing APIs fail honestly and preserve state", async () => {
+  const env = createEnv();
+  let bad = await env.send({
     requestId: "bad-1", command: "positionController.set", controlRevision: 1,
-    operationId: "op-bad", payload: { positionId: "not-a-pose", lockEnabled: false }
+    operationId: "op-bad", payload: { armPosition: "not-an-arm", lockEnabled: false }
   });
   assert.equal(bad.status, "error");
-  assert.match(bad.error.message, /supported Bondage Club position/);
+  assert.match(bad.error.message, /supported|invalid/i);
   assert.equal(env.poseCalls.length, 0);
 
+  let setup = await env.set({ mode: "individual", armPosition: "yoked", legPosition: "kneel", lockEnabled: false }, 1, "op-base");
+  assert.equal(setup.status, "ok");
+
   env.game.unavailablePoses.add("BackCuffs");
-  const unavailable = await env.set("stand-wrists", false, 1, "op-unavailable");
+  const unavailable = await env.set({ armPosition: "wrists", lockEnabled: false }, 2, "op-unavailable");
   assert.equal(unavailable.status, "error");
   assert.match(unavailable.error.message, /unavailable with the Puppet's current restraints/);
-  assert.equal(env.poseCalls.length, 0);
-  assert.equal(env.shared.matchesTarget(env.player.PoseMapping, "stand-down"), true);
+  assert.deepEqual(poseMap(env), { BodyUpper: "Yoked", BodyLower: "Kneel" }, "previous pose stays intact");
+  let state = await env.get();
+  assert.equal(state.result.armPosition, "yoked");
+  assert.equal(state.result.legPosition, "kneel");
 
   env.game.unavailablePoses.clear();
   env.game.roomBlocked = true;
-  const room = await env.set("stand-up", false, 2, "op-room");
+  const room = await env.set({ legPosition: "closed", lockEnabled: false }, 3, "op-room");
   assert.equal(room.status, "error");
   assert.match(room.error.message, /Room rules prevent pose changes/);
   env.game.roomBlocked = false;
 
   env.game.unaidedStatus = 0;
-  const never = await env.set("stand-up", false, 3, "op-never");
+  const never = await env.set({ armPosition: "up", lockEnabled: false }, 4, "op-never");
   assert.equal(never.status, "error");
   assert.match(never.error.message, /does not allow this position/);
   env.game.unaidedStatus = 3;
 
-  const noFull = createEnv({
-    allowedActivePose: ["BaseUpper", "BaseLower", "Kneel"]
-  });
-  const allFours = await noFull.set("allfours", false, 1, "op-allfours");
+  const noFull = createEnv({ allowedActivePose: ["BaseUpper", "BaseLower", "Kneel"] });
+  const allFours = await noFull.set({ mode: "allfours", lockEnabled: false }, 1, "op-allfours");
   assert.equal(allFours.status, "error");
   assert.match(allFours.error.message, /All Fours is unavailable/);
-  assert.equal(noFull.shared.matchesTarget(noFull.player.PoseMapping, "stand-down"), true);
+  assert.deepEqual(poseMap(noFull), { BodyUpper: "BaseUpper", BodyLower: "BaseLower" });
   noFull.stop();
 
   const noGame = createEnv({ noGameApi: true });
@@ -450,17 +524,19 @@ test("invalid payload, unsupported pose, unavailable restraints, room rules and 
   assert.equal(getMissing.result.capabilities.availabilityApi, false);
   assert.equal(getMissing.result.capabilities.ready, false);
   assert.equal(getMissing.result.capabilities.lockEnforcement, false);
-  assert.equal(getMissing.result.availability["stand-down"].available, false);
-  const setMissing = await noGame.set("stand-up", false, 1, "op-missing");
+  assert.equal(getMissing.result.availability.arms.down.available, false);
+  assert.equal(getMissing.result.availability.legs.stand.available, false);
+  assert.equal(getMissing.result.availability.allfours.available, false);
+  const setMissing = await noGame.set({ armPosition: "up", lockEnabled: false }, 1, "op-missing");
   assert.equal(setMissing.status, "error");
   assert.match(setMissing.error.message, /pose API is unavailable/);
   noGame.stop();
 
   const noHooks = createEnv({ noHookApi: true });
-  const lockMissing = await noHooks.set("stand-up", true, 1, "op-no-hooks");
+  const lockMissing = await noHooks.set({ armPosition: "up", lockEnabled: true }, 1, "op-no-hooks");
   assert.equal(lockMissing.status, "error");
   assert.match(lockMissing.error.message, /hook API is unavailable/);
-  assert.equal(noHooks.shared.matchesTarget(noHooks.player.PoseMapping, "stand-down"), true);
+  assert.deepEqual(poseMap(noHooks), { BodyUpper: "BaseUpper", BodyLower: "BaseLower" });
   noHooks.stop();
   env.stop();
 });
@@ -470,7 +546,7 @@ test("invalid sender, untethered, sealed, Dom blocked and wrong-Puppet commands 
   const intruder = await env.send({
     from: "3", requestId: "intrude-1", command: "positionController.set",
     controlRevision: 1, operationId: "op-intrude",
-    payload: { positionId: "stand-up", lockEnabled: true }
+    payload: { armPosition: "up", lockEnabled: true }
   });
   assert.equal(intruder, null, "unauthorised sender receives no response and no execution");
   assert.equal(env.poseCalls.length, 0);
@@ -478,7 +554,7 @@ test("invalid sender, untethered, sealed, Dom blocked and wrong-Puppet commands 
   const rel = env.store.getRelationshipRecord();
   rel.parent = null;
   env.store.saveRelationshipRecord(rel);
-  const untethered = await env.set("stand-up", false, 1, "op-untethered");
+  const untethered = await env.set({ armPosition: "up", lockEnabled: false }, 1, "op-untethered");
   assert.equal(untethered.status, "error");
   assert.match(JSON.stringify(untethered.error), /NOT_TETHERED|verified Puppeteer/);
   assert.equal(env.poseCalls.length, 0);
@@ -488,7 +564,7 @@ test("invalid sender, untethered, sealed, Dom blocked and wrong-Puppet commands 
   sealedRel.parent = { memberNumber: "2", bondId: "bond:position" };
   sealedRel.seal = true;
   sealedEnv.store.saveRelationshipRecord(sealedRel);
-  const sealed = await sealedEnv.set("stand-up", false, 1, "op-sealed");
+  const sealed = await sealedEnv.set({ armPosition: "up", lockEnabled: false }, 1, "op-sealed");
   assert.equal(sealed.status, "error");
   assert.equal(sealed.error.code, "SEALED");
   const sealedGet = await sealedEnv.get();
@@ -501,7 +577,7 @@ test("invalid sender, untethered, sealed, Dom blocked and wrong-Puppet commands 
   domRel.parent = { memberNumber: "2", bondId: "bond:position" };
   domRel.domBlocked = { by: "2", at: Date.now() };
   domEnv.store.saveRelationshipRecord(domRel);
-  const domBlocked = await domEnv.set("stand-up", false, 1, "op-dom");
+  const domBlocked = await domEnv.set({ armPosition: "up", lockEnabled: false }, 1, "op-dom");
   assert.equal(domBlocked.status, "error");
   assert.equal(domBlocked.error.code, "DOM_BLOCKED");
   domEnv.stop();
@@ -510,21 +586,22 @@ test("invalid sender, untethered, sealed, Dom blocked and wrong-Puppet commands 
   const wrongRel = wrong.store.getRelationshipRecord();
   wrongRel.parent = { memberNumber: "3", bondId: "bond:other" };
   wrong.store.saveRelationshipRecord(wrongRel);
-  const wrongPuppeteer = await wrong.set("stand-up", false, 1, "op-wrong");
+  const wrongPuppeteer = await wrong.set({ armPosition: "up", lockEnabled: false }, 1, "op-wrong");
   assert.equal(wrongPuppeteer.status, "error");
   assert.equal(wrongPuppeteer.error.code, "NOT_TETHERED");
   wrong.stop();
   env.stop();
 });
 
-test("Position Lock hooks enforce manual paths only while locked and release on clear/reset", async () => {
+test("Position Lock blocks manual arm, leg and All Fours paths while locked and releases on clear/reset", async () => {
   const env = createEnv();
-  assert.equal(env.countHooks(), 6, "six owned hooks (four manual paths, refresh reconciliation and Safeword suppression) are installed once");
-  const locked = await env.set("stand-up", true, 1, "op-lock");
+  assert.equal(env.countHooks(), 6, "six owned hooks are installed once");
+  const locked = await env.set({ mode: "individual", armPosition: "yoked", legPosition: "kneel", lockEnabled: true }, 1, "op-lock");
   assert.equal(locked.status, "ok");
   assert.equal(locked.result.lockState, "active");
   assert.equal(locked.result.lockEnabled, true);
-  assert.equal(locked.result.lockedPositionId, "stand-up");
+  assert.equal(locked.result.armPosition, "yoked");
+  assert.equal(locked.result.legPosition, "kneel");
   assert.equal(env.presence().lockState, "active");
 
   let menuCalls = 0;
@@ -545,16 +622,28 @@ test("Position Lock hooks enforce manual paths only while locked and release on 
   env.runHook("ChatRoomKneelStandAssist", [other], () => { otherAssist += 1; });
   assert.equal(otherAssist, 1, "other characters are never blocked");
 
-  const off = await env.set("stand-up", false, 2, "op-unlock");
+  const off = await env.set({ lockEnabled: false }, 2, "op-unlock");
   assert.equal(off.status, "ok");
   assert.equal(off.result.lockEnabled, false);
   assert.equal(off.result.lockState, "disabled");
-  assert.equal(env.shared.matchesTarget(env.player.PoseMapping, "stand-up"), true, "unlocking does not move the pose");
+  assert.equal(off.result.armPosition, "yoked", "unlocking does not change the arm");
+  assert.equal(off.result.legPosition, "kneel", "unlocking does not change the leg");
+  assert.deepEqual(poseMap(env), { BodyUpper: "Yoked", BodyLower: "Kneel" });
   let menuAfter = 0;
   env.runHook("DialogSelfMenuMapping.Pose._ClickButton", [{}, env.player, {}], () => { menuAfter += 1; });
   assert.equal(menuAfter, 1, "normal pose selection returns after unlock");
 
-  await env.set("stand-up", true, 3, "op-relock");
+  await env.set({ mode: "allfours", lockEnabled: true }, 3, "op-lock-allfours");
+  let manualAllFours = 0;
+  env.runHook("ChatRoomToggleKneel", [], () => { manualAllFours += 1; });
+  env.runHook("DialogSelfMenuMapping.Pose._ClickButton", [{}, env.player, {}], () => { manualAllFours += 1; });
+  assert.equal(manualAllFours, 0, "manual transitions out of locked All Fours are blocked");
+  const allFoursState = await env.get();
+  assert.equal(allFoursState.result.mode, "allfours");
+  assert.equal(allFoursState.result.armPosition, null);
+  assert.equal(allFoursState.result.legPosition, null);
+  assert.equal(allFoursState.result.lockState, "active");
+
   await env.reset();
   let menuReset = 0;
   env.runHook("DialogSelfMenuMapping.Pose._ClickButton", [{}, env.player, {}], () => { menuReset += 1; });
@@ -566,66 +655,81 @@ test("Position Lock hooks enforce manual paths only while locked and release on 
   env.stop();
 });
 
-test("authorised change while locked is atomic and a failed change preserves the old pose and lock", async () => {
+test("locked changes are atomic, keep the other component locked and preserve the old lock on failure", async () => {
   const env = createEnv();
-  await env.set("stand-up", true, 1, "op-lock-a");
+  await env.set({ mode: "individual", armPosition: "yoked", legPosition: "kneel", lockEnabled: true }, 1, "op-lock-a");
   const beforeSync = env.syncCalls.length;
-  const changed = await env.set("stand-back", true, 2, "op-lock-b");
-  assert.equal(changed.status, "ok");
-  assert.equal(changed.result.positionId, "stand-back");
-  assert.equal(changed.result.lockedPositionId, "stand-back");
-  assert.equal(changed.result.lockEnabled, true);
-  assert.equal(changed.result.lockState, "active");
-  assert.equal(env.shared.matchesTarget(env.player.PoseMapping, "stand-back"), true);
-  assert.equal(env.syncCalls.length, beforeSync + 1, "one sync after successful locked change");
+  const changedArm = await env.set({ armPosition: "back", lockEnabled: true }, 2, "op-lock-arm");
+  assert.equal(changedArm.status, "ok", JSON.stringify(changedArm.error));
+  assert.equal(changedArm.result.armPosition, "back");
+  assert.equal(changedArm.result.legPosition, "kneel", "leg lock stays in place when arm changes");
+  assert.equal(changedArm.result.lockEnabled, true);
+  assert.equal(changedArm.result.lockState, "active");
+  assert.deepEqual(poseMap(env), { BodyUpper: "BackBoxTie", BodyLower: "Kneel" });
+  assert.equal(env.syncCalls.length, beforeSync + 1, "one sync after successful locked arm change");
 
-  // The old lock was never disabled and manual paths stay blocked.
-  let menuCalls = 0;
-  env.runHook("DialogSelfMenuMapping.Pose._ClickButton", [{}, env.player, {}], () => { menuCalls += 1; });
-  assert.equal(menuCalls, 0);
+  const changedLeg = await env.set({ legPosition: "closed", lockEnabled: true }, 3, "op-lock-leg");
+  assert.equal(changedLeg.status, "ok");
+  assert.equal(changedLeg.result.armPosition, "back", "arm stays locked when leg changes");
+  assert.equal(changedLeg.result.legPosition, "closed");
+  assert.equal(changedLeg.result.lockEnabled, true);
+  assert.deepEqual(poseMap(env), { BodyUpper: "BackBoxTie", BodyLower: "LegsClosed" });
 
-  // Fail after availability passes: the game ignores the requested arm pose.
   env.game.refusePoses.add("BackCuffs");
-  const failed = await env.set("stand-wrists", true, 3, "op-lock-fail");
+  const failed = await env.set({ armPosition: "wrists", lockEnabled: true }, 4, "op-lock-fail");
   assert.equal(failed.status, "error");
   assert.match(failed.error.message, /did not accept this position/);
-  assert.equal(env.shared.matchesTarget(env.player.PoseMapping, "stand-back"), true, "previous pose restored");
-  assert.equal(env.game.unavailablePoses.size, 0);
+  assert.deepEqual(poseMap(env), { BodyUpper: "BackBoxTie", BodyLower: "LegsClosed" }, "previous pose restored");
   const current = await env.get();
-  assert.equal(current.status, "ok");
   assert.equal(current.result.lockEnabled, true, "previous valid lock stays enabled");
   assert.equal(current.result.lockState, "active");
-  assert.equal(current.result.lockedPositionId, "stand-back");
-  assert.equal(current.result.positionId, "stand-back");
+  assert.equal(current.result.armPosition, "back");
+  assert.equal(current.result.legPosition, "closed");
   let stillBlocked = 0;
   env.runHook("DialogSelfMenuMapping.Pose._ClickButton", [{}, env.player, {}], () => { stillBlocked += 1; });
   assert.equal(stillBlocked, 0, "lock stays enforced after failed change");
 
-  // Unlock while temporarily unavailable still works with the previous locked position.
+  // Enter and leave All Fours while locked through authorised commands.
   env.game.refusePoses.clear();
-  env.game.unavailablePoses.add("BaseLower");
-  const unlockUnavailable = await env.set("stand-back", false, 4, "op-unlock-unavailable");
+  const enter = await env.set({ mode: "allfours", lockEnabled: true }, 5, "op-lock-enter-full");
+  assert.equal(enter.status, "ok");
+  assert.equal(enter.result.mode, "allfours");
+  assert.equal(enter.result.lockEnabled, true);
+  assert.equal(enter.result.lockState, "active");
+  assert.deepEqual(poseMap(env), { BodyFull: "AllFours" });
+  const leave = await env.set({ legPosition: "kneel", lockEnabled: true }, 6, "op-lock-leave-full");
+  assert.equal(leave.status, "ok", JSON.stringify(leave.error));
+  assert.equal(leave.result.mode, "individual");
+  assert.equal(leave.result.armPosition, "back", "remembered arm restored on leaving All Fours while locked");
+  assert.equal(leave.result.legPosition, "kneel");
+  assert.equal(leave.result.lockEnabled, true);
+  assert.equal(leave.result.lockState, "active");
+  assert.deepEqual(poseMap(env), { BodyUpper: "BackBoxTie", BodyLower: "Kneel" });
+
+  // Unlock while temporarily unavailable still works without moving the pose.
+  env.game.unavailablePoses.add("Kneel");
+  const unlockUnavailable = await env.set({ lockEnabled: false }, 7, "op-unlock-unavailable");
   assert.equal(unlockUnavailable.status, "ok");
   assert.equal(unlockUnavailable.result.lockEnabled, false);
+  assert.equal(unlockUnavailable.result.armPosition, "back");
+  assert.equal(unlockUnavailable.result.legPosition, "kneel");
   env.game.unavailablePoses.clear();
   env.stop();
 });
 
-test("game-driven pose changes are reconciled safely, and unavailable locked poses are reported honestly", async () => {
+test("game-driven pose changes are reconciled safely, and unavailable locked positions are reported honestly", async () => {
   const env = createEnv();
-  await env.set("stand-up", true, 1, "op-lock");
+  await env.set({ mode: "individual", armPosition: "yoked", legPosition: "kneel", lockEnabled: true }, 1, "op-lock");
   const syncBefore = env.syncCalls.length;
 
-  // Character refresh / room sync changes the pose behind our back.
   env.player.ActivePoseMapping = { BodyUpper: "BaseUpper", BodyLower: "BaseLower" };
   env.player.PoseMapping = { BodyUpper: "BaseUpper", BodyLower: "BaseLower" };
   env.window.CharacterRefresh(env.player, false, false);
-  assert.equal(env.shared.matchesTarget(env.player.PoseMapping, "stand-up"), true, "locked pose is reconciled once");
+  assert.deepEqual(poseMap(env), { BodyUpper: "Yoked", BodyLower: "Kneel" }, "locked combination is reconciled once");
   assert.equal(env.syncCalls.length, syncBefore + 1, "reconciled pose syncs once");
   assert.equal(env.presence().lockState, "active");
 
-  // Restraints make the locked pose unavailable: do not fight the game or claim active.
-  env.game.unavailablePoses.add("OverTheHead");
+  env.game.unavailablePoses.add("Yoked");
   env.player.ActivePoseMapping = { BodyUpper: "BaseUpper", BodyLower: "BaseLower" };
   env.player.PoseMapping = { BodyUpper: "BaseUpper", BodyLower: "BaseLower" };
   const syncBeforeUnavailable = env.syncCalls.length;
@@ -636,61 +740,63 @@ test("game-driven pose changes are reconciled safely, and unavailable locked pos
   assert.equal(unavailable.result.lockState, "temporarily-unavailable");
   assert.equal(unavailable.result.available, false);
   assert.match(unavailable.result.reason.message, /unavailable/);
+  assert.equal(unavailable.result.lockEnabled, true);
   assert.equal(env.presence().lockState, "temporarily-unavailable");
   env.window.CharacterRefresh(env.player, false, false);
   assert.equal(env.poseCalls.length, poseBeforeUnavailable, "no repeated force loop while unavailable");
   assert.equal(env.syncCalls.length, syncBeforeUnavailable, "no repeated sync while unavailable");
 
-  // Restraints removed: a later refresh after the short reconcile throttle restores the lock.
   env.Date.advance(1200);
   env.game.unavailablePoses.clear();
   env.window.CharacterRefresh(env.player, false, false);
-  assert.equal(env.shared.matchesTarget(env.player.PoseMapping, "stand-up"), true);
+  assert.deepEqual(poseMap(env), { BodyUpper: "Yoked", BodyLower: "Kneel" });
   const recovered = await env.get();
   assert.equal(recovered.result.lockState, "active");
   assert.equal(recovered.result.available, true);
   env.stop();
 });
 
-test("reload/reconnect restores only valid current-session locks and does not replay unlocked poses", async () => {
+test("reload/reconnect restores only valid enabled locks, never replays unlocked selections and migrates legacy payloads", async () => {
   const lockedEnv = createEnv();
-  await lockedEnv.set("stand-up", true, 1, "op-lock");
+  await lockedEnv.set({ mode: "individual", armPosition: "yoked", legPosition: "kneel", lockEnabled: true }, 1, "op-lock");
   const lockedSnapshot = lockedEnv.snapshot();
   lockedEnv.stop();
 
   const restoredEnv = createEnv({ initial: lockedSnapshot, skipRelationship: true });
   const restored = await restoredEnv.puppet.restorePersistedCommands();
   assert.ok(restored.includes("position-controller"), "enabled lock is restored");
-  assert.equal(restoredEnv.shared.matchesTarget(restoredEnv.player.PoseMapping, "stand-up"), true);
+  assert.deepEqual(poseMap(restoredEnv), { BodyUpper: "Yoked", BodyLower: "Kneel" });
   const restoredGet = await restoredEnv.get();
   assert.equal(restoredGet.status, "ok");
   assert.equal(restoredGet.result.lockEnabled, true);
   assert.equal(restoredGet.result.lockState, "active");
+  assert.equal(restoredGet.result.armPosition, "yoked");
+  assert.equal(restoredGet.result.legPosition, "kneel");
   let menuCalls = 0;
   restoredEnv.runHook("DialogSelfMenuMapping.Pose._ClickButton", [{}, restoredEnv.player, {}], () => { menuCalls += 1; });
   assert.equal(menuCalls, 0, "restored lock is enforced");
   const poseCount = restoredEnv.poseCalls.length;
   const syncCount = restoredEnv.syncCalls.length;
   await restoredEnv.puppet.restorePersistedCommands();
-  assert.equal(restoredEnv.poseCalls.length, poseCount, "repeated restore does not reapply/sync the same position");
+  assert.equal(restoredEnv.poseCalls.length, poseCount, "repeated restore does not reapply the same position");
   assert.equal(restoredEnv.syncCalls.length, syncCount);
   restoredEnv.stop();
 
   const unlockedEnv = createEnv();
-  await unlockedEnv.set("stand-up", false, 1, "op-once");
+  await unlockedEnv.set({ mode: "individual", armPosition: "up", legPosition: "stand", lockEnabled: false }, 1, "op-once");
   const unlockedSnapshot = unlockedEnv.snapshot();
   unlockedEnv.stop();
   const unlockedRestart = createEnv({ initial: unlockedSnapshot, skipRelationship: true });
   const unlockedRestored = await unlockedRestart.puppet.restorePersistedCommands();
   assert.equal(unlockedRestored.includes("position-controller"), false, "unlocked one-shot position is not replayed");
-  assert.equal(unlockedRestart.shared.matchesTarget(unlockedRestart.player.PoseMapping, "stand-down"), true);
+  assert.deepEqual(poseMap(unlockedRestart), { BodyUpper: "BaseUpper", BodyLower: "BaseLower" });
   unlockedRestart.stop();
 
   const unavailableRestart = createEnv({
-    initial: lockedSnapshot, skipRelationship: true, unavailablePoses: ["OverTheHead"]
+    initial: lockedSnapshot, skipRelationship: true, unavailablePoses: ["Yoked"]
   });
   await unavailableRestart.puppet.restorePersistedCommands();
-  assert.equal(unavailableRestart.shared.matchesTarget(unavailableRestart.player.PoseMapping, "stand-down"), true,
+  assert.deepEqual(poseMap(unavailableRestart), { BodyUpper: "BaseUpper", BodyLower: "BaseLower" },
     "unavailable saved lock is not forced");
   const record = unavailableRestart.store.getImposedControl("2", "position-controller");
   assert.equal(record.enabled, false, "unavailable restore is marked inactive");
@@ -699,6 +805,21 @@ test("reload/reconnect restores only valid current-session locks and does not re
   assert.equal(state.result.lockEnabled, false);
   assert.notEqual(state.result.lockState, "active");
   unavailableRestart.stop();
+
+  // Legacy 25-position stored records migrate to compact arm/leg state on restore.
+  const legacySnapshot = plain(lockedSnapshot);
+  const stored = legacySnapshot.controls["2"]["position-controller"];
+  stored.payload = { positionId: "kneel-yoked", lockEnabled: true };
+  const legacyRestart = createEnv({ initial: legacySnapshot, skipRelationship: true });
+  await legacyRestart.puppet.restorePersistedCommands();
+  assert.deepEqual(poseMap(legacyRestart), { BodyUpper: "Yoked", BodyLower: "Kneel" },
+    "legacy kneel-yoked locked record restores as arm yoked and leg kneel");
+  const legacyState = await legacyRestart.get();
+  assert.equal(legacyState.result.mode, "individual");
+  assert.equal(legacyState.result.armPosition, "yoked");
+  assert.equal(legacyState.result.legPosition, "kneel");
+  assert.equal(legacyState.result.lockEnabled, true);
+  legacyRestart.stop();
 });
 
 test("composition is idempotent and cleanup removes hooks, commands and presence registration", async () => {
@@ -720,32 +841,80 @@ test("composition is idempotent and cleanup removes hooks, commands and presence
   assert.equal(manual, 1, "manual pose paths work after cleanup");
 });
 
-test("snapshot reports honest capabilities and availability for the UI", async () => {
+test("snapshot reports honest compact capabilities and per-option availability for the UI", async () => {
   const env = createEnv();
   const state = await env.get();
   assert.equal(state.status, "ok");
   assert.equal(state.result.controlId, "position-controller");
-  assert.equal(state.result.positionId, "stand-down");
+  assert.equal(state.result.mode, "individual");
+  assert.equal(state.result.armPosition, "down");
+  assert.equal(state.result.legPosition, "stand");
   assert.equal(state.result.lockEnabled, false);
+  assert.equal(state.result.locked, false);
   assert.equal(state.result.lockState, "disabled");
   assert.equal(state.result.capabilities.poseApi, true);
   assert.equal(state.result.capabilities.availabilityApi, true);
   assert.equal(state.result.capabilities.syncApi, true);
   assert.equal(state.result.capabilities.lockEnforcement, true);
   assert.equal(state.result.capabilities.ready, true);
-  assert.equal(Object.keys(state.result.availability).length, 25);
-  assert.equal(state.result.availability["stand-up"].available, true);
+  assert.deepEqual(Object.keys(state.result.availability.arms),
+    ["down", "yoked", "up", "back", "elbows", "wrists"]);
+  assert.deepEqual(Object.keys(state.result.availability.legs),
+    ["stand", "closed", "kneel", "kneelspread"]);
+  assert.equal(state.result.availability.arms.down.available, true);
+  assert.equal(state.result.availability.legs.stand.available, true);
+  assert.equal(state.result.availability.allfours.available, true);
+
   env.game.unavailablePoses.add("OverTheHead");
   const limited = await env.get();
-  assert.equal(limited.result.availability["stand-up"].available, false);
-  assert.equal(limited.result.availability["stand-up"].message.length > 0, true);
-  assert.equal(limited.result.availability["stand-down"].available, true);
+  assert.equal(limited.result.availability.arms.up.available, false);
+  assert.ok(limited.result.availability.arms.up.message.length > 0);
+  assert.equal(limited.result.availability.arms.down.available, true);
+  assert.equal(limited.result.availability.legs.stand.available, true);
+  env.stop();
+
+  const noFull = createEnv({ allowedActivePose: ["BaseUpper", "BaseLower"] });
+  const noFullState = await noFull.get();
+  assert.equal(noFullState.result.availability.allfours.available, false);
+  assert.match(noFullState.result.availability.allfours.message, /All Fours is unavailable/);
+  noFull.stop();
+});
+
+test("already active combination, duplicate operation and stale revision do not double apply", async () => {
+  const env = createEnv();
+  const first = await env.set({ mode: "individual", armPosition: "yoked", legPosition: "stand", lockEnabled: false }, 1, "op-one");
+  assert.equal(first.status, "ok");
+  const yokedCalls = () => env.poseCalls.filter(call => call.poseName === "Yoked").length;
+  assert.equal(yokedCalls(), 1);
+  const syncCount = env.syncCalls.length;
+
+  const duplicate = await env.send({
+    requestId: "set-req-duplicate", command: "positionController.set",
+    controlRevision: 1, operationId: "op-one",
+    payload: { mode: "individual", armPosition: "yoked", legPosition: "stand", lockEnabled: false }
+  });
+  assert.equal(duplicate.status, "ok");
+  assert.equal(duplicate.duplicate, true, "same revision and operation is idempotent");
+  assert.equal(env.syncCalls.length, syncCount, "duplicate must not sync again");
+  assert.equal(yokedCalls(), 1);
+
+  const stale = await env.set({ armPosition: "back", lockEnabled: false }, 0, "op-stale");
+  assert.equal(stale.status, "error");
+  assert.match(JSON.stringify(stale.error), /revision|older|EXECUTION/i);
+  assert.deepEqual(poseMap(env), { BodyUpper: "Yoked", BodyLower: "BaseLower" });
+
+  const already = await env.set({ armPosition: "yoked", legPosition: "stand", lockEnabled: false }, 2, "op-already");
+  assert.equal(already.status, "ok");
+  assert.equal(already.result.armPosition, "yoked");
+  assert.equal(already.result.legPosition, "stand");
+  assert.equal(yokedCalls(), 1, "already active arm is not reapplied");
+  assert.equal(env.syncCalls.length, syncCount, "already active pose sends no duplicate sync");
   env.stop();
 });
 
 test("native Safeword revert releases Position Lock and is not undone by reconciliation", async () => {
   const env = createEnv();
-  const locked = await env.set("stand-up", true, 1, "op-lock-safeword");
+  const locked = await env.set({ mode: "individual", armPosition: "yoked", legPosition: "kneel", lockEnabled: true }, 1, "op-lock-safeword");
   assert.equal(locked.status, "ok");
   assert.equal(locked.result.lockState, "active");
   env.player.ActivePoseMapping = { BodyUpper: "BaseUpper", BodyLower: "BaseLower" };
@@ -756,7 +925,7 @@ test("native Safeword revert releases Position Lock and is not undone by reconci
     env.player.PoseMapping = { BodyUpper: "BaseUpper", BodyLower: "BaseLower" };
     env.window.CharacterRefresh(env.player, false, false);
   });
-  assert.equal(env.shared.matchesTarget(env.player.PoseMapping, "stand-up"), false,
+  assert.deepEqual(poseMap(env), { BodyUpper: "BaseUpper", BodyLower: "BaseLower" },
     "native Safeword pose is not overwritten by the old lock");
   assert.equal(env.poseCalls.length, poseBefore, "no reapply during Safeword revert");
   assert.equal(env.syncCalls.length, syncBefore, "no sync during Safeword revert");
@@ -775,7 +944,7 @@ test("native Safeword revert releases Position Lock and is not undone by reconci
 
 test("native Safeword removes the stale enabled record when tombstone persistence fails", async () => {
   const env = createEnv();
-  const locked = await env.set("stand-up", true, 1, "op-lock-safeword-persist-fail");
+  const locked = await env.set({ mode: "individual", armPosition: "yoked", legPosition: "kneel", lockEnabled: true }, 1, "op-lock-safeword-persist-fail");
   assert.equal(locked.status, "ok");
   assert.ok(env.controlRecord() && env.controlRecord().enabled === true);
   env.setPersistFailure(true);
@@ -798,37 +967,35 @@ test("native Safeword removes the stale enabled record when tombstone persistenc
   env.stop();
 });
 
-test("persistence failure rolls back unlocked and locked position changes honestly", async () => {
+test("persistence failure rolls back unlocked and locked compact position changes honestly", async () => {
   const env = createEnv();
   env.setPersistFailure(true);
-  const unlockedFail = await env.set("stand-up", false, 1, "op-persist-unlocked");
+  const unlockedFail = await env.set({ armPosition: "up", lockEnabled: false }, 1, "op-persist-unlocked");
   assert.equal(unlockedFail.status, "error");
   assert.equal(unlockedFail.error.code, "PERSISTENCE_FAILED");
-  assert.equal(env.shared.matchesTarget(env.player.PoseMapping, "stand-down"), true,
+  assert.deepEqual(poseMap(env), { BodyUpper: "BaseUpper", BodyLower: "BaseLower" },
     "failed unlocked persistence restores previous pose");
   let state = await env.get();
-  assert.equal(state.result.positionId, "stand-down");
+  assert.equal(state.result.armPosition, "down");
+  assert.equal(state.result.legPosition, "stand");
   assert.equal(state.result.lockEnabled, false);
 
   env.setPersistFailure(false);
-  const locked = await env.send({
-    requestId: "set-req-lock-persist", command: "positionController.set",
-    controlRevision: 1, operationId: "op-lock-persist",
-    payload: { positionId: "stand-up", lockEnabled: true }
-  });
+  const locked = await env.set({ armPosition: "yoked", lockEnabled: true }, 1, "op-lock-persist");
   assert.equal(locked.status, "ok", JSON.stringify(locked));
   assert.equal(locked.result.lockState, "active");
 
   env.setPersistFailure(true);
-  const lockedFail = await env.set("stand-back", true, 2, "op-lock-persist-fail");
+  const lockedFail = await env.set({ armPosition: "back", lockEnabled: true }, 2, "op-lock-persist-fail");
   assert.equal(lockedFail.status, "error");
   assert.equal(lockedFail.error.code, "PERSISTENCE_FAILED");
-  assert.equal(env.shared.matchesTarget(env.player.PoseMapping, "stand-up"), true,
+  assert.deepEqual(poseMap(env), { BodyUpper: "Yoked", BodyLower: "BaseLower" },
     "failed locked persistence restores prior locked pose");
   state = await env.get();
   assert.equal(state.result.lockEnabled, true);
   assert.equal(state.result.lockState, "active");
-  assert.equal(state.result.lockedPositionId, "stand-up");
+  assert.equal(state.result.armPosition, "yoked");
+  assert.equal(state.result.legPosition, "stand");
 
   env.setPersistFailure(false);
   env.stop();

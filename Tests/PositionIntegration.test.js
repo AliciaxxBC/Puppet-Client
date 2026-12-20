@@ -120,8 +120,14 @@ function makeDocument() {
 test("Position Controller is wired in safe build order and package test scripts", () => {
   const config = require("../scripts/build-config.js");
   assert.doesNotThrow(() => config.validateBuildConfig());
+  const runtime1 = [...config.BUNDLES["dist/Puppet-Client.runtime-1.js"]];
   const runtime2 = [...config.BUNDLES["dist/Puppet-Client.runtime-2.js"]];
   const runtime3 = [...config.BUNDLES["dist/Puppet-Client.runtime-3.js"]];
+  assert.ok(runtime1.includes("Core/Logo.js"), "eager startup logo must be in runtime-1");
+  assert.ok(runtime1.indexOf("Core/Logo.js") < runtime1.indexOf("Core/Puppeteer-Core.js"),
+    "eager logo must load before the panel creates the minimised control");
+  assert.ok(runtime3.includes("Core/Branding.js"), "full Branding remains in deferred runtime-3");
+  assert.equal(runtime1.includes("Core/Branding.js"), false, "full Branding is not eagerly loaded in runtime-1");
   const sharedIndex = runtime2.indexOf("Features/Position-Controller-Shared.js");
   const executorIndex = runtime2.indexOf("Features/Executors/Position-Controller.js");
   const controlIndex = runtime3.indexOf("Features/Controls/Position-Controller.js");
@@ -429,13 +435,17 @@ test("Position Lock blocks manual pose paths and untether reset restores normal 
     command: "positionController.set",
     controlRevision: 1,
     operationId: "op-position-lock",
-    payload: { positionId: "stand-up", lockEnabled: true }
+    payload: { mode: "individual", armPosition: "yoked", legPosition: "kneel", lockEnabled: true }
   });
   assert.ok(reply, "set must produce a response");
   assert.equal(reply.status, "ok", JSON.stringify(reply.error));
-  assert.equal(env.player.PoseMapping.BodyUpper, "OverTheHead");
-  assert.equal(env.player.PoseMapping.BodyLower, "BaseLower");
-  assert.ok(env.poseCalls.includes("OverTheHead"), "PoseSetActive is used for the confirmed position");
+  assert.equal(reply.result.mode, "individual");
+  assert.equal(reply.result.armPosition, "yoked");
+  assert.equal(reply.result.legPosition, "kneel");
+  assert.equal(env.player.PoseMapping.BodyUpper, "Yoked");
+  assert.equal(env.player.PoseMapping.BodyLower, "Kneel");
+  assert.ok(env.poseCalls.includes("Yoked"), "PoseSetActive is used for the confirmed arm position");
+  assert.ok(env.poseCalls.includes("Kneel"), "PoseSetActive is used for the confirmed leg position");
   assert.ok(env.syncCalls.some(call => call.type === "ChatRoomCharacterPoseUpdate"),
     "pose update is synchronised in the chat room");
   assert.ok(env.countHooks() > 0, "lock enforcement hooks are installed");

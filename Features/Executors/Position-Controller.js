@@ -1,6 +1,6 @@
-/* Puppet Client Position Controller executor: validates and applies verified
- * Bondage Club poses, synchronises pose updates, and enforces Position Lock on
- * the Puppet with owned Mod SDK hooks.
+/* Puppet Client Position Controller executor: applies independent arm/hand and
+ * leg positions (or one combined All Fours pose), verifies the result, sends
+ * one chat-room pose sync, and enforces Position Lock on the Puppet.
  *
  * Verified Bondage Club APIs:
  * - PoseSetActive(C, poseName, ForceChange = false, RefreshDialog = true)
@@ -10,6 +10,7 @@
  * - Manual paths: DialogSelfMenuMapping.Pose._ClickButton, ChatRoomToggleKneel,
  *   ChatRoomAttemptStandMinigameEnd, ChatRoomKneelStandAssist
  * - CharacterRefresh(C, Push, RefreshDialog) for safe reconciliation
+ * - ChatRoomSafewordRevert for native Safeword release
  *
  * PoseSetActive is not blanket-blocked because game sync, Safeword and other
  * extensions use it legitimately. Manual player paths are blocked only while
@@ -49,6 +50,15 @@
 
   function errorMessage(error) {
     return String(error && error.message ? error.message : error || "Unknown error.");
+  }
+
+  function sameActiveState(left, right) {
+    const a = SHARED.resolveState(left);
+    const b = SHARED.resolveState(right);
+    if (!a || !b) return false;
+    return a.mode === b.mode &&
+      a.armPosition === b.armPosition &&
+      a.legPosition === b.legPosition;
   }
 
   ROOT.PuppetClientPuppetFeatures.registerModule({
@@ -144,131 +154,191 @@
         return Object.values(activeMapping()).filter(value => typeof value === "string" && value);
       }
 
-      function positionAvailability(positionOrId) {
-        const position = typeof positionOrId === "string"
-          ? SHARED.getPosition(positionOrId)
-          : (isObject(positionOrId) && typeof positionOrId.id === "string"
-            ? SHARED.getPosition(positionOrId.id) : positionOrId);
-        if (!position) {
-          return { available: false, code: "UNSUPPORTED_POSITION", message: "This position is not supported." };
-        }
+      function apiIssue() {
         if (typeof ROOT.PoseSetActive !== "function") {
           return {
-            available: false,
             code: "GAME_API_UNAVAILABLE",
             message: "The Bondage Club pose API is unavailable on this client."
           };
         }
         if (typeof ROOT.PoseAvailable !== "function") {
           return {
-            available: false,
             code: "GAME_API_UNAVAILABLE",
             message: "The Bondage Club pose availability API is unavailable on this client."
           };
         }
-        const player = playerCharacter();
-        if (!player) {
+        if (!playerCharacter()) {
           return {
-            available: false,
             code: "PLAYER_UNAVAILABLE",
             message: "The Bondage Club player character is unavailable on this client."
           };
         }
-        try {
-          if (position.kind === "full") {
-            const poseAvailable = ROOT.PoseAvailable(player, "BodyFull", position.fullPose) !== false;
-            const allowed = Array.isArray(player.AllowedActivePose) &&
-              player.AllowedActivePose.includes(position.fullPose);
-            if (!poseAvailable || !allowed) {
-              return {
-                available: false,
-                code: "POSITION_UNAVAILABLE",
-                message: "All Fours is unavailable with the Puppet's current restraints and items."
-              };
-            }
-          } else {
-            const upperAvailable = ROOT.PoseAvailable(player, "BodyUpper", position.armPose) !== false;
-            const lowerAvailable = ROOT.PoseAvailable(player, "BodyLower", position.lowerPose) !== false;
-            if (!upperAvailable || !lowerAvailable) {
-              return {
-                available: false,
-                code: "POSITION_UNAVAILABLE",
-                message: "This position is unavailable with the Puppet's current restraints."
-              };
-            }
+        return null;
+      }
+
+      function checkRoomAndUnaided(player, poseNames) {
+        if (typeof ROOT.ChatRoomOwnerPresenceRule === "function") {
+          let blocked = false;
+          try { blocked = ROOT.ChatRoomOwnerPresenceRule("BlockChangePose", player) === true; }
+          catch (error) { blocked = false; }
+          if (blocked) {
+            return {
+              available: false,
+              code: "POSITION_RESTRICTED",
+              message: "Room rules prevent pose changes for this Puppet."
+            };
           }
-          if (typeof ROOT.ChatRoomOwnerPresenceRule === "function") {
-            let blocked = false;
-            try { blocked = ROOT.ChatRoomOwnerPresenceRule("BlockChangePose", player) === true; }
-            catch (error) { blocked = false; }
-            if (blocked) {
+        }
+        if (typeof ROOT.PoseCanChangeUnaidedStatus === "function") {
+          for (const poseName of poseNames) {
+            const status = ROOT.PoseCanChangeUnaidedStatus(player, poseName);
+            if (status === 0) {
               return {
                 available: false,
                 code: "POSITION_RESTRICTED",
-                message: "Room rules prevent pose changes for this Puppet."
+                message: "Bondage Club does not allow this position for the Puppet."
+              };
+            }
+            if (status === 1) {
+              return {
+                available: false,
+                code: "POSITION_RESTRICTED",
+                message: "Room rules require aid to change this position."
               };
             }
           }
-          if (typeof ROOT.PoseCanChangeUnaidedStatus === "function") {
-            const poseNames = position.kind === "full"
-              ? [position.fullPose]
-              : [position.armPose, position.lowerPose];
-            for (const poseName of poseNames) {
-              const status = ROOT.PoseCanChangeUnaidedStatus(player, poseName);
-              if (status === 0) {
-                return {
-                  available: false,
-                  code: "POSITION_RESTRICTED",
-                  message: "Bondage Club does not allow this position for the Puppet."
-                };
-              }
-              if (status === 1) {
-                return {
-                  available: false,
-                  code: "POSITION_RESTRICTED",
-                  message: "Room rules require aid to change this position."
-                };
-              }
-            }
+        }
+        return { available: true, code: null, message: null };
+      }
+
+      function armAvailability(armKey) {
+        const arm = SHARED.getArmPosition(armKey);
+        if (!arm) {
+          return { available: false, code: "UNSUPPORTED_POSITION", message: "This arm position is not supported." };
+        }
+        const issue = apiIssue();
+        if (issue) return { available: false, ...issue };
+        const player = playerCharacter();
+        try {
+          if (ROOT.PoseAvailable(player, "BodyUpper", arm.pose) === false) {
+            return {
+              available: false,
+              code: "POSITION_UNAVAILABLE",
+              message: arm.label + " is unavailable with the Puppet's current restraints and items."
+            };
           }
+          const restricted = checkRoomAndUnaided(player, [arm.pose]);
+          if (!restricted.available) return restricted;
           return { available: true, code: null, message: null };
         } catch (error) {
           return {
             available: false,
             code: "AVAILABILITY_CHECK_FAILED",
-            message: "The position could not be checked: " + errorMessage(error)
+            message: "The arm position could not be checked: " + errorMessage(error)
           };
         }
       }
 
-      function availabilityMapSnapshot() {
-        const result = {};
-        const caps = capabilitySnapshot();
-        if (!caps.poseApi || !caps.availabilityApi) {
-          const code = !caps.poseApi ? "GAME_API_UNAVAILABLE" : "GAME_API_UNAVAILABLE";
-          const message = "The Bondage Club pose API is unavailable on this client.";
-          for (const position of SHARED.listPositions()) {
-            result[position.id] = { available: false, code, message };
-          }
-          return result;
+      function legAvailability(legKey) {
+        const leg = SHARED.getLegPosition(legKey);
+        if (!leg) {
+          return { available: false, code: "UNSUPPORTED_POSITION", message: "This leg position is not supported." };
         }
-        if (!playerCharacter()) {
-          for (const position of SHARED.listPositions()) {
-            result[position.id] = {
+        const issue = apiIssue();
+        if (issue) return { available: false, ...issue };
+        const player = playerCharacter();
+        try {
+          if (ROOT.PoseAvailable(player, "BodyLower", leg.pose) === false) {
+            return {
               available: false,
-              code: "PLAYER_UNAVAILABLE",
-              message: "The Bondage Club player character is unavailable on this client."
+              code: "POSITION_UNAVAILABLE",
+              message: leg.title + " is unavailable with the Puppet's current restraints and items."
             };
           }
-          return result;
+          const restricted = checkRoomAndUnaided(player, [leg.pose]);
+          if (!restricted.available) return restricted;
+          return { available: true, code: null, message: null };
+        } catch (error) {
+          return {
+            available: false,
+            code: "AVAILABILITY_CHECK_FAILED",
+            message: "The leg position could not be checked: " + errorMessage(error)
+          };
         }
-        for (const position of SHARED.listPositions()) {
-          const checked = positionAvailability(position);
-          result[position.id] = checked.available
-            ? { available: true }
-            : { available: false, code: checked.code, message: checked.message };
+      }
+
+      function allFoursAvailability() {
+        const issue = apiIssue();
+        if (issue) return { available: false, ...issue };
+        const player = playerCharacter();
+        try {
+          const poseAvailable = ROOT.PoseAvailable(player, "BodyFull", SHARED.ALL_FOURS.pose) !== false;
+          const allowed = Array.isArray(player.AllowedActivePose) &&
+            player.AllowedActivePose.includes(SHARED.ALL_FOURS.pose);
+          if (!poseAvailable || !allowed) {
+            return {
+              available: false,
+              code: "POSITION_UNAVAILABLE",
+              message: "All Fours is unavailable with the Puppet's current restraints and items."
+            };
+          }
+          const restricted = checkRoomAndUnaided(player, [SHARED.ALL_FOURS.pose]);
+          if (!restricted.available) return restricted;
+          return { available: true, code: null, message: null };
+        } catch (error) {
+          return {
+            available: false,
+            code: "AVAILABILITY_CHECK_FAILED",
+            message: "All Fours could not be checked: " + errorMessage(error)
+          };
         }
-        return result;
+      }
+
+      function stateAvailability(stateOrInput) {
+        const state = SHARED.resolveState(stateOrInput);
+        if (!state) {
+          return { available: false, code: "UNSUPPORTED_POSITION", message: "This position is not supported." };
+        }
+        if (state.mode === "allfours") return allFoursAvailability();
+        const arm = armAvailability(state.armPosition);
+        if (!arm.available) return arm;
+        return legAvailability(state.legPosition);
+      }
+
+      function availabilityEntry(check) {
+        return check.available
+          ? { available: true }
+          : { available: false, code: check.code, message: check.message };
+      }
+
+      function availabilityMapSnapshot() {
+        const arms = {};
+        const legs = {};
+        const caps = capabilitySnapshot();
+        if (!caps.poseApi || !caps.availabilityApi) {
+          const code = "GAME_API_UNAVAILABLE";
+          const message = "The Bondage Club pose API is unavailable on this client.";
+          for (const arm of SHARED.ARM_POSITIONS) arms[arm.key] = { available: false, code, message };
+          for (const leg of SHARED.LEG_POSITIONS) legs[leg.key] = { available: false, code, message };
+          return { arms, legs, allfours: { available: false, code, message } };
+        }
+        if (!playerCharacter()) {
+          const message = "The Bondage Club player character is unavailable on this client.";
+          for (const arm of SHARED.ARM_POSITIONS) {
+            arms[arm.key] = { available: false, code: "PLAYER_UNAVAILABLE", message };
+          }
+          for (const leg of SHARED.LEG_POSITIONS) {
+            legs[leg.key] = { available: false, code: "PLAYER_UNAVAILABLE", message };
+          }
+          return { arms, legs, allfours: { available: false, code: "PLAYER_UNAVAILABLE", message } };
+        }
+        for (const arm of SHARED.ARM_POSITIONS) {
+          arms[arm.key] = availabilityEntry(armAvailability(arm.key));
+        }
+        for (const leg of SHARED.LEG_POSITIONS) {
+          legs[leg.key] = availabilityEntry(legAvailability(leg.key));
+        }
+        return { arms, legs, allfours: availabilityEntry(allFoursAvailability()) };
       }
 
       function syncPose() {
@@ -305,20 +375,46 @@
       function snapshot() {
         const caps = capabilitySnapshot();
         const availability = availabilityMapSnapshot();
-        let available = true;
-        if (config.lockEnabled === true) {
-          const currentAvailability = positionAvailability(config.positionId);
-          available = currentAvailability.available === true;
+        const lockedState = SHARED.sanitisePayload(config);
+        const isLocked = config.lockEnabled === true;
+        const mapped = SHARED.componentsFromMapping(effectiveMapping());
+        let displayState = lockedState;
+        if (!isLocked && mapped) {
+          displayState = SHARED.sanitisePayload({
+            mode: mapped.mode,
+            armPosition: mapped.mode === "individual" ? mapped.armPosition : null,
+            legPosition: mapped.mode === "individual" ? mapped.legPosition : null,
+            lastArmPosition: lockedState.lastArmPosition,
+            lastLegPosition: lockedState.lastLegPosition,
+            lockEnabled: false
+          });
         }
+        const currentAvailability = stateAvailability(isLocked ? lockedState : displayState);
+        const available = currentAvailability.available === true;
+        const activeArm = displayState.mode === "individual"
+          ? SHARED.getArmPosition(displayState.armPosition) : null;
+        const activeLeg = displayState.mode === "individual"
+          ? SHARED.getLegPosition(displayState.legPosition) : null;
         return {
           controlId: CONTROL_ID,
           revision: currentRevision,
-          positionId: SHARED.matchPosition(effectiveMapping()),
-          lockEnabled: config.lockEnabled === true,
-          lockedPositionId: config.lockEnabled === true ? config.positionId : null,
+          mode: displayState.mode,
+          armPosition: displayState.mode === "individual" ? displayState.armPosition : null,
+          legPosition: displayState.mode === "individual" ? displayState.legPosition : null,
+          lastArmPosition: lockedState.lastArmPosition,
+          lastLegPosition: lockedState.lastLegPosition,
+          positionId: SHARED.legacyPositionIdFromState(displayState),
+          armPose: activeArm ? activeArm.pose : null,
+          legPose: activeLeg ? activeLeg.pose : null,
+          lockedMode: isLocked ? lockedState.mode : null,
+          lockedArmPosition: isLocked && lockedState.mode === "individual" ? lockedState.armPosition : null,
+          lockedLegPosition: isLocked && lockedState.mode === "individual" ? lockedState.legPosition : null,
+          lockEnabled: isLocked,
+          locked: isLocked,
           lockState: snapshotLockState(),
           available,
-          reason: reason ? clone(reason) : null,
+          reason: reason ? clone(reason)
+            : (!available ? { code: currentAvailability.code, message: currentAvailability.message } : null),
           pose: {
             active: activePoseList(),
             mapping: clone(effectiveMapping())
@@ -392,13 +488,23 @@
         throw failError(code, message);
       }
 
+      function resultFields(payload, lockOverride) {
+        const state = SHARED.sanitisePayload(payload);
+        return {
+          mode: state.mode,
+          armPosition: state.mode === "individual" ? state.armPosition : null,
+          legPosition: state.mode === "individual" ? state.legPosition : null,
+          positionId: SHARED.legacyPositionIdFromState(state),
+          lockEnabled: typeof lockOverride === "boolean" ? lockOverride : state.lockEnabled === true
+        };
+      }
+
       function recordFailure(code, message, payload) {
         lastResult = {
           ok: false,
           code: String(code || "FAILED"),
           message: String(message || "The position command failed."),
-          positionId: payload && typeof payload.positionId === "string" ? payload.positionId : null,
-          lockEnabled: payload && payload.lockEnabled === true,
+          ...resultFields(payload || config, config.lockEnabled === true),
           at: Date.now(),
           operationId: null
         };
@@ -409,8 +515,7 @@
           ok: true,
           code,
           message,
-          positionId: payload && typeof payload.positionId === "string" ? payload.positionId : null,
-          lockEnabled: payload && payload.lockEnabled === true,
+          ...resultFields(payload || config),
           at: Date.now(),
           operationId: context && context.requestId ? String(context.requestId) : null
         };
@@ -471,7 +576,11 @@
 
       // Validates availability and applies the verified pose. Throws on failure
       // after attempting to restore the previous pose.
-      function applyTarget(position) {
+      function applyTarget(target) {
+        const state = SHARED.resolveState(target);
+        if (!state) {
+          throw failError("UNSUPPORTED_POSITION", "This position is not supported.");
+        }
         const player = playerCharacter();
         if (!player) {
           throw failError("PLAYER_UNAVAILABLE", "The Bondage Club player character is unavailable on this client.");
@@ -482,26 +591,42 @@
         if (ROOT.CurrentScreen === "ChatRoom" && typeof ROOT.ServerSend !== "function") {
           throw failError("GAME_API_UNAVAILABLE", "The Bondage Club server send API is unavailable; the pose was not changed.");
         }
-        const checked = positionAvailability(position);
+        const checked = stateAvailability(state);
         if (!checked.available) throw failError(checked.code, checked.message);
 
         const previousActive = clone(activeMapping());
         const previousEffective = clone(effectiveMapping());
         const previousSignature = mappingSignature(previousEffective);
-        if (SHARED.matchesTarget(previousEffective, position)) {
+        if (SHARED.matchesTarget(previousEffective, state)) {
           return { applied: false, previousActive };
         }
 
         const savedInternal = internalApply;
         internalApply = true;
         try {
-          if (position.kind === "full") {
-            ROOT.PoseSetActive(player, position.fullPose, false, false);
+          if (state.mode === "allfours") {
+            ROOT.PoseSetActive(player, SHARED.ALL_FOURS.pose, false, false);
           } else {
-            ROOT.PoseSetActive(player, position.armPose, false, false);
-            ROOT.PoseSetActive(player, position.lowerPose, false, false);
+            const arm = SHARED.getArmPosition(state.armPosition);
+            const leg = SHARED.getLegPosition(state.legPosition);
+            const current = SHARED.componentsFromMapping(effectiveMapping());
+            if (current && current.mode === "individual") {
+              // Change only the requested component; the other confirmed
+              // component stays untouched.
+              if (current.armPosition !== state.armPosition) {
+                ROOT.PoseSetActive(player, arm.pose, false, false);
+              }
+              if (current.legPosition !== state.legPosition) {
+                ROOT.PoseSetActive(player, leg.pose, false, false);
+              }
+            } else {
+              // Leaving All Fours or an unknown mapping: apply both verified
+              // individual components with ForceChange=false.
+              ROOT.PoseSetActive(player, arm.pose, false, false);
+              ROOT.PoseSetActive(player, leg.pose, false, false);
+            }
           }
-          if (!SHARED.matchesTarget(effectiveMapping(), position)) {
+          if (!SHARED.matchesTarget(effectiveMapping(), state)) {
             throw failError(
               "VERIFY_FAILED",
               "Bondage Club did not accept this position with the Puppet's current restraints."
@@ -554,10 +679,8 @@
       function releaseForSafeword() {
         const didLock = config.lockEnabled === true;
         pendingRollback = null;
-        const nextConfig = {
-          positionId: isObject(SHARED.getPosition(config.positionId)) ? config.positionId : SHARED.DEFAULT_POSITION_ID,
-          lockEnabled: false
-        };
+        const nextConfig = SHARED.sanitisePayload(config);
+        nextConfig.lockEnabled = false;
         if (didLock) {
           const store = ROOT.PuppetClientAccountStore;
           try {
@@ -615,8 +738,7 @@
             ok: true,
             code: "SAFEWORD_RELEASED",
             message: "Position Lock released by Safeword.",
-            positionId: config.positionId,
-            lockEnabled: false,
+            ...resultFields(config, false),
             at: Date.now(),
             operationId: null
           };
@@ -656,8 +778,8 @@
           }, true);
           return;
         }
-        const position = SHARED.getPosition(config.positionId);
-        if (!position) {
+        const state = SHARED.resolveState(config);
+        if (!state) {
           setRuntimeState("failed", {
             code: "UNSUPPORTED_POSITION",
             message: "Position Lock cannot be maintained because the locked position is unsupported."
@@ -666,10 +788,10 @@
         }
         // Fast path for routine refreshes while the lock is already valid.
         if (runtimeLockState === "active" && !reason &&
-            SHARED.matchesTarget(effectiveMapping(), position)) {
+            SHARED.matchesTarget(effectiveMapping(), state)) {
           return;
         }
-        const availability = positionAvailability(position);
+        const availability = stateAvailability(state);
         if (!availability.available) {
           lastReconcileFailure = availability.code || "POSITION_UNAVAILABLE";
           setRuntimeState("temporarily-unavailable", {
@@ -678,7 +800,7 @@
           }, true);
           return;
         }
-        if (SHARED.matchesTarget(effectiveMapping(), position)) {
+        if (SHARED.matchesTarget(effectiveMapping(), state)) {
           lastReconcileFailure = null;
           if (runtimeLockState !== "active" || reason) {
             setRuntimeState("active", null, true);
@@ -691,16 +813,16 @@
         }
         lastReconcileAt = now;
         try {
-          applyTarget(position);
+          applyTarget(state);
           lastReconcileFailure = null;
           setRuntimeState("active", null, true);
         } catch (error) {
           const code = error && error.code ? error.code : "RECONCILE_FAILED";
           const message = errorMessage(error);
           lastReconcileFailure = code;
-          const state = code === "POSITION_UNAVAILABLE" || code === "POSITION_RESTRICTED"
+          const runtimeState = code === "POSITION_UNAVAILABLE" || code === "POSITION_RESTRICTED"
             ? "temporarily-unavailable" : "failed";
-          setRuntimeState(state, { code, message }, true);
+          setRuntimeState(runtimeState, { code, message }, true);
         }
       }
 
@@ -775,6 +897,92 @@
 
       // ---- Commands ------------------------------------------------------
 
+      function recognisedStoredPayload(raw) {
+        if (!isObject(raw)) return false;
+        if (typeof raw.positionId === "string") return SHARED.isSupportedPosition(raw.positionId);
+        if (raw.mode === "allfours") {
+          return raw.armPosition === undefined || raw.armPosition === null;
+        }
+        if (raw.mode === "individual") {
+          return SHARED.isArmKey(raw.armPosition) && SHARED.isLegKey(raw.legPosition);
+        }
+        if (raw.armPosition !== undefined || raw.legPosition !== undefined) {
+          return SHARED.isArmKey(raw.armPosition) && SHARED.isLegKey(raw.legPosition);
+        }
+        return false;
+      }
+
+      function resolveDesiredState(patch, previousConfig) {
+        const previousState = SHARED.resolveState(previousConfig) || SHARED.sanitisePayload(previousConfig);
+        const authoritative = SHARED.componentsFromMapping(effectiveMapping());
+        const previousActive = previousState.mode === "individual" ? previousState : null;
+        const lastArm = previousState.lastArmPosition || SHARED.DEFAULT_ARM_POSITION;
+        const lastLeg = previousState.lastLegPosition || SHARED.DEFAULT_LEG_POSITION;
+        const hasArm = Object.prototype.hasOwnProperty.call(patch, "armPosition") &&
+          typeof patch.armPosition === "string";
+        const hasLeg = Object.prototype.hasOwnProperty.call(patch, "legPosition") &&
+          typeof patch.legPosition === "string";
+        const lockNext = typeof patch.lockEnabled === "boolean"
+          ? patch.lockEnabled : previousState.lockEnabled === true;
+        const patchHasActiveChange = hasArm || hasLeg || patch.mode !== undefined;
+        if (!patchHasActiveChange) {
+          // Lock-only change: capture the Puppet's actual confirmed pose when
+          // available, otherwise keep the current confirmed configuration.
+          if (authoritative) {
+            return SHARED.sanitisePayload({
+              mode: authoritative.mode,
+              armPosition: authoritative.mode === "individual" ? authoritative.armPosition : null,
+              legPosition: authoritative.mode === "individual" ? authoritative.legPosition : null,
+              lastArmPosition: previousState.lastArmPosition,
+              lastLegPosition: previousState.lastLegPosition,
+              lockEnabled: lockNext
+            });
+          }
+          return SHARED.sanitisePayload({
+            ...previousState,
+            lockEnabled: lockNext
+          });
+        }
+        const requestedMode = patch.mode || (hasArm || hasLeg ? "individual" : previousState.mode);
+        if (requestedMode === "allfours") {
+          return SHARED.sanitisePayload({
+            mode: "allfours",
+            armPosition: null,
+            legPosition: null,
+            lastArmPosition: previousActive ? previousActive.armPosition : lastArm,
+            lastLegPosition: previousActive ? previousActive.legPosition : lastLeg,
+            lockEnabled: typeof patch.lockEnabled === "boolean"
+              ? patch.lockEnabled : previousState.lockEnabled === true
+          });
+        }
+        let arm;
+        let leg;
+        if (previousState.mode === "individual" && authoritative && authoritative.mode === "individual") {
+          // Use the Puppet's authoritative unchanged component, never a stale
+          // value from the Puppeteer UI.
+          arm = hasArm ? patch.armPosition : (authoritative.armPosition || previousActive.armPosition);
+          leg = hasLeg ? patch.legPosition : (authoritative.legPosition || previousActive.legPosition);
+        } else if (previousState.mode === "individual") {
+          arm = hasArm ? patch.armPosition : previousActive.armPosition;
+          leg = hasLeg ? patch.legPosition : previousActive.legPosition;
+        } else {
+          // Leaving All Fours: requested component plus remembered preference
+          // for the other component.
+          arm = hasArm ? patch.armPosition : lastArm;
+          leg = hasLeg ? patch.legPosition : lastLeg;
+        }
+        if (!SHARED.isArmKey(arm) || !SHARED.isLegKey(leg)) return null;
+        return SHARED.sanitisePayload({
+          mode: "individual",
+          armPosition: arm,
+          legPosition: leg,
+          lastArmPosition: arm,
+          lastLegPosition: leg,
+          lockEnabled: typeof patch.lockEnabled === "boolean"
+            ? patch.lockEnabled : previousState.lockEnabled === true
+        });
+      }
+
       function onSet(payload, context) {
         updateIdentity(context);
         const restoreMode = !!(context && context.isRestore);
@@ -783,9 +991,7 @@
         pendingRollback = null;
 
         if (restoreMode) {
-          const validStoredPosition = isObject(raw) && typeof raw.positionId === "string" &&
-            SHARED.isSupportedPosition(raw.positionId);
-          if (!validStoredPosition) {
+          if (!recognisedStoredPayload(raw)) {
             config = SHARED.sanitisePayload(SHARED.defaultPayload());
             setRuntimeState("failed", {
               code: "INVALID_STORED_POSITION",
@@ -795,8 +1001,7 @@
               ok: false,
               code: "INVALID_STORED_POSITION",
               message: "The saved Position Controller record has an unsupported position and was not restored.",
-              positionId: null,
-              lockEnabled: false,
+              ...resultFields(config, false),
               at: Date.now(),
               operationId: context && context.requestId ? String(context.requestId) : null
             };
@@ -822,11 +1027,39 @@
             }
             throw failError("INVALID_PAYLOAD", message);
           }
-          next = checked.payload;
+          const previousConfig = clone(config);
+          const patch = checked.payload;
+          const hasComponentPatch = patch.mode !== undefined ||
+            Object.prototype.hasOwnProperty.call(patch, "armPosition") ||
+            Object.prototype.hasOwnProperty.call(patch, "legPosition");
+          // Turning Position Lock off always succeeds for the current confirmed
+          // position, even if the pose API or pose availability changed.
+          if (!hasComponentPatch && patch.lockEnabled === false && config.lockEnabled === true) {
+            const previousState = SHARED.resolveState(config) || SHARED.sanitisePayload(config);
+            config = SHARED.sanitisePayload({ ...previousState, lockEnabled: false });
+            setRuntimeState("disabled", null, false);
+            lastReconcileFailure = null;
+            if (context && context.controlRevision !== undefined && context.controlRevision !== null) {
+              currentRevision = context.controlRevision;
+            }
+            recordSuccess("LOCK_DISABLED", "Position Lock disabled; normal pose selection restored.", config, context);
+            writeControlPayload(context, config);
+            return snapshot();
+          }
+          next = resolveDesiredState(patch, previousConfig);
+          if (!next) {
+            const message = "Choose a supported arm and leg position.";
+            recordFailure("INVALID_PAYLOAD", message, checked.payload);
+            if (config.lockEnabled !== true) {
+              runtimeLockState = "failed";
+              reason = { code: "INVALID_PAYLOAD", message };
+            }
+            throw failError("INVALID_PAYLOAD", message);
+          }
         }
 
         if (restoreMode && next.lockEnabled !== true) {
-          config = { positionId: next.positionId, lockEnabled: false };
+          config = { ...next, lockEnabled: false };
           setRuntimeState("disabled", null, false);
           lastResult = null;
           if (context && context.controlRevision !== undefined && context.controlRevision !== null) {
@@ -837,17 +1070,18 @@
         }
 
         if (restoreMode && next.lockEnabled === true) {
-          const target = SHARED.getPosition(next.positionId);
+          const target = SHARED.resolveState(next);
           const caps = capabilitySnapshot();
           if (!target || !caps.poseApi || !caps.availabilityApi || !caps.lockEnforcement) {
             const code = !target ? "UNSUPPORTED_POSITION" : "LOCK_ENFORCEMENT_UNAVAILABLE";
             const message = !target
               ? "The saved Position Controller position is unsupported and was not restored."
               : "Position Lock cannot be restored because the Bondage Club pose or hook API is unavailable.";
-            config = { positionId: next.positionId, lockEnabled: false };
+            config = { ...next, lockEnabled: false };
             setRuntimeState("failed", { code, message }, false);
             lastResult = {
-              ok: false, code, message, positionId: next.positionId, lockEnabled: false,
+              ok: false, code, message,
+              ...resultFields(config, false),
               at: Date.now(), operationId: context && context.requestId ? String(context.requestId) : null
             };
             if (context && context.controlRevision !== undefined && context.controlRevision !== null) {
@@ -857,16 +1091,16 @@
             if (context && typeof context.markControlInactive === "function") context.markControlInactive(code);
             return snapshot();
           }
-          const availability = positionAvailability(target);
+          const availability = stateAvailability(target);
           if (!availability.available) {
-            config = { positionId: next.positionId, lockEnabled: false };
+            config = { ...next, lockEnabled: false };
             setRuntimeState("temporarily-unavailable", {
               code: availability.code,
               message: availability.message
             }, false);
             lastResult = {
               ok: false, code: availability.code, message: availability.message,
-              positionId: next.positionId, lockEnabled: false, at: Date.now(),
+              ...resultFields(config, false), at: Date.now(),
               operationId: context && context.requestId ? String(context.requestId) : null
             };
             if (context && context.controlRevision !== undefined && context.controlRevision !== null) {
@@ -883,12 +1117,13 @@
           } catch (error) {
             const code = error && error.code ? error.code : "RESTORE_FAILED";
             const message = errorMessage(error);
-            config = { positionId: next.positionId, lockEnabled: false };
-            const state = code === "POSITION_UNAVAILABLE" || code === "POSITION_RESTRICTED"
+            config = { ...next, lockEnabled: false };
+            const runtimeState = code === "POSITION_UNAVAILABLE" || code === "POSITION_RESTRICTED"
               ? "temporarily-unavailable" : "failed";
-            setRuntimeState(state, { code, message }, false);
+            setRuntimeState(runtimeState, { code, message }, false);
             lastResult = {
-              ok: false, code, message, positionId: next.positionId, lockEnabled: false,
+              ok: false, code, message,
+              ...resultFields(config, false),
               at: Date.now(), operationId: context && context.requestId ? String(context.requestId) : null
             };
             if (context && context.controlRevision !== undefined && context.controlRevision !== null) {
@@ -898,7 +1133,7 @@
             if (context && typeof context.markControlInactive === "function") context.markControlInactive(code);
             return snapshot();
           }
-          config = { positionId: next.positionId, lockEnabled: true };
+          config = { ...next, lockEnabled: true };
           setRuntimeState("active", null, false);
           lastResult = null;
           lastReconcileFailure = null;
@@ -909,11 +1144,24 @@
           return snapshot();
         }
 
-        // Disabling the lock with the same locked position must always work,
+        const previousConfig = clone(config);
+        const previousState = SHARED.resolveState(previousConfig) || SHARED.sanitisePayload(previousConfig);
+        const desiredState = SHARED.resolveState(next);
+        if (!desiredState) {
+          const message = "Choose a supported arm and leg position.";
+          recordFailure("UNSUPPORTED_POSITION", message, next);
+          if (previousConfig.lockEnabled !== true) {
+            runtimeLockState = "failed";
+            reason = { code: "UNSUPPORTED_POSITION", message };
+          }
+          throw failError("UNSUPPORTED_POSITION", message);
+        }
+
+        // Disabling the lock with the same active position must always work,
         // even when the pose API is unavailable or the pose became unavailable.
-        if (next.lockEnabled === false && config.lockEnabled === true &&
-            next.positionId === config.positionId) {
-          config = { positionId: next.positionId, lockEnabled: false };
+        if (next.lockEnabled === false && previousConfig.lockEnabled === true &&
+            sameActiveState(previousState, desiredState)) {
+          config = { ...next, lockEnabled: false };
           setRuntimeState("disabled", null, false);
           lastReconcileFailure = null;
           if (context && context.controlRevision !== undefined && context.controlRevision !== null) {
@@ -924,21 +1172,11 @@
           return snapshot();
         }
 
-        const target = SHARED.getPosition(next.positionId);
-        if (!target) {
-          const message = "Choose a supported Bondage Club position.";
-          recordFailure("UNSUPPORTED_POSITION", message, next);
-          if (config.lockEnabled !== true) {
-            runtimeLockState = "failed";
-            reason = { code: "UNSUPPORTED_POSITION", message };
-          }
-          throw failError("UNSUPPORTED_POSITION", message);
-        }
         const caps = capabilitySnapshot();
         if (!caps.poseApi || !caps.availabilityApi) {
           const message = "The Bondage Club pose API is unavailable on this client; the position was not changed.";
           recordFailure("GAME_API_UNAVAILABLE", message, next);
-          if (config.lockEnabled !== true) {
+          if (previousConfig.lockEnabled !== true) {
             runtimeLockState = "failed";
             reason = { code: "GAME_API_UNAVAILABLE", message };
           }
@@ -947,24 +1185,23 @@
         if (next.lockEnabled === true && !caps.lockEnforcement) {
           const message = "Position Lock cannot be enforced because the Bondage Club hook API is unavailable on this client.";
           recordFailure("LOCK_ENFORCEMENT_UNAVAILABLE", message, next);
-          if (config.lockEnabled !== true) {
+          if (previousConfig.lockEnabled !== true) {
             runtimeLockState = "failed";
             reason = { code: "LOCK_ENFORCEMENT_UNAVAILABLE", message };
           }
           throw failError("LOCK_ENFORCEMENT_UNAVAILABLE", message);
         }
 
-        const availability = positionAvailability(target);
+        const availability = stateAvailability(desiredState);
         if (!availability.available) {
           recordFailure(availability.code, availability.message, next);
-          if (config.lockEnabled !== true) {
+          if (previousConfig.lockEnabled !== true) {
             runtimeLockState = "failed";
             reason = { code: availability.code, message: availability.message };
           }
           throw failError(availability.code, availability.message);
         }
 
-        const previousConfig = clone(config);
         const previousStored = storedRecord();
         const rollbackSnapshot = {
           previousRevision: previousStored ? previousStored.revision : null,
@@ -973,9 +1210,9 @@
           previousConfig: clone(previousConfig),
           previousActive: clone(activeMapping())
         };
-        const alreadyCurrent = SHARED.matchesTarget(effectiveMapping(), target);
+        const alreadyCurrent = SHARED.matchesTarget(effectiveMapping(), desiredState);
         if (alreadyCurrent) {
-          config = { positionId: next.positionId, lockEnabled: next.lockEnabled === true };
+          config = { ...next, lockEnabled: next.lockEnabled === true };
           setRuntimeState(config.lockEnabled ? "active" : "disabled", null, false);
           lastReconcileFailure = null;
           if (context && context.controlRevision !== undefined && context.controlRevision !== null) {
@@ -996,7 +1233,7 @@
         }
 
         try {
-          applyTarget(target);
+          applyTarget(desiredState);
         } catch (error) {
           const code = error && error.code ? error.code : "APPLY_FAILED";
           const message = errorMessage(error);
@@ -1008,7 +1245,7 @@
           throw failError(code, message);
         }
 
-        config = { positionId: next.positionId, lockEnabled: next.lockEnabled === true };
+        config = { ...next, lockEnabled: next.lockEnabled === true };
         setRuntimeState(config.lockEnabled ? "active" : "disabled", null, false);
         lastReconcileFailure = null;
         if (context && context.controlRevision !== undefined && context.controlRevision !== null) {
@@ -1044,8 +1281,7 @@
               }
             }
           }
-          config = clone(previous.previousConfig) ||
-            SHARED.sanitisePayload(SHARED.defaultPayload());
+          config = SHARED.sanitisePayload(previous.previousConfig || SHARED.defaultPayload());
           setRuntimeState(config.lockEnabled ? "active" : "disabled", null, false);
           lastResult = null;
           lastReconcileFailure = null;
@@ -1055,12 +1291,13 @@
         }
         pendingRollback = null;
         config = SHARED.sanitisePayload(SHARED.defaultPayload());
+        config.lockEnabled = false;
         setRuntimeState("disabled", null, false);
         lastResult = null;
         lastReconcileFailure = null;
         currentRevision = context && context.controlRevision !== undefined && context.controlRevision !== null
           ? context.controlRevision : null;
-        writeControlPayload(context, { positionId: config.positionId, lockEnabled: false });
+        writeControlPayload(context, config);
         return snapshot();
       }
 
@@ -1127,12 +1364,12 @@
         }
       } catch (error) {
         cleanup();
-        throw error;
+        console.warn("[Puppet Client Position Controller] Registration failed.", error);
+        return;
       }
 
       return cleanup;
     }
   });
-
-  console.info("[Puppet Client Position Controller] Puppet executor registered.");
+  console.info("[Puppet Client Position Controller] executor registered.");
 })();
