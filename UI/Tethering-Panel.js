@@ -461,6 +461,12 @@
       .pc-tether-countdown{font-size:11.5px;font-weight:600;color:var(--pc-warning);background:var(--pc-warning-bg);border:1px solid var(--pc-warning-border);border-radius:var(--pc-radius-sm);padding:7px 9px;margin:8px 0;line-height:1.4}
       .pc-tether-select{margin:4px 0 8px}
       .pc-tether-safety{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+      .pc-tether-perm-wrap{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+      .pc-tether-perm-toggle.locked{opacity:.55;border-color:var(--pc-border-strong);background:var(--pc-surface-1);color:var(--pc-text-3);cursor:not-allowed}
+      .pc-tether-perm-state{font-size:9.5px}
+      .pc-tether-restriction-note{margin-top:8px}
+      .pc-tether-restriction-error{color:var(--pc-danger)}
+      .pc-restrict-toggle[aria-pressed="true"]{border-color:var(--pc-border-accent);background:var(--pc-surface-active);color:var(--pc-accent-soft)}
       .pc-tether-sub{margin-top:10px;padding:10px 11px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px}
       .pc-tether-sub h3{font-size:10px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--pc-text-3);margin:0 0 5px}
       .pc-tether-sub h3::before{display:none}
@@ -718,7 +724,67 @@
         });
       });
       actions.appendChild(safeword);
+
+      const restrictionActive = snapshot?.restrictionActive === true ||
+        snapshot?.record?.controlRestriction?.active === true;
+      const permissionOn = snapshot?.restrictionPermission === true ||
+        snapshot?.record?.allowControlRestriction === true;
+      const restrictionState = String(snapshot?.restrictionState || "");
+      const permissionPending = restrictionState === "permission-pending";
+      const restrictionFailed = restrictionState === "restriction-failed";
+      const restrictionError = snapshot?.restrictionError || null;
+
+      const permissionWrap = make("div", "pc-tether-perm-wrap");
+      const permissionToggle = make("button",
+        "pc-button pc-tether-perm-toggle" + (restrictionActive ? " locked" : ""),
+        "Allow Puppeteer to restrict controls");
+      permissionToggle.type = "button";
+      permissionToggle.id = "pc-tether-restriction-permission";
+      permissionToggle.setAttribute("role", "switch");
+      permissionToggle.setAttribute("aria-pressed", permissionOn ? "true" : "false");
+      permissionToggle.setAttribute("aria-checked", permissionOn ? "true" : "false");
+      permissionToggle.disabled = !hasParent || restrictionActive;
+      permissionToggle.title = restrictionActive
+        ? "Restrictions are currently active. Your Puppeteer must release them before you can change this permission."
+        : !hasParent
+          ? "Available while tethered to a Puppeteer."
+          : permissionOn
+            ? "Your Puppeteer can ask to restrict your ordinary controls. Safeword remains available."
+            : "Allow your Puppeteer to ask to restrict your ordinary controls. Safeword remains available.";
+      permissionToggle.addEventListener("click", () => {
+        if (permissionToggle.disabled || restrictionActive) return;
+        const next = !permissionOn;
+        act({ type: "restrictionPermission", enabled: next }, {
+          title: next ? "Permission enabled" : "Permission disabled",
+          message: next
+            ? "Waiting for your Puppeteer to confirm. Your Puppeteer can ask to restrict ordinary controls; Safeword stays available."
+            : "Your Puppeteer can no longer restrict your controls.",
+          isError: false
+        });
+      });
+      const permissionStatePill = make("span",
+        "pc-pill pc-tether-perm-state " + (permissionOn ? "pc-pill--accent" : "pc-pill--muted"),
+        permissionOn ? "ON" : "OFF");
+      permissionWrap.append(permissionToggle, permissionStatePill);
+      if (restrictionActive) {
+        const lockPill = make("span", "pc-pill pc-pill--warn pc-tether-perm-lock", "Locked");
+        lockPill.title = "Restrictions are currently active. Your Puppeteer must release them before you can change this permission.";
+        permissionWrap.appendChild(lockPill);
+      } else if (permissionPending) {
+        permissionWrap.appendChild(make("span", "pc-pill pc-pill--warn pc-tether-perm-state", "Pending confirmation"));
+      }
+      actions.appendChild(permissionWrap);
       safety.appendChild(actions);
+      if (restrictionActive) {
+        safety.appendChild(make("p", "pc-tether-meta pc-tether-restriction-note",
+          "Restrictions are active. Ordinary controls are restricted; Safeword remains available."));
+      } else if (permissionPending) {
+        safety.appendChild(make("p", "pc-tether-meta pc-tether-restriction-note",
+          "Waiting for your Puppeteer to confirm the permission change."));
+      } else if (restrictionFailed && restrictionError) {
+        safety.appendChild(make("p", "pc-tether-meta pc-tether-restriction-note pc-tether-restriction-error",
+          "Restriction failed: " + restrictionError));
+      }
       return safety;
     }
 
@@ -860,6 +926,18 @@
           make("p", "pc-tether-meta", meta.text)
         );
         const peerRecord = world?.accounts?.[puppetId] || null;
+        const peerRestriction = snapshot?.restrictionPeers?.[puppetId] || null;
+        const peerRestrictionState = peerRestriction?.state ? String(peerRestriction.state) : "";
+        const restrictionAllowed = peerRestriction && peerRestriction.allowed !== undefined
+          ? peerRestriction.allowed === true
+          : peerRecord?.allowControlRestriction === true;
+        const restrictionActive = (peerRecord?.controlRestriction &&
+          peerRecord.controlRestriction.active === true) || peerRestriction?.active === true;
+        const restrictionPending = peerRestriction?.pending === true ||
+          peerRestrictionState === "restriction-pending" ||
+          peerRestrictionState === "restriction-releasing";
+        const restrictionFailed = peerRestrictionState === "restriction-failed";
+        const restrictionError = peerRestriction?.error || null;
         const blockedBy = peerRecord?.domBlocked?.by ? String(peerRecord.domBlocked.by) : null;
         const ownPuppets = Array.isArray(peerRecord?.children) ? peerRecord.children.length : 0;
         const blockCheck = typeof current?.canBlockDom === "function"
@@ -872,6 +950,26 @@
         } else if (ownPuppets > 0) {
           info.appendChild(make("p", "pc-tether-meta",
             "Dom Client cannot be blocked: this Puppet controls " + ownPuppets + " of their own. Their Dom Client stays enabled."));
+        }
+        if (restrictionPending) {
+          info.appendChild(make("p", "pc-tether-meta",
+            peerRestrictionState === "restriction-releasing"
+              ? "Waiting for the Puppet to confirm release…"
+              : "Waiting for the Puppet to confirm…"));
+        } else if (restrictionActive) {
+          info.appendChild(make("p", "pc-tether-meta",
+            "Controls restricted by you. Safeword stays available to this Puppet."));
+        } else if (restrictionFailed && restrictionError) {
+          info.appendChild(make("p", "pc-tether-meta pc-tether-restriction-error",
+            "Restriction failed: " + restrictionError));
+        } else if (restrictionAllowed) {
+          info.appendChild(make("p", "pc-tether-meta", "This Puppet allows control restrictions."));
+        } else {
+          info.appendChild(make("p", "pc-tether-meta", "This Puppet has not allowed control restrictions."));
+        }
+        if (restrictionError && restrictionActive && !restrictionPending) {
+          info.appendChild(make("p", "pc-tether-meta pc-tether-restriction-error",
+            "Restriction failed: " + restrictionError));
         }
         const actions = make("div", "pc-tether-actions");
         const connected = meta.conn.text === "Connected";
@@ -901,6 +999,39 @@
         });
         controlButtons.set(puppetId, view);
         actions.appendChild(view);
+
+        const restrict = make("button", "pc-button pc-restrict-toggle", "Restrict Puppet Controls");
+        restrict.type = "button";
+        restrict.id = "pc-tether-restrict-" + puppetId;
+        restrict.setAttribute("aria-pressed", restrictionActive ? "true" : "false");
+        restrict.disabled = !connected || !!pending || restrictionPending ||
+          (!restrictionAllowed && !restrictionActive);
+        restrict.title = !connected
+          ? "Connect and verify this Puppet first."
+          : !!pending
+            ? "Finish the pending relationship transaction first."
+            : restrictionPending
+              ? "Waiting for the Puppet to confirm."
+              : restrictionActive
+                ? "Release the active control restrictions. The Puppet's permission toggle unlocks after release."
+                : !restrictionAllowed
+                  ? "This Puppet has not allowed control restrictions."
+                  : "Ask this Puppet's client to restrict their ordinary controls. Safeword remains available.";
+        restrict.addEventListener("click", () => {
+          if (restrict.disabled) return;
+          const next = !restrictionActive;
+          act({
+            type: "restrictPuppetControls",
+            puppetMemberNumber: Number(puppetId),
+            enabled: next
+          }, {
+            title: next ? "Restriction requested" : "Release requested",
+            message: "Waiting for " + playerLabel(name, puppetId) +
+              " to apply and confirm. The toggle changes only after confirmation.",
+            isError: false
+          });
+        });
+        actions.appendChild(restrict);
 
         const transfer = make("button", "pc-button", "Transfer Control");
         transfer.type = "button";

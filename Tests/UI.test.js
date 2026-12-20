@@ -582,7 +582,7 @@ test("saved relationships are not labelled verified until the peer is actually v
   mounted.unmount();
 });
 
-test("Safety section contains only Safeword with no Safemode or Forced Speech controls", () => {
+test("Safety section keeps Safeword beside the control-restriction permission toggle with no Safemode or Forced Speech controls", () => {
   const env = createHarness();
   const session = createFakeSession({
     snapshot: baseSnapshot({ parent: { memberNumber: "2", name: "Alice" } })
@@ -601,8 +601,14 @@ test("Safety section contains only Safeword with no Safemode or Forced Speech co
   assert.equal(env.allTexts().some(text => /safemode/i.test(text)), false, "no Safemode text is rendered anywhere");
   assert.equal(env.allTexts().some(text => /allow puppeteer to use forced speech/i.test(text)), false, "Forced Speech checkbox label is removed");
   const safeword = collect(safety).find(node => node.tagName === "BUTTON" && node.textContent === "Safeword");
-  assert.ok(safeword, "Safeword remains as the only Safety action");
+  assert.ok(safeword, "Safeword remains in Safety");
   assert.equal(safeword.disabled, false, "Safeword stays available");
+  const permissionToggle = collect(safety).find(node =>
+    node.id === "pc-tether-restriction-permission");
+  assert.ok(permissionToggle, "Puppet-side permission toggle sits beside Safeword");
+  assert.equal(permissionToggle.textContent, "Allow Puppeteer to restrict controls");
+  assert.equal(permissionToggle.disabled, false, "permission toggle is interactive when no restriction is active");
+  assert.equal(permissionToggle.getAttribute("aria-pressed"), "false", "permission starts OFF");
   safeword.click();
   assert.deepEqual(session.actions.at(-1), { type: "safeword" });
   mounted.unmount();

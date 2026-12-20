@@ -103,6 +103,7 @@
     let sealed = false;
     let locallyBlocked = false;
     let domBlocked = false;
+    let controlsRestricted = false;
     let authorizeParticipant = typeof options.authorizeParticipant === "function"
       ? options.authorizeParticipant : () => false;
     let requestSequence = 0;
@@ -113,6 +114,7 @@
     let navHost;
     let navHome;
     let dashboard;
+    let restrictionNotice;
     let statusLine;
 
     let minimized = false;
@@ -248,6 +250,19 @@
         restoreRememberedSelection();
       }
       applyDomBlockVisibility();
+      renderDashboard();
+      return changed;
+    }
+
+    // Consensual restriction: the Puppet's own client enforces this locally.
+    // Ordinary Dom controls stop sending commands; Tethering and Safeword stay.
+    function setControlsRestricted(value) {
+      const nextRestricted = value === true;
+      const changed = controlsRestricted !== nextRestricted;
+      controlsRestricted = nextRestricted;
+      if (restrictionNotice) {
+        restrictionNotice.hidden = !controlsRestricted;
+      }
       renderDashboard();
       return changed;
     }
@@ -529,6 +544,8 @@
       }
       if (puppeteerId === value) return false;
       puppeteerId = value;
+      controlsRestricted = false;
+      if (restrictionNotice) restrictionNotice.hidden = true;
       for (const request of pending.values()) clearTimeout(request.timer);
       pending.clear();
       if (selectedId !== null) setSelected(null);
@@ -606,6 +623,9 @@
       }
       if (sealed) {
         throw new Error("Puppeteer controls are sealed on this account.");
+      }
+      if (controlsRestricted) {
+        throw new Error("Your Puppeteer has restricted your controls. Safeword and Tethering remain available.");
       }
       if (!participantId) {
         throw new Error("Select a Puppet before sending a command.");
@@ -1850,6 +1870,7 @@
       .pc-empty{display:grid;gap:4px;padding:14px;border:1px dashed var(--pc-border-strong);border-radius:8px;background:var(--pc-bg-sidebar);color:var(--pc-text-2);font-size:11.5px;line-height:1.5}
       .pc-empty strong{color:var(--pc-text);font-size:12px;font-weight:600}
       .pc-empty span{color:var(--pc-text-3)}
+      .pc-restriction-notice{margin:0 0 10px;flex:0 0 auto}
 
       /* Floating restore bubble */
       #pc-bubble{position:fixed;z-index:${PANEL_Z + 1};right:24px;bottom:24px;width:42px;height:42px;border-radius:12px;display:grid;place-items:center;overflow:hidden;padding:0;background:var(--pc-surface-2);border:1px solid var(--pc-border-accent);color:var(--pc-accent-text);font:700 16px var(--pc-font);box-shadow:0 8px 24px rgba(0,0,0,.5);cursor:grab;touch-action:none;user-select:none;transition:background var(--pc-ease),border-color var(--pc-ease),transform var(--pc-ease)}
@@ -2009,8 +2030,15 @@
 
       dashboard.appendChild(participantsCard);
 
+      restrictionNotice = text("div",
+        "Controls restricted by your Puppeteer. Ordinary controls are unavailable. Safeword remains available in Tethering.",
+        "pc-notice pc-notice--warning pc-restriction-notice");
+      restrictionNotice.id = "pc-restriction-notice";
+      restrictionNotice.hidden = true;
+      restrictionNotice.setAttribute("role", "status");
+
       workspaceHost = stage;
-      stage.appendChild(dashboard);
+      stage.append(restrictionNotice, dashboard);
       main.append(navHost, stage);
 
       const footer = document.createElement("div");
@@ -2069,6 +2097,8 @@
 
       pending.clear();
       clearAllActionGates();
+      controlsRestricted = false;
+      if (restrictionNotice) restrictionNotice.hidden = true;
 
       for (const entry of [...features.values()]) {
         unregisterFeature(entry.id);
@@ -2175,6 +2205,8 @@
       restore: () => { if (!sealed && !locallyBlocked) setMinimized(false); },
       setSealed,
       setDomBlocked,
+      setControlsRestricted,
+      isControlsRestricted: () => controlsRestricted,
       get domBlocked() { return domBlocked; },
       setBlocked,
 
