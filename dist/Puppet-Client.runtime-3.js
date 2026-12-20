@@ -6000,9 +6000,10 @@
 
 /* ===== Puppet Client source: Features/Controls/Position-Controller.js ===== */
 /* Puppet Client Position Controller workspace.
- * Compact independent arm and leg selection plus one combined All Fours
- * option and Position Lock. Every display value comes from the Puppet's
- * confirmed snapshot; the workspace never claims a change before confirmation.
+ * Compact category-accurate Upper Body (BodyUpper), Lower Body (BodyLower) and
+ * combined Full Body (BodyFull All Fours) controls plus Position Lock. Every
+ * display value comes from the Puppet's confirmed snapshot; the workspace never
+ * claims a change before confirmation.
  */
 (() => {
   "use strict";
@@ -6020,26 +6021,15 @@
     return;
   }
 
-  const LOCK_STATES = Object.freeze([
+  const LOCK_STATES = SHARED.LOCK_STATES || Object.freeze([
     "disabled", "enabling", "awaiting-confirmation", "active", "updating",
     "temporarily-unavailable", "failed", "disconnected", "cancelled"
   ]);
-
-  const FALLBACK_ARM_POSITIONS = Object.freeze([
-    Object.freeze({ key: "down", pose: "BaseUpper", label: "Arms Down" }),
-    Object.freeze({ key: "yoked", pose: "Yoked", label: "Arms Spread" }),
-    Object.freeze({ key: "up", pose: "OverTheHead", label: "Arms Up" }),
-    Object.freeze({ key: "back", pose: "BackBoxTie", label: "Hands Behind Back" }),
-    Object.freeze({ key: "elbows", pose: "BackElbowTouch", label: "Elbows Behind Back" }),
-    Object.freeze({ key: "wrists", pose: "BackCuffs", label: "Wrists Behind Back" })
-  ]);
-
-  const FALLBACK_LEG_POSITIONS = Object.freeze([
-    Object.freeze({ key: "stand", pose: "BaseLower", title: "Standing" }),
-    Object.freeze({ key: "closed", pose: "LegsClosed", title: "Legs Closed" }),
-    Object.freeze({ key: "kneel", pose: "Kneel", title: "Kneeling" }),
-    Object.freeze({ key: "kneelspread", pose: "KneelingSpread", title: "Kneeling · Legs Spread" })
-  ]);
+  const UPPER = SHARED.UPPER_POSES.slice();
+  const LOWER = SHARED.LOWER_POSES.slice();
+  const ALL_FOURS = SHARED.ALL_FOURS;
+  const UPPER_KEYS = new Set(UPPER.map(item => item.pose));
+  const LOWER_KEYS = new Set(LOWER.map(item => item.pose));
 
   function isObject(value) {
     return !!value && typeof value === "object" && !Array.isArray(value);
@@ -6056,64 +6046,37 @@
     return Number.isFinite(n) ? n : null;
   }
 
-  function optionKey(item) {
-    return item && (typeof item.key === "string" ? item.key : (typeof item.id === "string" ? item.id : ""));
+  function supportedUpper(value) {
+    return typeof value === "string" && UPPER_KEYS.has(value) ? value : null;
   }
 
-  function armOptions() {
-    const list = Array.isArray(SHARED.ARM_POSITIONS) ? SHARED.ARM_POSITIONS
-      : (Array.isArray(SHARED.ARM_POSES) ? SHARED.ARM_POSES : FALLBACK_ARM_POSITIONS);
-    return list.map(item => ({
-      key: optionKey(item),
-      pose: String(item && (item.pose || item.armPose) || ""),
-      label: String(item && (item.label || item.title || item.name) || optionKey(item))
-    })).filter(item => item.key);
+  function supportedLower(value) {
+    return typeof value === "string" && LOWER_KEYS.has(value) ? value : null;
   }
 
-  function legOptions() {
-    const list = Array.isArray(SHARED.LEG_POSITIONS) ? SHARED.LEG_POSITIONS
-      : (Array.isArray(SHARED.LOWER_POSES) ? SHARED.LOWER_POSES : FALLBACK_LEG_POSITIONS);
-    return list.map(item => ({
-      key: optionKey(item),
-      pose: String(item && (item.pose || item.lowerPose) || ""),
-      label: String(item && (item.title || item.label || item.name) || optionKey(item))
-    })).filter(item => item.key);
+  function supportedFull(value) {
+    return typeof value === "string" && value === ALL_FOURS.pose ? value : null;
   }
 
-  const ARMS = armOptions();
-  const LEGS = legOptions();
-  const ARM_KEYS = new Set(ARMS.map(item => item.key));
-  const LEG_KEYS = new Set(LEGS.map(item => item.key));
-
-  function supportedArm(value) {
-    return typeof value === "string" && ARM_KEYS.has(value) ? value : null;
+  // Tile captions come directly from the verified shared pose catalogue; the
+  // accessible name and tooltip also carry the exact game pose name and category.
+  function tileLabel(item) {
+    return item.label;
   }
 
-  function supportedLeg(value) {
-    return typeof value === "string" && LEG_KEYS.has(value) ? value : null;
+  function upperLabel(pose) {
+    return typeof SHARED.upperLabel === "function" ? SHARED.upperLabel(pose)
+      : ((UPPER.find(item => item.pose === pose) || {}).label || "None");
   }
 
-  function armLabel(key) {
-    const item = ARMS.find(option => option.key === key);
-    return item ? item.label : "None";
+  function lowerLabel(pose) {
+    return typeof SHARED.lowerLabel === "function" ? SHARED.lowerLabel(pose)
+      : ((LOWER.find(item => item.pose === pose) || {}).label || "None");
   }
 
-  function legLabel(key) {
-    const item = LEGS.find(option => option.key === key);
-    return item ? item.label : "None";
-  }
-
-  function parseLegacyPosition(positionId) {
-    if (typeof positionId !== "string" || !positionId) return null;
-    if (positionId === "allfours") return { mode: "allfours", armPosition: null, legPosition: null };
-    for (const leg of LEGS) {
-      const prefix = leg.key + "-";
-      if (positionId.startsWith(prefix)) {
-        const arm = supportedArm(positionId.slice(prefix.length));
-        if (arm) return { mode: "individual", armPosition: arm, legPosition: leg.key };
-      }
-    }
-    return null;
+  function fullLabel(pose) {
+    return typeof SHARED.fullLabel === "function" ? SHARED.fullLabel(pose)
+      : ALL_FOURS.label;
   }
 
   function reasonObject(raw) {
@@ -6135,14 +6098,16 @@
   function normaliseLastResult(raw) {
     if (!isObject(raw)) return null;
     const at = finiteNumber(raw.at);
-    const mode = raw.mode === "allfours" || raw.mode === "individual" ? raw.mode : null;
+    const hasPosition = ["upperPose", "lowerPose", "fullPose", "positionId",
+      "armPosition", "legPosition", "mode"].some(key => key in raw);
+    const state = hasPosition ? SHARED.sanitisePayload(raw) : null;
     return {
       ok: raw.ok === true,
       code: typeof raw.code === "string" ? raw.code : "",
       message: typeof raw.message === "string" ? raw.message : "",
-      mode,
-      armPosition: supportedArm(raw.armPosition),
-      legPosition: supportedLeg(raw.legPosition),
+      upperPose: state ? state.upperPose : supportedUpper(raw.upperPose),
+      lowerPose: state ? state.lowerPose : supportedLower(raw.lowerPose),
+      fullPose: state ? state.fullPose : supportedFull(raw.fullPose),
       lockEnabled: typeof raw.lockEnabled === "boolean" ? raw.lockEnabled
         : (typeof raw.locked === "boolean" ? raw.locked : null),
       at: at === null ? null : Math.round(at),
@@ -6161,40 +6126,57 @@
   }
 
   function normaliseAvailability(raw) {
-    const result = { arms: {}, legs: {}, allfours: { available: true, code: "", message: "" } };
+    const result = {
+      upper: {},
+      lower: {},
+      full: { [ALL_FOURS.pose]: { available: true, code: "", message: "" } },
+      categories: {
+        BodyUpper: { available: true, code: "", message: "" },
+        BodyLower: { available: true, code: "", message: "" },
+        BodyFull: { available: true, code: "", message: "" }
+      }
+    };
     if (!isObject(raw)) return result;
-    if (isObject(raw.arms) || isObject(raw.legs) || isObject(raw.allfours)) {
-      if (isObject(raw.arms)) {
-        for (const key of ARM_KEYS) {
-          if (key in raw.arms) result.arms[key] = normaliseAvailabilityEntry(raw.arms[key]);
-        }
+    if (isObject(raw.upper)) {
+      for (const item of UPPER) {
+        if (item.pose in raw.upper) result.upper[item.pose] = normaliseAvailabilityEntry(raw.upper[item.pose]);
       }
-      if (isObject(raw.legs)) {
-        for (const key of LEG_KEYS) {
-          if (key in raw.legs) result.legs[key] = normaliseAvailabilityEntry(raw.legs[key]);
-        }
-      }
-      if (raw.allfours !== undefined) result.allfours = normaliseAvailabilityEntry(raw.allfours);
-      return result;
     }
-    // Legacy flat availability from the old 25-position snapshot.
-    for (const [key, value] of Object.entries(raw)) {
-      if (key === "allfours") result.allfours = normaliseAvailabilityEntry(value);
-      else if (ARM_KEYS.has(key)) result.arms[key] = normaliseAvailabilityEntry(value);
-      else if (LEG_KEYS.has(key)) result.legs[key] = normaliseAvailabilityEntry(value);
-      else {
-        for (const leg of LEGS) {
-          const prefix = leg.key + "-";
-          if (key.startsWith(prefix)) {
-            const arm = supportedArm(key.slice(prefix.length));
-            if (arm) {
-              const entry = normaliseAvailabilityEntry(value);
-              if (!(arm in result.arms)) result.arms[arm] = entry;
-              if (!(leg.key in result.legs)) result.legs[leg.key] = entry;
-            }
-          }
+    if (isObject(raw.lower)) {
+      for (const item of LOWER) {
+        if (item.pose in raw.lower) result.lower[item.pose] = normaliseAvailabilityEntry(raw.lower[item.pose]);
+      }
+    }
+    if (isObject(raw.full) && ALL_FOURS.pose in raw.full) {
+      result.full[ALL_FOURS.pose] = normaliseAvailabilityEntry(raw.full[ALL_FOURS.pose]);
+    } else if (raw.full !== undefined) {
+      result.full[ALL_FOURS.pose] = normaliseAvailabilityEntry(raw.full);
+    }
+    if (isObject(raw.categories)) {
+      for (const category of ["BodyUpper", "BodyLower", "BodyFull"]) {
+        if (category in raw.categories) {
+          result.categories[category] = normaliseAvailabilityEntry(raw.categories[category]);
         }
       }
+    }
+    // Defensive compatibility when an older snapshot with arms/legs/allfours
+    // reaches the UI after an in-place update.
+    if (raw.upper === undefined && raw.arms !== undefined && isObject(raw.arms)) {
+      for (const [key, value] of Object.entries(raw.arms)) {
+        const pose = SHARED.isUpperPose(key) ? key
+          : (SHARED.LEGACY_UPPER_KEY_TO_POSE && SHARED.LEGACY_UPPER_KEY_TO_POSE[key]);
+        if (pose) result.upper[pose] = normaliseAvailabilityEntry(value);
+      }
+    }
+    if (raw.lower === undefined && raw.legs !== undefined && isObject(raw.legs)) {
+      for (const [key, value] of Object.entries(raw.legs)) {
+        const pose = SHARED.isLowerPose(key) ? key
+          : (SHARED.LEGACY_LOWER_KEY_TO_POSE && SHARED.LEGACY_LOWER_KEY_TO_POSE[key]);
+        if (pose) result.lower[pose] = normaliseAvailabilityEntry(value);
+      }
+    }
+    if (raw.full === undefined && raw.allfours !== undefined) {
+      result.full[ALL_FOURS.pose] = normaliseAvailabilityEntry(raw.allfours);
     }
     return result;
   }
@@ -6203,6 +6185,8 @@
     const base = {
       poseApi: fallback && typeof fallback.poseApi === "boolean" ? fallback.poseApi : null,
       availabilityApi: fallback && typeof fallback.availabilityApi === "boolean" ? fallback.availabilityApi : null,
+      categoryApi: fallback && typeof fallback.categoryApi === "boolean" ? fallback.categoryApi : null,
+      catalogueApi: fallback && typeof fallback.catalogueApi === "boolean" ? fallback.catalogueApi : null,
       syncApi: fallback && typeof fallback.syncApi === "boolean" ? fallback.syncApi : null,
       lockEnforcement: fallback && typeof fallback.lockEnforcement === "boolean" ? fallback.lockEnforcement : null,
       ready: fallback && typeof fallback.ready === "boolean" ? fallback.ready : null
@@ -6211,8 +6195,8 @@
     for (const key of Object.keys(base)) {
       if (typeof raw[key] === "boolean") base[key] = raw[key];
     }
-    if (base.ready === null && typeof raw.ready !== "boolean") {
-      if (base.poseApi === false || base.availabilityApi === false) base.ready = false;
+    if (base.ready === null) {
+      if (base.poseApi === false || base.availabilityApi === false || base.categoryApi === false) base.ready = false;
       else if (base.poseApi === true) base.ready = true;
     }
     if (base.ready === false && base.lockEnforcement === null) base.lockEnforcement = false;
@@ -6223,9 +6207,11 @@
     return {
       controlId: CONTROL_ID,
       revision: null,
-      mode: "individual",
-      armPosition: null,
-      legPosition: null,
+      upperPose: null,
+      lowerPose: null,
+      fullPose: null,
+      lastUpperPose: SHARED.DEFAULT_UPPER_POSE,
+      lastLowerPose: SHARED.DEFAULT_LOWER_POSE,
       lockEnabled: false,
       locked: false,
       lockState: "disabled",
@@ -6234,7 +6220,8 @@
       pose: { active: [], mapping: {} },
       availability: normaliseAvailability(null),
       capabilities: {
-        poseApi: null, availabilityApi: null, syncApi: null, lockEnforcement: null, ready: null
+        poseApi: null, availabilityApi: null, categoryApi: null, catalogueApi: null,
+        syncApi: null, lockEnforcement: null, ready: null
       },
       lastResult: null
     };
@@ -6247,23 +6234,31 @@
       : (isObject(raw.state) && raw.state.controlId ? raw.state : raw);
     if (source.controlId && source.controlId !== CONTROL_ID) return base;
 
-    const legacy = parseLegacyPosition(source.positionId);
-    let mode = source.mode === "allfours" || source.mode === "individual" ? source.mode : null;
-    if (!mode && legacy) mode = legacy.mode;
-    if (mode) base.mode = mode;
-    if (legacy) {
-      base.armPosition = legacy.armPosition;
-      base.legPosition = legacy.legPosition;
-    }
-    if (source.armPosition !== undefined) {
-      base.armPosition = source.armPosition === null ? null : (supportedArm(source.armPosition) || base.armPosition);
-    }
-    if (source.legPosition !== undefined) {
-      base.legPosition = source.legPosition === null ? null : (supportedLeg(source.legPosition) || base.legPosition);
-    }
-    if (base.mode === "allfours") {
-      base.armPosition = null;
-      base.legPosition = null;
+    const hasPosition = ["upperPose", "lowerPose", "fullPose", "positionId",
+      "armPosition", "legPosition", "mode"].some(key => key in source);
+    if (hasPosition) {
+      const hasCanonical = "upperPose" in source || "lowerPose" in source || "fullPose" in source;
+      const hasLegacy = ["positionId", "armPosition", "legPosition", "mode",
+        "lastArmPosition", "lastLegPosition"].some(key => key in source);
+      const unknownCanonical = hasCanonical && !hasLegacy &&
+        source.upperPose === null && source.lowerPose === null &&
+        (source.fullPose === null || source.fullPose === undefined);
+      if (unknownCanonical) {
+        // An unsupported live game mapping (for example Hogtied) is reported as
+        // no active selection, never converted into BaseUpper/BaseLower defaults.
+        base.upperPose = null;
+        base.lowerPose = null;
+        base.fullPose = null;
+        base.lastUpperPose = supportedUpper(source.lastUpperPose) || SHARED.DEFAULT_UPPER_POSE;
+        base.lastLowerPose = supportedLower(source.lastLowerPose) || SHARED.DEFAULT_LOWER_POSE;
+      } else {
+        const clean = SHARED.sanitisePayload(source);
+        base.upperPose = clean.fullPose ? null : clean.upperPose;
+        base.lowerPose = clean.fullPose ? null : clean.lowerPose;
+        base.fullPose = clean.fullPose || null;
+        base.lastUpperPose = clean.lastUpperPose;
+        base.lastLowerPose = clean.lastLowerPose;
+      }
     }
     const lockValue = typeof source.lockEnabled === "boolean" ? source.lockEnabled
       : (typeof source.locked === "boolean" ? source.locked : null);
@@ -6294,27 +6289,42 @@
     return base;
   }
 
-  // Original parametric silhouettes. Each tile shows an individual arm or leg
-  // option, or the combined All Fours full-body pose.
-  function armPath(arm) {
-    switch (arm) {
-      case "yoked": return '<path d="M28 22 L14 22 M36 22 L50 22"/>';
-      case "up": return '<path d="M28 22 C25 16 23 11 22 7 M36 22 C39 16 41 11 42 7"/>';
-      case "back": return '<path d="M28 22 C24 25 25 30 29 31 M36 22 C40 25 39 30 35 31"/>';
-      case "elbows": return '<path d="M28 22 L20 28 L27 34 M36 22 L44 28 L37 34"/>';
-      case "wrists": return '<path d="M28 22 L23 31 L28 38 M36 22 L41 31 L36 38"/>';
-      case "down":
-      default: return '<path d="M28 22 L22 36 M36 22 L42 36"/>';
+  // Original silhouettes matching the verified Bondage Club pose shapes. No
+  // Bondage Club image assets are copied.
+  function upperPath(pose) {
+    switch (pose) {
+      case "Yoked":
+        // Goalpost: upper arms out, elbows bent, hands raised beside head.
+        return '<path d="M28 22 L16 22 L16 10 M36 22 L48 22 L48 10"/>';
+      case "OverTheHead":
+        // Both arms arched up above the head with hands near the top.
+        return '<path d="M28 22 C25 16 23 11 24 5 L29 7 M36 22 C39 16 41 11 40 5 L35 7"/>';
+      case "BackBoxTie":
+        // Upper arms at the sides, forearms bent behind the back.
+        return '<path d="M28 22 L21 31 L27 34 M36 22 L43 31 L37 34"/>';
+      case "BackElbowTouch":
+        // Elbows drawn together behind the back with arms folded close.
+        return '<path d="M28 22 L24 29 L30 30 M36 22 L40 29 L34 30"/><path d="M30 30 L34 30" opacity=".7"/>';
+      case "BackCuffs":
+        // Elbows bent, wrists brought together and cuffed behind the lower back.
+        return '<path d="M28 22 L21 29 L28 35 M36 22 L43 29 L36 35"/><path d="M28 35 L36 35"/><circle cx="32" cy="35" r="2.4" fill="#ffd9ec" stroke="none"/>';
+      case "BaseUpper":
+      default:
+        return '<path d="M28 22 L22 36 M36 22 L42 36"/>';
     }
   }
 
-  function lowerPath(lower) {
-    switch (lower) {
-      case "closed": return '<path d="M30 38 L29 56 M34 38 L35 56"/>';
-      case "kneel": return '<path d="M28 38 L25 48 L19 54 M36 38 L39 48 L45 54"/>';
-      case "kneelspread": return '<path d="M28 38 L17 48 L9 51 M36 38 L47 48 L55 51"/>';
-      case "stand":
-      default: return '<path d="M28 38 L26 57 M36 38 L38 57"/>';
+  function lowerPath(pose) {
+    switch (pose) {
+      case "LegsClosed":
+        return '<path d="M30 38 L30 57 M34 38 L34 57"/>';
+      case "Kneel":
+        return '<path d="M30 38 L28 49 L24 55 M34 38 L36 49 L40 55"/>';
+      case "KneelingSpread":
+        return '<path d="M28 38 L17 48 L9 51 M36 38 L47 48 L55 51"/>';
+      case "BaseLower":
+      default:
+        return '<path d="M30 38 L26 57 M34 38 L38 57"/>';
     }
   }
 
@@ -6325,16 +6335,16 @@
     return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
   }
 
-  function svgForArm(arm) {
+  function svgForUpper(pose) {
     return svgUri('<circle cx="32" cy="12" r="5" fill="#ffd9ec" stroke="none"/>' +
-      '<path d="M32 22 L32 38"/>' + armPath(arm) +
+      '<path d="M32 22 L32 38"/>' + upperPath(pose) +
       '<path d="M30 38 L29 56 M34 38 L35 56" opacity=".35"/>');
   }
 
-  function svgForLeg(leg) {
+  function svgForLower(pose) {
     return svgUri('<circle cx="32" cy="12" r="5" fill="#ffd9ec" stroke="none" opacity=".45"/>' +
       '<path d="M32 22 L32 38" opacity=".35"/>' +
-      '<path d="M28 22 L22 36 M36 22 L42 36" opacity=".35"/>' + lowerPath(leg));
+      '<path d="M28 22 L22 36 M36 22 L42 36" opacity=".35"/>' + lowerPath(pose));
   }
 
   function svgForAllFours() {
@@ -6348,8 +6358,8 @@
   ROOT.PuppetClientControlPanel.registerControl({
     id: CONTROL_ID,
     title: "Position Controller",
-    description: "Choose independent arm and leg positions, All Fours and Position Lock.",
-    keywords: ["position", "pose", "stance", "kneel", "stand", "arms", "legs", "all fours", "lock", "position lock"],
+    description: "Choose Upper Body, Lower Body and Full Body All Fours poses, or lock the Puppet's position.",
+    keywords: ["position", "pose", "stance", "kneel", "stand", "upper body", "lower body", "arms", "legs", "all fours", "lock", "position lock"],
 
     mount(context, workspace) {
       let selectedId = null;
@@ -6382,8 +6392,8 @@
         .pos-board{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(92px,.8fr);gap:8px;align-items:start;min-width:0}
         .pos-col{display:grid;gap:6px;align-content:start;min-width:0;padding:8px;background:var(--pc-surface-1);border:1px solid var(--pc-border);border-radius:var(--pc-radius-md)}
         .pos-col-title{font-size:9.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--pc-text-3);margin:0;line-height:1.2}
-        .pos-arm-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;min-width:0}
-        .pos-leg-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;min-width:0}
+        .pos-upper-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;min-width:0}
+        .pos-lower-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;min-width:0}
         .pos-allfours-col{grid-template-rows:auto 1fr;border-color:var(--pc-border-accent);background:var(--pc-surface-2)}
         .pc-position-tile{position:relative;display:grid;grid-template-rows:minmax(0,1fr) auto;align-items:center;justify-items:center;gap:3px;aspect-ratio:1/1;min-width:0;padding:6px 4px 5px;background:var(--pc-surface-2);color:var(--pc-text);border:1px solid var(--pc-border);border-radius:8px;cursor:pointer;font:inherit;transition:background var(--pc-ease),border-color var(--pc-ease),box-shadow var(--pc-ease),opacity var(--pc-ease)}
         .pc-position-tile:hover:not(:disabled){background:var(--pc-surface-3);border-color:var(--pc-border-accent)}
@@ -6438,18 +6448,18 @@
       const modeChip = make("span", "pos-summary-chip pos-mode-chip");
       const modeValueEl = make("span", "pos-chip-value pos-mode-value", "Waiting");
       modeChip.append(make("span", "", "Mode"), modeValueEl);
-      const armChip = make("span", "pos-summary-chip pos-arm-chip");
-      const armValueEl = make("span", "pos-chip-value pos-arm-value", "None");
-      armChip.append(make("span", "", "Arms"), armValueEl);
-      const legChip = make("span", "pos-summary-chip pos-leg-chip");
-      const legValueEl = make("span", "pos-chip-value pos-leg-value", "None");
-      legChip.append(make("span", "", "Legs"), legValueEl);
+      const upperChip = make("span", "pos-summary-chip pos-upper-chip");
+      const upperValueEl = make("span", "pos-chip-value pos-upper-value", "None");
+      upperChip.append(make("span", "", "Upper"), upperValueEl);
+      const lowerChip = make("span", "pos-summary-chip pos-lower-chip");
+      const lowerValueEl = make("span", "pos-chip-value pos-lower-value", "None");
+      lowerChip.append(make("span", "", "Lower"), lowerValueEl);
       const lockPill = make("span", "pc-pill pc-pill--muted pos-lock-pill", "Position Lock OFF");
       const pendingPill = make("span", "pc-pill pc-pill--muted pos-pending-pill", "Waiting");
       const connectionChip = make("span", "pos-summary-chip pos-connection-chip");
       const connectionValueEl = make("span", "pos-chip-value pos-connection-value", "No Puppet");
       connectionChip.append(make("span", "", "Connection"), connectionValueEl);
-      summaryBar.append(modeChip, armChip, legChip, lockPill, pendingPill, connectionChip);
+      summaryBar.append(modeChip, upperChip, lowerChip, lockPill, pendingPill, connectionChip);
 
       const reasonNotice = make("div", "pc-notice pc-notice--warning pos-reason-notice", "");
       reasonNotice.hidden = true;
@@ -6459,20 +6469,23 @@
       const tileEntries = new Map();
       let allFoursEntry = null;
 
-      function buildOptionTile(kind, item, iconSrc, fallbackText) {
+      function buildOptionTile(kind, item) {
+        const isUpper = kind === "upper";
         const tile = make("button", "pc-position-tile pos-tile");
         tile.type = "button";
-        if (kind === "arm") tile.setAttribute("data-arm-position", item.key);
-        else tile.setAttribute("data-leg-position", item.key);
-        tile.setAttribute("aria-label", (kind === "arm" ? "Arm: " : "Leg: ") + item.label);
+        if (isUpper) tile.setAttribute("data-upper-pose", item.pose);
+        else tile.setAttribute("data-lower-pose", item.pose);
+        tile.setAttribute("aria-label", (isUpper ? "Upper body: " : "Lower body: ") +
+          item.pose + " — " + item.label);
         tile.setAttribute("aria-pressed", "false");
-        tile.title = item.label;
+        tile.title = item.tooltip || item.label;
         const icon = make("img", "pc-position-icon");
         icon.setAttribute("alt", "");
         icon.setAttribute("aria-hidden", "true");
-        const fallback = make("span", "pc-position-fallback", fallbackText);
+        const fallback = make("span", "pc-position-fallback", tileLabel(item).slice(0, 10));
         fallback.setAttribute("aria-hidden", "true");
         fallback.hidden = true;
+        const iconSrc = isUpper ? svgForUpper(item.pose) : svgForLower(item.pose);
         icon.setAttribute("src", iconSrc);
         icon.src = iconSrc;
         icon.addEventListener("error", () => {
@@ -6480,40 +6493,40 @@
           icon.setAttribute("data-fallback", "true");
           fallback.hidden = false;
         });
-        const labelEl = make("span", "pos-tile-label", item.label);
+        const labelEl = make("span", "pos-tile-label", tileLabel(item));
         tile.append(icon, fallback, labelEl);
         tile.addEventListener("click", () => {
           if (destroyed) return;
-          if (kind === "arm") requestArm(item.key);
-          else requestLeg(item.key);
+          if (isUpper) requestUpper(item.pose);
+          else requestLower(item.pose);
         });
-        tileEntries.set(kind + ":" + item.key, { tile, icon, fallback, labelEl, kind, item });
+        tileEntries.set(kind + ":" + item.pose, { tile, icon, fallback, labelEl, kind, item });
         return tile;
       }
 
-      const armCol = make("section", "pos-col pos-arm-col");
-      armCol.setAttribute("aria-label", "Arm and hand positions");
-      armCol.appendChild(make("h3", "pos-col-title", "Arms / Hands"));
-      const armGrid = make("div", "pos-arm-grid");
-      for (const item of ARMS) armGrid.appendChild(buildOptionTile("arm", item, svgForArm(item.key), item.label.slice(0, 10)));
-      armCol.appendChild(armGrid);
+      const upperCol = make("section", "pos-col pos-upper-col");
+      upperCol.setAttribute("aria-label", "Upper body poses");
+      upperCol.appendChild(make("h3", "pos-col-title", "Upper Body"));
+      const upperGrid = make("div", "pos-upper-grid");
+      for (const item of UPPER) upperGrid.appendChild(buildOptionTile("upper", item));
+      upperCol.appendChild(upperGrid);
 
-      const legCol = make("section", "pos-col pos-leg-col");
-      legCol.setAttribute("aria-label", "Leg positions");
-      legCol.appendChild(make("h3", "pos-col-title", "Legs"));
-      const legGrid = make("div", "pos-leg-grid");
-      for (const item of LEGS) legGrid.appendChild(buildOptionTile("leg", item, svgForLeg(item.key), item.label.slice(0, 10)));
-      legCol.appendChild(legGrid);
+      const lowerCol = make("section", "pos-col pos-lower-col");
+      lowerCol.setAttribute("aria-label", "Lower body poses");
+      lowerCol.appendChild(make("h3", "pos-col-title", "Lower Body"));
+      const lowerGrid = make("div", "pos-lower-grid");
+      for (const item of LOWER) lowerGrid.appendChild(buildOptionTile("lower", item));
+      lowerCol.appendChild(lowerGrid);
 
       const allCol = make("section", "pos-col pos-allfours-col");
-      allCol.setAttribute("aria-label", "Combined position");
+      allCol.setAttribute("aria-label", "Combined full-body pose");
       allCol.appendChild(make("h3", "pos-col-title", "Full Body"));
       const allTile = make("button", "pc-position-tile pos-tile pos-allfours");
       allTile.type = "button";
-      allTile.setAttribute("data-all-fours", "true");
+      allTile.setAttribute("data-full-pose", ALL_FOURS.pose);
       allTile.setAttribute("aria-label", "All Fours");
       allTile.setAttribute("aria-pressed", "false");
-      allTile.title = "All Fours";
+      allTile.title = ALL_FOURS.tooltip || "All Fours";
       const allIcon = make("img", "pc-position-icon");
       allIcon.setAttribute("alt", "");
       allIcon.setAttribute("aria-hidden", "true");
@@ -6528,14 +6541,14 @@
         allIcon.setAttribute("data-fallback", "true");
         allFallback.hidden = false;
       });
-      const allLabel = make("span", "pos-tile-label", "All Fours");
+      const allLabel = make("span", "pos-tile-label", ALL_FOURS.label);
       allTile.append(allIcon, allFallback, allLabel);
       allTile.addEventListener("click", () => {
         if (!destroyed) requestAllFours();
       });
       allFoursEntry = { tile: allTile, icon: allIcon, fallback: allFallback, labelEl: allLabel };
       allCol.appendChild(allTile);
-      board.append(armCol, legCol, allCol);
+      board.append(upperCol, lowerCol, allCol);
 
       const lockRow = make("label", "pos-lock-row");
       const lockCopy = make("span", "pos-lock-copy");
@@ -6609,34 +6622,51 @@
       function capabilityBlocked() {
         return confirmed.capabilities.ready === false ||
           confirmed.capabilities.poseApi === false ||
-          confirmed.capabilities.availabilityApi === false;
+          confirmed.capabilities.availabilityApi === false ||
+          confirmed.capabilities.categoryApi === false;
       }
 
       function lockCapabilityBlocked() {
         return capabilityBlocked() || confirmed.capabilities.lockEnforcement === false;
       }
 
-      function armUnavailable(key) {
-        const entry = confirmed.availability && confirmed.availability.arms
-          ? confirmed.availability.arms[key] : null;
+      function upperUnavailable(pose) {
+        const categories = confirmed.availability && confirmed.availability.categories;
+        const category = categories && categories.BodyUpper;
+        if (category && category.available === false) return category;
+        const entry = confirmed.availability && confirmed.availability.upper
+          ? confirmed.availability.upper[pose] : null;
         return entry && entry.available === false ? entry : null;
       }
 
-      function legUnavailable(key) {
-        const entry = confirmed.availability && confirmed.availability.legs
-          ? confirmed.availability.legs[key] : null;
+      function lowerUnavailable(pose) {
+        const categories = confirmed.availability && confirmed.availability.categories;
+        const category = categories && categories.BodyLower;
+        if (category && category.available === false) return category;
+        const entry = confirmed.availability && confirmed.availability.lower
+          ? confirmed.availability.lower[pose] : null;
         return entry && entry.available === false ? entry : null;
       }
 
       function allFoursUnavailable() {
-        const entry = confirmed.availability && confirmed.availability.allfours;
+        const categories = confirmed.availability && confirmed.availability.categories;
+        const category = categories && categories.BodyFull;
+        if (category && category.available === false) return category;
+        const entry = confirmed.availability && confirmed.availability.full
+          ? confirmed.availability.full[ALL_FOURS.pose] : null;
         return entry && entry.available === false ? entry : null;
       }
 
       function currentTargetUnavailable() {
-        if (confirmed.mode === "allfours") return allFoursUnavailable();
-        if (confirmed.armPosition && armUnavailable(confirmed.armPosition)) return armUnavailable(confirmed.armPosition);
-        if (confirmed.legPosition && legUnavailable(confirmed.legPosition)) return legUnavailable(confirmed.legPosition);
+        if (confirmed.fullPose) return allFoursUnavailable();
+        if (confirmed.upperPose) {
+          const upper = upperUnavailable(confirmed.upperPose);
+          if (upper) return upper;
+        }
+        if (confirmed.lowerPose) {
+          const lower = lowerUnavailable(confirmed.lowerPose);
+          if (lower) return lower;
+        }
         return null;
       }
 
@@ -6701,9 +6731,9 @@
       }
 
       function currentPositionText(snapshot) {
-        if (snapshot.mode === "allfours") return "All Fours";
-        if (snapshot.mode === "individual" && snapshot.armPosition && snapshot.legPosition) {
-          return armLabel(snapshot.armPosition) + " · " + legLabel(snapshot.legPosition);
+        if (snapshot.fullPose) return fullLabel(snapshot.fullPose);
+        if (snapshot.upperPose && snapshot.lowerPose) {
+          return upperLabel(snapshot.upperPose) + " · " + lowerLabel(snapshot.lowerPose);
         }
         return "";
       }
@@ -6711,10 +6741,14 @@
       function pendingTargetText(op) {
         if (!op) return "";
         if (op.kind === "lock") return "Position Lock " + (op.lockEnabled ? "ON" : "OFF");
-        if (op.kind === "allfours") return "All Fours";
-        if (op.kind === "arm") return "Arm: " + armLabel(op.armPosition);
-        if (op.kind === "leg") return "Leg: " + legLabel(op.legPosition);
+        if (op.kind === "full") return "All Fours";
+        if (op.kind === "upper") return "Upper Body: " + upperLabel(op.upperPose);
+        if (op.kind === "lower") return "Lower Body: " + lowerLabel(op.lowerPose);
         return "Position";
+      }
+
+      function failedFor(kind, pose) {
+        return failedTarget && failedTarget.kind === kind && failedTarget.pose === pose;
       }
 
       function render() {
@@ -6739,13 +6773,15 @@
         const confirmedPosText = currentPositionText(confirmed);
         modeValueEl.textContent = !remoteKnown || getLoading
           ? "Waiting"
-          : (confirmed.mode === "allfours" ? "All Fours" : "Individual");
-        armValueEl.textContent = confirmed.mode === "allfours"
+          : (confirmed.fullPose ? "All Fours"
+            : ((!confirmed.upperPose && !confirmed.lowerPose && confirmed.available === false)
+              ? "Unknown" : "Individual"));
+        upperValueEl.textContent = confirmed.fullPose
           ? "Cleared"
-          : (confirmed.armPosition ? armLabel(confirmed.armPosition) : (!remoteKnown ? "Waiting" : "None"));
-        legValueEl.textContent = confirmed.mode === "allfours"
+          : (confirmed.upperPose ? upperLabel(confirmed.upperPose) : (!remoteKnown ? "Waiting" : "None"));
+        lowerValueEl.textContent = confirmed.fullPose
           ? "Cleared"
-          : (confirmed.legPosition ? legLabel(confirmed.legPosition) : (!remoteKnown ? "Waiting" : "None"));
+          : (confirmed.lowerPose ? lowerLabel(confirmed.lowerPose) : (!remoteKnown ? "Waiting" : "None"));
         connectionValueEl.textContent = !selectedId ? "No Puppet selected"
           : !selectedBonded ? "Puppet disconnected"
           : connectionState === "connected" ? "Connected"
@@ -6805,6 +6841,11 @@
           reasonNotice.hidden = false;
           reasonNotice.className = "pc-notice pc-notice--error pos-reason-notice";
           reasonNotice.textContent = "Position Controller is unavailable: the Puppet's game pose API could not be verified.";
+        } else if (confirmed.available === false && confirmed.reason) {
+          reasonNotice.hidden = false;
+          reasonNotice.className = "pc-notice pc-notice--warning pos-reason-notice";
+          reasonNotice.textContent = "Position state unavailable: " +
+            reasonText(confirmed.reason, "the Puppet's current game pose is not supported.");
         } else {
           reasonNotice.hidden = true;
           reasonNotice.textContent = "";
@@ -6815,7 +6856,9 @@
         lockToggle.checked = confirmed.lockEnabled === true;
         if (cannotCommand || !remoteKnown) lockToggle.disabled = true;
         else if (confirmed.lockEnabled) lockToggle.disabled = false;
-        else lockToggle.disabled = lockBlocked || !!unavailableTarget;
+        else lockToggle.disabled = lockBlocked || !!unavailableTarget ||
+          confirmed.available === false ||
+          (!confirmed.fullPose && (!confirmed.upperPose || !confirmed.lowerPose));
         lockStateEl.textContent = confirmed.lockEnabled
           ? (confirmed.lockState === "active" ? "ON — locked" : "ON — " + lockStateText(confirmed))
           : "OFF";
@@ -6824,17 +6867,17 @@
         lockStatus.setAttribute("data-tone", lockView.tone || "");
 
         // Option tiles.
-        const pendingArm = pending && !pending.timedOut && pending.kind === "arm" ? pending.armPosition : null;
-        const pendingLeg = pending && !pending.timedOut && pending.kind === "leg" ? pending.legPosition : null;
-        const pendingAll = pending && !pending.timedOut && pending.kind === "allfours";
+        const pendingUpper = pending && !pending.timedOut && pending.kind === "upper" ? pending.upperPose : null;
+        const pendingLower = pending && !pending.timedOut && pending.kind === "lower" ? pending.lowerPose : null;
+        const pendingAll = pending && !pending.timedOut && pending.kind === "full" ? pending.fullPose : null;
         for (const entry of tileEntries.values()) {
-          const key = entry.item.key;
-          const isArm = entry.kind === "arm";
-          const unavailable = isArm ? armUnavailable(key) : legUnavailable(key);
-          const selected = remoteKnown && !capsBlocked && confirmed.mode === "individual" &&
-            (isArm ? confirmed.armPosition === key : confirmed.legPosition === key);
-          const pendingTile = isArm ? pendingArm === key : pendingLeg === key;
-          const failed = failedTarget && failedTarget.kind === entry.kind && failedTarget.key === key;
+          const isUpper = entry.kind === "upper";
+          const pose = entry.item.pose;
+          const unavailable = isUpper ? upperUnavailable(pose) : lowerUnavailable(pose);
+          const selected = remoteKnown && !capsBlocked && !confirmed.fullPose &&
+            (isUpper ? confirmed.upperPose === pose : confirmed.lowerPose === pose);
+          const pendingTile = isUpper ? pendingUpper === pose : pendingLower === pose;
+          const failed = failedFor(entry.kind, pose);
           const classes = ["pc-position-tile", "pos-tile"];
           if (selected) classes.push("pc-position-tile--selected", "pos-tile--selected");
           if (pendingTile) classes.push("pc-position-tile--pending", "pos-tile--pending");
@@ -6843,16 +6886,16 @@
           entry.tile.className = classes.join(" ");
           entry.tile.setAttribute("aria-pressed", selected ? "true" : "false");
           entry.tile.disabled = cannotCommand || capsBlocked || !!unavailable;
-          let title = entry.item.label;
+          let title = entry.item.tooltip || entry.item.label;
           if (unavailable) title += " — " + (unavailable.message || "This position is unavailable with the Puppet's current restraints.");
           else if (pendingTile) title += " — awaiting Puppet confirmation";
           else if (selected) title += " — currently active";
           entry.tile.title = title;
         }
 
-        const allSelected = remoteKnown && !capsBlocked && confirmed.mode === "allfours";
+        const allSelected = remoteKnown && !capsBlocked && confirmed.fullPose === ALL_FOURS.pose;
         const allUnavailable = allFoursUnavailable();
-        const allFailed = failedTarget && failedTarget.kind === "allfours";
+        const allFailed = failedFor("full", ALL_FOURS.pose);
         const allClasses = ["pc-position-tile", "pos-tile", "pos-allfours"];
         if (allSelected) allClasses.push("pc-position-tile--selected", "pos-tile--selected");
         if (pendingAll) allClasses.push("pc-position-tile--pending", "pos-tile--pending");
@@ -6861,7 +6904,7 @@
         allFoursEntry.tile.className = allClasses.join(" ");
         allFoursEntry.tile.setAttribute("aria-pressed", allSelected ? "true" : "false");
         allFoursEntry.tile.disabled = cannotCommand || capsBlocked || !!allUnavailable;
-        let allTitle = "All Fours";
+        let allTitle = ALL_FOURS.tooltip || "All Fours";
         if (allUnavailable) allTitle += " — " + (allUnavailable.message || "All Fours is unavailable with the Puppet's current restraints.");
         else if (pendingAll) allTitle += " — awaiting Puppet confirmation";
         else if (allSelected) allTitle += " — currently active";
@@ -6902,21 +6945,21 @@
             kind,
             requestId: String(requestId),
             peerId: String(peer.id),
-            armPosition: payload.armPosition,
-            legPosition: payload.legPosition,
-            mode: payload.mode,
+            upperPose: payload.upperPose,
+            lowerPose: payload.lowerPose,
+            fullPose: payload.fullPose,
             lockEnabled: payload.lockEnabled,
             timedOut: false,
             ...(extra || {})
           });
           if (kind === "lock") {
             setAction((payload.lockEnabled ? "Enabling Position Lock" : "Disabling Position Lock") + " — Awaiting Puppet Confirmation…", "warn");
-          } else if (kind === "allfours") {
+          } else if (kind === "full") {
             setAction("Setting All Fours — Awaiting Puppet Confirmation…", "warn");
-          } else if (kind === "arm") {
-            setAction((confirmed.lockEnabled ? "Updating Locked Arm" : "Updating Arm") + " — Awaiting Puppet Confirmation…", "warn");
-          } else if (kind === "leg") {
-            setAction((confirmed.lockEnabled ? "Updating Locked Legs" : "Updating Legs") + " — Awaiting Puppet Confirmation…", "warn");
+          } else if (kind === "upper") {
+            setAction((confirmed.lockEnabled ? "Updating Locked Upper Body" : "Updating Upper Body") + " — Awaiting Puppet Confirmation…", "warn");
+          } else if (kind === "lower") {
+            setAction((confirmed.lockEnabled ? "Updating Locked Lower Body" : "Updating Lower Body") + " — Awaiting Puppet Confirmation…", "warn");
           } else {
             setAction("Sending Position — Awaiting Puppet Confirmation…", "warn");
           }
@@ -6950,54 +6993,52 @@
         return true;
       }
 
-      function requestArm(key) {
+      function requestUpper(pose) {
         if (destroyed) return false;
-        const arm = supportedArm(key);
-        if (!arm) {
-          setAction("Unsupported arm position. No command was sent.", "error");
+        const upper = supportedUpper(pose);
+        if (!upper) {
+          setAction("Unsupported Upper Body pose. No command was sent.", "error");
           render();
           return false;
         }
-        if (!peerReadyForCommand("The Puppet is disconnected. No arm position was sent.")) return false;
-        const unavailable = armUnavailable(arm);
+        if (!peerReadyForCommand("The Puppet is disconnected. No Upper Body pose was sent.")) return false;
+        const unavailable = upperUnavailable(upper);
         if (unavailable) {
-          setAction(unavailable.message || "This arm position is unavailable with the Puppet's current restraints.", "error");
+          setAction(unavailable.message || "This Upper Body pose is unavailable with the Puppet's current restraints.", "error");
           render();
           return false;
         }
-        if (confirmed.mode === "individual" && confirmed.armPosition === arm) {
-          setAction("Arm position already active: " + armLabel(arm) + ".", "ok");
+        if (!confirmed.fullPose && confirmed.upperPose === upper) {
+          setAction("Upper Body pose already active: " + upperLabel(upper) + ".", "ok");
           render();
           return false;
         }
-        const payload = { armPosition: arm, lockEnabled: confirmed.lockEnabled === true };
-        if (confirmed.mode === "allfours") payload.mode = "individual";
-        return sendSet("arm", payload, { armPosition: arm });
+        const payload = { upperPose: upper, lockEnabled: confirmed.lockEnabled === true };
+        return sendSet("upper", payload, { upperPose: upper });
       }
 
-      function requestLeg(key) {
+      function requestLower(pose) {
         if (destroyed) return false;
-        const leg = supportedLeg(key);
-        if (!leg) {
-          setAction("Unsupported leg position. No command was sent.", "error");
+        const lower = supportedLower(pose);
+        if (!lower) {
+          setAction("Unsupported Lower Body pose. No command was sent.", "error");
           render();
           return false;
         }
-        if (!peerReadyForCommand("The Puppet is disconnected. No leg position was sent.")) return false;
-        const unavailable = legUnavailable(leg);
+        if (!peerReadyForCommand("The Puppet is disconnected. No Lower Body pose was sent.")) return false;
+        const unavailable = lowerUnavailable(lower);
         if (unavailable) {
-          setAction(unavailable.message || "This leg position is unavailable with the Puppet's current restraints.", "error");
+          setAction(unavailable.message || "This Lower Body pose is unavailable with the Puppet's current restraints.", "error");
           render();
           return false;
         }
-        if (confirmed.mode === "individual" && confirmed.legPosition === leg) {
-          setAction("Leg position already active: " + legLabel(leg) + ".", "ok");
+        if (!confirmed.fullPose && confirmed.lowerPose === lower) {
+          setAction("Lower Body pose already active: " + lowerLabel(lower) + ".", "ok");
           render();
           return false;
         }
-        const payload = { legPosition: leg, lockEnabled: confirmed.lockEnabled === true };
-        if (confirmed.mode === "allfours") payload.mode = "individual";
-        return sendSet("leg", payload, { legPosition: leg });
+        const payload = { lowerPose: lower, lockEnabled: confirmed.lockEnabled === true };
+        return sendSet("lower", payload, { lowerPose: lower });
       }
 
       function requestAllFours() {
@@ -7009,12 +7050,12 @@
           render();
           return false;
         }
-        if (confirmed.mode === "allfours") {
+        if (confirmed.fullPose === ALL_FOURS.pose) {
           setAction("All Fours already active.", "ok");
           render();
           return false;
         }
-        return sendSet("allfours", { mode: "allfours", lockEnabled: confirmed.lockEnabled === true }, { mode: "allfours" });
+        return sendSet("full", { fullPose: ALL_FOURS.pose, lockEnabled: confirmed.lockEnabled === true }, { fullPose: ALL_FOURS.pose });
       }
 
       function requestLock(nextEnabled) {
@@ -7027,6 +7068,13 @@
         }
         if (nextEnabled && lockCapabilityBlocked()) {
           setAction("Position Lock cannot be enforced: the Puppet's game API or hook API is unavailable or unverified.", "error");
+          render();
+          return false;
+        }
+        if (nextEnabled && (confirmed.available === false ||
+            (!confirmed.fullPose && (!confirmed.upperPose || !confirmed.lowerPose)))) {
+          setAction(reasonText(confirmed.reason,
+            "The Puppet's current position is not supported and cannot be locked."), "error");
           render();
           return false;
         }
@@ -7095,7 +7143,11 @@
           return;
         }
         if (message.status === "unsupported") {
-          confirmed.capabilities = { ...confirmed.capabilities, poseApi: false, availabilityApi: false, lockEnforcement: false, ready: false };
+          confirmed.capabilities = {
+            ...confirmed.capabilities,
+            poseApi: false, availabilityApi: false, categoryApi: false, catalogueApi: false,
+            lockEnforcement: false, ready: false
+          };
           setAction("This Puppet's client does not support the Position Controller yet. Update Puppet Client on the Puppet's account.", "error");
           render();
           return;
@@ -7124,9 +7176,9 @@
           const reason = messageError(message);
           if (op.kind === "lock") setAction("Position Lock was rejected: " + reason, "error");
           else setAction("The position update was rejected: " + reason, "error");
-          failedTarget = op.kind === "arm" ? { kind: "arm", key: op.armPosition }
-            : op.kind === "leg" ? { kind: "leg", key: op.legPosition }
-            : op.kind === "allfours" ? { kind: "allfours" }
+          failedTarget = op.kind === "upper" ? { kind: "upper", pose: op.upperPose }
+            : op.kind === "lower" ? { kind: "lower", pose: op.lowerPose }
+            : op.kind === "full" ? { kind: "full", pose: op.fullPose }
             : null;
           render();
           return;
@@ -7173,11 +7225,11 @@
 
       function payloadHasState(payload) {
         if (!isObject(payload)) return false;
+        if (SHARED.isUpperPose(payload.upperPose) || SHARED.isLowerPose(payload.lowerPose) ||
+            SHARED.isFullPose(payload.fullPose)) return true;
         if (payload.mode === "individual" || payload.mode === "allfours") return true;
-        if (typeof payload.armPosition === "string" && supportedArm(payload.armPosition)) return true;
-        if (typeof payload.legPosition === "string" && supportedLeg(payload.legPosition)) return true;
-        if (typeof payload.positionId === "string") return !!parseLegacyPosition(payload.positionId);
-        return false;
+        if (typeof payload.armPosition === "string" || typeof payload.legPosition === "string") return true;
+        return typeof payload.positionId === "string" && !!SHARED.isSupportedPosition(payload.positionId);
       }
 
       function readControlRecord(peer) {
@@ -7192,13 +7244,14 @@
         const payload = isObject(record.payload) ? record.payload : null;
         if (confirmedStatus && payloadHasState(payload) &&
             (remoteKnown === false || confirmed.revision === null || rev === null || rev >= confirmed.revision)) {
+          const lock = payload.lockEnabled === true || payload.locked === true;
           const snapshot = {
             ...payload,
             controlId: CONTROL_ID,
             revision: rev === null ? confirmed.revision : Math.round(rev),
-            lockEnabled: payload.lockEnabled === true || payload.locked === true,
-            locked: payload.lockEnabled === true || payload.locked === true,
-            lockState: (payload.lockEnabled === true || payload.locked === true) ? "active" : "disabled",
+            lockEnabled: lock,
+            locked: lock,
+            lockState: lock ? "active" : "disabled",
             available: true,
             reason: null,
             pose: confirmed.pose,

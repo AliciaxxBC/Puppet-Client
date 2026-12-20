@@ -252,14 +252,20 @@ test("shared control-state module classifies every existing command and validate
     lockEnabled: true, permissionMode: "none", timer: { enabled: false }
   }, "set"), true);
   assert.equal(Controls.effectiveEnabled("position-controller", {
-    mode: "individual", armPosition: "down", legPosition: "stand", lockEnabled: false
+    upperPose: "Yoked", lowerPose: "Kneel", fullPose: null, lockEnabled: false
   }, "set"), false, "unlocked one-shot position selections must not replay on reload");
   assert.equal(Controls.effectiveEnabled("position-controller", {
-    mode: "individual", armPosition: "down", legPosition: "stand", lockEnabled: true
-  }, "set"), true);
+    upperPose: "Yoked", lowerPose: "Kneel", fullPose: null, lockEnabled: true
+  }, "set"), true, "locked individual upper/lower pose must restore");
   assert.equal(Controls.effectiveEnabled("position-controller", {
-    mode: "allfours", armPosition: null, legPosition: null, lockEnabled: true
-  }, "clear"), false);
+    upperPose: null, lowerPose: null, fullPose: "AllFours", lockEnabled: false
+  }, "set"), false, "unlocked Full Pose must not replay on reload");
+  assert.equal(Controls.effectiveEnabled("position-controller", {
+    upperPose: null, lowerPose: null, fullPose: "AllFours", lockEnabled: true
+  }, "set"), true, "locked Full Pose must restore");
+  assert.equal(Controls.effectiveEnabled("position-controller", {
+    upperPose: null, lowerPose: null, fullPose: "AllFours", lockEnabled: true
+  }, "clear"), false, "clear is never effective even for a locked Full Pose");
 
   // Sub side needs an active parent bond id.
   assert.equal(Controls.imposedRelationshipFor(store, "2", "1").ok, false);

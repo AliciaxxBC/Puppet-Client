@@ -1,8 +1,9 @@
 "use strict";
 
-// UI tests for the compact Position Controller workspace using a fake DOM and
-// fake control-panel context: independent arm/leg columns, All Fours, confirmed
-// only state, pending/error/disconnected feedback, Position Lock and cleanup.
+// UI tests for the compact category-accurate Position Controller workspace
+// using a fake DOM and fake control-panel context: BodyUpper/BodyLower columns,
+// combined BodyFull All Fours, confirmed-only state, corrected icon mappings,
+// pending/error/disconnected feedback, Position Lock and cleanup.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -31,6 +32,13 @@ function textOf(node) {
 
 function hasClass(node, name) {
   return String(node.className || "").split(/\s+/).includes(name);
+}
+
+function decodeSvg(src) {
+  const value = String(src || "");
+  const match = /^data:image\/svg\+xml(?:;charset=utf-8)?,(.*)$/s.exec(value);
+  if (!match) return "";
+  try { return decodeURIComponent(match[1]); } catch { return match[1]; }
 }
 
 class FakeElement {
@@ -145,7 +153,7 @@ function createHarness(options = {}) {
   let statusHandler = null;
   let control = null;
   let selected = options.selected === undefined
-    ? { id: "2", label: "Alice", bonded: true, metadata: {} }
+    ? { id: "2", label: "Alice", bonded: true, connection: "connected", status: "connected", metadata: {} }
     : options.selected;
   let controlRecord = options.controlRecord || null;
   const window = {
@@ -192,39 +200,58 @@ function createHarness(options = {}) {
   const shared = window.PuppetClientPositionShared;
 
   function availability(overrides = {}) {
-    const arms = Object.fromEntries(shared.ARM_POSITIONS.map(item => [item.key, { available: true, code: null, message: null }]));
-    const legs = Object.fromEntries(shared.LEG_POSITIONS.map(item => [item.key, { available: true, code: null, message: null }]));
+    const entry = () => ({ available: true, code: null, message: null });
+    const upper = Object.fromEntries(shared.UPPER_POSES.map(item => [item.pose, entry()]));
+    const lower = Object.fromEntries(shared.LOWER_POSES.map(item => [item.pose, entry()]));
+    const full = { AllFours: { ...entry(), ...(overrides.full && overrides.full.AllFours ? overrides.full.AllFours : {}) } };
+    const categories = {
+      BodyUpper: { ...entry(), ...((overrides.categories && overrides.categories.BodyUpper) || {}) },
+      BodyLower: { ...entry(), ...((overrides.categories && overrides.categories.BodyLower) || {}) },
+      BodyFull: { ...entry(), ...((overrides.categories && overrides.categories.BodyFull) || {}) }
+    };
     return {
-      arms: { ...arms, ...(overrides.arms || {}) },
-      legs: { ...legs, ...(overrides.legs || {}) },
-      allfours: { available: true, code: null, message: null, ...(overrides.allfours || {}) }
+      upper: { ...upper, ...(overrides.upper || {}) },
+      lower: { ...lower, ...(overrides.lower || {}) },
+      full,
+      categories
     };
   }
 
   const snapshot = (overrides = {}) => {
-    const mode = overrides.mode || "individual";
+    const hasFull = Object.prototype.hasOwnProperty.call(overrides, "fullPose");
+    const fullPose = hasFull ? overrides.fullPose : null;
     const base = {
       controlId: "position-controller",
       revision: 1,
-      mode,
-      armPosition: mode === "allfours" ? null : "down",
-      legPosition: mode === "allfours" ? null : "stand",
+      upperPose: fullPose ? null : "BaseUpper",
+      lowerPose: fullPose ? null : "BaseLower",
+      fullPose,
+      lastUpperPose: "BaseUpper",
+      lastLowerPose: "BaseLower",
       lockEnabled: false,
       locked: false,
       lockState: "disabled",
       available: true,
       reason: null,
-      pose: mode === "allfours"
+      pose: fullPose
         ? { active: ["AllFours"], mapping: { BodyFull: "AllFours" } }
         : { active: ["BaseUpper", "BaseLower"], mapping: { BodyUpper: "BaseUpper", BodyLower: "BaseLower" } },
       availability: availability(),
-      capabilities: { poseApi: true, availabilityApi: true, syncApi: true, lockEnforcement: true, ready: true },
+      capabilities: {
+        poseApi: true, availabilityApi: true, categoryApi: true, catalogueApi: true,
+        syncApi: true, lockEnforcement: true, ready: true
+      },
       lastResult: null,
       ...overrides
     };
-    if (mode === "allfours" && !("armPosition" in overrides)) base.armPosition = null;
-    if (mode === "allfours" && !("legPosition" in overrides)) base.legPosition = null;
-    if (base.lockEnabled) base.locked = true;
+    if (base.fullPose) {
+      base.upperPose = null;
+      base.lowerPose = null;
+      if (!Object.prototype.hasOwnProperty.call(overrides, "pose")) {
+        base.pose = { active: ["AllFours"], mapping: { BodyFull: "AllFours" } };
+      }
+    }
+    base.locked = base.lockEnabled === true;
     return base;
   };
 
@@ -235,24 +262,28 @@ function createHarness(options = {}) {
       (/selected/i.test(cls) && !/unselected/i.test(cls));
   };
   const isPending = node => !!node && /pending/i.test(String(node.className || ""));
-  const armTile = key => {
-    const item = shared.ARM_POSITIONS.find(entry => entry.key === key);
-    return all().find(node => node.getAttribute && node.getAttribute("data-arm-position") === key) ||
-      all().find(node => node.tagName === "BUTTON" && item && [item.label, item.title, item.shortLabel]
-        .filter(Boolean).some(text => node.getAttribute("aria-label") === text || node.title === text));
+
+  const upperTile = pose => {
+    const item = shared.UPPER_POSES.find(entry => entry.pose === pose);
+    return all().find(node => node.getAttribute && node.getAttribute("data-upper-pose") === pose) ||
+      all().find(node => node.tagName === "BUTTON" && item &&
+        [item.label, item.tooltip, item.pose].filter(Boolean).some(text =>
+          String(node.getAttribute("aria-label") || node.title || "").includes(text)));
   };
-  const legTile = key => {
-    const item = shared.LEG_POSITIONS.find(entry => entry.key === key);
-    return all().find(node => node.getAttribute && node.getAttribute("data-leg-position") === key) ||
-      all().find(node => node.tagName === "BUTTON" && item && [item.label, item.title, item.shortLabel]
-        .filter(Boolean).some(text => node.getAttribute("aria-label") === text || node.title === text));
+  const lowerTile = pose => {
+    const item = shared.LOWER_POSES.find(entry => entry.pose === pose);
+    return all().find(node => node.getAttribute && node.getAttribute("data-lower-pose") === pose) ||
+      all().find(node => node.tagName === "BUTTON" && item &&
+        [item.label, item.tooltip, item.pose].filter(Boolean).some(text =>
+          String(node.getAttribute("aria-label") || node.title || "").includes(text)));
   };
   const allFoursTile = () => all().find(node =>
-    (node.getAttribute && node.getAttribute("data-all-fours") !== null) ||
+    (node.getAttribute && node.getAttribute("data-full-pose") === "AllFours") ||
+    (node.getAttribute && node.getAttribute("data-full-pose") !== null) ||
     (node.tagName === "BUTTON" && /all fours/i.test(node.getAttribute("aria-label") || "") &&
-      !(node.getAttribute("data-arm-position") || node.getAttribute("data-leg-position")))
+      !(node.getAttribute("data-upper-pose") || node.getAttribute("data-lower-pose")))
   ) || all().find(node => node.tagName === "BUTTON" && /all fours/i.test(textOf(node)) &&
-    !/arm|leg/i.test(textOf(node)));
+    !/upper|lower|arm|leg/i.test(textOf(node)));
   const lockToggle = () => all().find(node => node.tagName === "INPUT" &&
     (/position lock/i.test(node.getAttribute("aria-label") || "") ||
       /position lock/i.test(node.title || ""))) ||
@@ -260,7 +291,7 @@ function createHarness(options = {}) {
 
   return {
     window, dom, workspace, context, sent, all, byAria, byClass, shared, snapshot, availability,
-    armTile, legTile, allFoursTile, lockToggle, isSelected, isPending, cleanup,
+    upperTile, lowerTile, allFoursTile, lockToggle, isSelected, isPending, cleanup,
     setSelected(peer) { selected = peer; },
     emitSelection(peer) { if (peer !== undefined) selected = peer; if (selectionHandler) selectionHandler(selected); },
     emitStatus(peer) {
@@ -291,68 +322,117 @@ function createHarness(options = {}) {
   };
 }
 
-test("workspace renders compact arm and leg columns, ordered compact tiles and a distinct All Fours action", () => {
+test("workspace renders ordered BodyUpper and BodyLower columns, distinct All Fours and corrected pose icons", () => {
   const h = createHarness();
   assert.equal(h.sent.length, 1, "mount requests authoritative state only");
   assert.equal(h.sent[0].command, "positionController.get");
-  for (const arm of h.shared.ARM_POSITIONS) {
-    const tile = h.armTile(arm.key);
-    assert.ok(tile, "missing arm tile " + arm.key);
+  assert.deepEqual(plain(h.shared.UPPER_POSES.map(item => item.pose)),
+    ["BaseUpper", "Yoked", "OverTheHead", "BackBoxTie", "BackElbowTouch", "BackCuffs"]);
+  assert.deepEqual(plain(h.shared.LOWER_POSES.map(item => item.pose)),
+    ["BaseLower", "LegsClosed", "Kneel", "KneelingSpread"]);
+  assert.equal(h.shared.UPPER_POSES.every(item => item.category === "BodyUpper"), true);
+  assert.equal(h.shared.LOWER_POSES.every(item => item.category === "BodyLower"), true);
+  assert.equal(h.shared.ALL_FOURS.category, "BodyFull");
+  assert.equal(h.shared.ALL_FOURS.pose, "AllFours");
+
+  for (const item of h.shared.UPPER_POSES) {
+    const tile = h.upperTile(item.pose);
+    assert.ok(tile, "missing upper-body tile " + item.pose);
     assert.equal(tile.tagName, "BUTTON");
     assert.equal(tile.type, "button");
     assert.equal(tile.getAttribute("aria-pressed"), "false");
-    assert.ok(tile.getAttribute("aria-label") || tile.title, "tile has accessible label " + arm.key);
-    const icon = collect(tile).some(node => node.tagName === "IMG" && /^data:image\/svg\+xml/.test(node.src || ""));
-    assert.ok(icon, "arm tile has an icon for " + arm.key);
+    assert.equal(tile.getAttribute("data-lower-pose"), null);
+    const label = tile.getAttribute("aria-label") || "";
+    assert.match(label, new RegExp(item.pose, "i"), "accessible label names the actual BodyUpper pose");
+    const icon = collect(tile).find(node => node.tagName === "IMG" && /^data:image\/svg\+xml/.test(node.src || ""));
+    assert.ok(icon, "upper tile has an SVG icon for " + item.pose);
+    assert.ok(decodeSvg(icon.src).includes("<svg"), "icon decodes as SVG for " + item.pose);
   }
-  for (const leg of h.shared.LEG_POSITIONS) {
-    const tile = h.legTile(leg.key);
-    assert.ok(tile, "missing leg tile " + leg.key);
+  for (const item of h.shared.LOWER_POSES) {
+    const tile = h.lowerTile(item.pose);
+    assert.ok(tile, "missing lower-body tile " + item.pose);
     assert.equal(tile.tagName, "BUTTON");
     assert.equal(tile.getAttribute("aria-pressed"), "false");
-    assert.ok(tile.getAttribute("aria-label") || tile.title, "tile has accessible label " + leg.key);
-    const icon = collect(tile).some(node => node.tagName === "IMG" && /^data:image\/svg\+xml/.test(node.src || ""));
-    assert.ok(icon, "leg tile has an icon for " + leg.key);
+    assert.equal(tile.getAttribute("data-upper-pose"), null);
+    const icon = collect(tile).find(node => node.tagName === "IMG" && /^data:image\/svg\+xml/.test(node.src || ""));
+    assert.ok(icon, "lower tile has an SVG icon for " + item.pose);
   }
-  const armTiles = h.all().filter(node => node.getAttribute && node.getAttribute("data-arm-position") !== null);
-  const legTiles = h.all().filter(node => node.getAttribute && node.getAttribute("data-leg-position") !== null);
-  assert.equal(armTiles.length, 6, "exactly six arm options render");
-  assert.equal(legTiles.length, 4, "exactly four leg options render");
-  assert.deepEqual(armTiles.map(node => node.getAttribute("data-arm-position")),
-    ["down", "yoked", "up", "back", "elbows", "wrists"]);
-  assert.deepEqual(legTiles.map(node => node.getAttribute("data-leg-position")),
-    ["stand", "closed", "kneel", "kneelspread"]);
+
+  const upperTiles = h.all().filter(node => node.getAttribute && node.getAttribute("data-upper-pose") !== null);
+  const lowerTiles = h.all().filter(node => node.getAttribute && node.getAttribute("data-lower-pose") !== null);
+  assert.equal(upperTiles.length, 6, "exactly six BodyUpper options render");
+  assert.equal(lowerTiles.length, 4, "exactly four menu BodyLower options render");
+  assert.deepEqual(upperTiles.map(node => node.getAttribute("data-upper-pose")),
+    plain(h.shared.UPPER_POSES.map(item => item.pose)));
+  assert.deepEqual(lowerTiles.map(node => node.getAttribute("data-lower-pose")),
+    plain(h.shared.LOWER_POSES.map(item => item.pose)));
+
   const allFours = h.allFoursTile();
   assert.ok(allFours, "one All Fours button renders");
   assert.equal(allFours.tagName, "BUTTON");
-  assert.equal(allFours.getAttribute("data-arm-position"), null, "All Fours is not an arm tile");
-  assert.equal(allFours.getAttribute("data-leg-position"), null, "All Fours is not a leg tile");
-  assert.equal(h.all().filter(node => node.tagName === "BUTTON" && /all fours/i.test(
-    (node.getAttribute("aria-label") || "") + " " + textOf(node))).filter(node =>
-    node.getAttribute("data-arm-position") === null && node.getAttribute("data-leg-position") === null).length >= 1, true);
+  assert.equal(allFours.getAttribute("data-full-pose"), "AllFours");
+  assert.equal(allFours.getAttribute("data-upper-pose"), null, "All Fours is not an upper-body tile");
+  assert.equal(allFours.getAttribute("data-lower-pose"), null, "All Fours is not a lower-body tile");
+  assert.equal(allFours.getAttribute("aria-pressed"), "false");
+
+  const text = textOf(h.workspace);
+  assert.match(text, /Upper Body/i, "column title reflects BodyUpper");
+  assert.match(text, /Lower Body/i, "column title reflects BodyLower");
+  assert.match(text, /Full Body/i, "All Fours column reflects BodyFull");
+  assert.doesNotMatch(text, /Arms\s*\/\s*Hands/i, "misleading arm-only title is gone");
+  assert.doesNotMatch(text, /Arms Spread/i, "Yoked is no longer mislabelled Arms Spread");
   assert.equal(h.all().some(node => node.getAttribute && node.getAttribute("data-position") !== null), false,
     "old 25-combination full-body grid is gone");
+
+  // Every tile has a distinct icon and the wrong legacy silhouettes are gone.
+  const iconSources = [];
+  for (const pose of [...plain(h.shared.UPPER_POSES.map(item => item.pose)), ...plain(h.shared.LOWER_POSES.map(item => item.pose))]) {
+    const tile = h.upperTile(pose) || h.lowerTile(pose);
+    const icon = collect(tile).find(node => node.tagName === "IMG");
+    assert.ok(icon, "tile icon exists for " + pose);
+    iconSources.push(icon.src);
+  }
+  const fullIcon = collect(allFours).find(node => node.tagName === "IMG");
+  assert.ok(fullIcon, "All Fours has an icon");
+  iconSources.push(fullIcon.src);
+  assert.equal(new Set(iconSources).size, iconSources.length, "every option maps to a distinct icon");
+
+  const decoded = pose => decodeSvg(collect(h.upperTile(pose) || h.lowerTile(pose)).find(node => node.tagName === "IMG").src);
+  const oldYokedT = "M28 22 L14 22 M36 22 L50 22";
+  const oldElbowsAkimbo = "M28 22 L20 28 L27 34 M36 22 L44 28 L37 34";
+  const oldWrists = "M28 22 L23 31 L28 38 M36 22 L41 31 L36 38";
+  const oldOverHead = "M28 22 C25 16 23 11 22 7 M36 22 C39 16 41 11 42 7";
+  assert.equal(decoded("Yoked").includes(oldYokedT), false, "Yoked is no longer a horizontal T-pose");
+  assert.equal(decoded("BackElbowTouch").includes(oldElbowsAkimbo), false, "BackElbowTouch is no longer akimbo");
+  assert.equal(decoded("BackCuffs").includes(oldWrists), false, "BackCuffs is no longer a straight-down wrists icon");
+  assert.equal(decoded("OverTheHead").includes(oldOverHead), false, "OverTheHead uses corrected raised-arm artwork");
+  assert.match(decoded("Yoked"), /L\s*\d+\s+(?:[0-9]|1[0-5])\b/,
+    "Yoked icon shows raised forearms/hands beside the head (goalpost shape)");
+  const source = controlSource;
+  assert.doesNotMatch(source, /label:\s*"Arms Spread"|Arms Spread/i, "stale Yoked label is removed from source");
+  assert.doesNotMatch(source, /data-arm-position|data-leg-position|data-all-fours/,
+    "old arm/leg data selectors are removed");
   h.cleanup();
 });
 
-test("confirmed screenshot state highlights second arm (yoked), third leg (kneel) and not All Fours", () => {
+test("confirmed screenshot state highlights second upper (Yoked), third lower (Kneel) and not All Fours", () => {
   const h = createHarness();
   h.respond({
     command: "positionController.get",
-    result: h.snapshot({ revision: 3, armPosition: "yoked", legPosition: "kneel" })
+    result: h.snapshot({ revision: 3, upperPose: "Yoked", lowerPose: "Kneel" })
   });
-  assert.equal(h.isSelected(h.armTile("yoked")), true, "second arm is highlighted");
-  assert.equal(h.isSelected(h.armTile("down")), false);
-  assert.equal(h.isSelected(h.legTile("kneel")), true, "third leg is highlighted");
-  assert.equal(h.isSelected(h.legTile("closed")), false);
-  assert.equal(h.isSelected(h.legTile("stand")), false);
+  assert.equal(h.isSelected(h.upperTile("Yoked")), true, "second upper option is highlighted");
+  assert.equal(h.isSelected(h.upperTile("BaseUpper")), false);
+  assert.equal(h.isSelected(h.lowerTile("Kneel")), true, "third lower option is highlighted");
+  assert.equal(h.isSelected(h.lowerTile("LegsClosed")), false);
+  assert.equal(h.isSelected(h.lowerTile("BaseLower")), false);
   assert.equal(h.isSelected(h.allFoursTile()), false, "All Fours is not highlighted");
-  assert.equal(h.armTile("yoked").getAttribute("aria-pressed"), "true");
-  assert.equal(h.legTile("kneel").getAttribute("aria-pressed"), "true");
+  assert.equal(h.upperTile("Yoked").getAttribute("aria-pressed"), "true");
+  assert.equal(h.lowerTile("Kneel").getAttribute("aria-pressed"), "true");
   assert.equal(h.allFoursTile().getAttribute("aria-pressed"), "false");
   const text = textOf(h.workspace);
   assert.match(text, /individual/i);
-  assert.match(text, /Yoked|Arms Spread/i);
+  assert.match(text, /Yoked/i);
   assert.match(text, /Kneel/i);
   const lock = h.lockToggle();
   assert.ok(lock, "Position Lock toggle exists");
@@ -361,162 +441,213 @@ test("confirmed screenshot state highlights second arm (yoked), third leg (kneel
   h.cleanup();
 });
 
-test("arm click sends an arm-only delta, shows pending without optimistic highlight, confirms and handles rejection", () => {
+test("upper click sends an upper-only delta, shows pending without optimistic highlight, confirms and handles rejection", () => {
   const h = createHarness();
   h.respond({ command: "positionController.get", result: h.snapshot({ revision: 2 }) });
-  h.armTile("yoked").click();
+  h.upperTile("Yoked").click();
   const sent = h.lastSent();
   assert.equal(sent.command, "positionController.set");
   assert.equal(sent.participantId, "2");
-  assert.equal(sent.payload.armPosition, "yoked");
+  assert.equal(sent.payload.upperPose, "Yoked");
   assert.equal(sent.payload.lockEnabled, false);
-  assert.equal(sent.payload.legPosition, undefined, "arm click must not send a stale leg component");
-  assert.equal(h.isSelected(h.armTile("yoked")), false, "must not optimistically highlight");
-  assert.equal(h.isPending(h.armTile("yoked")), true, "requested arm is pending");
+  assert.equal(sent.payload.lowerPose, undefined, "upper click must not send a stale lower-body component");
+  assert.equal(sent.payload.fullPose, undefined, "upper click must not send fullPose");
+  assert.equal(sent.payload.mode, undefined, "legacy mode field is not emitted");
+  assert.equal(sent.payload.armPosition, undefined, "legacy armPosition field is not emitted");
+  assert.equal(h.isSelected(h.upperTile("Yoked")), false, "must not optimistically highlight");
+  assert.equal(h.isPending(h.upperTile("Yoked")), true, "requested upper pose is pending");
   assert.match(textOf(h.workspace), /Sending Position|Awaiting Puppet Confirmation/i);
-  assert.equal(h.armTile("up").disabled, true, "controls wait for confirmation");
+  assert.equal(h.upperTile("OverTheHead").disabled, true, "controls wait for confirmation");
 
   h.respondTo(sent.requestId, {
     command: "positionController.set", status: "error",
     error: { message: "This position is unavailable with the Puppet's current restraints." }
   });
-  assert.equal(h.isSelected(h.armTile("yoked")), false);
+  assert.equal(h.isSelected(h.upperTile("Yoked")), false);
   assert.match(textOf(h.workspace), /rejected/i);
   assert.match(textOf(h.workspace), /unavailable with the Puppet's current restraints/);
-  assert.equal(h.isSelected(h.armTile("down")), true, "previous confirmed arm stays selected");
-  assert.equal(h.isSelected(h.legTile("stand")), true, "leg stays selected");
+  assert.equal(h.isSelected(h.upperTile("BaseUpper")), true, "previous confirmed upper stays selected");
+  assert.equal(h.isSelected(h.lowerTile("BaseLower")), true, "lower stays selected");
 
-  h.armTile("yoked").click();
+  h.upperTile("Yoked").click();
   const retry = h.lastSent();
   h.respondTo(retry.requestId, {
     command: "positionController.set", status: "ok",
-    result: h.snapshot({ revision: 4, armPosition: "yoked", legPosition: "stand" })
+    result: h.snapshot({ revision: 4, upperPose: "Yoked", lowerPose: "BaseLower" })
   });
-  assert.equal(h.isSelected(h.armTile("yoked")), true);
-  assert.equal(h.isSelected(h.armTile("down")), false);
+  assert.equal(h.isSelected(h.upperTile("Yoked")), true);
+  assert.equal(h.isSelected(h.upperTile("BaseUpper")), false);
+  assert.equal(h.isSelected(h.lowerTile("BaseLower")), true);
   assert.match(textOf(h.workspace), /Position Active|Confirmed|active/i);
 
   const count = h.sent.length;
-  h.armTile("yoked").click();
-  assert.equal(h.sent.length, count, "already active arm sends no duplicate command");
+  h.upperTile("Yoked").click();
+  assert.equal(h.sent.length, count, "already active upper pose sends no duplicate command");
   h.cleanup();
 });
 
-test("leg click sends a leg-only delta and leaves the selected arm independent", () => {
+test("lower click sends a lower-only delta and leaves the selected upper pose independent", () => {
   const h = createHarness();
   h.respond({
     command: "positionController.get",
-    result: h.snapshot({ revision: 2, armPosition: "yoked", legPosition: "stand" })
+    result: h.snapshot({ revision: 2, upperPose: "Yoked", lowerPose: "BaseLower" })
   });
-  assert.equal(h.isSelected(h.armTile("yoked")), true);
-  h.legTile("kneel").click();
+  assert.equal(h.isSelected(h.upperTile("Yoked")), true);
+  h.lowerTile("Kneel").click();
   const sent = h.lastSent();
   assert.equal(sent.command, "positionController.set");
-  assert.equal(sent.payload.legPosition, "kneel");
+  assert.equal(sent.payload.lowerPose, "Kneel");
   assert.equal(sent.payload.lockEnabled, false);
-  assert.equal(sent.payload.armPosition, undefined, "leg click must not send a stale arm component");
-  assert.equal(h.isSelected(h.legTile("kneel")), false, "must not optimistically highlight");
-  assert.equal(h.isPending(h.legTile("kneel")), true);
-  assert.equal(h.isSelected(h.armTile("yoked")), true, "arm highlight stays visible while leg is pending");
+  assert.equal(sent.payload.upperPose, undefined, "lower click must not send a stale upper-body component");
+  assert.equal(sent.payload.fullPose, undefined);
+  assert.equal(sent.payload.legPosition, undefined);
+  assert.equal(h.isSelected(h.lowerTile("Kneel")), false, "must not optimistically highlight");
+  assert.equal(h.isPending(h.lowerTile("Kneel")), true);
+  assert.equal(h.isSelected(h.upperTile("Yoked")), true, "upper highlight stays visible while lower is pending");
   h.respondTo(sent.requestId, {
     command: "positionController.set", status: "ok",
-    result: h.snapshot({ revision: 3, armPosition: "yoked", legPosition: "kneel" })
+    result: h.snapshot({ revision: 3, upperPose: "Yoked", lowerPose: "Kneel" })
   });
-  assert.equal(h.isSelected(h.armTile("yoked")), true, "arm highlight is preserved after leg confirmation");
-  assert.equal(h.isSelected(h.legTile("kneel")), true);
+  assert.equal(h.isSelected(h.upperTile("Yoked")), true, "upper highlight is preserved after lower confirmation");
+  assert.equal(h.isSelected(h.lowerTile("Kneel")), true);
   assert.equal(h.isSelected(h.allFoursTile()), false);
   h.cleanup();
 });
 
-test("All Fours sends a combined mode command, clears both highlights and leaving restores individual highlights", () => {
+test("All Fours sends a fullPose command, clears both highlights and leaving via upper/lower restores highlights after confirmation", () => {
   const h = createHarness();
   h.respond({
     command: "positionController.get",
-    result: h.snapshot({ revision: 2, armPosition: "yoked", legPosition: "kneel" })
+    result: h.snapshot({ revision: 2, upperPose: "Yoked", lowerPose: "Kneel" })
   });
   h.allFoursTile().click();
   const sent = h.lastSent();
   assert.equal(sent.command, "positionController.set");
-  assert.deepEqual(plain(sent.payload), { mode: "allfours", lockEnabled: false });
+  assert.deepEqual(plain(sent.payload), { fullPose: "AllFours", lockEnabled: false });
   assert.equal(h.isSelected(h.allFoursTile()), false, "must not optimistically highlight All Fours");
   assert.equal(h.isPending(h.allFoursTile()), true);
-  assert.equal(h.isSelected(h.armTile("yoked")), true, "previous individual highlight remains confirmed until response");
+  assert.equal(h.isSelected(h.upperTile("Yoked")), true, "previous individual highlight remains confirmed until response");
+  assert.equal(h.isSelected(h.lowerTile("Kneel")), true);
   h.respondTo(sent.requestId, {
     command: "positionController.set", status: "ok",
-    result: h.snapshot({ revision: 3, mode: "allfours" })
+    result: h.snapshot({ revision: 3, fullPose: "AllFours" })
   });
   assert.equal(h.isSelected(h.allFoursTile()), true, "All Fours is highlighted");
-  for (const arm of h.shared.ARM_POSITIONS) assert.equal(h.isSelected(h.armTile(arm.key)), false, "arm highlight cleared " + arm.key);
-  for (const leg of h.shared.LEG_POSITIONS) assert.equal(h.isSelected(h.legTile(leg.key)), false, "leg highlight cleared " + leg.key);
-  assert.match(textOf(h.workspace), /All Fours/);
+  for (const item of h.shared.UPPER_POSES) {
+    assert.equal(h.isSelected(h.upperTile(item.pose)), false, "upper highlight cleared " + item.pose);
+  }
+  for (const item of h.shared.LOWER_POSES) {
+    assert.equal(h.isSelected(h.lowerTile(item.pose)), false, "lower highlight cleared " + item.pose);
+  }
+  const fullText = textOf(h.workspace);
+  assert.match(fullText, /All Fours/);
+  assert.match(fullText, /Full/i);
+  const summaryBar = collect(h.workspace).find(node => hasClass(node, "pos-summary-bar"));
+  assert.ok(summaryBar, "summary bar is rendered");
+  const chipValues = collect(summaryBar).filter(node => hasClass(node, "pos-chip-value")).map(node => node.textContent);
+  assert.equal(chipValues.includes("All Fours"), true, "summary Mode shows All Fours");
+  assert.equal(chipValues.filter(value => value === "Cleared").length, 2,
+    "summary Upper and Lower are cleared in Full Pose, not shown as stale active selections");
+  for (const item of h.shared.UPPER_POSES) {
+    assert.equal(h.upperTile(item.pose).getAttribute("aria-pressed"), "false",
+      "upper tile " + item.pose + " is not shown active in Full Pose");
+  }
+  for (const item of h.shared.LOWER_POSES) {
+    assert.equal(h.lowerTile(item.pose).getAttribute("aria-pressed"), "false",
+      "lower tile " + item.pose + " is not shown active in Full Pose");
+  }
 
-  h.armTile("up").click();
-  const leave = h.lastSent();
-  assert.equal(leave.command, "positionController.set");
-  assert.equal(leave.payload.armPosition, "up");
-  assert.equal(leave.payload.lockEnabled, false);
-  assert.equal(leave.payload.mode === undefined || leave.payload.mode === "individual", true);
-  h.respondTo(leave.requestId, {
+  h.upperTile("OverTheHead").click();
+  const leaveUpper = h.lastSent();
+  assert.equal(leaveUpper.command, "positionController.set");
+  assert.equal(leaveUpper.payload.upperPose, "OverTheHead");
+  assert.equal(leaveUpper.payload.lockEnabled, false);
+  assert.equal(leaveUpper.payload.lowerPose, undefined);
+  assert.equal(leaveUpper.payload.fullPose, undefined, "leaving Full Pose sends an upper delta, not a full pose value");
+  h.respondTo(leaveUpper.requestId, {
     command: "positionController.set", status: "ok",
-    result: h.snapshot({ revision: 4, mode: "individual", armPosition: "up", legPosition: "kneel" })
+    result: h.snapshot({ revision: 4, upperPose: "OverTheHead", lowerPose: "Kneel" })
   });
   assert.equal(h.isSelected(h.allFoursTile()), false, "All Fours highlight is removed");
-  assert.equal(h.isSelected(h.armTile("up")), true);
-  assert.equal(h.isSelected(h.legTile("kneel")), true);
+  assert.equal(h.isSelected(h.upperTile("OverTheHead")), true);
+  assert.equal(h.isSelected(h.lowerTile("Kneel")), true);
 
   h.allFoursTile().click();
   const reenter = h.lastSent();
   h.respondTo(reenter.requestId, {
     command: "positionController.set", status: "ok",
-    result: h.snapshot({ revision: 5, mode: "allfours" })
+    result: h.snapshot({ revision: 5, fullPose: "AllFours" })
   });
-  h.legTile("closed").click();
-  const leaveLeg = h.lastSent();
-  assert.equal(leaveLeg.payload.legPosition, "closed");
-  h.respondTo(leaveLeg.requestId, {
+  assert.equal(h.isSelected(h.allFoursTile()), true);
+  h.lowerTile("LegsClosed").click();
+  const leaveLower = h.lastSent();
+  assert.equal(leaveLower.payload.lowerPose, "LegsClosed");
+  assert.equal(leaveLower.payload.upperPose, undefined);
+  h.respondTo(leaveLower.requestId, {
     command: "positionController.set", status: "ok",
-    result: h.snapshot({ revision: 6, mode: "individual", armPosition: "up", legPosition: "closed" })
+    result: h.snapshot({ revision: 6, upperPose: "OverTheHead", lowerPose: "LegsClosed" })
   });
-  assert.equal(h.isSelected(h.armTile("up")), true);
-  assert.equal(h.isSelected(h.legTile("closed")), true);
+  assert.equal(h.isSelected(h.upperTile("OverTheHead")), true);
+  assert.equal(h.isSelected(h.lowerTile("LegsClosed")), true);
   assert.equal(h.isSelected(h.allFoursTile()), false);
   h.cleanup();
 });
 
-test("unavailable arm, leg and All Fours controls are disabled with reasons and cannot send", () => {
+test("unavailable upper, lower, full and category controls are disabled with reasons and cannot send", () => {
   const h = createHarness();
   h.respond({
     command: "positionController.get",
     result: h.snapshot({
+      revision: 2,
       availability: h.availability({
-        arms: { yoked: { available: false, code: "POSITION_UNAVAILABLE", message: "Arms are restrained." } },
-        legs: { kneel: { available: false, code: "POSITION_UNAVAILABLE", message: "Legs are restrained." } },
-        allfours: { available: false, code: "POSITION_UNAVAILABLE", message: "All Fours is unavailable with the Puppet's current restraints." }
+        upper: { Yoked: { available: false, code: "POSITION_UNAVAILABLE", message: "Upper body is restrained." } },
+        lower: { Kneel: { available: false, code: "POSITION_UNAVAILABLE", message: "Lower body is restrained." } },
+        full: { AllFours: { available: false, code: "POSITION_UNAVAILABLE", message: "All Fours is unavailable with the Puppet's current restraints." } }
       })
     })
   });
-  const arm = h.armTile("yoked");
-  assert.equal(arm.disabled, true);
-  assert.match(String(arm.className), /unavailable|disabled/);
-  assert.match(arm.title + " " + (arm.getAttribute("aria-label") || ""), /restrained/);
-  const leg = h.legTile("kneel");
-  assert.equal(leg.disabled, true);
-  assert.match(String(leg.className), /unavailable|disabled/);
+  const upper = h.upperTile("Yoked");
+  assert.equal(upper.disabled, true);
+  assert.match(String(upper.className), /unavailable|disabled/);
+  assert.match(upper.title + " " + (upper.getAttribute("aria-label") || ""), /restrained/);
+  const lower = h.lowerTile("Kneel");
+  assert.equal(lower.disabled, true);
+  assert.match(String(lower.className), /unavailable|disabled/);
   const allFours = h.allFoursTile();
   assert.equal(allFours.disabled, true);
   assert.match(String(allFours.className), /unavailable|disabled/);
   const count = h.sent.length;
-  arm.click();
-  leg.click();
+  upper.click();
+  lower.click();
   allFours.click();
   assert.equal(h.sent.length, count, "unavailable options cannot send");
-  assert.equal(h.armTile("down").disabled, false, "available arm tiles remain usable");
+  assert.equal(h.upperTile("BaseUpper").disabled, false, "available upper tiles remain usable");
+  assert.equal(h.lowerTile("BaseLower").disabled, false, "available lower tiles remain usable");
   h.cleanup();
+
+  const categoryBlocked = createHarness();
+  categoryBlocked.respond({
+    command: "positionController.get",
+    result: categoryBlocked.snapshot({
+      revision: 2,
+      availability: categoryBlocked.availability({
+        categories: {
+          BodyUpper: { available: false, code: "CATEGORY_UNAVAILABLE", message: "Upper-body poses are blocked by restraints." },
+          BodyLower: { available: false, code: "CATEGORY_UNAVAILABLE", message: "Lower-body poses are blocked by restraints." },
+          BodyFull: { available: false, code: "CATEGORY_UNAVAILABLE", message: "Full-body poses are blocked by restraints." }
+        }
+      })
+    })
+  });
+  assert.equal(categoryBlocked.upperTile("BaseUpper").disabled, true, "blocked BodyUpper category disables all upper tiles");
+  assert.equal(categoryBlocked.lowerTile("BaseLower").disabled, true, "blocked BodyLower category disables all lower tiles");
+  assert.equal(categoryBlocked.allFoursTile().disabled, true, "blocked BodyFull category disables All Fours");
+  categoryBlocked.cleanup();
 });
 
 test("Position Lock toggle is confirmed-only, reverts on rejection and releases cleanly", () => {
   const h = createHarness();
-  h.respond({ command: "positionController.get", result: h.snapshot({ revision: 2, armPosition: "yoked", legPosition: "kneel" }) });
+  h.respond({ command: "positionController.get", result: h.snapshot({ revision: 2, upperPose: "Yoked", lowerPose: "Kneel" }) });
   const lock = h.lockToggle();
   assert.ok(lock, "Position Lock toggle exists");
   assert.equal(lock.checked, false);
@@ -526,6 +657,7 @@ test("Position Lock toggle is confirmed-only, reverts on rejection and releases 
   let sent = h.lastSent();
   assert.equal(sent.command, "positionController.set");
   assert.equal(sent.payload.lockEnabled, true);
+  assert.deepEqual(plain(sent.payload), { lockEnabled: true });
   assert.match(textOf(h.workspace), /Enabling Position Lock|Awaiting Puppet Confirmation/i);
 
   h.respondTo(sent.requestId, {
@@ -540,10 +672,10 @@ test("Position Lock toggle is confirmed-only, reverts on rejection and releases 
   sent = h.lastSent();
   h.respondTo(sent.requestId, {
     command: "positionController.set", status: "ok",
-    result: h.snapshot({ revision: 3, armPosition: "yoked", legPosition: "kneel", lockEnabled: true, lockState: "active" })
+    result: h.snapshot({ revision: 3, upperPose: "Yoked", lowerPose: "Kneel", lockEnabled: true, lockState: "active" })
   });
-  assert.equal(h.isSelected(h.armTile("yoked")), true);
-  assert.equal(h.isSelected(h.legTile("kneel")), true);
+  assert.equal(h.isSelected(h.upperTile("Yoked")), true);
+  assert.equal(h.isSelected(h.lowerTile("Kneel")), true);
   assert.equal(lock.checked, true);
   assert.match(textOf(h.workspace), /Position Lock is ON|Locked/i);
 
@@ -554,57 +686,103 @@ test("Position Lock toggle is confirmed-only, reverts on rejection and releases 
   assert.equal(sent.payload.lockEnabled, false);
   h.respondTo(sent.requestId, {
     command: "positionController.set", status: "ok",
-    result: h.snapshot({ revision: 4, armPosition: "yoked", legPosition: "kneel", lockEnabled: false, lockState: "disabled" })
+    result: h.snapshot({ revision: 4, upperPose: "Yoked", lowerPose: "Kneel", lockEnabled: false, lockState: "disabled" })
   });
   assert.equal(lock.checked, false);
   assert.match(textOf(h.workspace), /Lock Released|Position Lock is OFF|disabled/i);
   h.cleanup();
 });
 
-test("changing arm while locked keeps the lock and preserves the old lock on failure", () => {
+test("changing upper or entering All Fours while locked keeps the lock and preserves the old lock on failure", () => {
   const h = createHarness();
   h.respond({
     command: "positionController.get",
-    result: h.snapshot({ revision: 2, armPosition: "yoked", legPosition: "kneel", lockEnabled: true, lockState: "active" })
+    result: h.snapshot({ revision: 2, upperPose: "Yoked", lowerPose: "Kneel", lockEnabled: true, lockState: "active" })
   });
   assert.equal(h.lockToggle().checked, true);
-  h.armTile("back").click();
+  h.upperTile("BackBoxTie").click();
   const sent = h.lastSent();
-  assert.equal(sent.payload.armPosition, "back");
-  assert.equal(sent.payload.lockEnabled, true, "locked arm change keeps lockEnabled");
-  assert.match(textOf(h.workspace), /Updating Locked Position|Awaiting Puppet Confirmation/i);
+  assert.equal(sent.payload.upperPose, "BackBoxTie");
+  assert.equal(sent.payload.lockEnabled, true, "locked upper-body change keeps lockEnabled");
+  assert.equal(sent.payload.lowerPose, undefined);
+  assert.equal(sent.payload.mode, undefined);
+  assert.match(textOf(h.workspace), /Updating Locked|Awaiting Puppet Confirmation/i);
   h.respondTo(sent.requestId, {
     command: "positionController.set", status: "error",
     error: { message: "Bondage Club did not accept this position with the Puppet's current restraints." }
   });
-  assert.equal(h.isSelected(h.armTile("yoked")), true, "previous arm stays selected");
-  assert.equal(h.isSelected(h.armTile("back")), false);
-  assert.equal(h.isSelected(h.legTile("kneel")), true, "leg stays selected");
+  assert.equal(h.isSelected(h.upperTile("Yoked")), true, "previous upper stays selected");
+  assert.equal(h.isSelected(h.upperTile("BackBoxTie")), false);
+  assert.equal(h.isSelected(h.lowerTile("Kneel")), true, "lower stays selected");
   assert.equal(h.lockToggle().checked, true, "valid lock remains active after failure");
   assert.match(textOf(h.workspace), /Position Lock is ON|Locked/i);
 
-  h.armTile("back").click();
+  h.upperTile("BackBoxTie").click();
   const retry = h.lastSent();
   h.respondTo(retry.requestId, {
     command: "positionController.set", status: "ok",
-    result: h.snapshot({ revision: 3, armPosition: "back", legPosition: "kneel", lockEnabled: true, lockState: "active" })
+    result: h.snapshot({ revision: 3, upperPose: "BackBoxTie", lowerPose: "Kneel", lockEnabled: true, lockState: "active" })
   });
-  assert.equal(h.isSelected(h.armTile("back")), true);
-  assert.equal(h.isSelected(h.legTile("kneel")), true);
+  assert.equal(h.isSelected(h.upperTile("BackBoxTie")), true);
+  assert.equal(h.isSelected(h.lowerTile("Kneel")), true);
   assert.equal(h.lockToggle().checked, true);
+
+  h.allFoursTile().click();
+  const full = h.lastSent();
+  assert.deepEqual(plain(full.payload), { fullPose: "AllFours", lockEnabled: true });
+  h.respondTo(full.requestId, {
+    command: "positionController.set", status: "ok",
+    result: h.snapshot({ revision: 4, fullPose: "AllFours", lockEnabled: true, lockState: "active" })
+  });
+  assert.equal(h.isSelected(h.allFoursTile()), true);
+  assert.equal(h.isSelected(h.upperTile("BackBoxTie")), false);
+  assert.equal(h.isSelected(h.lowerTile("Kneel")), false);
+  assert.equal(h.lockToggle().checked, true, "locked All Fours keeps lockEnabled");
   assert.match(textOf(h.workspace), /Position Lock active|Position Lock is ON|Locked/i);
   h.cleanup();
 });
 
-test("disconnected, no target and missing capabilities disable all controls honestly", () => {
+test("unsupported live game mapping shows an honest unknown state instead of saved defaults", () => {
+  const h = createHarness();
+  h.respond({
+    command: "positionController.get",
+    result: h.snapshot({
+      revision: 2,
+      upperPose: null,
+      lowerPose: null,
+      fullPose: null,
+      available: false,
+      reason: {
+        code: "UNSUPPORTED_GAME_POSE",
+        message: "The Puppet's current game pose is not supported by the Position Controller."
+      },
+      pose: { active: ["Hogtied"], mapping: { BodyFull: "Hogtied" } }
+    })
+  });
+  for (const item of h.shared.UPPER_POSES) {
+    assert.equal(h.isSelected(h.upperTile(item.pose)), false, "no saved upper default is highlighted");
+  }
+  for (const item of h.shared.LOWER_POSES) {
+    assert.equal(h.isSelected(h.lowerTile(item.pose)), false, "no saved lower default is highlighted");
+  }
+  assert.equal(h.isSelected(h.allFoursTile()), false, "Hogtied is not highlighted as All Fours");
+  const text = textOf(h.workspace);
+  assert.match(text, /Unknown/i, "summary mode is Unknown");
+  assert.match(text, /not supported by the Position Controller/i, "unsupported live mapping reason is shown");
+  assert.equal(h.lockToggle().disabled, true, "unsupported live target cannot be locked");
+  h.cleanup();
+});
+
+test("disconnected, no target and missing category capabilities disable all controls honestly", () => {
   const disconnected = createHarness({ selected: { id: "2", label: "Alice", bonded: false, metadata: {} } });
   assert.equal(disconnected.sent.length, 0);
-  assert.equal(disconnected.armTile("yoked").disabled, true);
-  assert.equal(disconnected.legTile("kneel").disabled, true);
+  assert.equal(disconnected.upperTile("Yoked").disabled, true);
+  assert.equal(disconnected.lowerTile("Kneel").disabled, true);
   assert.equal(disconnected.allFoursTile().disabled, true);
   assert.equal(disconnected.lockToggle().disabled, true);
   assert.match(textOf(disconnected.workspace), /Puppet disconnected/i);
-  disconnected.armTile("yoked").click();
+  const disconnectedTile = disconnected.upperTile("Yoked");
+  disconnectedTile.click();
   assert.equal(disconnected.sent.length, 0);
   disconnected.cleanup();
 
@@ -612,10 +790,10 @@ test("disconnected, no target and missing capabilities disable all controls hone
   blockedTarget.respond({
     command: "positionController.get",
     result: blockedTarget.snapshot({
-      revision: 2, armPosition: "yoked", legPosition: "kneel", available: false,
-      reason: { code: "POSITION_UNAVAILABLE", message: "This combination is unavailable with the Puppet's current restraints." },
+      revision: 2, upperPose: "Yoked", lowerPose: "Kneel", available: false,
+      reason: { code: "POSITION_UNAVAILABLE", message: "This position is unavailable with the Puppet's current restraints." },
       availability: blockedTarget.availability({
-        arms: { yoked: { available: false, code: "POSITION_UNAVAILABLE", message: "Arms are restrained." } }
+        upper: { Yoked: { available: false, code: "POSITION_UNAVAILABLE", message: "Upper body is restrained." } }
       })
     })
   });
@@ -631,41 +809,65 @@ test("disconnected, no target and missing capabilities disable all controls hone
     command: "positionController.get",
     result: noCaps.snapshot({
       revision: 2,
-      capabilities: { poseApi: false, availabilityApi: false, syncApi: false, lockEnforcement: false, ready: false }
+      capabilities: {
+        poseApi: false, availabilityApi: false, categoryApi: false, catalogueApi: false,
+        syncApi: false, lockEnforcement: false, ready: false
+      }
     })
   });
-  assert.equal(noCaps.armTile("yoked").disabled, true);
-  assert.equal(noCaps.legTile("kneel").disabled, true);
+  assert.equal(noCaps.upperTile("Yoked").disabled, true);
+  assert.equal(noCaps.lowerTile("Kneel").disabled, true);
   assert.equal(noCaps.allFoursTile().disabled, true);
   assert.equal(noCaps.lockToggle().disabled, true);
   assert.match(textOf(noCaps.workspace), /Position Controller is unavailable|unavailable/i);
+  const noCapsCount = noCaps.sent.length;
+  noCaps.upperTile("Yoked").click();
+  noCaps.lowerTile("Kneel").click();
+  noCaps.allFoursTile().click();
+  assert.equal(noCaps.sent.length, noCapsCount, "missing APIs send no commands");
   noCaps.cleanup();
+
+  const noCategory = createHarness();
+  noCategory.respond({
+    command: "positionController.get",
+    result: noCategory.snapshot({
+      revision: 2,
+      capabilities: {
+        poseApi: true, availabilityApi: true, categoryApi: false, catalogueApi: true,
+        syncApi: true, lockEnforcement: true, ready: false
+      }
+    })
+  });
+  assert.equal(noCategory.upperTile("Yoked").disabled, true, "missing PoseCategoryAvailable disables controls");
+  assert.equal(noCategory.lowerTile("Kneel").disabled, true);
+  assert.equal(noCategory.allFoursTile().disabled, true);
+  noCategory.cleanup();
 });
 
 test("selection switch clears pending work, ignores old peer responses and requests only the new peer", () => {
   const h = createHarness();
   h.respond({ command: "positionController.get", result: h.snapshot({ revision: 2 }) });
-  h.armTile("back").click();
+  h.upperTile("BackBoxTie").click();
   const oldPending = h.lastSent();
-  h.emitSelection({ id: "3", label: "Bea", bonded: true, metadata: {} });
+  h.emitSelection({ id: "3", label: "Bea", bonded: true, connection: "connected", status: "connected", metadata: {} });
   const gets = h.sent.filter(item => item.command === "positionController.get");
   assert.equal(gets[gets.length - 1].participantId, "3");
-  assert.equal(h.isPending(h.armTile("back")), false, "pending work is cleared on selection switch");
-  h.setSelected({ id: "3", label: "Bea", bonded: true, metadata: {} });
+  assert.equal(h.isPending(h.upperTile("BackBoxTie")), false, "pending work is cleared on selection switch");
+  h.setSelected({ id: "3", label: "Bea", bonded: true, connection: "connected", status: "connected", metadata: {} });
   h.respondTo(oldPending.requestId, {
     from: "2", command: "positionController.set", status: "ok",
-    result: h.snapshot({ revision: 5, armPosition: "back", legPosition: "stand" })
+    result: h.snapshot({ revision: 5, upperPose: "BackBoxTie", lowerPose: "BaseLower" })
   });
-  assert.equal(h.isSelected(h.armTile("back")), false, "old peer response must be ignored");
+  assert.equal(h.isSelected(h.upperTile("BackBoxTie")), false, "old peer response must be ignored");
   const newGet = gets[gets.length - 1];
   h.respondTo(newGet.requestId, {
     from: "3", command: "positionController.get", status: "ok",
-    result: h.snapshot({ revision: 6, armPosition: "up", legPosition: "closed" })
+    result: h.snapshot({ revision: 6, upperPose: "OverTheHead", lowerPose: "LegsClosed" })
   });
-  assert.equal(h.isSelected(h.armTile("up")), true);
-  assert.equal(h.isSelected(h.legTile("closed")), true);
-  assert.match(textOf(h.workspace), /Up|OverTheHead/i);
-  assert.match(textOf(h.workspace), /Closed/i);
+  assert.equal(h.isSelected(h.upperTile("OverTheHead")), true);
+  assert.equal(h.isSelected(h.lowerTile("LegsClosed")), true);
+  assert.match(textOf(h.workspace), /OverTheHead|Over Head|OverTheHead/i);
+  assert.match(textOf(h.workspace), /LegsClosed|Legs Closed/i);
   h.cleanup();
 });
 
@@ -673,33 +875,38 @@ test("presence updates newer revisions, ignores stale revisions, and reflects te
   const h = createHarness();
   h.respond({ command: "positionController.get", result: h.snapshot({ revision: 2 }) });
   const peer = {
-    id: "2", label: "Alice", bonded: true,
+    id: "2", label: "Alice", bonded: true, connection: "connected", status: "connected",
     metadata: {
       positionController: h.snapshot({
-        revision: 4, armPosition: "up", legPosition: "closed", lockEnabled: true, lockState: "active"
+        revision: 4, upperPose: "OverTheHead", lowerPose: "LegsClosed",
+        lockEnabled: true, lockState: "active"
       })
     }
   };
   h.emitStatus(peer);
-  assert.equal(h.isSelected(h.armTile("up")), true);
-  assert.equal(h.isSelected(h.legTile("closed")), true);
+  assert.equal(h.isSelected(h.upperTile("OverTheHead")), true);
+  assert.equal(h.isSelected(h.lowerTile("LegsClosed")), true);
   assert.equal(h.lockToggle().checked, true);
   const stale = {
     ...peer,
     metadata: {
-      positionController: h.snapshot({ revision: 3, armPosition: "yoked", legPosition: "kneel" })
+      positionController: h.snapshot({ revision: 3, upperPose: "Yoked", lowerPose: "Kneel" })
     }
   };
   h.emitStatus(stale);
-  assert.equal(h.isSelected(h.armTile("up")), true, "stale presence ignored");
-  assert.equal(h.isSelected(h.legTile("closed")), true);
+  assert.equal(h.isSelected(h.upperTile("OverTheHead")), true, "stale presence ignored");
+  assert.equal(h.isSelected(h.lowerTile("LegsClosed")), true);
   const unavailable = {
     ...peer,
     metadata: {
       positionController: h.snapshot({
-        revision: 5, armPosition: "up", legPosition: "closed",
+        revision: 5, upperPose: "OverTheHead", lowerPose: "LegsClosed",
         lockEnabled: true, lockState: "temporarily-unavailable",
-        available: false, reason: { code: "POSITION_UNAVAILABLE", message: "This position is unavailable with the Puppet's current restraints." },
+        available: false,
+        reason: { code: "POSITION_UNAVAILABLE", message: "This position is unavailable with the Puppet's current restraints." },
+        availability: h.availability({
+          upper: { OverTheHead: { available: false, code: "POSITION_UNAVAILABLE", message: "Upper body is restrained." } }
+        }),
         pose: { active: ["BaseUpper", "BaseLower"], mapping: { BodyUpper: "BaseUpper", BodyLower: "BaseLower" } }
       })
     }
@@ -714,11 +921,12 @@ test("presence updates newer revisions, ignores stale revisions, and reflects te
 test("cleanup removes DOM and listeners and ignores late responses", () => {
   const h = createHarness();
   const get = h.lastSent();
+  const tile = h.upperTile("OverTheHead");
   assert.ok(h.workspace.children.length > 0);
   h.cleanup();
   assert.equal(h.workspace.children.length, 0, "cleanup removes mounted nodes");
   const before = h.sent.length;
-  h.respondTo(get.requestId, { command: "positionController.get", result: h.snapshot({ armPosition: "up" }) });
-  h.armTile("up")?.click();
+  h.respondTo(get.requestId, { command: "positionController.get", result: h.snapshot({ upperPose: "OverTheHead" }) });
+  tile.click();
   assert.equal(h.sent.length, before, "no command after cleanup");
 });

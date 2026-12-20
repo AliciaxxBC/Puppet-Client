@@ -306,37 +306,94 @@ function createPositionEnv() {
     ExtensionSettings: {}
   };
   const poseCalls = [];
+  const poseCallDetails = [];
+  const refreshCalls = [];
   const syncCalls = [];
-  const poseCategory = {
-    BaseUpper: "BodyUpper", Yoked: "BodyUpper", OverTheHead: "BodyUpper",
-    BackBoxTie: "BodyUpper", BackElbowTouch: "BodyUpper", BackCuffs: "BodyUpper",
-    BaseLower: "BodyLower", LegsClosed: "BodyLower", Kneel: "BodyLower", KneelingSpread: "BodyLower",
-    AllFours: "BodyFull"
-  };
+  const poseFemale3DCG = [
+    { Name: "BaseUpper", Category: "BodyUpper", AllowMenu: true },
+    { Name: "Yoked", Category: "BodyUpper", AllowMenu: true },
+    { Name: "OverTheHead", Category: "BodyUpper", AllowMenu: true },
+    { Name: "BackBoxTie", Category: "BodyUpper", AllowMenu: true },
+    { Name: "BackElbowTouch", Category: "BodyUpper", AllowMenu: true },
+    { Name: "BackCuffs", Category: "BodyUpper", AllowMenu: true },
+    { Name: "BaseLower", Category: "BodyLower", AllowMenu: true },
+    { Name: "LegsClosed", Category: "BodyLower", AllowMenu: true },
+    { Name: "Kneel", Category: "BodyLower", AllowMenu: true },
+    { Name: "KneelingSpread", Category: "BodyLower", AllowMenu: true },
+    { Name: "Spread", Category: "BodyLower", AllowMenu: false },
+    { Name: "AllFours", Category: "BodyFull", AllowMenuTransient: true },
+    { Name: "Hogtied", Category: "BodyFull", AllowMenu: false },
+    { Name: "TapedHands", Category: "BodyHands", AllowMenu: false },
+    { Name: "Suspension", Category: "BodyAddon", AllowMenu: false }
+  ];
+  const poseRecord = Object.fromEntries(poseFemale3DCG.map(entry => [entry.Name, entry]));
+  function effectivePoseMapping(active) {
+    const result = {};
+    const allowedMapping = player.AllowedActivePoseMapping || {};
+    for (const [category, name] of Object.entries(active || {})) {
+      const allowed = allowedMapping[category];
+      if (!Array.isArray(allowed) || allowed.includes(name)) result[category] = name;
+    }
+    if (result.BodyFull) {
+      delete result.BodyUpper;
+      delete result.BodyLower;
+    } else {
+      if (!result.BodyUpper) result.BodyUpper = "BaseUpper";
+      if (!result.BodyLower) result.BodyLower = "BaseLower";
+    }
+    return result;
+  }
+  let refreshForPose = () => {};
   const game = {
-    PoseSetActive(character, poseName) {
+    PoseSetActive(character, poseName, forceChange = false, refreshDialog = true) {
       poseCalls.push(poseName);
+      poseCallDetails.push({ poseName, forceChange, refreshDialog });
       if (character !== player) return;
-      if (poseName == null) {
+      const before = { ...character.ActivePoseMapping };
+      const record = poseName == null ? null : poseRecord[poseName];
+      if (!record) {
         character.ActivePoseMapping = { BodyUpper: "BaseUpper", BodyLower: "BaseLower" };
-      } else if (poseName === "AllFours") {
-        character.ActivePoseMapping = { BodyFull: "AllFours" };
+      } else if (record.Category === "BodyFull" || forceChange) {
+        character.ActivePoseMapping = { [record.Category]: record.Name };
       } else {
-        const category = poseCategory[poseName];
-        if (!category) return;
         const next = { ...character.ActivePoseMapping };
-        delete next.BodyFull;
-        next[category] = poseName;
-        if (!next.BodyUpper) next.BodyUpper = "BaseUpper";
-        if (!next.BodyLower) next.BodyLower = "BaseLower";
+        for (const [category, name] of Object.entries(next)) {
+          const entry = poseRecord[name];
+          const menuSelectable = !!entry && (entry.AllowMenu === true || entry.AllowMenuTransient === true);
+          if (!entry || !menuSelectable || entry.Category === "BodyFull") delete next[category];
+        }
+        next[record.Category] = record.Name;
         character.ActivePoseMapping = next;
       }
-      character.PoseMapping = { ...character.ActivePoseMapping };
+      if (character.ActivePoseMapping.BodyFull) {
+        delete character.ActivePoseMapping.BodyUpper;
+        delete character.ActivePoseMapping.BodyLower;
+      } else {
+        if (!character.ActivePoseMapping.BodyUpper) character.ActivePoseMapping.BodyUpper = "BaseUpper";
+        if (!character.ActivePoseMapping.BodyLower) character.ActivePoseMapping.BodyLower = "BaseLower";
+      }
+      character.PoseMapping = effectivePoseMapping(character.ActivePoseMapping);
+      if (JSON.stringify(before) !== JSON.stringify(character.ActivePoseMapping)) {
+        refreshForPose(character, false);
+      }
     },
-    PoseAvailable() { return true; },
+    PoseAvailable(character, category, poseName) {
+      const list = character && character.AllowedActivePoseMapping
+        ? character.AllowedActivePoseMapping[category] : null;
+      return !Array.isArray(list) || list.includes(poseName);
+    },
+    PoseCategoryAvailable(character, category) {
+      if (!character) return false;
+      const list = character.AllowedActivePoseMapping
+        ? character.AllowedActivePoseMapping[category] : null;
+      return !Array.isArray(list) || list.length > 0;
+    },
     PoseCanChangeUnaidedStatus() { return 3; },
     ChatRoomOwnerPresenceRule() { return false; },
-    CharacterRefresh() {},
+    CharacterRefresh(character, push) {
+      refreshCalls.push({ character, push });
+      if (character === player) character.PoseMapping = effectivePoseMapping(character.ActivePoseMapping);
+    },
     ServerSend(type, payload) { syncCalls.push({ type, payload: plain(payload) }); }
   };
   const window = {
@@ -349,13 +406,17 @@ function createPositionEnv() {
     CurrentScreen: "ChatRoom",
     ServerSend: (type, payload) => game.ServerSend(type, payload),
     ServerPlayerExtensionSettingsSync() {},
+    PoseFemale3DCG: poseFemale3DCG,
     PoseSetActive: (character, poseName, forceChange, refreshDialog) => game.PoseSetActive(character, poseName, forceChange, refreshDialog),
     PoseAvailable: (character, category, poseName) => game.PoseAvailable(character, category, poseName),
+    PoseCategoryAvailable: (character, category) => game.PoseCategoryAvailable(character, category),
     PoseCanChangeUnaidedStatus: (character, poseName) => game.PoseCanChangeUnaidedStatus(character, poseName),
     ChatRoomOwnerPresenceRule: (rule, character) => game.ChatRoomOwnerPresenceRule(rule, character),
-    CharacterRefresh: (character, push, refreshDialog) => runHook(
-      "CharacterRefresh", [character, push, refreshDialog], () => game.CharacterRefresh(character, push, refreshDialog)
-    ),
+    CharacterRefresh: (character, push, refreshDialog) => {
+      game.CharacterRefresh(character, push);
+      return runHook("CharacterRefresh", [character, push, refreshDialog],
+        () => game.CharacterRefresh(character, push));
+    },
     DialogSelfMenuMapping: { Pose: { _ClickButton() {} } },
     ChatRoomToggleKneel() {},
     ChatRoomAttemptStandMinigameEnd() {},
@@ -365,6 +426,7 @@ function createPositionEnv() {
     clearTimeout
   };
   window.window = window;
+  refreshForPose = (character, push) => window.CharacterRefresh(character, push, false);
   const context = vm.createContext({
     window, document, console: window.console, Date: window.Date, Math, JSON, Object, Array, Number,
     String, Boolean, RegExp, Map, Set, Promise, setTimeout, clearTimeout
@@ -397,7 +459,8 @@ function createPositionEnv() {
     return [...hooks.values()].reduce((sum, list) => sum + list.length, 0);
   }
   return {
-    window, document, player, store, puppet, sent, hooks, poseCalls, syncCalls, installed, runHook, countHooks,
+    window, document, player, store, puppet, sent, hooks, poseCalls, poseCallDetails, refreshCalls,
+    syncCalls, poseFemale3DCG, installed, runHook, countHooks,
     presence() {
       for (let i = sent.length - 1; i >= 0; i -= 1) {
         const packet = sent[i];
@@ -435,17 +498,29 @@ test("Position Lock blocks manual pose paths and untether reset restores normal 
     command: "positionController.set",
     controlRevision: 1,
     operationId: "op-position-lock",
-    payload: { mode: "individual", armPosition: "yoked", legPosition: "kneel", lockEnabled: true }
+    payload: { upperPose: "Yoked", lowerPose: "Kneel", fullPose: null, lockEnabled: true }
   });
   assert.ok(reply, "set must produce a response");
   assert.equal(reply.status, "ok", JSON.stringify(reply.error));
-  assert.equal(reply.result.mode, "individual");
-  assert.equal(reply.result.armPosition, "yoked");
-  assert.equal(reply.result.legPosition, "kneel");
+  assert.equal(reply.result.upperPose, "Yoked");
+  assert.equal(reply.result.lowerPose, "Kneel");
+  assert.equal(reply.result.fullPose, null);
+  assert.equal(reply.result.lockEnabled, true);
+  assert.equal(reply.result.mode, undefined, "legacy mode is not returned");
+  assert.equal(reply.result.armPosition, undefined, "legacy armPosition is not returned");
+  assert.equal(reply.result.legPosition, undefined, "legacy legPosition is not returned");
   assert.equal(env.player.PoseMapping.BodyUpper, "Yoked");
   assert.equal(env.player.PoseMapping.BodyLower, "Kneel");
-  assert.ok(env.poseCalls.includes("Yoked"), "PoseSetActive is used for the confirmed arm position");
-  assert.ok(env.poseCalls.includes("Kneel"), "PoseSetActive is used for the confirmed leg position");
+  assert.ok(env.poseCalls.includes("Yoked"), "PoseSetActive is used for the confirmed BodyUpper pose");
+  assert.ok(env.poseCalls.includes("Kneel"), "PoseSetActive is used for the confirmed BodyLower pose");
+  assert.equal(env.poseCallDetails.every(call => call.forceChange === false), true,
+    "individual BodyUpper/BodyLower application never uses ForceChange=true");
+  const yokedCall = env.poseCallDetails.find(call => call.poseName === "Yoked");
+  const kneelCall = env.poseCallDetails.find(call => call.poseName === "Kneel");
+  assert.ok(yokedCall && kneelCall, "both category PoseSetActive calls are recorded");
+  assert.ok(env.poseCalls.indexOf("Kneel") < env.poseCalls.indexOf("Yoked"),
+    "individual poses apply lower before upper, matching LSCG Assume Pose");
+  assert.ok(env.refreshCalls.length >= 1, "CharacterRefresh is called before applying poses");
   assert.ok(env.syncCalls.some(call => call.type === "ChatRoomCharacterPoseUpdate"),
     "pose update is synchronised in the chat room");
   assert.ok(env.countHooks() > 0, "lock enforcement hooks are installed");
@@ -481,4 +556,141 @@ test("Position Lock blocks manual pose paths and untether reset restores normal 
 
   env.stop();
   assert.equal(env.countHooks(), 0, "stopping features removes every hook");
+});
+
+test("All Fours Full Pose lock prevents manual exits, allows an authorised upper change, rejects stale commands and releases on untether", async () => {
+  const env = createPositionEnv();
+  const failed = env.installed.filter(result => !result.installed);
+  assert.equal(failed.length, 0, "Position executor must install: " + JSON.stringify(failed));
+  const set = await env.send({
+    requestId: "req-full-lock",
+    command: "positionController.set",
+    controlRevision: 1,
+    operationId: "op-full-lock",
+    payload: { fullPose: "AllFours", lockEnabled: true }
+  });
+  assert.ok(set, "Full Pose set must produce a response");
+  assert.equal(set.status, "ok", JSON.stringify(set.error));
+  assert.equal(set.result.fullPose, "AllFours");
+  assert.equal(set.result.upperPose, null);
+  assert.equal(set.result.lowerPose, null);
+  assert.equal(set.result.lockEnabled, true);
+  assert.equal(env.player.PoseMapping.BodyFull, "AllFours");
+  assert.equal(env.player.PoseMapping.BodyUpper, undefined);
+  assert.equal(env.player.PoseMapping.BodyLower, undefined);
+  const fullCall = env.poseCallDetails.find(call => call.poseName === "AllFours");
+  assert.ok(fullCall, "PoseSetActive is called with the real BodyFull AllFours pose");
+  assert.equal(fullCall.forceChange, false, "All Fours uses the natural BodyFull override, not ForceChange=true");
+  assert.ok(env.poseFemale3DCG.some(entry => entry.Name === "AllFours" && entry.Category === "BodyFull"),
+    "AllFours comes from the verified BodyFull catalogue entry");
+  assert.ok(env.syncCalls.some(call => call.type === "ChatRoomCharacterPoseUpdate"),
+    "Full Pose change is synchronised once in the chat room");
+
+  let menuFallback = 0;
+  env.runHook("DialogSelfMenuMapping.Pose._ClickButton",
+    [{}, env.player, { Category: "BodyUpper", Name: "BaseUpper" }],
+    () => { menuFallback += 1; });
+  assert.equal(menuFallback, 0, "manual upper-body change is blocked while locked in All Fours");
+  let kneelFallback = 0;
+  env.runHook("ChatRoomToggleKneel", [], () => { kneelFallback += 1; });
+  assert.equal(kneelFallback, 0, "manual kneel/stand change is blocked while locked in All Fours");
+
+  const leave = await env.send({
+    requestId: "req-leave-full",
+    command: "positionController.set",
+    controlRevision: 2,
+    operationId: "op-leave-full",
+    payload: { upperPose: "OverTheHead", lockEnabled: true }
+  });
+  assert.ok(leave, "leaving Full Pose must produce a response");
+  assert.equal(leave.status, "ok", JSON.stringify(leave.error));
+  assert.equal(leave.result.fullPose, null);
+  assert.equal(leave.result.upperPose, "OverTheHead");
+  assert.equal(leave.result.lowerPose, "BaseLower");
+  assert.equal(leave.result.lockEnabled, true);
+  assert.equal(env.player.PoseMapping.BodyUpper, "OverTheHead");
+  assert.equal(env.player.PoseMapping.BodyLower, "BaseLower");
+  assert.equal(env.player.PoseMapping.BodyFull, undefined);
+  assert.ok(env.poseCalls.indexOf("BaseLower") < env.poseCalls.lastIndexOf("OverTheHead") ||
+    env.poseCallDetails.some(call => call.poseName === "BaseLower") &&
+    env.poseCallDetails.some(call => call.poseName === "OverTheHead"),
+  "leaving All Fours applies a valid lower pose and the requested upper pose");
+  const leaveCalls = env.poseCallDetails.map(call => call.poseName);
+  assert.ok(leaveCalls.includes("OverTheHead"), "authorised upper pose is applied while locked");
+  assert.ok(leaveCalls.includes("BaseLower"), "restored valid lower pose is applied");
+  assert.equal(env.poseCallDetails.every(call => call.forceChange === false), true,
+    "leaving Full Pose never uses ForceChange=true");
+
+  const stale = await env.send({
+    requestId: "req-stale-position",
+    command: "positionController.set",
+    controlRevision: 1,
+    operationId: "op-stale-position",
+    payload: { upperPose: "BackCuffs", lockEnabled: true }
+  });
+  assert.notEqual(stale && stale.status, "ok", "stale revision command is rejected");
+  assert.equal(env.player.PoseMapping.BodyUpper, "OverTheHead", "stale command does not change the pose");
+  assert.equal(env.player.PoseMapping.BodyLower, "BaseLower");
+
+  let stillBlocked = 0;
+  env.runHook("DialogSelfMenuMapping.Pose._ClickButton",
+    [{}, env.player, { Category: "BodyUpper", Name: "BackCuffs" }],
+    () => { stillBlocked += 1; });
+  assert.equal(stillBlocked, 0, "manual upper-body change stays blocked after the authorised change");
+
+  await env.puppet.resetPuppetControls("2");
+  await flush();
+  let released = 0;
+  env.runHook("DialogSelfMenuMapping.Pose._ClickButton",
+    [{}, env.player, { Category: "BodyUpper", Name: "BackCuffs" }],
+    () => { released += 1; });
+  assert.equal(released, 1, "normal pose selection returns after untether reset");
+  env.stop();
+  assert.equal(env.countHooks(), 0, "stopping features removes every hook");
+});
+
+test("stored legacy compact Position Controller lock migrates to BodyUpper/BodyLower state on reconnect restore", async () => {
+  const env = createPositionEnv();
+  const failed = env.installed.filter(result => !result.installed);
+  assert.equal(failed.length, 0, "Position executor must install: " + JSON.stringify(failed));
+  const record = env.window.PuppetClientControls.createRecord({
+    controlId: "position-controller",
+    enabled: true,
+    puppetAccountId: "1",
+    puppeteerAccountId: "2",
+    relationshipId: "bond:position-integration",
+    revision: 1,
+    updatedAt: 1700000000000,
+    updatedBy: "2",
+    source: "puppeteer",
+    status: "active",
+    payload: { mode: "individual", armPosition: "yoked", legPosition: "kneel", lockEnabled: true },
+    applied: true,
+    appliedAt: 1700000000000,
+    operationId: "legacy-position-op"
+  });
+  env.store.saveImposedControl(record);
+  const restored = await env.puppet.restorePersistedCommands();
+  await flush();
+  assert.ok(restored.includes("position-controller"), "enabled legacy Position Controller lock is restored");
+  assert.equal(env.player.PoseMapping.BodyUpper, "Yoked");
+  assert.equal(env.player.PoseMapping.BodyLower, "Kneel");
+  assert.ok(env.poseCalls.includes("Yoked") && env.poseCalls.includes("Kneel"),
+    "legacy keys are mapped to real BodyUpper/BodyLower pose names and applied");
+  const stored = env.store.getImposedControl("2", "position-controller");
+  assert.ok(stored, "restored control record remains stored");
+  assert.equal(stored.payload.upperPose, "Yoked");
+  assert.equal(stored.payload.lowerPose, "Kneel");
+  assert.equal(stored.payload.fullPose, null);
+  assert.equal(stored.payload.lockEnabled, true);
+  assert.equal(stored.payload.mode, undefined, "old mode field is removed from stored payload");
+  assert.equal(stored.payload.armPosition, undefined, "old armPosition field is removed from stored payload");
+  assert.equal(stored.payload.legPosition, undefined, "old legPosition field is removed from stored payload");
+  let menuFallback = 0;
+  env.runHook("DialogSelfMenuMapping.Pose._ClickButton",
+    [{}, env.player, { Category: "BodyUpper", Name: "BackCuffs" }],
+    () => { menuFallback += 1; });
+  assert.equal(menuFallback, 0, "restored migrated lock still blocks manual pose changes");
+  env.stop();
+  assert.equal(env.countHooks(), 0);
 });
