@@ -17,7 +17,8 @@ const EXECUTORS = [
   ["Features/Executors/Type.js", "type"],
   ["Features/Executors/Words.js", "words"],
   ["Features/Executors/Speech-Controls.js", "speech-controls"],
-  ["Features/Executors/Text-Overlay.js", "text-overlay"]
+  ["Features/Executors/Text-Overlay.js", "text-overlay"],
+  ["Features/Executors/Position-Controller.js", "position-controller"]
 ];
 
 const CONTROLS = [
@@ -27,7 +28,8 @@ const CONTROLS = [
   ["Features/Controls/Type.js", "type", "Type"],
   ["Features/Controls/Words.js", "words", "Words"],
   ["Features/Controls/Speech-Controls.js", "speech-controls", "Speech Controls"],
-  ["Features/Controls/Text-Overlay.js", "text-overlay", "Text Overlay"]
+  ["Features/Controls/Text-Overlay.js", "text-overlay", "Text Overlay"],
+  ["Features/Controls/Position-Controller.js", "position-controller", "Position Controller"]
 ];
 
 test("every built feature module exists and is covered by a regression test file", () => {
@@ -38,7 +40,7 @@ test("every built feature module exists and is covered by a regression test file
     assert.equal(fs.existsSync(path.join(root, file)), true, "missing configured source " + file);
   }
   const testFiles = fs.readdirSync(path.join(root, "Tests")).filter(name => name.endsWith(".test.js"));
-  for (const name of ["Bond-Engine", "Loader", "Build", "Compatibility", "Contracts", "Migration", "Protocol", "Health", "FeatureRegression", "ControlState", "ControlPersistence", "ControlSync", "SpeechControls", "SpeechRules", "SpeakingEnforcement", "TextOverlay", "ActivityLog", "Logs-UI", "UI", "Connectivity", "Persistence", "Session-Reconcile", "Core-DomBlock", "Layers", "FeatureInstaller", "Words"]) {
+  for (const name of ["Bond-Engine", "Loader", "Build", "Compatibility", "Contracts", "Migration", "Protocol", "Health", "FeatureRegression", "ControlState", "ControlPersistence", "ControlSync", "SpeechControls", "SpeechRules", "SpeakingEnforcement", "TextOverlay", "ActivityLog", "Logs-UI", "UI", "Connectivity", "Persistence", "Session-Reconcile", "Core-DomBlock", "Layers", "FeatureInstaller", "Words", "PositionController", "PositionUI", "PositionIntegration"]) {
     assert.ok(testFiles.includes(name + ".test.js"), "missing regression test " + name);
   }
 });
@@ -80,7 +82,7 @@ test("a missing SDK dependency fails only the affected executor inside the compo
   }
 });
 
-test("all seven controls register with the control panel and preserve their catalogue ids", () => {
+test("all registered feature controls preserve their catalogue ids and registration", () => {
   const registrations = [];
   for (const [file, id, title] of CONTROLS) {
     const window = {
@@ -99,6 +101,9 @@ test("all seven controls register with the control panel and preserve their cata
     }
     if (file.endsWith("Text-Overlay.js")) {
       vm.runInContext(fs.readFileSync(path.join(root, "Features/Text-Overlay-Shared.js"), "utf8"), context, { filename: "Features/Text-Overlay-Shared.js" });
+    }
+    if (file.endsWith("Position-Controller.js")) {
+      vm.runInContext(fs.readFileSync(path.join(root, "Features/Position-Controller-Shared.js"), "utf8"), context, { filename: "Features/Position-Controller-Shared.js" });
     }
     vm.runInContext(fs.readFileSync(path.join(root, file), "utf8"), context, { filename: file });
     assert.equal(registrations.length > 0, true, file + " did not register a control");

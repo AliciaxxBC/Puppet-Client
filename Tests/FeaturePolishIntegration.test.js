@@ -129,7 +129,7 @@ function makeDocument() {
 // 1. Build wiring and bundle integrity
 // ---------------------------------------------------------------------------
 
-test("runtime bundles wire all Orgasm Controller modules in safe order and dist matches the manifest", () => {
+test("runtime bundles wire Orgasm and Position Controller modules in safe order and dist matches the manifest", () => {
   const config = require("../scripts/build-config.js");
   const runtime2 = [...config.BUNDLES["dist/Puppet-Client.runtime-2.js"]];
   const runtime3 = [...config.BUNDLES["dist/Puppet-Client.runtime-3.js"]];
@@ -156,6 +156,17 @@ test("runtime bundles wire all Orgasm Controller modules in safe order and dist 
   assert.ok(bundle3.includes("Orgasm Controller"));
   assert.ok(bundle2.indexOf("PuppetClientOrgasmShared") < bundle2.indexOf("orgasmController.force"));
 
+  const positionSharedIndex = runtime2.indexOf("Features/Position-Controller-Shared.js");
+  const positionExecutorIndex = runtime2.indexOf("Features/Executors/Position-Controller.js");
+  const positionControlIndex = runtime3.indexOf("Features/Controls/Position-Controller.js");
+  assert.ok(positionSharedIndex >= 0, "Position shared model must be in runtime-2");
+  assert.ok(positionExecutorIndex > positionSharedIndex, "Position executor must load after its shared model");
+  assert.ok(positionControlIndex >= 0, "Position Controller workspace must be in runtime-3");
+  assert.ok(bundle2.includes("PuppetClientPositionShared"));
+  assert.ok(bundle2.includes("positionController.set"));
+  assert.ok(bundle3.includes("Position Controller"));
+  assert.ok(bundle2.indexOf("PuppetClientPositionShared") < bundle2.indexOf("positionController.set"));
+
   const manifest = JSON.parse(read("dist/manifest.json"));
   const packageJson = JSON.parse(read("package.json"));
   assert.doesNotThrow(() => config.validateManifest(manifest, packageJson.version));
@@ -166,6 +177,9 @@ test("runtime bundles wire all Orgasm Controller modules in safe order and dist 
   }
   assert.match(packageJson.scripts.test, /Tests\/OrgasmController\.test\.js/);
   assert.match(packageJson.scripts.test, /Tests\/OrgasmUI\.test\.js/);
+  assert.match(packageJson.scripts.test, /Tests\/PositionController\.test\.js/);
+  assert.match(packageJson.scripts.test, /Tests\/PositionUI\.test\.js/);
+  assert.match(packageJson.scripts.test, /Tests\/PositionIntegration\.test\.js/);
 });
 
 test("runtime-2 and runtime-3 feature modules load in build order without duplicate registration or hooks", () => {
@@ -279,11 +293,11 @@ test("runtime-2 and runtime-3 feature modules load in build order without duplic
   const failed = [...results].filter(result => !result.installed);
   assert.equal(failed.length, 0, "all feature executor modules must install: " + JSON.stringify(failed));
   const executorIds = [...results].map(result => result.id);
-  for (const expected of ["speech-controls", "text-overlay", "blindness", "words", "orgasm-controller"]) {
+  for (const expected of ["speech-controls", "text-overlay", "blindness", "words", "orgasm-controller", "position-controller"]) {
     assert.ok(executorIds.includes(expected), "missing installed executor: " + expected);
   }
   const controlIds = controls.map(control => control.id);
-  for (const expected of ["speech-controls", "text-overlay", "blindness", "words", "orgasm-controller"]) {
+  for (const expected of ["speech-controls", "text-overlay", "blindness", "words", "orgasm-controller", "position-controller"]) {
     assert.ok(controlIds.includes(expected), "missing registered control: " + expected);
   }
   assert.equal(new Set(controlIds).size, controlIds.length, "no duplicate control registration");
