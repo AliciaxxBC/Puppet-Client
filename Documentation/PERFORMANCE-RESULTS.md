@@ -91,3 +91,33 @@ Verification at Stage 4:
 - Full test suite: 226 tests pass, 0 fail, including the existing SpeechRules/SpeechControls suites and a new large-similar-rule-set/index/cache-isolation test.
 - Benchmark output hash is byte-for-byte identical to the baseline hash, confirming unchanged matching and replacement results on the benchmark corpus.
 - Real Bondage Club chat volume remains unmeasured; the benchmark is deterministic Node VM evidence.
+
+## Stages 5–7 — Timed Blindness and final verified measurements
+
+Timed Blindness adds the shared timer model to `runtime-2` and extends the Blindness executor, core control context/restore and deferred UI bundle. This increases required startup bytes relative to Stage 1, while remaining far below the original baseline. It adds no polling, unbounded cache, per-second storage write or new transport.
+
+| Metric | Baseline | Final (after Stages 1–7) | Change |
+|---|---:|---:|---:|
+| Initial required downloaded bytes | 2,048,349 | 672,127 | -1,376,222 (-67.2%) |
+| Deferred bundle bytes (on demand) | 0 | 1,461,333 | loaded only when panel/Control opens |
+| Total bundle bytes | 2,048,349 | 2,133,460 | +85,111 (+4.2%, feature code) |
+| Required bundle cold parse median / worst | 28.96 ms worst | 0.02 ms / 0.12 ms | measurement floor |
+| All-bundle cold parse median / worst | 28.96 ms worst | 0.03 ms / 31.01 ms | effectively unchanged |
+| Idle room-array reads / 120 s (fallback) | 434 | 128 | -70.5% |
+| Idle room-array reads / 120 s (hook active) | 434 | 56 | -87.1% |
+| Idle room-array reads / 120 s (hidden tab) | 434 | 24 | -94.5% |
+| Saved-peer detection median / worst (fallback) | 800 / 1,760 ms | 800 / 1,760 ms | unchanged |
+| Saved-peer detection (hook) | not available | 40 ms | event-driven |
+| Storage writes per 100 rapid UI settings | 100 | 1 | -99% |
+| Storage workload (100 updates) | 14.83 ms | 3.74–6.21 ms across runs | ~-58% to -75% (Node timing variance) |
+| Speech matching 100+100 rules / 120 messages median | 3,082.83 ms | 754.60–861.92 ms across runs | ~-72% to -75.5% |
+| Speech matching worst | 3,170.21 ms | 889.39 ms | -71.9% |
+| Speech result hash | `c57f65…2330` | same | identical output |
+
+Final bundle sizes from the verified build (`f65e43f585cc3d40`, version `0.19.0`):
+- `dist/Puppet-Client.bootstrap.js`: 10,984 bytes
+- `dist/Puppet-Client.runtime-1.js`: 307,985 bytes
+- `dist/Puppet-Client.runtime-2.js`: 353,158 bytes
+- `dist/Puppet-Client.runtime-3.js`: 1,461,333 bytes (deferred)
+
+Timed Blindness reliability implementation is documented in `Documentation/TIMED-BLINDNESS.md`; independent sequential QA findings are in `Documentation/QA-REVIEW.md`. Final automated tests: 244 pass, 0 fail. Live browser/Bondage Club measurements remain unavailable; all numbers are deterministic Node VM benchmarks on Node v26.15.1, Windows x64.
