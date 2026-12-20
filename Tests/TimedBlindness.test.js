@@ -1060,6 +1060,15 @@ test("reload after the deadline expires immediately and clamps invalid persisted
   assert.equal(failClosed.payload.timerState.status, "expired");
   assert.equal(invalid.node("pc-blindness-blur"), null);
   invalid.stop();
+
+  const corruptExpiredSnapshot = plain(elapsedSnapshot);
+  corruptExpiredSnapshot.controls["2"].blindness.payload.timer = null;
+  corruptExpiredSnapshot.controls["2"].blindness.payload.timerState = { status: "expired", timerId: "elapsed-timer", expiredAt: baseWall + 60000 };
+  const corruptExpired = createExecutorEnv({ initial: corruptExpiredSnapshot, skipRelationship: true, now: baseWall + 10000 });
+  await corruptExpired.puppet.restorePersistedCommands();
+  assert.equal(corruptExpired.store.getImposedControl("2", "blindness").enabled, false, "corrupt enabled record with expired timer fails closed");
+  assert.equal(corruptExpired.node("pc-blindness-blur"), null);
+  corruptExpired.stop();
 });
 
 test("expiry while the transport is offline persists and reconnects with an expired snapshot", async () => {

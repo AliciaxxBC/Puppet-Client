@@ -365,6 +365,10 @@
             writeControlPayload(context,{...state,timer:null,timerState:null});
             return resultState();
           }
+          if(payload.timerState&&typeof payload.timerState==="object"&&payload.timerState.status==="expired"&&!requestedTimer){
+            // Fail closed if a corrupt enabled record carries an expired timer.
+            return restoreTimerExpired(context,{reason:payload.timerState.reason||"elapsed",config:null,deadline:Number(payload.timerState.deadlineAt)||null});
+          }
           if(requestedTimer){
             const recovery=recoverPersistedTimer(requestedTimer,payload.timerState);
             if(!recovery.ok){
