@@ -10,6 +10,7 @@
 
   ROOT.PuppetClientPuppetFeatures.registerModule({
     id: "words",
+    dependencies: ["sedate"],
 
     register(Puppet) {
       const sedate = ROOT.PuppetClientSedateIntegration;
@@ -182,8 +183,18 @@
       const counterApi = Object.freeze({ onChatSent });
       ROOT.PuppetClientWordsCounter = counterApi;
 
-      const unregisterSet = Puppet.registerCommand("words.set", setAllowance, { controlId: "words", action: "set" });
-      const unregisterClear = Puppet.registerCommand("words.clear", clearAllowance, { controlId: "words", action: "clear" });
+      let unregisterSet = null;
+      let unregisterClear = null;
+      try {
+        unregisterSet = Puppet.registerCommand("words.set", setAllowance, { controlId: "words", action: "set" });
+        unregisterClear = Puppet.registerCommand("words.clear", clearAllowance, { controlId: "words", action: "clear" });
+      } catch (error) {
+        // Never leave a half-installed executor behind (counter or one command).
+        try { unregisterClear?.(); } catch {}
+        try { unregisterSet?.(); } catch {}
+        if (ROOT.PuppetClientWordsCounter === counterApi) delete ROOT.PuppetClientWordsCounter;
+        throw error;
+      }
 
       return () => {
         closed = true;

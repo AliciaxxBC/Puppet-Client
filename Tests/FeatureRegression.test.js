@@ -38,7 +38,7 @@ test("every built feature module exists and is covered by a regression test file
     assert.equal(fs.existsSync(path.join(root, file)), true, "missing configured source " + file);
   }
   const testFiles = fs.readdirSync(path.join(root, "Tests")).filter(name => name.endsWith(".test.js"));
-  for (const name of ["Bond-Engine", "Loader", "Build", "Compatibility", "Contracts", "Migration", "Protocol", "Health", "FeatureRegression", "ControlState", "ControlPersistence", "ControlSync", "SpeechControls", "SpeechRules", "SpeakingEnforcement", "TextOverlay", "ActivityLog", "Logs-UI", "UI", "Connectivity", "Persistence", "Session-Reconcile", "Core-DomBlock", "Layers"]) {
+  for (const name of ["Bond-Engine", "Loader", "Build", "Compatibility", "Contracts", "Migration", "Protocol", "Health", "FeatureRegression", "ControlState", "ControlPersistence", "ControlSync", "SpeechControls", "SpeechRules", "SpeakingEnforcement", "TextOverlay", "ActivityLog", "Logs-UI", "UI", "Connectivity", "Persistence", "Session-Reconcile", "Core-DomBlock", "Layers", "FeatureInstaller", "Words"]) {
     assert.ok(testFiles.includes(name + ".test.js"), "missing regression test " + name);
   }
 });

@@ -4462,15 +4462,23 @@
  * Modules register with:
  *   window.PuppetClientPuppetFeatures.registerModule({
  *     id: "example",
+ *     dependencies: ["other-module"],
  *     register(puppet) { return puppet.registerCommand(...); }
  *   });
+ *
+ * Dependencies are installed first, in a deterministic topological order.
+ * A module is never installed when a declared dependency is missing, failed
+ * or part of a cycle. The affected module is reported with the real reason;
+ * unrelated modules still install.
  */
 (() => {
   "use strict";
 
   const ROOT = window;
+  const MODULE_ID = /^[a-z0-9][a-z0-9._-]*$/i;
   const modules = new Map();
   const installations = new Map();
+  const failures = new Map();
   let activeListener = null;
 
   function getListener(puppet) {
@@ -4479,6 +4487,37 @@
       throw new Error("A valid Puppet Client PUPPET puppet is required.");
     }
     return target;
+  }
+
+  function errorDetail(error) {
+    return String(error && error.message || error);
+  }
+
+  function normalizeDependencies(definition) {
+    if (definition.dependencies === undefined) return [];
+    if (!Array.isArray(definition.dependencies)) {
+      throw new TypeError("Feature module dependencies must be an array of module ids.");
+    }
+    const seen = new Set();
+    for (const dependency of definition.dependencies) {
+      if (typeof dependency !== "string" || !MODULE_ID.test(dependency)) {
+        throw new TypeError("Feature module dependency must be a valid module id.");
+      }
+      if (dependency === definition.id) {
+        throw new TypeError("Feature module cannot depend on itself: " + dependency);
+      }
+      if (seen.has(dependency)) {
+        throw new TypeError("Feature module lists a duplicate dependency: " + dependency);
+      }
+      seen.add(dependency);
+    }
+    return [...seen];
+  }
+
+  function reportFailure(id, detail) {
+    failures.set(id, detail);
+    ROOT.PuppetClientCompat?.setFeatureStatus?.("puppet:" + id, "failed", detail);
+    console.error(`[Puppet Client PUPPET Features] Failed to install '${id}': ${detail}`);
   }
 
   function uninstallModule(id) {
@@ -4503,6 +4542,14 @@
     if (current?.puppet === puppet) return true;
     if (current) uninstallModule(id);
 
+    for (const dependency of definition.dependencies) {
+      if (!installations.has(dependency) ||
+          installations.get(dependency).puppet !== puppet) {
+        reportFailure(id, `Feature module '${id}' requires module '${dependency}', which is not installed.`);
+        return false;
+      }
+    }
+
     try {
       const result = definition.register(puppet);
       let cleanup = null;
@@ -4514,19 +4561,66 @@
       }
 
       installations.set(id, { puppet, cleanup });
+      failures.delete(id);
       ROOT.PuppetClientCompat?.setFeatureStatus?.("puppet:" + id, "active");
       console.info(`[Puppet Client PUPPET Features] Installed '${id}'.`);
       return true;
     } catch (error) {
-      ROOT.PuppetClientCompat?.setFeatureStatus?.("puppet:" + id, "failed", String(error && error.message || error));
-      console.error(`[Puppet Client PUPPET Features] Failed to install '${id}':`, error);
+      reportFailure(id, errorDetail(error));
       return false;
     }
   }
 
+  // Resolve the deterministic dependency order once per compose. Unknown
+  // dependencies and cycles fail only the modules that depend on them.
+  function resolveOrder() {
+    const order = [];
+    const orderErrors = new Map();
+    const visited = new Set();
+    const visiting = [];
+
+    function visit(id) {
+      if (visited.has(id)) return true;
+      if (orderErrors.has(id)) return false;
+      const cycleIndex = visiting.indexOf(id);
+      if (cycleIndex !== -1) {
+        const cycle = visiting.slice(cycleIndex).concat(id);
+        orderErrors.set(id, "Circular feature dependency: " + cycle.join(" -> ") + ".");
+        return false;
+      }
+      const definition = modules.get(id);
+      if (!definition) return false;
+
+      visiting.push(id);
+      let ok = true;
+      for (const dependency of definition.dependencies) {
+        if (!modules.has(dependency)) {
+          orderErrors.set(id, `Feature module '${id}' requires missing module '${dependency}'.`);
+          ok = false;
+          continue;
+        }
+        if (!visit(dependency)) {
+          if (!orderErrors.has(id)) {
+            orderErrors.set(id, `Feature module '${id}' requires '${dependency}', which cannot be installed.`);
+          }
+          ok = false;
+        }
+      }
+      visiting.pop();
+      if (ok) {
+        visited.add(id);
+        order.push(id);
+      }
+      return ok;
+    }
+
+    for (const id of modules.keys()) visit(id);
+    return { order, orderErrors };
+  }
+
   function registerModule(definition) {
     if (!definition || typeof definition.id !== "string" ||
-        !/^[a-z0-9][a-z0-9._-]*$/i.test(definition.id)) {
+        !MODULE_ID.test(definition.id)) {
       throw new TypeError("Feature module requires a valid id.");
     }
     if (typeof definition.register !== "function") {
@@ -4536,8 +4630,10 @@
       throw new Error(`Feature module already exists: ${definition.id}`);
     }
 
-    modules.set(definition.id, definition);
-    if (activeListener) installModule(definition.id, activeListener);
+    const dependencies = normalizeDependencies(definition);
+    modules.set(definition.id, { ...definition, dependencies });
+    failures.delete(definition.id);
+    if (activeListener) compose(activeListener);
     return () => unregisterModule(definition.id);
   }
 
@@ -4546,6 +4642,7 @@
     if (!modules.has(id)) return false;
     uninstallModule(id);
     modules.delete(id);
+    failures.delete(id);
     return true;
   }
 
@@ -4553,19 +4650,45 @@
     const target = getListener(puppet);
 
     if (activeListener && activeListener !== target) {
-      for (const id of [...installations.keys()]) uninstallModule(id);
+      // Remove dependents before the modules they depend on.
+      for (const id of [...installations.keys()].reverse()) uninstallModule(id);
     }
 
     activeListener = target;
-    return [...modules.keys()].map(id => ({
-      id,
-      installed: installModule(id, target)
-    }));
+    const { order, orderErrors } = resolveOrder();
+    const outcomes = new Map();
+
+    for (const [id, detail] of orderErrors.entries()) {
+      reportFailure(id, detail);
+      outcomes.set(id, { installed: false, error: detail });
+    }
+
+    for (const id of order) {
+      const definition = modules.get(id);
+      const failedDependency = definition.dependencies.find(dependency =>
+        !installations.has(dependency) ||
+        installations.get(dependency).puppet !== target
+      );
+      if (failedDependency) {
+        const detail = `Feature module '${id}' requires '${failedDependency}', which is not installed.`;
+        reportFailure(id, detail);
+        outcomes.set(id, { installed: false, error: detail });
+        continue;
+      }
+      const installed = installModule(id, target);
+      outcomes.set(id, installed
+        ? { installed: true }
+        : { installed: false, error: failures.get(id) || "Installation failed." });
+    }
+
+    return [...modules.keys()].map(id => ({ id, ...outcomes.get(id) }));
   }
 
   function stop() {
-    for (const id of [...installations.keys()]) uninstallModule(id);
+    // Remove dependents before the modules they depend on.
+    for (const id of [...installations.keys()].reverse()) uninstallModule(id);
     activeListener = null;
+    failures.clear();
   }
 
   ROOT.PuppetClientPuppetFeatures = Object.freeze({
@@ -4574,6 +4697,7 @@
     compose,
     getModules: () => [...modules.keys()],
     getInstalledModules: () => [...installations.keys()],
+    getModuleFailures: () => Object.fromEntries(failures),
     stop
   });
 
@@ -6203,1038 +6327,6 @@
   console.info("[Puppet Client Blindness Timer] Shared timer model ready.");
 })();
 
-/* ===== Puppet Client source: Features/Executors/Speech-Controls.js ===== */
-/* Puppet Client Speech Controls executor: enforces blocked words, replacements,
- * shouting and message limits on ordinary room chat, and executes validated
- * forced-speech commands. Independent of BCX.
- */
-(() => {
-  "use strict";
-
-  const ROOT = window;
-  if (!ROOT.PuppetClientPuppetFeatures) {
-    console.error("[Puppet Client Speech Controls] Puppet feature composer is not loaded.");
-    return;
-  }
-  const RULES = ROOT.PuppetClientSpeechRules;
-  if (!RULES) {
-    console.error("[Puppet Client Speech Controls] Shared speech rules are not loaded.");
-    return;
-  }
-
-  const ROOM_CONTENT = "PuppetClient";
-  const HOOK_PRIORITY = 100;
-  const MAX_OPERATIONS = 100;
-  const FEEDBACK_WINDOW_MS = 250;
-
-  ROOT.PuppetClientPuppetFeatures.registerModule({
-    id: "speech-controls",
-
-    register(Puppet) {
-      const modApi = ROOT.PuppetClientModSDK?.api;
-      if (!modApi || typeof modApi.hookFunction !== "function") {
-        throw new Error("Puppet Client Mod SDK is unavailable; Speech Controls hooks cannot be installed.");
-      }
-
-      let config = RULES.defaultConfig();
-      let engine = RULES.createEngine(config);
-      let closed = false;
-      let suppressed = 0;
-      const hookRemovers = [];
-      const operations = new Map();
-      const recentFeedback = new Map();
-      const toastTimers = new Set();
-      let toastEl = null;
-
-      function playerName() {
-        try {
-          if (typeof ROOT.CharacterNickname === "function") {
-            const name = ROOT.CharacterNickname(ROOT.Player);
-            if (name) return String(name);
-          }
-        } catch {}
-        return String(ROOT.Player?.Nickname || ROOT.Player?.Name || "Puppet");
-      }
-
-      function chatLimit() {
-        try {
-          const input = ROOT.document?.getElementById?.("InputChat");
-          const maxLength = Number(input?.maxLength);
-          if (Number.isSafeInteger(maxLength) && maxLength > 0) return maxLength;
-        } catch {}
-        return RULES.LIMITS.DEFAULT_CHAT_LENGTH;
-      }
-
-      function hook(path, callback) {
-        const remove = modApi.hookFunction(path, HOOK_PRIORITY, callback);
-        if (typeof remove !== "function") {
-          throw new Error("The hook for " + path + " did not return a cleanup function.");
-        }
-        hookRemovers.push(remove);
-      }
-
-      function isOrdinaryChat(text) {
-        const value = String(text || "").trim();
-        if (!value) return false;
-        if (value === ROOM_CONTENT) return false;
-        // Slash commands, whispers, emotes, dot commands, exclamation
-        // commands, OOC and bracket syntax are not ordinary room chat.
-        if (/^[\/.!\*$\(\[]/u.test(value)) return false;
-        return true;
-      }
-
-      function notify(message, dedupDetail) {
-        const text = String(message || "");
-        if (!text) return false;
-        const key = text + "|" + String(dedupDetail || "");
-        const now = Date.now();
-        for (const [oldKey, at] of recentFeedback) {
-          if (now - at > FEEDBACK_WINDOW_MS * 4) recentFeedback.delete(oldKey);
-        }
-        if (recentFeedback.has(key) && now - recentFeedback.get(key) < FEEDBACK_WINDOW_MS) {
-          return false;
-        }
-        recentFeedback.set(key, now);
-        if (
-          typeof ROOT.ServerSend !== "function" ||
-          !ROOT.Player ||
-          typeof ROOT.Player.MemberNumber !== "number"
-        ) {
-          console.info("[Puppet Client Speech Controls] Room feedback:", key);
-          return false;
-        }
-        try {
-          ROOT.ServerSend("ChatRoomChat", {
-            Content: "BCX_PLAYER_CUSTOM_DIALOG",
-            Type: "Action",
-            Target: undefined,
-            Dictionary: [
-              {
-                Tag: 'MISSING TEXT IN "Interface.csv": BCX_PLAYER_CUSTOM_DIALOG',
-                Text: text
-              },
-              {
-                Tag: "SourceCharacter",
-                MemberNumber: ROOT.Player.MemberNumber,
-                Text: playerName()
-              }
-            ]
-          });
-          return true;
-        } catch (error) {
-          console.warn("[Puppet Client Speech Controls] Could not display room feedback:", error);
-          return false;
-        }
-      }
-
-      function showPuppetNotice(message) {
-        try {
-          const document = ROOT.document;
-          if (!document || !document.body || typeof document.createElement !== "function") return;
-          if (toastEl && typeof toastEl.remove === "function") toastEl.remove();
-          const node = document.createElement("div");
-          node.className = "pc-forced-speech-toast";
-          node.setAttribute("role", "status");
-          node.textContent = message;
-          node.style.cssText =
-            "position:fixed;right:18px;bottom:18px;z-index:2147483645;" +
-            "max-width:300px;padding:10px 12px;border-radius:8px;" +
-            "background:#161216;color:#f5edf2;border:1px solid #e85a9e;" +
-            "font:12px/1.45 sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.45)";
-          document.body.appendChild(node);
-          toastEl = node;
-          const timer = setTimeout(() => {
-            toastTimers.delete(timer);
-            if (toastEl === node && typeof node.remove === "function") node.remove();
-            if (toastEl === node) toastEl = null;
-          }, 4000);
-          toastTimers.add(timer);
-        } catch {}
-      }
-
-      function setConfig(raw) {
-        const validated = RULES.validateConfig(raw);
-        if (!validated.ok) {
-          const error = new TypeError(validated.errors.join(" "));
-          error.code = "INVALID_SPEECH_CONFIG";
-          throw error;
-        }
-        config = validated.config;
-        engine = RULES.createEngine(config);
-        return JSON.parse(JSON.stringify(config));
-      }
-
-      function getConfig() {
-        return JSON.parse(JSON.stringify(config));
-      }
-
-      const integration = Object.freeze({
-        getConfig,
-        evaluate(text) {
-          return engine.evaluate(String(text == null ? "" : text));
-        }
-      });
-      ROOT.PuppetClientSpeechControlsIntegration = integration;
-
-      try {
-        hook("ChatRoomSendChat", (args, next) => {
-          if (closed || suppressed > 0) return next(args);
-          const input = ROOT.document?.getElementById?.("InputChat");
-          let draft = input && typeof input.value === "string" ? input.value : "";
-          if (!draft && typeof args?.[0] === "string") draft = args[0];
-          if (!draft || !isOrdinaryChat(draft)) return next(args);
-
-          const outcome = engine.evaluate(draft);
-          if (!outcome.ok) {
-            // Keep the unsent message in the chat input. Returning true
-            // consumes the send attempt so the game does not clear or send it.
-            notify(RULES.feedbackFor(outcome.reason, playerName(), outcome.value), draft);
-            return true;
-          }
-          if (outcome.output !== draft) {
-            if (input) {
-              input.value = outcome.output;
-            } else if (Array.isArray(args) && typeof args[0] === "string") {
-              args[0] = outcome.output;
-            } else {
-              notify(RULES.feedbackFor("blocked-word", playerName()), draft);
-              return true;
-            }
-          }
-          return next(args);
-        });
-
-        Puppet.registerCommand("speech-controls.set", payload => setConfig(payload), {
-          controlId: "speech-controls",
-          action: "set",
-          defaultPayload: RULES.defaultConfig()
-        });
-
-        Puppet.registerCommand("speech-controls.clear", () => {
-          config = RULES.defaultConfig();
-          engine = RULES.createEngine(config);
-          return { cleared: true };
-        }, {
-          controlId: "speech-controls",
-          action: "clear"
-        });
-
-        Puppet.registerCommand("speech-controls.say", (payload, context) => {
-          const respond = (status, result, error) => {
-            if (context && typeof context.respond === "function") {
-              context.respond(status, result, error);
-            }
-          };
-          if (closed) {
-            respond("error", null, { code: "UNAVAILABLE", message: "Speech Controls is not running." });
-            return;
-          }
-          const store = ROOT.PuppetClientAccountStore;
-          const Controls = ROOT.PuppetClientControls;
-          if (!store || !Controls ||
-              typeof store.getRelationshipRecord !== "function" ||
-              typeof Controls.imposedRelationshipFor !== "function") {
-            respond("error", null, {
-              code: "STORAGE_UNAVAILABLE",
-              message: "The Puppet account store is unavailable; nothing was sent."
-            });
-            return;
-          }
-          const relation = Controls.imposedRelationshipFor(store, context?.puppeteerId, store.memberNumber);
-          if (!relation.ok) {
-            const messages = {
-              NOT_TETHERED: "Only the verified Puppeteer of an active tether can use Forced Speech.",
-              WRONG_PUPPET: "This Forced Speech command targets another Puppet account.",
-              SEALED: "Puppeteer controls are sealed on this account.",
-              DOM_BLOCKED: "The Dom Client is blocked on this account.",
-              INVALID_RELATIONSHIP: "The saved tether has no valid relationship identifier."
-            };
-            respond("error", null, {
-              code: relation.code || "NOT_TETHERED",
-              message: messages[relation.code] || "The tether is not valid for Forced Speech."
-            });
-            return;
-          }
-          const record = store.getRelationshipRecord();
-          if (record && record.allowForcedSpeech === false) {
-            respond("error", null, {
-              code: "PERMISSION_DENIED",
-              message: "Forced Speech is turned off on the Puppet's client."
-            });
-            return;
-          }
-          if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
-            respond("error", null, {
-              code: "INVALID_PAYLOAD",
-              message: "Forced Speech requires a message and an operation ID."
-            });
-            return;
-          }
-          const operationId = typeof payload.operationId === "string" &&
-            /^[A-Za-z0-9._:-]{1,160}$/.test(payload.operationId)
-            ? payload.operationId : null;
-          if (!operationId) {
-            respond("error", null, {
-              code: "INVALID_OPERATION_ID",
-              message: "A valid Forced Speech operation ID is required."
-            });
-            return;
-          }
-          // Idempotency: a retried operation never sends twice, even when a
-          // previous acknowledgement was lost after the message was sent.
-          if (operations.has(operationId)) {
-            const prior = operations.get(operationId);
-            respond("ok", { ...prior.result, duplicate: true }, null);
-            return;
-          }
-          const validated = RULES.validateForcedMessage(payload.message, chatLimit());
-          if (!validated.ok) {
-            respond("error", null, { code: validated.code, message: validated.error });
-            return;
-          }
-          const outcome = engine.evaluate(validated.text);
-          if (!outcome.ok) {
-            // Forced Speech is rejected back to the Puppeteer without a
-            // room-visible rejection message.
-            respond("error", null, {
-              code: "SPEECH_REJECTED",
-              reason: outcome.reason,
-              message: RULES.feedbackFor(outcome.reason, playerName(), outcome.value)
-            });
-            return;
-          }
-          if (typeof ROOT.ServerSend !== "function" ||
-              !ROOT.Player || typeof ROOT.Player.MemberNumber !== "number") {
-            respond("error", null, {
-              code: "CHAT_UNAVAILABLE",
-              message: "The game chat service is unavailable."
-            });
-            return;
-          }
-          const sedate = ROOT.PuppetClientSedateIntegration;
-          if (sedate && typeof sedate.isCommunicationBlocked === "function" &&
-              sedate.isCommunicationBlocked()) {
-            respond("error", null, {
-              code: "COMMUNICATION_BLOCKED",
-              message: "The Puppet's communication is currently blocked by Sedate."
-            });
-            return;
-          }
-          const room = ROOT.ChatRoomCharacter;
-          if (Array.isArray(room) &&
-              !room.some(character =>
-                character && Number(character.MemberNumber) === Number(ROOT.Player.MemberNumber))) {
-            respond("error", null, {
-              code: "NOT_IN_ROOM",
-              message: "The Puppet is not in a chat room."
-            });
-            return;
-          }
-          try {
-            suppressed += 1;
-            ROOT.ServerSend("ChatRoomChat", { Content: outcome.output, Type: "Chat" });
-          } catch (error) {
-            console.warn("[Puppet Client Speech Controls] Forced Speech send failed:", error);
-            respond("error", null, {
-              code: "SEND_FAILED",
-              message: "The chat message could not be sent."
-            });
-            return;
-          } finally {
-            suppressed -= 1;
-          }
-          const result = {
-            operationId,
-            sent: true,
-            text: outcome.output,
-            changed: outcome.output !== validated.text,
-            timestamp: Date.now()
-          };
-          operations.set(operationId, { result, at: Date.now() });
-          while (operations.size > MAX_OPERATIONS) {
-            operations.delete(operations.keys().next().value);
-          }
-          showPuppetNotice("Your Puppeteer used Forced Speech (" + operationId + ").");
-          respond("ok", result, null);
-        }, {});
-      } catch (error) {
-        cleanup();
-        throw error;
-      }
-
-      function cleanup() {
-        if (closed) return;
-        closed = true;
-        config = RULES.defaultConfig();
-        engine = RULES.createEngine(config);
-        if (ROOT.PuppetClientSpeechControlsIntegration === integration) {
-          delete ROOT.PuppetClientSpeechControlsIntegration;
-        }
-        for (const timer of toastTimers) clearTimeout(timer);
-        toastTimers.clear();
-        if (toastEl && typeof toastEl.remove === "function") toastEl.remove();
-        toastEl = null;
-        operations.clear();
-        recentFeedback.clear();
-        for (let index = hookRemovers.length - 1; index >= 0; index -= 1) {
-          try { hookRemovers[index](); }
-          catch (error) { console.warn("[Puppet Client Speech Controls] Hook cleanup failed:", error); }
-        }
-        hookRemovers.length = 0;
-      }
-
-      return cleanup;
-    }
-  });
-
-  console.info("[Puppet Client Speech Controls] Puppet executor registered.");
-})();
-
-/* ===== Puppet Client source: Features/Executors/Words.js ===== */
-/* Puppet Client Words executor: count outgoing chat words and coordinate Sedate's communication lock. */
-(() => {
-  "use strict";
-
-  const ROOT = window;
-  if (!ROOT.PuppetClientPuppetFeatures) {
-    console.error("[Puppet Client Words] Puppet feature composer is not loaded.");
-    return;
-  }
-
-  ROOT.PuppetClientPuppetFeatures.registerModule({
-    id: "words",
-
-    register(Puppet) {
-      const sedate = ROOT.PuppetClientSedateIntegration;
-      if (!sedate || typeof sedate.setWordsLock !== "function") {
-        throw new Error("Puppet Client Sedate must be installed before the Words executor.");
-      }
-
-      let enabled = false;
-      let total = 0;
-      let remaining = 0;
-      let controllerId = null;
-      let closed = false;
-      let exhaustionAnnounced = false;
-
-      function snapshot() {
-        return {
-          enabled,
-          total,
-          remaining,
-          locked: enabled && remaining === 0
-        };
-      }
-
-      const whitespaceCharacter = /\s/u;
-      function countWords(text) {
-        let count = 0;
-        let insideWord = false;
-        for (const character of text) {
-          if (whitespaceCharacter.test(character)) {
-            insideWord = false;
-          } else if (!insideWord) {
-            count += 1;
-            insideWord = true;
-          }
-        }
-        return count;
-      }
-
-      function applyLock() {
-        const locked = enabled && remaining === 0;
-        sedate.setWordsLock(locked);
-        return locked;
-      }
-
-      function notifyExhausted() {
-        if (exhaustionAnnounced) return false;
-        if (
-          typeof ROOT.ServerSend !== "function" ||
-          !ROOT.Player ||
-          typeof ROOT.Player.MemberNumber !== "number"
-        ) {
-          return false;
-        }
-
-        const playerName = typeof ROOT.CharacterNickname === "function"
-          ? ROOT.CharacterNickname(ROOT.Player)
-          : String(ROOT.Player.Name || ROOT.Player.Nickname || "Puppet");
-
-        try {
-          // Reuse Sedate's BCX-style Action message format. Type "Action"
-          // makes the game display this as a parenthesised room action.
-          ROOT.ServerSend("ChatRoomChat", {
-            Content: "BCX_PLAYER_CUSTOM_DIALOG",
-            Type: "Action",
-            Target: undefined,
-            Dictionary: [
-              {
-                Tag: 'MISSING TEXT IN "Interface.csv": BCX_PLAYER_CUSTOM_DIALOG',
-                Text: "SourceCharacter Has Ran Out Of Words"
-              },
-              {
-                Tag: "SourceCharacter",
-                MemberNumber: ROOT.Player.MemberNumber,
-                Text: playerName
-              }
-            ]
-          });
-          exhaustionAnnounced = true;
-          return true;
-        } catch (error) {
-          console.warn("[Puppet Client Words] Could not announce word exhaustion:", error);
-          return false;
-        }
-      }
-
-      function publishStatus() {
-        if (!controllerId || closed) return false;
-        try {
-          return Puppet.announce({ words: snapshot() }, controllerId);
-        } catch (error) {
-          console.warn("[Puppet Client Words] Could not publish word count:", error);
-          return false;
-        }
-      }
-
-      function setAllowance(payload, context) {
-        if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
-          throw new TypeError("Word allowance must be an object.");
-        }
-
-        const limit = Number(payload.limit);
-        if (!Number.isSafeInteger(limit) || limit < 0 || limit > 1000000) {
-          throw new RangeError("Word allowance must be a whole number from 0 to 1,000,000.");
-        }
-
-        enabled = true;
-        total = limit;
-        remaining = limit;
-        controllerId = context && context.puppeteerId != null
-          ? String(context.puppeteerId)
-          : null;
-        exhaustionAnnounced = false;
-
-        const locked = applyLock();
-        if (locked) notifyExhausted();
-        publishStatus();
-
-        return { ...snapshot(), locked };
-      }
-
-      function clearAllowance(payload, context) {
-        controllerId = context && context.puppeteerId != null
-          ? String(context.puppeteerId)
-          : null;
-        enabled = false;
-        total = 0;
-        remaining = 0;
-        exhaustionAnnounced = false;
-        applyLock();
-        publishStatus();
-        return snapshot();
-      }
-
-      function onChatSent(message) {
-        if (!enabled || remaining <= 0 || closed) return;
-
-        const rawText = typeof message === "string" ? message.trim() : "";
-        if (!rawText) return;
-
-        // Chat text, whisper text, and the spoken body of /me, /action and /do
-        // all count. Other slash commands are controls rather than spoken words.
-        const lower = rawText.toLowerCase();
-        let text = rawText;
-        if (lower.startsWith("/me ") || lower.startsWith("/action ") || lower.startsWith("/do ")) {
-          text = rawText.slice(rawText.indexOf(" ") + 1).trim();
-        } else if (rawText.startsWith("/")) {
-          return;
-        } else if (rawText.startsWith("*")) {
-          text = rawText.replace(/^\*+\s*/, "").trim();
-        }
-
-        if (!text) return;
-
-        // Count whitespace-separated words once per submitted chat message.
-        // This runs only after ChatRoomSendChat has passed Sedate's block hook.
-        const wordCount = countWords(text);
-        if (wordCount <= 0) return;
-
-        const previousRemaining = remaining;
-        remaining = Math.max(0, remaining - wordCount);
-        const locked = applyLock();
-
-        if (previousRemaining > 0 && remaining === 0) {
-          notifyExhausted();
-        }
-
-        publishStatus();
-      }
-
-      const counterApi = Object.freeze({ onChatSent });
-      ROOT.PuppetClientWordsCounter = counterApi;
-
-      const unregisterSet = Puppet.registerCommand("words.set", setAllowance, { controlId: "words", action: "set" });
-      const unregisterClear = Puppet.registerCommand("words.clear", clearAllowance, { controlId: "words", action: "clear" });
-
-      return () => {
-        closed = true;
-        enabled = false;
-        total = 0;
-        remaining = 0;
-        controllerId = null;
-        exhaustionAnnounced = false;
-        if (ROOT.PuppetClientWordsCounter === counterApi) delete ROOT.PuppetClientWordsCounter;
-        // Sedate's own cleanup resets the shared automatic lock when the
-        // Puppet addon is stopped; this is also safe for isolated removal.
-        ROOT.PuppetClientSedateIntegration?.setWordsLock(false);
-        unregisterSet?.();
-        unregisterClear?.();
-      };
-    }
-  });
-
-  console.info("[Puppet Client Words] Puppet executor registered.");
-})();
-
-/* ===== Puppet Client source: Features/Executors/Text-Overlay.js ===== */
-/* Puppet Client Text Overlay executor: per-account persistent, click-through text. */
-(() => {
-  "use strict";
-
-  const ROOT = window;
-  if (!ROOT.PuppetClientPuppetFeatures) {
-    console.error("[Puppet Client Text Overlay] Puppet composer is unavailable.");
-    return;
-  }
-  const SHARED = ROOT.PuppetClientTextOverlayShared;
-  if (!SHARED) {
-    console.error("[Puppet Client Text Overlay] Shared Text Overlay schema is unavailable.");
-    return;
-  }
-
-  const LAYERS = ROOT.PuppetClientLayers || {};
-  const TEXT_OVERLAY_Z = Number(LAYERS.TEXT_OVERLAY) || 2147483360;
-  const WATERMARK_Z = Number(LAYERS.WATERMARK) || 2147483200;
-  const MAX_TEXT_CHARS = SHARED.MAX_TEXT_CHARS;
-
-  function validateCommand(payload) {
-    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
-      throw new TypeError("Text Overlay settings must be an object.");
-    }
-    if (typeof payload.enabled !== "boolean") {
-      throw new TypeError("Text Overlay enabled must be a boolean.");
-    }
-    if (typeof payload.text !== "string") {
-      throw new TypeError("Text Overlay text must be a string.");
-    }
-    if (Array.from(payload.text).length > MAX_TEXT_CHARS) {
-      throw new RangeError("Text Overlay text cannot exceed " + MAX_TEXT_CHARS + " characters.");
-    }
-    if (payload.enabled && !payload.text.trim()) {
-      throw new TypeError("Enter text before turning the overlay on.");
-    }
-    if (typeof payload.color !== "string" || !/^#[0-9a-f]{6}$/i.test(payload.color)) {
-      throw new TypeError("Text colour must be a six-digit hexadecimal colour.");
-    }
-    if (typeof payload.font !== "string" || !Object.prototype.hasOwnProperty.call(SHARED.FONTS, payload.font)) {
-      throw new TypeError("Select one of the supported Text Overlay fonts.");
-    }
-    if (typeof payload.fontSize !== "number" || !Number.isFinite(payload.fontSize) ||
-        payload.fontSize < 1 || payload.fontSize > 10) {
-      throw new RangeError("Text size must be from 1 to 10 percent of screen height.");
-    }
-    if (typeof payload.position !== "string" ||
-        !Object.prototype.hasOwnProperty.call(SHARED.POSITIONS, payload.position)) {
-      throw new TypeError("Select a supported Text Overlay position.");
-    }
-    for (const key of ["offsetX", "offsetY"]) {
-      if (!Number.isInteger(payload[key]) || payload[key] < -20 || payload[key] > 20) {
-        throw new RangeError(key + " must be a whole number from -20 to +20.");
-      }
-    }
-    // Advanced fields are optional; missing or invalid values get safe defaults.
-    const next = SHARED.normaliseOverlay(payload);
-    if (!next) {
-      throw new RangeError("Text Overlay settings exceed the safe message size.");
-    }
-    return next;
-  }
-
-  function validateWatermarkCommand(payload) {
-    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
-      throw new TypeError("Watermark settings must be an object.");
-    }
-    if (typeof payload.enabled !== "boolean") {
-      throw new TypeError("Watermark enabled must be a boolean.");
-    }
-    if (typeof payload.text !== "string") {
-      throw new TypeError("Watermark text must be a string.");
-    }
-    if (Array.from(payload.text).length > SHARED.MAX_WATERMARK_TEXT_CHARS) {
-      throw new RangeError("Watermark text cannot exceed " + SHARED.MAX_WATERMARK_TEXT_CHARS + " characters.");
-    }
-    if (payload.enabled && !payload.text.trim()) {
-      throw new TypeError("Enter watermark text before turning the watermark on.");
-    }
-    if (typeof payload.color !== "string" || !/^#[0-9a-f]{6}$/i.test(payload.color)) {
-      throw new TypeError("Watermark colour must be a six-digit hexadecimal colour.");
-    }
-    if (typeof payload.fontSize !== "number" || !Number.isFinite(payload.fontSize) ||
-        payload.fontSize < 1 || payload.fontSize > 15) {
-      throw new RangeError("Watermark text size must be from 1 to 15 percent of screen height.");
-    }
-    if (typeof payload.opacity !== "number" || !Number.isFinite(payload.opacity) ||
-        payload.opacity < 1 || payload.opacity > 100) {
-      throw new RangeError("Watermark opacity must be from 1 to 100 percent.");
-    }
-    if (typeof payload.angle !== "number" || !Number.isFinite(payload.angle) ||
-        payload.angle < -90 || payload.angle > 90) {
-      throw new RangeError("Watermark angle must be from -90 to +90 degrees.");
-    }
-    if (typeof payload.spacingX !== "number" || !Number.isFinite(payload.spacingX) ||
-        payload.spacingX < 10 || payload.spacingX > 100) {
-      throw new RangeError("Watermark horizontal spacing must be from 10 to 100 percent.");
-    }
-    if (typeof payload.spacingY !== "number" || !Number.isFinite(payload.spacingY) ||
-        payload.spacingY < 5 || payload.spacingY > 60) {
-      throw new RangeError("Watermark vertical spacing must be from 5 to 60 percent.");
-    }
-    const next = SHARED.normaliseWatermark(payload);
-    if (!next) {
-      throw new RangeError("Watermark settings exceed the safe message size.");
-    }
-    return next;
-  }
-
-  ROOT.PuppetClientPuppetFeatures.registerModule({
-    id: "text-overlay",
-
-    register(Puppet) {
-      const accountStore = ROOT.PuppetClientAccountStore;
-      if (!accountStore || typeof accountStore.getFeatureState !== "function" ||
-          typeof accountStore.setFeatureState !== "function") {
-        throw new Error("Puppet Client account storage must be ready before Text Overlay installs.");
-      }
-      let state = SHARED.defaults();
-      let revision = 0;
-      let closed = false;
-      let layer = null;
-      let textNode = null;
-      let watermark = SHARED.watermarkDefaults();
-      let watermarkRevision = 0;
-      let watermarkLayer = null;
-      let watermarkResizeTimer = null;
-      const sharedControls = ROOT.PuppetClientControls || null;
-
-      // In the full runtime Puppet-Core owns validation, persistence and
-      // restart restore through the shared control-state system. The legacy
-      // accountStore fallback remains only for isolated module use.
-      if (!sharedControls) {
-        try {
-          const stored = accountStore.getFeatureState("text-overlay");
-          if (stored) {
-            state = SHARED.sanitiseOverlay(stored);
-            if (Number.isSafeInteger(stored.revision) && stored.revision >= 0) revision = stored.revision;
-          }
-          const storedWatermark = accountStore.getFeatureState("text-overlay-watermark");
-          if (storedWatermark) {
-            watermark = SHARED.sanitiseWatermark(storedWatermark);
-            if (Number.isSafeInteger(storedWatermark.revision) && storedWatermark.revision >= 0) {
-              watermarkRevision = storedWatermark.revision;
-            }
-          }
-        } catch (error) {
-          console.warn("[Puppet Client Text Overlay] Could not restore this account's saved overlay:", error);
-        }
-      }
-
-      function snapshot() {
-        return { ...state, revision };
-      }
-
-      function save(next, nextRevision) {
-        if (sharedControls) return;
-        try {
-          accountStore.setFeatureState("text-overlay", { ...next, revision: nextRevision });
-        } catch (error) {
-          throw new Error("Could not save Text Overlay to this Puppet account: " +
-            (error && error.message ? error.message : "account synchronisation is unavailable."));
-        }
-      }
-
-      function render() {
-        if (closed || !state.enabled) {
-          removeOverlay();
-          return;
-        }
-
-        if (!layer) {
-          layer = document.createElement("div");
-          layer.id = "pc-text-overlay";
-          layer.setAttribute("aria-hidden", "true");
-          Object.assign(layer.style, {
-            position: "fixed",
-            inset: "0",
-            zIndex: String(TEXT_OVERLAY_Z),
-            pointerEvents: "none",
-            overflow: "hidden"
-          });
-
-          textNode = document.createElement("div");
-          textNode.id = "pc-text-overlay-text";
-          textNode.style.position = "absolute";
-          layer.appendChild(textNode);
-          document.documentElement.appendChild(layer);
-        }
-
-        const { styles, coords } = SHARED.textStyles(state, ROOT.innerHeight || 900, 1);
-        Object.assign(textNode.style, styles);
-        textNode.textContent = state.text;
-        textNode.style.left = coords.x + "%";
-        textNode.style.top = coords.y + "%";
-        textNode.style.transform = "translate(" + coords.tx + "," + coords.ty + ")";
-      }
-
-      function removeOverlay() {
-        layer?.remove();
-        layer = null;
-        textNode = null;
-      }
-
-      function apply(next) {
-        const nextRevision = revision + 1;
-        save(next, nextRevision);
-        state = next;
-        revision = nextRevision;
-        render();
-        return snapshot();
-      }
-
-      // Watermark: one fixed, click-through layer with a repeating SVG tile.
-      // Setting changes restyle the same element; the DOM is not rebuilt.
-      function watermarkSnapshot() {
-        return { ...watermark, revision: watermarkRevision };
-      }
-
-      function saveWatermark(next, nextRevision) {
-        if (sharedControls) return;
-        try {
-          accountStore.setFeatureState("text-overlay-watermark", { ...next, revision: nextRevision });
-        } catch (error) {
-          throw new Error("Could not save Watermark to this Puppet account: " +
-            (error && error.message ? error.message : "account synchronisation is unavailable."));
-        }
-      }
-
-      function paintWatermark() {
-        if (!watermarkLayer) return;
-        const width = ROOT.innerWidth || 1280;
-        const height = ROOT.innerHeight || 720;
-        Object.assign(watermarkLayer.style, SHARED.watermarkStyles(watermark, width, height, WATERMARK_Z));
-      }
-
-      function onWatermarkResize() {
-        if (closed || !watermark.enabled || !watermarkLayer) return;
-        if (watermarkResizeTimer !== null) clearTimeout(watermarkResizeTimer);
-        watermarkResizeTimer = setTimeout(() => {
-          watermarkResizeTimer = null;
-          if (!closed && watermark.enabled) paintWatermark();
-        }, 120);
-      }
-
-      function renderWatermark() {
-        if (closed || !watermark.enabled) {
-          removeWatermark();
-          return;
-        }
-        if (!watermarkLayer) {
-          watermarkLayer = document.createElement("div");
-          watermarkLayer.id = "pc-watermark-overlay";
-          watermarkLayer.setAttribute("aria-hidden", "true");
-          document.documentElement.appendChild(watermarkLayer);
-          ROOT.addEventListener("resize", onWatermarkResize, true);
-        }
-        paintWatermark();
-      }
-
-      function removeWatermark() {
-        if (watermarkResizeTimer !== null) {
-          clearTimeout(watermarkResizeTimer);
-          watermarkResizeTimer = null;
-        }
-        ROOT.removeEventListener("resize", onWatermarkResize, true);
-        watermarkLayer?.remove();
-        watermarkLayer = null;
-      }
-
-      function applyWatermark(next) {
-        const nextRevision = watermarkRevision + 1;
-        saveWatermark(next, nextRevision);
-        watermark = next;
-        watermarkRevision = nextRevision;
-        renderWatermark();
-        return watermarkSnapshot();
-      }
-
-      const unregisterSet = Puppet.registerCommand("textOverlay.set", payload => {
-        if (closed) throw new Error("Text Overlay is unavailable.");
-        return apply(validateCommand(payload));
-      }, { controlId: "text-overlay", action: "set" });
-
-      const unregisterClear = Puppet.registerCommand("textOverlay.clear", () => {
-        if (closed) throw new Error("Text Overlay is unavailable.");
-        return apply(SHARED.defaults());
-      }, { controlId: "text-overlay", action: "clear" });
-
-      const unregisterGet = Puppet.registerCommand("textOverlay.get", () => snapshot(), {
-        controlId: "text-overlay", action: "get"
-      });
-
-      const unregisterWatermarkSet = Puppet.registerCommand("textOverlay.watermark.set", payload => {
-        if (closed) throw new Error("Watermark is unavailable.");
-        return applyWatermark(validateWatermarkCommand(payload));
-      }, { controlId: "text-overlay-watermark", action: "set" });
-
-      const unregisterWatermarkClear = Puppet.registerCommand("textOverlay.watermark.clear", () => {
-        if (closed) throw new Error("Watermark is unavailable.");
-        return applyWatermark(SHARED.watermarkDefaults());
-      }, { controlId: "text-overlay-watermark", action: "clear" });
-
-      const unregisterWatermarkGet = Puppet.registerCommand("textOverlay.watermark.get", () => watermarkSnapshot(), {
-        controlId: "text-overlay-watermark", action: "get"
-      });
-
-      const presenceProvider = () => ({ textOverlay: snapshot(), watermark: watermarkSnapshot() });
-      const unregisterPresence = Puppet.registerPresenceProvider(presenceProvider);
-
-      if (state.enabled) render();
-      if (watermark.enabled) renderWatermark();
-
-      return () => {
-        closed = true;
-        removeOverlay();
-        removeWatermark();
-        unregisterPresence?.();
-        unregisterSet?.();
-        unregisterClear?.();
-        unregisterGet?.();
-        unregisterWatermarkSet?.();
-        unregisterWatermarkClear?.();
-        unregisterWatermarkGet?.();
-      };
-    }
-  });
-
-  console.info("[Puppet Client Text Overlay] Puppet executor registered.");
-})();
-
-/* ===== Puppet Client source: Features/Executors/Luck.js ===== */
-/* Puppet Client Luck executor: SDK hook for this Puppet's outgoing ActionDice messages. */
-(() => {
-  "use strict";
-
-  const ROOT = window;
-  if (!ROOT.PuppetClientPuppetFeatures) {
-    console.error("[Puppet Client Luck] Puppet feature composer is not loaded.");
-    return;
-  }
-
-  ROOT.PuppetClientPuppetFeatures.registerModule({
-    id: "luck",
-
-    register(Puppet) {
-      const modApi = ROOT.PuppetClientModSDK?.api;
-      if (!modApi || typeof modApi.hookFunction !== "function") {
-        throw new Error("Puppet Client Mod SDK is unavailable; Luck cannot install its ServerSend hook.");
-      }
-
-      let enabled = false;
-      let luck = 0;
-
-      function weightedRoll(sides) {
-        if (!enabled || luck === 0) return Math.floor(Math.random() * sides) + 1;
-        const multiplier = 1 + luck / 100;
-        const random = Math.random();
-        const value = multiplier >= 1
-          ? Math.pow(random, 1 / multiplier)
-          : 1 - Math.pow(1 - random, multiplier);
-        return Math.min(sides, Math.max(1, Math.floor(value * sides) + 1));
-      }
-
-      function modifyDice(message, data) {
-        if (
-          !enabled ||
-          message !== "ChatRoomChat" ||
-          data?.Content !== "ActionDice" ||
-          !Array.isArray(data.Dictionary)
-        ) return;
-
-        const type = data.Dictionary.find(item => item?.Tag === "DiceType");
-        const result = data.Dictionary.find(item => item?.Tag === "DiceResult");
-        if (!type || !result) return;
-
-        const match = /^(\d+)D(\d+)$/i.exec(type.Text || "");
-        if (!match) return;
-
-        const count = Number(match[1]);
-        const sides = Number(match[2]);
-        if (
-          !Number.isInteger(count) || count < 1 || count > 100 ||
-          !Number.isInteger(sides) || sides < 2 || sides > 100
-        ) return;
-
-        const rolls = Array.from({ length: count }, () => weightedRoll(sides));
-        const total = rolls.reduce((sum, roll) => sum + roll, 0);
-        if (count > 1) {
-          rolls.sort((a, b) => a - b);
-          result.Text = rolls.join(",") + " = " + total;
-        } else {
-          result.Text = String(total);
-        }
-      }
-
-      const removeHook = modApi.hookFunction("ServerSend", 100, (args, next) => {
-        try {
-          modifyDice(args[0], args[1]);
-        } catch (error) {
-          console.error("[Puppet Client Luck]", error);
-        }
-        return next(args);
-      });
-
-      const unregister = Puppet.registerCommand("luck.set", payload => {
-        if (!payload || typeof payload.enabled !== "boolean") {
-          throw new TypeError("Luck enabled state must be true or false.");
-        }
-
-        const nextLuck = Number(payload.luck);
-        if (!Number.isInteger(nextLuck) || nextLuck < -99 || nextLuck > 10000) {
-          throw new RangeError("Luck must be an integer from -99 to +10,000.");
-        }
-
-        enabled = payload.enabled;
-        luck = nextLuck;
-        return { enabled, luck, multiplier: 1 + luck / 100 };
-      }, {
-        controlId: "luck",
-        action: "set",
-        defaultPayload: { enabled: false, luck: 0 }
-      });
-
-      return () => {
-        enabled = false;
-        luck = 0;
-        unregister?.();
-        removeHook?.();
-      };
-    }
-  });
-
-  console.info("[Puppet Client Luck] Puppet executor registered.");
-})();
-
 /* ===== Puppet Client source: Features/Executors/Sedate.js ===== */
 /* Puppet Client Sedate executor: reversible Puppet-side restrictions using BC Mod SDK hooks. */
 (() => {
@@ -7733,6 +6825,1055 @@
   });
 
   console.info("[Puppet Client Sedate] Puppet executor registered.");
+})();
+
+/* ===== Puppet Client source: Features/Executors/Speech-Controls.js ===== */
+/* Puppet Client Speech Controls executor: enforces blocked words, replacements,
+ * shouting and message limits on ordinary room chat, and executes validated
+ * forced-speech commands. Independent of BCX.
+ */
+(() => {
+  "use strict";
+
+  const ROOT = window;
+  if (!ROOT.PuppetClientPuppetFeatures) {
+    console.error("[Puppet Client Speech Controls] Puppet feature composer is not loaded.");
+    return;
+  }
+  const RULES = ROOT.PuppetClientSpeechRules;
+  if (!RULES) {
+    console.error("[Puppet Client Speech Controls] Shared speech rules are not loaded.");
+    return;
+  }
+
+  const ROOM_CONTENT = "PuppetClient";
+  const HOOK_PRIORITY = 100;
+  const MAX_OPERATIONS = 100;
+  const FEEDBACK_WINDOW_MS = 250;
+
+  ROOT.PuppetClientPuppetFeatures.registerModule({
+    id: "speech-controls",
+
+    register(Puppet) {
+      const modApi = ROOT.PuppetClientModSDK?.api;
+      if (!modApi || typeof modApi.hookFunction !== "function") {
+        throw new Error("Puppet Client Mod SDK is unavailable; Speech Controls hooks cannot be installed.");
+      }
+
+      let config = RULES.defaultConfig();
+      let engine = RULES.createEngine(config);
+      let closed = false;
+      let suppressed = 0;
+      const hookRemovers = [];
+      const unregisterCommands = [];
+      const operations = new Map();
+      const recentFeedback = new Map();
+      const toastTimers = new Set();
+      let toastEl = null;
+
+      function playerName() {
+        try {
+          if (typeof ROOT.CharacterNickname === "function") {
+            const name = ROOT.CharacterNickname(ROOT.Player);
+            if (name) return String(name);
+          }
+        } catch {}
+        return String(ROOT.Player?.Nickname || ROOT.Player?.Name || "Puppet");
+      }
+
+      function chatLimit() {
+        try {
+          const input = ROOT.document?.getElementById?.("InputChat");
+          const maxLength = Number(input?.maxLength);
+          if (Number.isSafeInteger(maxLength) && maxLength > 0) return maxLength;
+        } catch {}
+        return RULES.LIMITS.DEFAULT_CHAT_LENGTH;
+      }
+
+      function hook(path, callback) {
+        const remove = modApi.hookFunction(path, HOOK_PRIORITY, callback);
+        if (typeof remove !== "function") {
+          throw new Error("The hook for " + path + " did not return a cleanup function.");
+        }
+        hookRemovers.push(remove);
+      }
+
+      function isOrdinaryChat(text) {
+        const value = String(text || "").trim();
+        if (!value) return false;
+        if (value === ROOM_CONTENT) return false;
+        // Slash commands, whispers, emotes, dot commands, exclamation
+        // commands, OOC and bracket syntax are not ordinary room chat.
+        if (/^[\/.!\*$\(\[]/u.test(value)) return false;
+        return true;
+      }
+
+      function notify(message, dedupDetail) {
+        const text = String(message || "");
+        if (!text) return false;
+        const key = text + "|" + String(dedupDetail || "");
+        const now = Date.now();
+        for (const [oldKey, at] of recentFeedback) {
+          if (now - at > FEEDBACK_WINDOW_MS * 4) recentFeedback.delete(oldKey);
+        }
+        if (recentFeedback.has(key) && now - recentFeedback.get(key) < FEEDBACK_WINDOW_MS) {
+          return false;
+        }
+        recentFeedback.set(key, now);
+        if (
+          typeof ROOT.ServerSend !== "function" ||
+          !ROOT.Player ||
+          typeof ROOT.Player.MemberNumber !== "number"
+        ) {
+          console.info("[Puppet Client Speech Controls] Room feedback:", key);
+          return false;
+        }
+        try {
+          ROOT.ServerSend("ChatRoomChat", {
+            Content: "BCX_PLAYER_CUSTOM_DIALOG",
+            Type: "Action",
+            Target: undefined,
+            Dictionary: [
+              {
+                Tag: 'MISSING TEXT IN "Interface.csv": BCX_PLAYER_CUSTOM_DIALOG',
+                Text: text
+              },
+              {
+                Tag: "SourceCharacter",
+                MemberNumber: ROOT.Player.MemberNumber,
+                Text: playerName()
+              }
+            ]
+          });
+          return true;
+        } catch (error) {
+          console.warn("[Puppet Client Speech Controls] Could not display room feedback:", error);
+          return false;
+        }
+      }
+
+      function showPuppetNotice(message) {
+        try {
+          const document = ROOT.document;
+          if (!document || !document.body || typeof document.createElement !== "function") return;
+          if (toastEl && typeof toastEl.remove === "function") toastEl.remove();
+          const node = document.createElement("div");
+          node.className = "pc-forced-speech-toast";
+          node.setAttribute("role", "status");
+          node.textContent = message;
+          node.style.cssText =
+            "position:fixed;right:18px;bottom:18px;z-index:2147483645;" +
+            "max-width:300px;padding:10px 12px;border-radius:8px;" +
+            "background:#161216;color:#f5edf2;border:1px solid #e85a9e;" +
+            "font:12px/1.45 sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.45)";
+          document.body.appendChild(node);
+          toastEl = node;
+          const timer = setTimeout(() => {
+            toastTimers.delete(timer);
+            if (toastEl === node && typeof node.remove === "function") node.remove();
+            if (toastEl === node) toastEl = null;
+          }, 4000);
+          toastTimers.add(timer);
+        } catch {}
+      }
+
+      function setConfig(raw) {
+        const validated = RULES.validateConfig(raw);
+        if (!validated.ok) {
+          const error = new TypeError(validated.errors.join(" "));
+          error.code = "INVALID_SPEECH_CONFIG";
+          throw error;
+        }
+        config = validated.config;
+        engine = RULES.createEngine(config);
+        return JSON.parse(JSON.stringify(config));
+      }
+
+      function getConfig() {
+        return JSON.parse(JSON.stringify(config));
+      }
+
+      const integration = Object.freeze({
+        getConfig,
+        evaluate(text) {
+          return engine.evaluate(String(text == null ? "" : text));
+        }
+      });
+      ROOT.PuppetClientSpeechControlsIntegration = integration;
+
+      try {
+        hook("ChatRoomSendChat", (args, next) => {
+          if (closed || suppressed > 0) return next(args);
+          const input = ROOT.document?.getElementById?.("InputChat");
+          let draft = input && typeof input.value === "string" ? input.value : "";
+          if (!draft && typeof args?.[0] === "string") draft = args[0];
+          if (!draft || !isOrdinaryChat(draft)) return next(args);
+
+          const outcome = engine.evaluate(draft);
+          if (!outcome.ok) {
+            // Keep the unsent message in the chat input. Returning true
+            // consumes the send attempt so the game does not clear or send it.
+            notify(RULES.feedbackFor(outcome.reason, playerName(), outcome.value), draft);
+            return true;
+          }
+          if (outcome.output !== draft) {
+            if (input) {
+              input.value = outcome.output;
+            } else if (Array.isArray(args) && typeof args[0] === "string") {
+              args[0] = outcome.output;
+            } else {
+              notify(RULES.feedbackFor("blocked-word", playerName()), draft);
+              return true;
+            }
+          }
+          return next(args);
+        });
+
+        unregisterCommands.push(Puppet.registerCommand("speech-controls.set", payload => setConfig(payload), {
+          controlId: "speech-controls",
+          action: "set",
+          defaultPayload: RULES.defaultConfig()
+        }));
+
+        unregisterCommands.push(Puppet.registerCommand("speech-controls.clear", () => {
+          config = RULES.defaultConfig();
+          engine = RULES.createEngine(config);
+          return { cleared: true };
+        }, {
+          controlId: "speech-controls",
+          action: "clear"
+        }));
+
+        unregisterCommands.push(Puppet.registerCommand("speech-controls.say", (payload, context) => {
+          const respond = (status, result, error) => {
+            if (context && typeof context.respond === "function") {
+              context.respond(status, result, error);
+            }
+          };
+          if (closed) {
+            respond("error", null, { code: "UNAVAILABLE", message: "Speech Controls is not running." });
+            return;
+          }
+          const store = ROOT.PuppetClientAccountStore;
+          const Controls = ROOT.PuppetClientControls;
+          if (!store || !Controls ||
+              typeof store.getRelationshipRecord !== "function" ||
+              typeof Controls.imposedRelationshipFor !== "function") {
+            respond("error", null, {
+              code: "STORAGE_UNAVAILABLE",
+              message: "The Puppet account store is unavailable; nothing was sent."
+            });
+            return;
+          }
+          const relation = Controls.imposedRelationshipFor(store, context?.puppeteerId, store.memberNumber);
+          if (!relation.ok) {
+            const messages = {
+              NOT_TETHERED: "Only the verified Puppeteer of an active tether can use Forced Speech.",
+              WRONG_PUPPET: "This Forced Speech command targets another Puppet account.",
+              SEALED: "Puppeteer controls are sealed on this account.",
+              DOM_BLOCKED: "The Dom Client is blocked on this account.",
+              INVALID_RELATIONSHIP: "The saved tether has no valid relationship identifier."
+            };
+            respond("error", null, {
+              code: relation.code || "NOT_TETHERED",
+              message: messages[relation.code] || "The tether is not valid for Forced Speech."
+            });
+            return;
+          }
+          const record = store.getRelationshipRecord();
+          if (record && record.allowForcedSpeech === false) {
+            respond("error", null, {
+              code: "PERMISSION_DENIED",
+              message: "Forced Speech is turned off on the Puppet's client."
+            });
+            return;
+          }
+          if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+            respond("error", null, {
+              code: "INVALID_PAYLOAD",
+              message: "Forced Speech requires a message and an operation ID."
+            });
+            return;
+          }
+          const operationId = typeof payload.operationId === "string" &&
+            /^[A-Za-z0-9._:-]{1,160}$/.test(payload.operationId)
+            ? payload.operationId : null;
+          if (!operationId) {
+            respond("error", null, {
+              code: "INVALID_OPERATION_ID",
+              message: "A valid Forced Speech operation ID is required."
+            });
+            return;
+          }
+          // Idempotency: a retried operation never sends twice, even when a
+          // previous acknowledgement was lost after the message was sent.
+          if (operations.has(operationId)) {
+            const prior = operations.get(operationId);
+            respond("ok", { ...prior.result, duplicate: true }, null);
+            return;
+          }
+          const validated = RULES.validateForcedMessage(payload.message, chatLimit());
+          if (!validated.ok) {
+            respond("error", null, { code: validated.code, message: validated.error });
+            return;
+          }
+          const outcome = engine.evaluate(validated.text);
+          if (!outcome.ok) {
+            // Forced Speech is rejected back to the Puppeteer without a
+            // room-visible rejection message.
+            respond("error", null, {
+              code: "SPEECH_REJECTED",
+              reason: outcome.reason,
+              message: RULES.feedbackFor(outcome.reason, playerName(), outcome.value)
+            });
+            return;
+          }
+          if (typeof ROOT.ServerSend !== "function" ||
+              !ROOT.Player || typeof ROOT.Player.MemberNumber !== "number") {
+            respond("error", null, {
+              code: "CHAT_UNAVAILABLE",
+              message: "The game chat service is unavailable."
+            });
+            return;
+          }
+          const sedate = ROOT.PuppetClientSedateIntegration;
+          if (sedate && typeof sedate.isCommunicationBlocked === "function" &&
+              sedate.isCommunicationBlocked()) {
+            respond("error", null, {
+              code: "COMMUNICATION_BLOCKED",
+              message: "The Puppet's communication is currently blocked by Sedate."
+            });
+            return;
+          }
+          const room = ROOT.ChatRoomCharacter;
+          if (Array.isArray(room) &&
+              !room.some(character =>
+                character && Number(character.MemberNumber) === Number(ROOT.Player.MemberNumber))) {
+            respond("error", null, {
+              code: "NOT_IN_ROOM",
+              message: "The Puppet is not in a chat room."
+            });
+            return;
+          }
+          try {
+            suppressed += 1;
+            ROOT.ServerSend("ChatRoomChat", { Content: outcome.output, Type: "Chat" });
+          } catch (error) {
+            console.warn("[Puppet Client Speech Controls] Forced Speech send failed:", error);
+            respond("error", null, {
+              code: "SEND_FAILED",
+              message: "The chat message could not be sent."
+            });
+            return;
+          } finally {
+            suppressed -= 1;
+          }
+          const result = {
+            operationId,
+            sent: true,
+            text: outcome.output,
+            changed: outcome.output !== validated.text,
+            timestamp: Date.now()
+          };
+          operations.set(operationId, { result, at: Date.now() });
+          while (operations.size > MAX_OPERATIONS) {
+            operations.delete(operations.keys().next().value);
+          }
+          showPuppetNotice("Your Puppeteer used Forced Speech (" + operationId + ").");
+          respond("ok", result, null);
+        }, {}));
+      } catch (error) {
+        cleanup();
+        throw error;
+      }
+
+      function cleanup() {
+        if (closed) return;
+        closed = true;
+        config = RULES.defaultConfig();
+        engine = RULES.createEngine(config);
+        if (ROOT.PuppetClientSpeechControlsIntegration === integration) {
+          delete ROOT.PuppetClientSpeechControlsIntegration;
+        }
+        for (const timer of toastTimers) clearTimeout(timer);
+        toastTimers.clear();
+        if (toastEl && typeof toastEl.remove === "function") toastEl.remove();
+        toastEl = null;
+        operations.clear();
+        recentFeedback.clear();
+        for (let index = hookRemovers.length - 1; index >= 0; index -= 1) {
+          try { hookRemovers[index](); }
+          catch (error) { console.warn("[Puppet Client Speech Controls] Hook cleanup failed:", error); }
+        }
+        hookRemovers.length = 0;
+        for (let index = unregisterCommands.length - 1; index >= 0; index -= 1) {
+          try { unregisterCommands[index]?.(); }
+          catch (error) { console.warn("[Puppet Client Speech Controls] Command cleanup failed:", error); }
+        }
+        unregisterCommands.length = 0;
+      }
+
+      return cleanup;
+    }
+  });
+
+  console.info("[Puppet Client Speech Controls] Puppet executor registered.");
+})();
+
+/* ===== Puppet Client source: Features/Executors/Words.js ===== */
+/* Puppet Client Words executor: count outgoing chat words and coordinate Sedate's communication lock. */
+(() => {
+  "use strict";
+
+  const ROOT = window;
+  if (!ROOT.PuppetClientPuppetFeatures) {
+    console.error("[Puppet Client Words] Puppet feature composer is not loaded.");
+    return;
+  }
+
+  ROOT.PuppetClientPuppetFeatures.registerModule({
+    id: "words",
+    dependencies: ["sedate"],
+
+    register(Puppet) {
+      const sedate = ROOT.PuppetClientSedateIntegration;
+      if (!sedate || typeof sedate.setWordsLock !== "function") {
+        throw new Error("Puppet Client Sedate must be installed before the Words executor.");
+      }
+
+      let enabled = false;
+      let total = 0;
+      let remaining = 0;
+      let controllerId = null;
+      let closed = false;
+      let exhaustionAnnounced = false;
+
+      function snapshot() {
+        return {
+          enabled,
+          total,
+          remaining,
+          locked: enabled && remaining === 0
+        };
+      }
+
+      const whitespaceCharacter = /\s/u;
+      function countWords(text) {
+        let count = 0;
+        let insideWord = false;
+        for (const character of text) {
+          if (whitespaceCharacter.test(character)) {
+            insideWord = false;
+          } else if (!insideWord) {
+            count += 1;
+            insideWord = true;
+          }
+        }
+        return count;
+      }
+
+      function applyLock() {
+        const locked = enabled && remaining === 0;
+        sedate.setWordsLock(locked);
+        return locked;
+      }
+
+      function notifyExhausted() {
+        if (exhaustionAnnounced) return false;
+        if (
+          typeof ROOT.ServerSend !== "function" ||
+          !ROOT.Player ||
+          typeof ROOT.Player.MemberNumber !== "number"
+        ) {
+          return false;
+        }
+
+        const playerName = typeof ROOT.CharacterNickname === "function"
+          ? ROOT.CharacterNickname(ROOT.Player)
+          : String(ROOT.Player.Name || ROOT.Player.Nickname || "Puppet");
+
+        try {
+          // Reuse Sedate's BCX-style Action message format. Type "Action"
+          // makes the game display this as a parenthesised room action.
+          ROOT.ServerSend("ChatRoomChat", {
+            Content: "BCX_PLAYER_CUSTOM_DIALOG",
+            Type: "Action",
+            Target: undefined,
+            Dictionary: [
+              {
+                Tag: 'MISSING TEXT IN "Interface.csv": BCX_PLAYER_CUSTOM_DIALOG',
+                Text: "SourceCharacter Has Ran Out Of Words"
+              },
+              {
+                Tag: "SourceCharacter",
+                MemberNumber: ROOT.Player.MemberNumber,
+                Text: playerName
+              }
+            ]
+          });
+          exhaustionAnnounced = true;
+          return true;
+        } catch (error) {
+          console.warn("[Puppet Client Words] Could not announce word exhaustion:", error);
+          return false;
+        }
+      }
+
+      function publishStatus() {
+        if (!controllerId || closed) return false;
+        try {
+          return Puppet.announce({ words: snapshot() }, controllerId);
+        } catch (error) {
+          console.warn("[Puppet Client Words] Could not publish word count:", error);
+          return false;
+        }
+      }
+
+      function setAllowance(payload, context) {
+        if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+          throw new TypeError("Word allowance must be an object.");
+        }
+
+        const limit = Number(payload.limit);
+        if (!Number.isSafeInteger(limit) || limit < 0 || limit > 1000000) {
+          throw new RangeError("Word allowance must be a whole number from 0 to 1,000,000.");
+        }
+
+        enabled = true;
+        total = limit;
+        remaining = limit;
+        controllerId = context && context.puppeteerId != null
+          ? String(context.puppeteerId)
+          : null;
+        exhaustionAnnounced = false;
+
+        const locked = applyLock();
+        if (locked) notifyExhausted();
+        publishStatus();
+
+        return { ...snapshot(), locked };
+      }
+
+      function clearAllowance(payload, context) {
+        controllerId = context && context.puppeteerId != null
+          ? String(context.puppeteerId)
+          : null;
+        enabled = false;
+        total = 0;
+        remaining = 0;
+        exhaustionAnnounced = false;
+        applyLock();
+        publishStatus();
+        return snapshot();
+      }
+
+      function onChatSent(message) {
+        if (!enabled || remaining <= 0 || closed) return;
+
+        const rawText = typeof message === "string" ? message.trim() : "";
+        if (!rawText) return;
+
+        // Chat text, whisper text, and the spoken body of /me, /action and /do
+        // all count. Other slash commands are controls rather than spoken words.
+        const lower = rawText.toLowerCase();
+        let text = rawText;
+        if (lower.startsWith("/me ") || lower.startsWith("/action ") || lower.startsWith("/do ")) {
+          text = rawText.slice(rawText.indexOf(" ") + 1).trim();
+        } else if (rawText.startsWith("/")) {
+          return;
+        } else if (rawText.startsWith("*")) {
+          text = rawText.replace(/^\*+\s*/, "").trim();
+        }
+
+        if (!text) return;
+
+        // Count whitespace-separated words once per submitted chat message.
+        // This runs only after ChatRoomSendChat has passed Sedate's block hook.
+        const wordCount = countWords(text);
+        if (wordCount <= 0) return;
+
+        const previousRemaining = remaining;
+        remaining = Math.max(0, remaining - wordCount);
+        const locked = applyLock();
+
+        if (previousRemaining > 0 && remaining === 0) {
+          notifyExhausted();
+        }
+
+        publishStatus();
+      }
+
+      const counterApi = Object.freeze({ onChatSent });
+      ROOT.PuppetClientWordsCounter = counterApi;
+
+      let unregisterSet = null;
+      let unregisterClear = null;
+      try {
+        unregisterSet = Puppet.registerCommand("words.set", setAllowance, { controlId: "words", action: "set" });
+        unregisterClear = Puppet.registerCommand("words.clear", clearAllowance, { controlId: "words", action: "clear" });
+      } catch (error) {
+        // Never leave a half-installed executor behind (counter or one command).
+        try { unregisterClear?.(); } catch {}
+        try { unregisterSet?.(); } catch {}
+        if (ROOT.PuppetClientWordsCounter === counterApi) delete ROOT.PuppetClientWordsCounter;
+        throw error;
+      }
+
+      return () => {
+        closed = true;
+        enabled = false;
+        total = 0;
+        remaining = 0;
+        controllerId = null;
+        exhaustionAnnounced = false;
+        if (ROOT.PuppetClientWordsCounter === counterApi) delete ROOT.PuppetClientWordsCounter;
+        // Sedate's own cleanup resets the shared automatic lock when the
+        // Puppet addon is stopped; this is also safe for isolated removal.
+        ROOT.PuppetClientSedateIntegration?.setWordsLock(false);
+        unregisterSet?.();
+        unregisterClear?.();
+      };
+    }
+  });
+
+  console.info("[Puppet Client Words] Puppet executor registered.");
+})();
+
+/* ===== Puppet Client source: Features/Executors/Text-Overlay.js ===== */
+/* Puppet Client Text Overlay executor: per-account persistent, click-through text. */
+(() => {
+  "use strict";
+
+  const ROOT = window;
+  if (!ROOT.PuppetClientPuppetFeatures) {
+    console.error("[Puppet Client Text Overlay] Puppet composer is unavailable.");
+    return;
+  }
+  const SHARED = ROOT.PuppetClientTextOverlayShared;
+  if (!SHARED) {
+    console.error("[Puppet Client Text Overlay] Shared Text Overlay schema is unavailable.");
+    return;
+  }
+
+  const LAYERS = ROOT.PuppetClientLayers || {};
+  const TEXT_OVERLAY_Z = Number(LAYERS.TEXT_OVERLAY) || 2147483360;
+  const WATERMARK_Z = Number(LAYERS.WATERMARK) || 2147483200;
+  const MAX_TEXT_CHARS = SHARED.MAX_TEXT_CHARS;
+
+  function validateCommand(payload) {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      throw new TypeError("Text Overlay settings must be an object.");
+    }
+    if (typeof payload.enabled !== "boolean") {
+      throw new TypeError("Text Overlay enabled must be a boolean.");
+    }
+    if (typeof payload.text !== "string") {
+      throw new TypeError("Text Overlay text must be a string.");
+    }
+    if (Array.from(payload.text).length > MAX_TEXT_CHARS) {
+      throw new RangeError("Text Overlay text cannot exceed " + MAX_TEXT_CHARS + " characters.");
+    }
+    if (payload.enabled && !payload.text.trim()) {
+      throw new TypeError("Enter text before turning the overlay on.");
+    }
+    if (typeof payload.color !== "string" || !/^#[0-9a-f]{6}$/i.test(payload.color)) {
+      throw new TypeError("Text colour must be a six-digit hexadecimal colour.");
+    }
+    if (typeof payload.font !== "string" || !Object.prototype.hasOwnProperty.call(SHARED.FONTS, payload.font)) {
+      throw new TypeError("Select one of the supported Text Overlay fonts.");
+    }
+    if (typeof payload.fontSize !== "number" || !Number.isFinite(payload.fontSize) ||
+        payload.fontSize < 1 || payload.fontSize > 10) {
+      throw new RangeError("Text size must be from 1 to 10 percent of screen height.");
+    }
+    if (typeof payload.position !== "string" ||
+        !Object.prototype.hasOwnProperty.call(SHARED.POSITIONS, payload.position)) {
+      throw new TypeError("Select a supported Text Overlay position.");
+    }
+    for (const key of ["offsetX", "offsetY"]) {
+      if (!Number.isInteger(payload[key]) || payload[key] < -20 || payload[key] > 20) {
+        throw new RangeError(key + " must be a whole number from -20 to +20.");
+      }
+    }
+    // Advanced fields are optional; missing or invalid values get safe defaults.
+    const next = SHARED.normaliseOverlay(payload);
+    if (!next) {
+      throw new RangeError("Text Overlay settings exceed the safe message size.");
+    }
+    return next;
+  }
+
+  function validateWatermarkCommand(payload) {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      throw new TypeError("Watermark settings must be an object.");
+    }
+    if (typeof payload.enabled !== "boolean") {
+      throw new TypeError("Watermark enabled must be a boolean.");
+    }
+    if (typeof payload.text !== "string") {
+      throw new TypeError("Watermark text must be a string.");
+    }
+    if (Array.from(payload.text).length > SHARED.MAX_WATERMARK_TEXT_CHARS) {
+      throw new RangeError("Watermark text cannot exceed " + SHARED.MAX_WATERMARK_TEXT_CHARS + " characters.");
+    }
+    if (payload.enabled && !payload.text.trim()) {
+      throw new TypeError("Enter watermark text before turning the watermark on.");
+    }
+    if (typeof payload.color !== "string" || !/^#[0-9a-f]{6}$/i.test(payload.color)) {
+      throw new TypeError("Watermark colour must be a six-digit hexadecimal colour.");
+    }
+    if (typeof payload.fontSize !== "number" || !Number.isFinite(payload.fontSize) ||
+        payload.fontSize < 1 || payload.fontSize > 15) {
+      throw new RangeError("Watermark text size must be from 1 to 15 percent of screen height.");
+    }
+    if (typeof payload.opacity !== "number" || !Number.isFinite(payload.opacity) ||
+        payload.opacity < 1 || payload.opacity > 100) {
+      throw new RangeError("Watermark opacity must be from 1 to 100 percent.");
+    }
+    if (typeof payload.angle !== "number" || !Number.isFinite(payload.angle) ||
+        payload.angle < -90 || payload.angle > 90) {
+      throw new RangeError("Watermark angle must be from -90 to +90 degrees.");
+    }
+    if (typeof payload.spacingX !== "number" || !Number.isFinite(payload.spacingX) ||
+        payload.spacingX < 10 || payload.spacingX > 100) {
+      throw new RangeError("Watermark horizontal spacing must be from 10 to 100 percent.");
+    }
+    if (typeof payload.spacingY !== "number" || !Number.isFinite(payload.spacingY) ||
+        payload.spacingY < 5 || payload.spacingY > 60) {
+      throw new RangeError("Watermark vertical spacing must be from 5 to 60 percent.");
+    }
+    const next = SHARED.normaliseWatermark(payload);
+    if (!next) {
+      throw new RangeError("Watermark settings exceed the safe message size.");
+    }
+    return next;
+  }
+
+  ROOT.PuppetClientPuppetFeatures.registerModule({
+    id: "text-overlay",
+
+    register(Puppet) {
+      const accountStore = ROOT.PuppetClientAccountStore;
+      if (!accountStore || typeof accountStore.getFeatureState !== "function" ||
+          typeof accountStore.setFeatureState !== "function") {
+        throw new Error("Puppet Client account storage must be ready before Text Overlay installs.");
+      }
+      let state = SHARED.defaults();
+      let revision = 0;
+      let closed = false;
+      let layer = null;
+      let textNode = null;
+      let watermark = SHARED.watermarkDefaults();
+      let watermarkRevision = 0;
+      let watermarkLayer = null;
+      let watermarkResizeTimer = null;
+      const sharedControls = ROOT.PuppetClientControls || null;
+
+      // In the full runtime Puppet-Core owns validation, persistence and
+      // restart restore through the shared control-state system. The legacy
+      // accountStore fallback remains only for isolated module use.
+      if (!sharedControls) {
+        try {
+          const stored = accountStore.getFeatureState("text-overlay");
+          if (stored) {
+            state = SHARED.sanitiseOverlay(stored);
+            if (Number.isSafeInteger(stored.revision) && stored.revision >= 0) revision = stored.revision;
+          }
+          const storedWatermark = accountStore.getFeatureState("text-overlay-watermark");
+          if (storedWatermark) {
+            watermark = SHARED.sanitiseWatermark(storedWatermark);
+            if (Number.isSafeInteger(storedWatermark.revision) && storedWatermark.revision >= 0) {
+              watermarkRevision = storedWatermark.revision;
+            }
+          }
+        } catch (error) {
+          console.warn("[Puppet Client Text Overlay] Could not restore this account's saved overlay:", error);
+        }
+      }
+
+      function snapshot() {
+        return { ...state, revision };
+      }
+
+      function save(next, nextRevision) {
+        if (sharedControls) return;
+        try {
+          accountStore.setFeatureState("text-overlay", { ...next, revision: nextRevision });
+        } catch (error) {
+          throw new Error("Could not save Text Overlay to this Puppet account: " +
+            (error && error.message ? error.message : "account synchronisation is unavailable."));
+        }
+      }
+
+      function render() {
+        if (closed || !state.enabled) {
+          removeOverlay();
+          return;
+        }
+
+        if (!layer) {
+          layer = document.createElement("div");
+          layer.id = "pc-text-overlay";
+          layer.setAttribute("aria-hidden", "true");
+          Object.assign(layer.style, {
+            position: "fixed",
+            inset: "0",
+            zIndex: String(TEXT_OVERLAY_Z),
+            pointerEvents: "none",
+            overflow: "hidden"
+          });
+
+          textNode = document.createElement("div");
+          textNode.id = "pc-text-overlay-text";
+          textNode.style.position = "absolute";
+          layer.appendChild(textNode);
+          document.documentElement.appendChild(layer);
+        }
+
+        const { styles, coords } = SHARED.textStyles(state, ROOT.innerHeight || 900, 1);
+        Object.assign(textNode.style, styles);
+        textNode.textContent = state.text;
+        textNode.style.left = coords.x + "%";
+        textNode.style.top = coords.y + "%";
+        textNode.style.transform = "translate(" + coords.tx + "," + coords.ty + ")";
+      }
+
+      function removeOverlay() {
+        layer?.remove();
+        layer = null;
+        textNode = null;
+      }
+
+      function apply(next) {
+        const nextRevision = revision + 1;
+        save(next, nextRevision);
+        state = next;
+        revision = nextRevision;
+        render();
+        return snapshot();
+      }
+
+      // Watermark: one fixed, click-through layer with a repeating SVG tile.
+      // Setting changes restyle the same element; the DOM is not rebuilt.
+      function watermarkSnapshot() {
+        return { ...watermark, revision: watermarkRevision };
+      }
+
+      function saveWatermark(next, nextRevision) {
+        if (sharedControls) return;
+        try {
+          accountStore.setFeatureState("text-overlay-watermark", { ...next, revision: nextRevision });
+        } catch (error) {
+          throw new Error("Could not save Watermark to this Puppet account: " +
+            (error && error.message ? error.message : "account synchronisation is unavailable."));
+        }
+      }
+
+      function paintWatermark() {
+        if (!watermarkLayer) return;
+        const width = ROOT.innerWidth || 1280;
+        const height = ROOT.innerHeight || 720;
+        Object.assign(watermarkLayer.style, SHARED.watermarkStyles(watermark, width, height, WATERMARK_Z));
+      }
+
+      function onWatermarkResize() {
+        if (closed || !watermark.enabled || !watermarkLayer) return;
+        if (watermarkResizeTimer !== null) clearTimeout(watermarkResizeTimer);
+        watermarkResizeTimer = setTimeout(() => {
+          watermarkResizeTimer = null;
+          if (!closed && watermark.enabled) paintWatermark();
+        }, 120);
+      }
+
+      function renderWatermark() {
+        if (closed || !watermark.enabled) {
+          removeWatermark();
+          return;
+        }
+        if (!watermarkLayer) {
+          watermarkLayer = document.createElement("div");
+          watermarkLayer.id = "pc-watermark-overlay";
+          watermarkLayer.setAttribute("aria-hidden", "true");
+          document.documentElement.appendChild(watermarkLayer);
+          ROOT.addEventListener("resize", onWatermarkResize, true);
+        }
+        paintWatermark();
+      }
+
+      function removeWatermark() {
+        if (watermarkResizeTimer !== null) {
+          clearTimeout(watermarkResizeTimer);
+          watermarkResizeTimer = null;
+        }
+        ROOT.removeEventListener("resize", onWatermarkResize, true);
+        watermarkLayer?.remove();
+        watermarkLayer = null;
+      }
+
+      function applyWatermark(next) {
+        const nextRevision = watermarkRevision + 1;
+        saveWatermark(next, nextRevision);
+        watermark = next;
+        watermarkRevision = nextRevision;
+        renderWatermark();
+        return watermarkSnapshot();
+      }
+
+      const unregisterSet = Puppet.registerCommand("textOverlay.set", payload => {
+        if (closed) throw new Error("Text Overlay is unavailable.");
+        return apply(validateCommand(payload));
+      }, { controlId: "text-overlay", action: "set" });
+
+      const unregisterClear = Puppet.registerCommand("textOverlay.clear", () => {
+        if (closed) throw new Error("Text Overlay is unavailable.");
+        return apply(SHARED.defaults());
+      }, { controlId: "text-overlay", action: "clear" });
+
+      const unregisterGet = Puppet.registerCommand("textOverlay.get", () => snapshot(), {
+        controlId: "text-overlay", action: "get"
+      });
+
+      const unregisterWatermarkSet = Puppet.registerCommand("textOverlay.watermark.set", payload => {
+        if (closed) throw new Error("Watermark is unavailable.");
+        return applyWatermark(validateWatermarkCommand(payload));
+      }, { controlId: "text-overlay-watermark", action: "set" });
+
+      const unregisterWatermarkClear = Puppet.registerCommand("textOverlay.watermark.clear", () => {
+        if (closed) throw new Error("Watermark is unavailable.");
+        return applyWatermark(SHARED.watermarkDefaults());
+      }, { controlId: "text-overlay-watermark", action: "clear" });
+
+      const unregisterWatermarkGet = Puppet.registerCommand("textOverlay.watermark.get", () => watermarkSnapshot(), {
+        controlId: "text-overlay-watermark", action: "get"
+      });
+
+      const presenceProvider = () => ({ textOverlay: snapshot(), watermark: watermarkSnapshot() });
+      const unregisterPresence = Puppet.registerPresenceProvider(presenceProvider);
+
+      if (state.enabled) render();
+      if (watermark.enabled) renderWatermark();
+
+      return () => {
+        closed = true;
+        removeOverlay();
+        removeWatermark();
+        unregisterPresence?.();
+        unregisterSet?.();
+        unregisterClear?.();
+        unregisterGet?.();
+        unregisterWatermarkSet?.();
+        unregisterWatermarkClear?.();
+        unregisterWatermarkGet?.();
+      };
+    }
+  });
+
+  console.info("[Puppet Client Text Overlay] Puppet executor registered.");
+})();
+
+/* ===== Puppet Client source: Features/Executors/Luck.js ===== */
+/* Puppet Client Luck executor: SDK hook for this Puppet's outgoing ActionDice messages. */
+(() => {
+  "use strict";
+
+  const ROOT = window;
+  if (!ROOT.PuppetClientPuppetFeatures) {
+    console.error("[Puppet Client Luck] Puppet feature composer is not loaded.");
+    return;
+  }
+
+  ROOT.PuppetClientPuppetFeatures.registerModule({
+    id: "luck",
+
+    register(Puppet) {
+      const modApi = ROOT.PuppetClientModSDK?.api;
+      if (!modApi || typeof modApi.hookFunction !== "function") {
+        throw new Error("Puppet Client Mod SDK is unavailable; Luck cannot install its ServerSend hook.");
+      }
+
+      let enabled = false;
+      let luck = 0;
+
+      function weightedRoll(sides) {
+        if (!enabled || luck === 0) return Math.floor(Math.random() * sides) + 1;
+        const multiplier = 1 + luck / 100;
+        const random = Math.random();
+        const value = multiplier >= 1
+          ? Math.pow(random, 1 / multiplier)
+          : 1 - Math.pow(1 - random, multiplier);
+        return Math.min(sides, Math.max(1, Math.floor(value * sides) + 1));
+      }
+
+      function modifyDice(message, data) {
+        if (
+          !enabled ||
+          message !== "ChatRoomChat" ||
+          data?.Content !== "ActionDice" ||
+          !Array.isArray(data.Dictionary)
+        ) return;
+
+        const type = data.Dictionary.find(item => item?.Tag === "DiceType");
+        const result = data.Dictionary.find(item => item?.Tag === "DiceResult");
+        if (!type || !result) return;
+
+        const match = /^(\d+)D(\d+)$/i.exec(type.Text || "");
+        if (!match) return;
+
+        const count = Number(match[1]);
+        const sides = Number(match[2]);
+        if (
+          !Number.isInteger(count) || count < 1 || count > 100 ||
+          !Number.isInteger(sides) || sides < 2 || sides > 100
+        ) return;
+
+        const rolls = Array.from({ length: count }, () => weightedRoll(sides));
+        const total = rolls.reduce((sum, roll) => sum + roll, 0);
+        if (count > 1) {
+          rolls.sort((a, b) => a - b);
+          result.Text = rolls.join(",") + " = " + total;
+        } else {
+          result.Text = String(total);
+        }
+      }
+
+      const removeHook = modApi.hookFunction("ServerSend", 100, (args, next) => {
+        try {
+          modifyDice(args[0], args[1]);
+        } catch (error) {
+          console.error("[Puppet Client Luck]", error);
+        }
+        return next(args);
+      });
+
+      const unregister = Puppet.registerCommand("luck.set", payload => {
+        if (!payload || typeof payload.enabled !== "boolean") {
+          throw new TypeError("Luck enabled state must be true or false.");
+        }
+
+        const nextLuck = Number(payload.luck);
+        if (!Number.isInteger(nextLuck) || nextLuck < -99 || nextLuck > 10000) {
+          throw new RangeError("Luck must be an integer from -99 to +10,000.");
+        }
+
+        enabled = payload.enabled;
+        luck = nextLuck;
+        return { enabled, luck, multiplier: 1 + luck / 100 };
+      }, {
+        controlId: "luck",
+        action: "set",
+        defaultPayload: { enabled: false, luck: 0 }
+      });
+
+      return () => {
+        enabled = false;
+        luck = 0;
+        unregister?.();
+        removeHook?.();
+      };
+    }
+  });
+
+  console.info("[Puppet Client Luck] Puppet executor registered.");
 })();
 
 /* ===== Puppet Client source: Features/Executors/Blindness.js ===== */
