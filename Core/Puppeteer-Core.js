@@ -1623,10 +1623,17 @@
     }
 
     function brandingSource() {
-      const branding = ROOT.PuppetClientBranding;
-      return branding && typeof branding.dataUri === "string" &&
-        branding.dataUri.startsWith("data:image/png;base64,")
-        ? branding.dataUri : "";
+      // Prefer the full deferred branding asset once runtime-3 has loaded. The
+      // small eager logo in runtime-1 is available before panel creation so the
+      // minimised control never shows the placeholder P first.
+      const candidates = [ROOT.PuppetClientBranding, ROOT.PuppetClientLogo];
+      for (const branding of candidates) {
+        if (branding && typeof branding.dataUri === "string" &&
+            branding.dataUri.startsWith("data:image/png;base64,")) {
+          return branding.dataUri;
+        }
+      }
+      return "";
     }
 
     function applyBrandingImages() {
@@ -1638,6 +1645,7 @@
       for (const img of images) {
         if (img.src !== src) img.src = src;
         img.hidden = false;
+        if (img.dataset) img.dataset.brandFailed = "";
         const parent = img.parentElement || img.parent;
         const fallback = parent && typeof parent.querySelector === "function"
           ? parent.querySelector(".pc-brand-fallback") : null;
@@ -1656,8 +1664,22 @@
       if (img.dataset) img.dataset.pcBrandLogo = "";
       img.setAttribute?.("data-pc-brand-logo", "");
       const src = brandingSource();
-      if (src) img.src = src;
-      else img.hidden = true;
+      if (src) {
+        img.src = src;
+        img.hidden = false;
+      } else {
+        img.hidden = true;
+      }
+      // The logo is the primary visual. The P fallback is only revealed when
+      // the real image fails to load.
+      img.addEventListener("error", () => {
+        img.hidden = true;
+        if (img.dataset) img.dataset.brandFailed = "true";
+        const parent = img.parentElement || img.parent;
+        const fallback = parent && typeof parent.querySelector === "function"
+          ? parent.querySelector(".pc-brand-fallback") : null;
+        if (fallback) fallback.hidden = false;
+      });
       return img;
     }
 

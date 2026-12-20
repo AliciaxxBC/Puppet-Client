@@ -32,6 +32,7 @@ const BUNDLES = Object.freeze({
     "Core/Activity-Log.js",
     "Core/Control-State.js",
     "Core/Storage.js",
+    "Core/Logo.js",
     "Core/Puppeteer-Core.js",
     "Core/Puppet-Core.js",
     "Core/Transport.js",

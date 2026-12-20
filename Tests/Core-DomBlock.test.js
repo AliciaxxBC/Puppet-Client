@@ -9,6 +9,7 @@ const vm = require("node:vm");
 const root = path.resolve(__dirname, "..");
 const coreSource = fs.readFileSync(path.join(root, "Core/Puppeteer-Core.js"), "utf8");
 const brandingSource = fs.readFileSync(path.join(root, "Core/Branding.js"), "utf8");
+const logoSource = fs.readFileSync(path.join(root, "Core/Logo.js"), "utf8");
 const controlPanelSource = fs.readFileSync(path.join(root, "UI/Control-Panel.js"), "utf8");
 
 function plain(value) {
@@ -138,6 +139,7 @@ function createHarness(options = {}) {
     window, document, console, setTimeout, clearTimeout, Date, Math,
     innerWidth: 1200, innerHeight: 800
   });
+  vm.runInContext(logoSource, context, { filename: "Core/Logo.js" });
   if (!options.deferBranding) vm.runInContext(brandingSource, context, { filename: "Core/Branding.js" });
   vm.runInContext(coreSource, context, { filename: "Core/Puppeteer-Core.js" });
   return { window, document, body, context };
@@ -162,20 +164,41 @@ test("panel header and restore bubble use the supplied Puppet Client logo PNG in
   assert.equal(bubble.textContent, "", "restore bubble has no placeholder P text");
 });
 
-test("deferred branding shows placeholder P marks and applies the verified logo after lazy load", () => {
+test("first minimised render before opening the panel shows the real logo with no placeholder P flash", () => {
   const env = createHarness({ deferBranding: true });
   env.window.PuppetClientPuppeteerCore.create({ id: "1" });
+  assert.ok(env.window.PuppetClientLogo && env.window.PuppetClientLogo.dataUri,
+    "eager logo asset is available before the deferred UI bundle");
+  assert.match(env.window.PuppetClientLogo.dataUri, /^data:image\/png;base64,/, "eager logo is a PNG data URI");
   const allImages = () => env.body.querySelectorAll("img").filter(img => img.getAttribute("data-pc-brand-logo") === "");
   const before = allImages();
-  assert.ok(before.length >= 2, "logo placeholders are present before the deferred bundle");
-  assert.ok(before.every(img => img.hidden), "deferred logo images stay hidden until branding is available");
+  assert.ok(before.length >= 2, "header mark and minimised bubble contain logo images");
+  assert.ok(before.every(img => !img.hidden), "logo images are visible on the first render");
+  assert.ok(before.every(img => img.src === env.window.PuppetClientLogo.dataUri), "logo images use the eager real logo");
   const fallbacks = env.body.querySelectorAll(".pc-brand-fallback");
-  assert.ok(fallbacks.length >= 2 && fallbacks.every(node => !node.hidden), "P placeholders stay visible while branding is deferred");
+  assert.ok(fallbacks.length >= 2 && fallbacks.every(node => node.hidden), "placeholder P is hidden on successful startup");
+  const bubble = env.body.querySelector("#pc-bubble");
+  assert.ok(bubble && bubble.children.some(child => child.tagName === "IMG" && !child.hidden), "minimised bubble renders the real logo immediately");
+  // When the deferred full Branding arrives it upgrades the same images without a placeholder flash.
   vm.runInContext(brandingSource, env.context, { filename: "Core/Branding.js" });
   const expected = "data:image/png;base64," + fs.readFileSync(path.join(root, "puppetlogo.png")).toString("base64");
   const after = allImages();
-  assert.ok(after.every(img => !img.hidden && img.src === expected), "lazy Branding fills the existing placeholders once");
-  assert.ok(fallbacks.every(node => node.hidden), "fallback P is hidden once the logo is available");
+  assert.ok(after.every(img => !img.hidden && img.src === expected), "lazy Branding upgrades the existing logo images");
+  assert.ok(fallbacks.every(node => node.hidden), "fallback P stays hidden after Branding upgrade");
+});
+
+test("logo image load failure reveals a fallback without breaking startup", () => {
+  const env = createHarness({ deferBranding: true });
+  env.window.PuppetClientPuppeteerCore.create({ id: "1" });
+  const images = env.body.querySelectorAll("img").filter(img => img.getAttribute("data-pc-brand-logo") === "");
+  assert.ok(images.length >= 2);
+  for (const img of images) img.dispatch("error");
+  const fallbacks = env.body.querySelectorAll(".pc-brand-fallback");
+  assert.ok(fallbacks.length >= 2);
+  assert.ok(images.every(img => img.hidden), "broken logo images are hidden on error");
+  assert.ok(fallbacks.some(node => !node.hidden), "a fallback is shown only when the asset fails to load");
+  const bubble = env.body.querySelector("#pc-bubble");
+  assert.ok(bubble, "startup still renders the minimised control after asset failure");
 });
 
 test("Dom Client block immediately hides Dom navigation/views and blocks stale commands", () => {
@@ -371,6 +394,54 @@ test("control workspaces read and write their own saved library and migrate the 
   assert.equal(libraries["text-overlay"]?.items?.[0]?.id, "ov-new", "new writes go to the control's own library key");
   assert.equal(seenOwn?.items?.[0]?.id, "ov-new", "the control reads the library it just wrote");
   assert.ok(writes.some(([key]) => key === "text-overlay"), "writes target text-overlay, not control");
+  controls.stop();
+  core.stop();
+});
+
+test("Control fixed top section is compact while the feature grid remains the primary scroll area", () => {
+  const env = createHarness();
+  const core = env.window.PuppetClientPuppeteerCore.create({ id: "1" });
+  env.window.PuppetClientPuppeteer = core;
+  env.window.PuppetClientAccountStore = {
+    memberNumber: "1",
+    getControlLibrary: () => null,
+    setControlLibrary: () => true
+  };
+  vm.runInContext(controlPanelSource, env.context, { filename: "UI/Control-Panel.js" });
+  const controls = env.window.PuppetClientControlPanel;
+  controls.registerControl({ id: "demo", title: "Demo", description: "Compact header test", mount() { return () => {}; } });
+  core.setAuthorization(id => id === "2");
+  core.syncBondedParticipants([{ memberNumber: 2, name: "Alice" }]);
+  core.selectParticipantAndOpen("2", "control");
+
+  const index = env.body.querySelector(".pc-control-index");
+  assert.ok(index, "Control index view exists");
+  assert.equal(index.children.length, 4, "fixed top has head, target and search followed by one scroll container");
+  const [head, target, search, scroll] = index.children;
+  assert.ok(String(head.className).split(" ").includes("pc-control-head"), "compact single-line head");
+  assert.equal(head.querySelector(".pc-kicker"), null, "duplicate Control kicker is removed from the compact head");
+  assert.ok(target.className.includes("pc-control-target-panel"), "compact target panel remains above the scroller");
+  assert.ok(search.className.includes("pc-control-search"), "search stays in the fixed top section");
+  assert.ok(scroll.className.includes("pc-control-scroll"), "feature content keeps its own scroll container");
+  assert.ok(scroll.querySelector(".pc-control-grid"), "control cards live inside the scrollable area");
+  assert.equal(index.children.some(node => node.className.includes("pc-control-scroll") && node !== scroll), false,
+    "no extra nested scroll container is introduced");
+
+  // Compact dimensional CSS compared with the old oversized fixed stack.
+  assert.match(controlPanelSource, /\.pc-control-head\{display:flex;align-items:baseline;gap:8px;[^}]*margin:0 0 6px\}/,
+    "head is a compact single row");
+  assert.match(controlPanelSource, /\.pc-control-heading\{font-size:15px/,
+    "Control heading is reduced from 20px");
+  assert.match(controlPanelSource, /\.pc-control-target-panel\{padding:8px 10px!important;margin:0 0 6px!important/,
+    "target panel uses compact padding and margin");
+  assert.match(controlPanelSource, /\.pc-control-target-name\{font-size:13px/,
+    "target name is reduced from 21px");
+  assert.match(controlPanelSource, /\.pc-control-search\{[^}]*margin:0 0 6px/,
+    "search margin is reduced from 10px");
+  assert.match(controlPanelSource, /\.pc-control-scroll\{flex:1 1 auto;min-height:0;overflow-y:auto/,
+    "feature content remains the primary scrollable area");
+  assert.match(controlPanelSource, /@media\(max-width:560px\)\{\.pc-control-head\{margin-bottom:5px\}/,
+    "compact layout has a narrow-viewport rule");
   controls.stop();
   core.stop();
 });
