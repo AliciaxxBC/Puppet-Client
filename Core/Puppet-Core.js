@@ -95,6 +95,7 @@
           (!!data.timer && data.timer.enabled === true) ||
           (typeof data.permissionMode === "string" && data.permissionMode !== "none");
       }
+      if (controlId === "position-controller") return data.lockEnabled === true;
       // Type, Words and future controls are active whenever their set command
       // applies valid settings.
       return action === "set";
