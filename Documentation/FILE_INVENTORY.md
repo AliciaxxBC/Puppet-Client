@@ -40,7 +40,7 @@
 - `Features/Blindness-Timer.js` — shared Timed Blindness validation, presets, adjustment bounds, countdown formatting and timer IDs.
 - `Features/Orgasm-Controller-Shared.js` — shared Orgasm Controller config/payload validation, request IDs and countdown formatting.
 - `Features/Orgasm-Request-Popup.js` — independent Puppeteer popup for `Puppet Asks Puppeteer` approval requests.
-- `Features/Position-Controller-Shared.js` — shared compact Position model: six arm positions (`down`, `yoked`, `up`, `back`, `elbows`, `wrists`), four leg positions (`stand`, `closed`, `kneel`, `kneelspread`), combined All Fours, strict payload validation, legacy `positionId` migration and authoritative mapping helpers.
+- `Features/Position-Controller-Shared.js` — shared category-accurate Position model: six verified `BodyUpper` poses (`BaseUpper`, `Yoked`, `OverTheHead`, `BackBoxTie`, `BackElbowTouch`, `BackCuffs`), four menu `BodyLower` poses (`BaseLower`, `LegsClosed`, `Kneel`, `KneelingSpread`), `AllFours` (`BodyFull`) Full Pose override, strict canonical `{upperPose,lowerPose,fullPose,lockEnabled,lastUpperPose,lastLowerPose}` validation, `PoseFemale3DCG` catalogue validation, legacy `positionId`/old compact migration and authoritative mapping helpers.
 - `Features/Controls/assets/` — Blindness preview images (not bundled).
 
 ## Build, tests and documentation
