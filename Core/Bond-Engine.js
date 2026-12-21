@@ -57,6 +57,11 @@
       controlRestriction: null,
       restrictionRevision: 0,
       lastRestrictionOperationId: null,
+      allowSafewordBlock: false,
+      safewordBlockPermissionRevision: 0,
+      safewordBlock: null,
+      safewordBlockRevision: 0,
+      lastSafewordBlockOperationId: null,
       allowRequests: true,
       blockedMembers: [],
       cooldowns: {},
@@ -107,6 +112,11 @@
     record.controlRestriction = null;
     record.restrictionRevision = 0;
     record.lastRestrictionOperationId = null;
+    record.allowSafewordBlock = false;
+    record.safewordBlockPermissionRevision = 0;
+    record.safewordBlock = null;
+    record.safewordBlockRevision = 0;
+    record.lastSafewordBlockOperationId = null;
   }
 
   function clearRestrictionPermissionsMutable(record) {
@@ -116,6 +126,11 @@
     record.controlRestriction = null;
     record.restrictionRevision = (Number.isSafeInteger(record.restrictionRevision) && record.restrictionRevision >= 0 ? record.restrictionRevision : 0) + 1;
     record.lastRestrictionOperationId = null;
+    record.allowSafewordBlock = false;
+    record.safewordBlockPermissionRevision = (Number.isSafeInteger(record.safewordBlockPermissionRevision) && record.safewordBlockPermissionRevision >= 0 ? record.safewordBlockPermissionRevision : 0) + 1;
+    record.safewordBlock = null;
+    record.safewordBlockRevision = (Number.isSafeInteger(record.safewordBlockRevision) && record.safewordBlockRevision >= 0 ? record.safewordBlockRevision : 0) + 1;
+    record.lastSafewordBlockOperationId = null;
   }
 
   function validRestrictionBondId(value) {
@@ -996,6 +1011,8 @@
     const matched = pointsToParent && !!listed &&
       child.parent.bondId === listed.bondId;
     if (matched) {
+      let restrictionCleared = false;
+      let safewordBlockCleared = false;
       if (child.controlRestriction && (child.controlRestriction.by !== parentId ||
           child.controlRestriction.bondId !== listed.bondId ||
           child.allowControlRestriction !== true)) {
@@ -1003,7 +1020,23 @@
         child.restrictionRevision = (Number.isSafeInteger(child.restrictionRevision) && child.restrictionRevision >= 0 ? child.restrictionRevision : 0) + 1;
         child.lastRestrictionOperationId = null;
         child.revision += 1;
-        return success(state, { status: "restriction_cleared" });
+        restrictionCleared = true;
+      }
+      if (child.safewordBlock && (child.safewordBlock.by !== parentId ||
+          child.safewordBlock.bondId !== listed.bondId ||
+          child.allowSafewordBlock !== true)) {
+        child.safewordBlock = null;
+        child.safewordBlockRevision = (Number.isSafeInteger(child.safewordBlockRevision) && child.safewordBlockRevision >= 0 ? child.safewordBlockRevision : 0) + 1;
+        child.lastSafewordBlockOperationId = null;
+        child.revision += 1;
+        safewordBlockCleared = true;
+      }
+      if (restrictionCleared || safewordBlockCleared) {
+        return success(state, {
+          status: restrictionCleared ? "restriction_cleared" : "safeword_block_cleared",
+          clearedRestriction: restrictionCleared,
+          clearedSafewordBlock: safewordBlockCleared
+        });
       }
       const sealListed = parent.sealedPuppets.some(x => x.memberNumber === childId && x.bondId === listed.bondId);
       const sealPresent = !!(child.seal && child.seal.puppeteer === parentId && child.seal.bondId === listed.bondId);
@@ -1050,6 +1083,12 @@
       child.lastRestrictionOperationId = null;
       changed = true;
     }
+    if (child.safewordBlock && child.safewordBlock.by === parentId) {
+      child.safewordBlock = null;
+      child.safewordBlockRevision = (Number.isSafeInteger(child.safewordBlockRevision) && child.safewordBlockRevision >= 0 ? child.safewordBlockRevision : 0) + 1;
+      child.lastSafewordBlockOperationId = null;
+      changed = true;
+    }
     if (changed) {
       parent.revision += 1;
       child.revision += 1;
@@ -1073,13 +1112,15 @@
     }
     const cleared = [];
     const clearedRestrictions = [];
+    const clearedSafewordBlocks = [];
     for (const pair of pairs) {
       const [parentId, childId] = pair.split(":");
       const result = reconcilePair(state, parentId, childId);
       if (!result.ok) return failure(world, result.code, result.message);
       state = result.state;
       if (result.status === "one_sided_bond_cleared" || result.status === "seal_mismatch_cleared") cleared.push(pair);
-      if (result.status === "restriction_cleared") clearedRestrictions.push(pair);
+      if (result.status === "restriction_cleared" || result.clearedRestriction === true) clearedRestrictions.push(pair);
+      if (result.status === "safeword_block_cleared" || result.clearedSafewordBlock === true) clearedSafewordBlocks.push(pair);
     }
     const cyclesCleared = findCycleEdges(state);
     for (const pair of cyclesCleared) {
@@ -1110,7 +1151,8 @@
     const consistencyIssue = graphError(state);
     if (consistencyIssue) return failure(state, "RECONCILE_INCOMPLETE", "Relationship reconciliation remains inconsistent: " + consistencyIssue);
     return success(state, {
-      cleared, cyclesCleared, cancelled, orphanedLocks, clearedDomBlocks, clearedRestrictions
+      cleared, cyclesCleared, cancelled, orphanedLocks, clearedDomBlocks, clearedRestrictions,
+      clearedSafewordBlocks
     });
   }
 
@@ -1359,6 +1401,275 @@
     });
   }
 
+  function setSafewordBlockPermission(world, actorRaw, enabledRaw, now) {
+    const actor = memberNumber(actorRaw);
+    if (!actor || typeof enabledRaw !== "boolean" || !validNow(now)) {
+      return failure(world, "INVALID_ARGUMENT", "A valid member number, boolean state and timestamp are required.");
+    }
+    const state = clone(world);
+    const record = state.accounts[actor];
+    if (!record) return failure(world, "ACCOUNT_MISSING", "The account record is required.");
+    const existingParentId = record.parent && memberNumber(record.parent.memberNumber);
+    const existingParent = existingParentId ? state.accounts[existingParentId] : null;
+    if (locked(record) || (existingParent && locked(existingParent))) {
+      return failure(world, "TRANSACTION_BUSY", "Finish or cancel the pending relationship transaction before changing Safeword block permission.");
+    }
+    if (enabledRaw) {
+      if (!existingParentId || !activeBond(state, existingParentId, actor)) {
+        return failure(world, "NOT_BONDED", "Safeword block permission requires an active Puppet tether.");
+      }
+    }
+    if (record.allowSafewordBlock === enabledRaw) {
+      return success(state, {
+        allowSafewordBlock: enabledRaw,
+        safewordBlockPermissionRevision: record.safewordBlockPermissionRevision || 0,
+        changed: false
+      });
+    }
+    if (!enabledRaw && record.safewordBlock && record.safewordBlock.active === true) {
+      return failure(world, "SAFEWORD_BLOCK_ACTIVE", "Safeword is blocked. Ask your Puppeteer to release the block first.");
+    }
+    record.allowSafewordBlock = enabledRaw;
+    record.safewordBlockPermissionRevision = (Number.isSafeInteger(record.safewordBlockPermissionRevision) && record.safewordBlockPermissionRevision >= 0 ? record.safewordBlockPermissionRevision : 0) + 1;
+    // Only the Puppet's own record changes; the Puppeteer peer snapshot must
+    // keep the same revision as the Puppeteer's authoritative own record.
+    record.revision += 1;
+    return success(state, {
+      allowSafewordBlock: enabledRaw,
+      safewordBlockPermissionRevision: record.safewordBlockPermissionRevision,
+      changed: true
+    });
+  }
+
+  function setSafewordBlock(world, actorRaw, puppetRaw, enabledRaw, now, operationId, permissionRevision, baseRevision, bondIdRaw) {
+    const actor = memberNumber(actorRaw);
+    const puppetId = memberNumber(puppetRaw);
+    if (!actor || !puppetId || actor === puppetId || typeof enabledRaw !== "boolean" ||
+        !validNow(now) || !validTransactionId(operationId) ||
+        !Number.isSafeInteger(permissionRevision) || permissionRevision < 0 ||
+        !Number.isSafeInteger(baseRevision) || baseRevision < 0 ||
+        !validRestrictionBondId(bondIdRaw)) {
+      return failure(world, "INVALID_ARGUMENT",
+        "Valid member numbers, boolean state, timestamp, operation ID, revisions and bond ID are required.");
+    }
+    const state = clone(world);
+    const puppeteer = state.accounts[actor];
+    const puppet = state.accounts[puppetId];
+    if (!puppeteer || !puppet) return failure(world, "ACCOUNT_MISSING", "Both account records are required.");
+    const authorized = authorizeCommand(state, actor, puppetId);
+    if (!authorized.ok) return failure(world, authorized.code, authorized.message);
+    const currentBondId = puppet.parent && puppet.parent.bondId;
+    if (typeof currentBondId !== "string" || currentBondId !== bondIdRaw) {
+      return failure(world, "STALE_SESSION", "This Safeword block command belongs to a different tether session.");
+    }
+    const activeNow = !!(puppet.safewordBlock && puppet.safewordBlock.active === true);
+    if (puppet.lastSafewordBlockOperationId === operationId) {
+      if (activeNow === enabledRaw) {
+        return success(state, {
+          duplicate: true,
+          changed: false,
+          safewordBlock: clone(puppet.safewordBlock),
+          safewordBlockRevision: puppet.safewordBlockRevision || 0,
+          permissionRevision: puppet.safewordBlockPermissionRevision || 0,
+          bondId: currentBondId
+        });
+      }
+      return failure(world, "DUPLICATE_OPERATION", "This operation ID was already used for a different Safeword block state.");
+    }
+    if (baseRevision !== (puppet.safewordBlockRevision || 0)) {
+      return failure(world, "STALE_SAFEWORD_BLOCK_REVISION", "The Safeword block state changed. Refresh and try again.");
+    }
+    if (enabledRaw) {
+      if (puppet.allowSafewordBlock !== true) {
+        return failure(world, "PERMISSION_REQUIRED", "The Puppet has not allowed Safeword blocking.");
+      }
+      if ((puppet.safewordBlockPermissionRevision || 0) !== permissionRevision) {
+        return failure(world, "STALE_PERMISSION_REVISION", "The permission changed. Refresh and try again.");
+      }
+      if (activeNow) return failure(world, "ALREADY_SAFEWORD_BLOCKED", "The Safeword button is already blocked for this Puppet.");
+      puppet.safewordBlock = {
+        active: true,
+        by: actor,
+        bondId: currentBondId,
+        operationId,
+        permissionRevision,
+        startedAt: now
+      };
+      puppet.safewordBlockRevision = (puppet.safewordBlockRevision || 0) + 1;
+      puppet.lastSafewordBlockOperationId = operationId;
+      // Do not bump the peer Puppeteer copy: the Puppet is authoritative for
+      // its own Safeword block state and the Puppeteer's own record did not change.
+      puppet.revision += 1;
+      return success(state, {
+        changed: true,
+        safewordBlock: clone(puppet.safewordBlock),
+        block: clone(puppet.safewordBlock),
+        safewordBlockRevision: puppet.safewordBlockRevision,
+        permissionRevision: puppet.safewordBlockPermissionRevision || 0,
+        bondId: currentBondId
+      });
+    }
+    if (activeNow) {
+      if (puppet.safewordBlock.by !== actor) {
+        return failure(world, "FORBIDDEN", "Only the Puppet's current Puppeteer can release the Safeword block.");
+      }
+      puppet.safewordBlock = null;
+      puppet.safewordBlockRevision = (puppet.safewordBlockRevision || 0) + 1;
+      puppet.lastSafewordBlockOperationId = operationId;
+      puppet.revision += 1;
+      return success(state, {
+        changed: true,
+        safewordBlock: null,
+        block: null,
+        safewordBlockRevision: puppet.safewordBlockRevision,
+        permissionRevision: puppet.safewordBlockPermissionRevision || 0,
+        bondId: currentBondId
+      });
+    }
+    return success(state, {
+      changed: false,
+      safewordBlock: null,
+      block: null,
+      safewordBlockRevision: puppet.safewordBlockRevision || 0,
+      permissionRevision: puppet.safewordBlockPermissionRevision || 0,
+      bondId: currentBondId
+    });
+  }
+
+  function releaseSafewordBlockLocal(world, actorRaw, now) {
+    const actor = memberNumber(actorRaw);
+    if (!actor || !validNow(now)) {
+      return failure(world, "INVALID_ARGUMENT", "A valid member number and timestamp are required.");
+    }
+    const state = clone(world);
+    const record = state.accounts[actor];
+    if (!record) return failure(world, "ACCOUNT_MISSING", "The account record is required.");
+    if (!record.safewordBlock || record.safewordBlock.active !== true) {
+      return success(state, {
+        changed: false,
+        released: false,
+        safewordBlockRevision: record.safewordBlockRevision || 0
+      });
+    }
+    record.safewordBlock = null;
+    record.safewordBlockRevision = (record.safewordBlockRevision || 0) + 1;
+    record.revision += 1;
+    return success(state, {
+      changed: true,
+      released: true,
+      safewordBlockRevision: record.safewordBlockRevision
+    });
+  }
+
+  function isSafewordButtonBlocked(world, rawId) {
+    const id = memberNumber(rawId);
+    const record = id && world && world.accounts ? world.accounts[id] : null;
+    return !!(record && record.safewordBlock && record.safewordBlock.active === true);
+  }
+
+  function validateSafewordBlockPermissionNotification(world, senderPuppetRaw, puppeteerRaw, packet) {
+    const puppetId = memberNumber(senderPuppetRaw);
+    const puppeteerId = memberNumber(puppeteerRaw);
+    if (!puppetId || !puppeteerId || !packet || typeof packet !== "object" || Array.isArray(packet) ||
+        !validTransactionId(packet.operationId) || typeof packet.enabled !== "boolean" ||
+        !Number.isSafeInteger(packet.permissionRevision) || packet.permissionRevision < 0 ||
+        !validRestrictionBondId(packet.bondId)) {
+      return failure(world, "INVALID_ARGUMENT", "The Safeword block permission notification is malformed.");
+    }
+    if (!activeBond(world, puppeteerId, puppetId)) {
+      return failure(world, "NOT_BONDED", "Only the current Puppeteer can confirm Safeword block permission.");
+    }
+    const puppet = world.accounts[puppetId];
+    if (!puppet.parent || puppet.parent.bondId !== packet.bondId) {
+      return failure(world, "STALE_SESSION", "This permission update belongs to a different tether session.");
+    }
+    if (puppet.allowSafewordBlock !== packet.enabled) {
+      return failure(world, "STALE_PERMISSION_STATE", "The permission state does not match the Puppet's saved state.");
+    }
+    if ((puppet.safewordBlockPermissionRevision || 0) !== packet.permissionRevision) {
+      return failure(world, "STALE_PERMISSION_REVISION", "The permission revision is out of date.");
+    }
+    return success(world, {
+      operationId: packet.operationId,
+      enabled: packet.enabled,
+      permissionRevision: packet.permissionRevision,
+      bondId: packet.bondId
+    });
+  }
+
+  function validateSafewordBlockPermissionAck(world, senderPuppeteerRaw, puppetRaw, packet) {
+    const puppeteerId = memberNumber(senderPuppeteerRaw);
+    const puppetId = memberNumber(puppetRaw);
+    if (!puppeteerId || !puppetId || !packet || typeof packet !== "object" || Array.isArray(packet) ||
+        !validTransactionId(packet.operationId) || typeof packet.enabled !== "boolean" ||
+        !Number.isSafeInteger(packet.permissionRevision) || packet.permissionRevision < 0 ||
+        !validRestrictionBondId(packet.bondId)) {
+      return failure(world, "INVALID_ARGUMENT", "The Safeword block permission acknowledgement is malformed.");
+    }
+    if (!activeBond(world, puppeteerId, puppetId)) {
+      return failure(world, "NOT_BONDED", "Only the current Puppeteer can acknowledge Safeword block permission.");
+    }
+    const puppet = world.accounts[puppetId];
+    if (!puppet.parent || puppet.parent.bondId !== packet.bondId) {
+      return failure(world, "STALE_SESSION", "This permission acknowledgement belongs to a different tether session.");
+    }
+    if (puppet.allowSafewordBlock !== packet.enabled) {
+      return failure(world, "STALE_PERMISSION_STATE", "The permission state does not match the saved permission.");
+    }
+    if ((puppet.safewordBlockPermissionRevision || 0) !== packet.permissionRevision) {
+      return failure(world, "STALE_PERMISSION_REVISION", "The permission revision is out of date.");
+    }
+    return success(world, {
+      operationId: packet.operationId,
+      enabled: packet.enabled,
+      permissionRevision: packet.permissionRevision,
+      bondId: packet.bondId
+    });
+  }
+
+  function validateSafewordBlockAck(world, senderPuppetRaw, puppeteerRaw, packet) {
+    const puppetId = memberNumber(senderPuppetRaw);
+    const puppeteerId = memberNumber(puppeteerRaw);
+    if (!puppetId || !puppeteerId || !packet || typeof packet !== "object" || Array.isArray(packet) ||
+        !validTransactionId(packet.operationId) || typeof packet.enabled !== "boolean" ||
+        typeof packet.accepted !== "boolean" || !validRestrictionBondId(packet.bondId) ||
+        !Number.isSafeInteger(packet.permissionRevision) || packet.permissionRevision < 0 ||
+        !Number.isSafeInteger(packet.safewordBlockRevision) || packet.safewordBlockRevision < 0) {
+      return failure(world, "INVALID_ARGUMENT", "The Safeword block acknowledgement is malformed.");
+    }
+    if (!activeBond(world, puppeteerId, puppetId)) {
+      return failure(world, "NOT_BONDED", "Only the current Puppet can acknowledge a Safeword block.");
+    }
+    const puppet = world.accounts[puppetId];
+    if (!puppet.parent || puppet.parent.bondId !== packet.bondId) {
+      return failure(world, "STALE_SESSION", "This Safeword block acknowledgement belongs to a different tether session.");
+    }
+    if ((puppet.safewordBlockPermissionRevision || 0) !== packet.permissionRevision) {
+      return failure(world, "STALE_PERMISSION_REVISION", "The Safeword block permission revision is out of date.");
+    }
+    if ((puppet.safewordBlockRevision || 0) !== packet.safewordBlockRevision) {
+      return failure(world, "STALE_SAFEWORD_BLOCK_REVISION", "The Safeword block revision is out of date.");
+    }
+    if (packet.accepted === true) {
+      const activeNow = !!(puppet.safewordBlock && puppet.safewordBlock.active === true);
+      if (packet.enabled) {
+        if (!activeNow || puppet.safewordBlock.operationId !== packet.operationId ||
+            puppet.safewordBlock.by !== puppeteerId) {
+          return failure(world, "STALE_SAFEWORD_BLOCK_STATE", "The acknowledged Safeword block is not active.");
+        }
+      } else if (activeNow) {
+        return failure(world, "STALE_SAFEWORD_BLOCK_STATE", "The acknowledged Safeword block is still active.");
+      }
+    }
+    return success(world, {
+      operationId: packet.operationId,
+      enabled: packet.enabled,
+      accepted: packet.accepted,
+      safewordBlockRevision: packet.safewordBlockRevision,
+      bondId: packet.bondId
+    });
+  }
+
   function releaseControlRestrictionLocal(world, actorRaw, now) {
     const actor = memberNumber(actorRaw);
     if (!actor || !validNow(now)) {
@@ -1528,6 +1839,9 @@
       case "control-restriction":
         return setControlRestriction(world, sender, packet.puppet, packet.enabled, now,
           packet.operationId, packet.permissionRevision, packet.baseRevision, packet.bondId);
+      case "safeword-block":
+        return setSafewordBlock(world, sender, packet.puppet, packet.enabled, now,
+          packet.operationId, packet.permissionRevision, packet.baseRevision, packet.bondId);
       default:
         return failure(world, "UNKNOWN_MESSAGE", "Unsupported relationship message.");
     }
@@ -1605,6 +1919,44 @@
           operationId: rawRecord.controlRestriction.operationId,
           permissionRevision: rawRecord.controlRestriction.permissionRevision,
           startedAt: rawRecord.controlRestriction.startedAt
+        };
+      }
+      if (rawRecord.allowSafewordBlock === undefined) current.allowSafewordBlock = false;
+      else if (typeof rawRecord.allowSafewordBlock !== "boolean") {
+        return failure(state, "ACCOUNT_RECORD_INVALID", "An account record has an invalid Safeword block permission value.");
+      }
+      if (rawRecord.safewordBlockPermissionRevision === undefined) current.safewordBlockPermissionRevision = 0;
+      else if (!Number.isSafeInteger(rawRecord.safewordBlockPermissionRevision) || rawRecord.safewordBlockPermissionRevision < 0) {
+        return failure(state, "ACCOUNT_RECORD_INVALID", "An account record has an invalid Safeword block permission revision.");
+      }
+      if (rawRecord.safewordBlockRevision === undefined) current.safewordBlockRevision = 0;
+      else if (!Number.isSafeInteger(rawRecord.safewordBlockRevision) || rawRecord.safewordBlockRevision < 0) {
+        return failure(state, "ACCOUNT_RECORD_INVALID", "An account record has an invalid Safeword block revision.");
+      }
+      if (rawRecord.lastSafewordBlockOperationId === undefined || rawRecord.lastSafewordBlockOperationId === null) {
+        current.lastSafewordBlockOperationId = null;
+      } else if (!validTransactionId(rawRecord.lastSafewordBlockOperationId)) {
+        return failure(state, "ACCOUNT_RECORD_INVALID", "An account record has an invalid Safeword block operation ID.");
+      }
+      if (rawRecord.safewordBlock === undefined || rawRecord.safewordBlock === null) {
+        current.safewordBlock = null;
+      } else if (typeof rawRecord.safewordBlock !== "object" || Array.isArray(rawRecord.safewordBlock) ||
+          rawRecord.safewordBlock.active !== true ||
+          !memberNumber(rawRecord.safewordBlock.by) ||
+          !validRestrictionBondId(rawRecord.safewordBlock.bondId) ||
+          !validTransactionId(rawRecord.safewordBlock.operationId) ||
+          !Number.isSafeInteger(rawRecord.safewordBlock.permissionRevision) ||
+          rawRecord.safewordBlock.permissionRevision < 0 ||
+          !validNow(rawRecord.safewordBlock.startedAt)) {
+        return failure(state, "ACCOUNT_RECORD_INVALID", "An account record has an invalid active Safeword block value.");
+      } else {
+        current.safewordBlock = {
+          active: true,
+          by: memberNumber(rawRecord.safewordBlock.by),
+          bondId: rawRecord.safewordBlock.bondId,
+          operationId: rawRecord.safewordBlock.operationId,
+          permissionRevision: rawRecord.safewordBlock.permissionRevision,
+          startedAt: rawRecord.safewordBlock.startedAt
         };
       }
       // Legacy Safemode and Forced Speech permission fields are obsolete.
@@ -1705,6 +2057,13 @@
     validateControlPermissionNotification,
     validateControlPermissionAck,
     validateControlRestrictionAck,
+    setSafewordBlockPermission,
+    setSafewordBlock,
+    releaseSafewordBlockLocal,
+    isSafewordButtonBlocked,
+    validateSafewordBlockPermissionNotification,
+    validateSafewordBlockPermissionAck,
+    validateSafewordBlockAck,
     emergencyRelease,
     sealPuppet,
     blockPlayer,

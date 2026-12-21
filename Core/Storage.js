@@ -64,6 +64,11 @@
       controlRestriction: null,
       restrictionRevision: 0,
       lastRestrictionOperationId: null,
+      allowSafewordBlock: false,
+      safewordBlockPermissionRevision: 0,
+      safewordBlock: null,
+      safewordBlockRevision: 0,
+      lastSafewordBlockOperationId: null,
       allowRequests: true,
       blockedMembers: [],
       cooldowns: {},
@@ -81,6 +86,18 @@
   }
 
   function validControlRestriction(value) {
+    if (value === undefined || value === null) return true;
+    return isObject(value) &&
+      value.active === true &&
+      !!validMember(value.by) &&
+      validRelationshipId(value.bondId) &&
+      typeof value.operationId === "string" &&
+        /^[A-Za-z0-9._:-]{1,128}$/.test(value.operationId) &&
+      Number.isSafeInteger(value.permissionRevision) && value.permissionRevision >= 0 &&
+      Number.isFinite(value.startedAt) && value.startedAt >= 0;
+  }
+
+  function validSafewordBlock(value) {
     if (value === undefined || value === null) return true;
     return isObject(value) &&
       value.active === true &&
@@ -113,6 +130,26 @@
     }
     if (record.lastRestrictionOperationId === undefined) {
       record.lastRestrictionOperationId = null;
+      changed = true;
+    }
+    if (record.allowSafewordBlock === undefined) {
+      record.allowSafewordBlock = false;
+      changed = true;
+    }
+    if (record.safewordBlockPermissionRevision === undefined) {
+      record.safewordBlockPermissionRevision = 0;
+      changed = true;
+    }
+    if (record.safewordBlock === undefined) {
+      record.safewordBlock = null;
+      changed = true;
+    }
+    if (record.safewordBlockRevision === undefined) {
+      record.safewordBlockRevision = 0;
+      changed = true;
+    }
+    if (record.lastSafewordBlockOperationId === undefined) {
+      record.lastSafewordBlockOperationId = null;
       changed = true;
     }
     return changed;
@@ -148,6 +185,15 @@
       (record.lastRestrictionOperationId === undefined || record.lastRestrictionOperationId === null ||
         (typeof record.lastRestrictionOperationId === "string" &&
           /^[A-Za-z0-9._:-]{1,128}$/.test(record.lastRestrictionOperationId))) &&
+      (record.allowSafewordBlock === undefined || typeof record.allowSafewordBlock === "boolean") &&
+      (record.safewordBlockPermissionRevision === undefined ||
+        (Number.isSafeInteger(record.safewordBlockPermissionRevision) && record.safewordBlockPermissionRevision >= 0)) &&
+      validSafewordBlock(record.safewordBlock) &&
+      (record.safewordBlockRevision === undefined ||
+        (Number.isSafeInteger(record.safewordBlockRevision) && record.safewordBlockRevision >= 0)) &&
+      (record.lastSafewordBlockOperationId === undefined || record.lastSafewordBlockOperationId === null ||
+        (typeof record.lastSafewordBlockOperationId === "string" &&
+          /^[A-Za-z0-9._:-]{1,128}$/.test(record.lastSafewordBlockOperationId))) &&
       (record.allowRequests === undefined || typeof record.allowRequests === "boolean") &&
       Array.isArray(record.blockedMembers) &&
       isObject(record.cooldowns) &&

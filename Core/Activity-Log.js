@@ -79,6 +79,24 @@
       category: "permission",
       describe: (e, actor, subject) => actor + " tried to restrict controls for " + subject + " without permission"
     },
+    "safeword-block-permission": {
+      category: "permission",
+      describe: (e, actor, subject) => actor + (e.detail === "revoked"
+        ? " revoked permission to block Safeword for "
+        : " allowed Safeword blocking for ") + subject
+    },
+    "safeword-block-enabled": {
+      category: "permission",
+      describe: (e, actor, subject) => actor + " blocked the Safeword button for " + subject
+    },
+    "safeword-block-released": {
+      category: "permission",
+      describe: (e, actor, subject) => actor + " released the Safeword block for " + subject
+    },
+    "safeword-block-denied": {
+      category: "permission",
+      describe: (e, actor, subject) => actor + " tried to block Safeword for " + subject + " without permission"
+    },
     "safeword-used": {
       category: "safety",
       describe: (e, actor) => actor + " used Safeword and released the tether"
