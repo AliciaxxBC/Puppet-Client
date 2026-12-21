@@ -97,33 +97,47 @@
     const style = make("style");
     style.id = STYLE_ID;
     style.textContent = `
-      .pc-logs{display:grid;gap:10px;min-width:0}
-      .pc-logs-head{display:flex;flex-direction:column;gap:3px}
-      .pc-logs-heading{font-size:20px;font-weight:700;letter-spacing:-.01em;color:var(--pc-text);margin:0;line-height:1.25}
-      .pc-logs-intro{color:var(--pc-text-3);font-size:11.5px;line-height:1.5;margin:0}
+      .pc-logs{display:grid;gap:13px;align-content:start;min-width:0}
+      .pc-logs-head{display:flex;flex-direction:column;gap:3px;min-width:0}
+      .pc-logs-heading{font-size:21px;font-weight:700;letter-spacing:-.018em;color:var(--pc-text);margin:0;line-height:1.22}
+      .pc-logs-intro{color:var(--pc-text-3);font-size:12px;line-height:1.5;margin:0;max-width:64ch}
       .pc-logs-controls{display:grid;gap:6px;min-width:0}
-      .pc-logs-label{font-size:11px;font-weight:600;color:var(--pc-text-2)}
+      .pc-logs-controls.pc-card{padding:10px 12px;margin:0;background:var(--pc-sheen),var(--pc-well-bg);border-color:var(--pc-border);box-shadow:var(--pc-shadow-inset)}
+      .pc-logs-participant.pc-card{padding:11px 13px 11px 15px;margin:0;background:var(--pc-sheen),radial-gradient(120% 170% at 0% 0%,rgba(var(--pc-accent-rgb),.09),transparent 62%),var(--pc-card-bg);border-color:var(--pc-border);box-shadow:inset 3px 0 0 var(--pc-border-strong),inset 0 1px 0 var(--pc-highlight),var(--pc-shadow-card)}
+      .pc-logs-label{font-size:11px;font-weight:600;letter-spacing:.055em;text-transform:uppercase;color:var(--pc-text-3);line-height:1.35}
+      .pc-logs-select{width:100%;font-weight:600}
       .pc-logs-participant{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;min-width:0}
       .pc-logs-participant-info{display:grid;gap:2px;min-width:0}
-      .pc-logs-participant-name{font-size:13px;font-weight:700;color:var(--pc-text);overflow-wrap:anywhere;line-height:1.35}
-      .pc-logs-participant-meta{font-size:11px;color:var(--pc-text-2);line-height:1.5;margin:0;overflow-wrap:anywhere}
-      .pc-logs-connection{font-size:11px;line-height:1.5;color:var(--pc-text-3);margin:0}
-      .pc-logs-body{display:grid;gap:8px;min-width:0}
-      .pc-logs-list{display:grid;gap:8px;min-width:0}
-      .pc-logs-entry{display:grid;gap:5px;padding:11px 12px;background:var(--pc-surface-1);border:1px solid var(--pc-border);border-radius:var(--pc-radius-md);min-width:0}
+      .pc-logs-participant-name{font-size:14px;font-weight:600;letter-spacing:-.006em;color:var(--pc-text);overflow-wrap:anywhere;line-height:1.35}
+      .pc-logs-participant-meta{font-size:12px;color:var(--pc-text-2);line-height:1.45;margin:0;overflow-wrap:anywhere}
+      .pc-logs-connection{font-size:12px;line-height:1.5;color:var(--pc-text-2);margin:0;padding:9px 12px 9px 14px;background:var(--pc-well-bg);border:1px solid var(--pc-border);border-left:3px solid var(--pc-border-strong);border-radius:var(--pc-radius-sm);box-shadow:var(--pc-shadow-inset);overflow-wrap:anywhere}
+      .pc-logs-body{display:grid;gap:10px;min-width:0}
+      .pc-logs-list{display:grid;gap:0;min-width:0;background:var(--pc-sheen),var(--pc-card-bg-quiet);border:1px solid var(--pc-border);border-radius:var(--pc-radius-md);box-shadow:var(--pc-shadow-card);overflow:hidden}
+      .pc-logs-entry{position:relative;display:grid;gap:6px;padding:13px 14px 13px 17px;background:transparent;border:0;border-top:1px solid var(--pc-border-soft);border-radius:0;box-shadow:none;min-width:0;transition:background-color var(--pc-ease)}
+      .pc-logs-entry:first-child{border-top:0}
+      .pc-logs-entry:hover{background:rgba(var(--pc-soft-rgb),.028)}
+      .pc-logs-entry::before{content:"";position:absolute;left:0;top:11px;bottom:11px;width:3px;border-radius:0 3px 3px 0;background:linear-gradient(180deg,var(--pc-border-strong),var(--pc-border))}
+      .pc-logs-entry:has(.pc-pill--danger){background:linear-gradient(90deg,rgba(var(--pc-danger-rgb),.055),transparent 48%)}
+      .pc-logs-entry:has(.pc-pill--danger):hover{background:linear-gradient(90deg,rgba(var(--pc-danger-rgb),.085),rgba(var(--pc-soft-rgb),.02) 54%)}
+      .pc-logs-entry:has(.pc-pill--danger)::before{background:linear-gradient(180deg,var(--pc-danger-soft),var(--pc-danger))}
+      .pc-logs-entry:has(.pc-pill--warn)::before{background:linear-gradient(180deg,var(--pc-warning),var(--pc-warning-border))}
+      .pc-logs-entry:has(.pc-pill--muted)::before{background:linear-gradient(180deg,var(--pc-border-strong),var(--pc-border))}
       .pc-logs-entry-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-      .pc-logs-time{font-size:10px;color:var(--pc-text-3);font-variant-numeric:tabular-nums;white-space:nowrap}
-      .pc-logs-desc{font-size:12.5px;font-weight:600;color:var(--pc-text);line-height:1.45;margin:0;overflow-wrap:anywhere}
-      .pc-logs-meta{font-size:10.5px;color:var(--pc-text-2);line-height:1.5;margin:0;overflow-wrap:anywhere}
-      .pc-logs-tether{font-size:10px;color:var(--pc-text-3);line-height:1.45;margin:0;overflow-wrap:anywhere}
+      .pc-logs-time{font-size:11.5px;color:var(--pc-text-3);font-variant-numeric:tabular-nums;letter-spacing:.01em;white-space:nowrap;line-height:1.3}
+      .pc-logs-desc{font-size:13px;font-weight:600;letter-spacing:-.005em;color:var(--pc-text);line-height:1.5;margin:0;overflow-wrap:anywhere}
+      .pc-logs-entry-details{display:grid;gap:3px;padding-top:7px;border-top:1px solid var(--pc-border-soft);min-width:0}
+      .pc-logs-meta{font-size:12px;color:var(--pc-text-2);line-height:1.55;margin:0;overflow-wrap:anywhere}
+      .pc-logs-tether{font-size:11.5px;color:var(--pc-text-3);line-height:1.5;margin:0;overflow-wrap:anywhere}
       .pc-logs-notice{margin:0}
       .pc-logs-notice[hidden]{display:none}
-      .pc-logs-count{padding:0}
-      .pc-logs-empty{margin:0}
+      .pc-logs-empty{margin:0;padding:22px 18px;background:radial-gradient(120% 140% at 0% 0%,rgba(var(--pc-accent-rgb),.06),transparent 60%),var(--pc-well-bg);border:1px solid var(--pc-border);border-radius:var(--pc-radius-md);box-shadow:var(--pc-shadow-inset)}
       @media(max-width:460px){
-        .pc-logs-entry{padding:10px 11px}
+        .pc-logs{gap:10px}
+        .pc-logs-entry{padding:11px 12px 11px 15px}
         .pc-logs-participant{align-items:flex-start}
+        .pc-logs-time{white-space:normal}
       }
+      @media(prefers-reduced-motion:reduce){.pc-logs-entry{transition:none}}
     `;
 
     const root = make("div", "pc-logs");
@@ -132,10 +146,11 @@
       make("div", "pc-kicker", "Activity"),
       make("h1", "pc-logs-heading", "Logs"),
       make("p", "pc-logs-intro",
-        "Shared tether activity for both sides of a relationship. Logs are observational and never change permissions, Safeword or controls.")
+        "Shared tether activity for both sides. Logs are observational and read-only.")
     );
     const notice = make("div", "pc-notice pc-notice--error pc-logs-notice");
     notice.hidden = true;
+    notice.setAttribute("role", "alert");
     const controls = make("div", "pc-logs-controls");
     const body = make("div", "pc-logs-body");
     root.append(header, notice, controls, body);
@@ -275,11 +290,7 @@
       const top = make("div", "pc-logs-entry-top");
       const tone = entry.outcome === "denied"
         ? "pc-pill--danger"
-        : entry.category === "safety"
-          ? "pc-pill--warn"
-          : entry.category === "control" || entry.category === "permission"
-            ? "pc-pill--accent"
-            : "pc-pill--muted";
+        : "pc-pill--muted";
       const category = make("span", "pc-pill " + tone,
         Log ? Log.categoryLabel(entry.category) : "Activity");
       const time = make("time", "pc-logs-time", formatTimestamp(entry.ts));
@@ -290,13 +301,16 @@
         Log ? Log.describe(entry, id => resolveName(id, snapshot)) : "Activity recorded");
       const outcome = Log && typeof Log.outcomeLabel === "function"
         ? Log.outcomeLabel(entry.outcome) : "Completed";
-      const meta = make("p", "pc-logs-meta",
-        "Initiator: " + playerText(entry.actor, snapshot) +
-        " · Affected: " + playerText(entry.subject, snapshot) +
-        " · Outcome: " + outcome);
-      const tether = make("p", "pc-logs-tether",
-        "Tether: " + playerText(entry.puppeteer, snapshot) + " ↔ " + playerText(entry.puppet, snapshot));
-      article.append(top, description, meta, tether);
+      const details = make("div", "pc-logs-entry-details");
+      details.append(
+        make("p", "pc-logs-meta",
+          "Initiator: " + playerText(entry.actor, snapshot) +
+          " · Affected: " + playerText(entry.subject, snapshot) +
+          " · Outcome: " + outcome),
+        make("p", "pc-logs-tether",
+          "Tether: " + playerText(entry.puppeteer, snapshot) + " ↔ " + playerText(entry.puppet, snapshot))
+      );
+      article.append(top, description, details);
       return article;
     }
 
@@ -318,7 +332,7 @@
 
       if (loaded.error) {
         notice.hidden = false;
-        notice.textContent = "Logs could not be read from account storage. Retry after the account store is available.";
+        notice.textContent = "Logs could not be read. Try again when account storage is available.";
       } else {
         notice.hidden = true;
         notice.textContent = "";
@@ -328,7 +342,7 @@
         controls.replaceChildren();
         body.replaceChildren(
           emptyState("Waiting for account connection",
-            "Logs appear after login when Puppet Client has loaded the account store.")
+            "Logs appear after login.")
         );
         return;
       }
@@ -350,7 +364,7 @@
       if (!selected) {
         body.replaceChildren(
           emptyState("No tether activity yet",
-            "Tether with another player and shared events will appear here for both sides.")
+            "Tether with another player to start a shared history.")
         );
         return;
       }
@@ -371,8 +385,8 @@
       if (selected.current && selected.status.kind !== "ok") {
         nodes.push(make("p", "pc-logs-connection",
           selected.status.kind === "warn"
-            ? "Connecting to this participant. Saved history is shown while verification completes."
-            : "This participant is offline. Saved history is shown and new events sync when they reconnect."));
+            ? "Connecting to this participant. Saved history is shown until verification completes."
+            : "This participant is offline. Saved history is shown and syncs after reconnecting."));
       } else if (!selected.current) {
         nodes.push(make("p", "pc-logs-connection",
           "This tether has ended. Its history stays available as a read-only record."));
@@ -383,7 +397,7 @@
         nodes.push(list);
       } else {
         nodes.push(emptyState("No activity for this participant yet",
-          "Tether changes, permissions, Safeword and control actions will appear here."));
+          "Tether changes, permissions, Safeword and control actions appear here."));
       }
       body.replaceChildren(...nodes);
     }

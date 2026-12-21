@@ -18,6 +18,11 @@
   const MAX_NAME_CHARS = 40;
   const defaults = SHARED.defaults;
   const normalise = SHARED.normaliseOverlay;
+  const POSITION_NAMES = Object.freeze({
+    "top-left": "Top left", "top-center": "Top centre", "top-right": "Top right",
+    "middle-left": "Middle left", "center": "Centre", "middle-right": "Middle right",
+    "bottom-left": "Bottom left", "bottom-center": "Bottom centre", "bottom-right": "Bottom right"
+  });
 
   function derivedName(text) {
     const line = String(text || "").split(/\r?\n/).map(part => part.trim()).find(Boolean) || "Overlay";
@@ -28,7 +33,7 @@
   ROOT.PuppetClientControlPanel.registerControl({
     id: "text-overlay",
     title: "Text Overlay",
-    description: "Design messages, save reusable overlays and display several independent overlays on the selected Puppet's screen.",
+    description: "Show text messages and a repeating watermark on the Puppet's screen.",
     keywords: ["text", "overlay", "screen", "message", "font", "colour", "color", "position", "saved", "preset", "template"],
 
     mount(context, workspace) {
@@ -70,80 +75,101 @@
 
       const style = make("style");
       style.textContent = `
-      .pc-text-overlay-control{display:grid;gap:10px;color:var(--pc-text);min-width:0}
-      .lto-modebar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-      .lto-segment{display:inline-flex;padding:3px;gap:2px;background:var(--pc-bg-sidebar);border:1px solid var(--pc-border);border-radius:8px}
-      .lto-segment-btn{appearance:none;border:1px solid transparent;background:transparent;color:var(--pc-text-2);font:600 11.5px/1 var(--pc-font);padding:7px 12px;min-height:28px;border-radius:6px;cursor:pointer;transition:background var(--pc-ease),color var(--pc-ease),border-color var(--pc-ease)}
+      .pc-text-overlay-control{display:grid;gap:13px;color:var(--pc-text);min-width:0}
+      .lto-modebar{display:flex;align-items:center;justify-content:flex-start;gap:6px 12px;flex-wrap:wrap}
+      .lto-segment{display:inline-flex;padding:3px;gap:3px;background:var(--pc-well-bg);border:1px solid var(--pc-border);border-radius:var(--pc-radius-sm);box-shadow:var(--pc-shadow-inset)}
+      .lto-segment-btn{appearance:none;border:1px solid transparent;background:transparent;color:var(--pc-text-2);font:600 12px/1 var(--pc-font);padding:0 14px;min-height:30px;border-radius:5px;cursor:pointer;transition:background var(--pc-ease),color var(--pc-ease),border-color var(--pc-ease),box-shadow var(--pc-ease),transform var(--pc-ease)}
       .lto-segment-btn:hover{color:var(--pc-text);background:var(--pc-surface-2)}
-      .lto-segment-btn[aria-selected="true"]{background:var(--pc-surface-active);border-color:var(--pc-border-accent);color:var(--pc-accent-soft)}
+      .lto-segment-btn:active{transform:translateY(1px)}
+      .lto-segment-btn[aria-selected="true"]{background:var(--pc-selected-bg);border-color:var(--pc-border-accent);color:var(--pc-accent-soft);font-weight:700;box-shadow:inset 0 1px 0 var(--pc-highlight-strong),0 2px 6px rgba(var(--pc-ink-rgb),.3)}
+      .lto-segment-btn[aria-selected="true"]:hover{background:linear-gradient(180deg,var(--pc-selected-hover-from),var(--pc-selected-to));color:var(--pc-accent-soft);box-shadow:inset 0 1px 0 var(--pc-highlight-strong),0 2px 6px rgba(var(--pc-ink-rgb),.3)}
+      .lto-segment-btn[aria-selected="true"]:active{transform:translateY(1px)}
       .lto-segment-btn:focus-visible{outline:none;box-shadow:var(--pc-ring)}
-      .lto-mode-panel{display:grid;gap:10px;min-width:0}
+      .lto-mode-panel{display:grid;gap:12px;min-width:0}
       .lto-mode-panel[hidden]{display:none}
-      .lto-card{display:grid;gap:10px;padding:13px;background:var(--pc-surface-1);border:1px solid var(--pc-border);border-radius:var(--pc-radius-md);min-width:0}
-      .lto-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-      .lto-heading{font-size:13px;font-weight:700;color:var(--pc-text);line-height:1.3}
-      .lto-heading-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-      .lto-kicker{font-size:9.5px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--pc-accent);margin-bottom:3px}
-      .lto-caption{font-size:10.5px;line-height:1.5;color:var(--pc-text-3);margin:0}
-      .lto-group{display:grid;gap:8px;min-width:0;padding-top:10px;border-top:1px solid var(--pc-border)}
+      .lto-card{display:grid;gap:11px;padding:15px 16px;background:var(--pc-sheen),var(--pc-card-bg);border:1px solid var(--pc-border);border-radius:var(--pc-radius-md);box-shadow:var(--pc-shadow-card);min-width:0}
+      .lto-card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+      .lto-heading{font-size:14px;font-weight:700;letter-spacing:-.01em;color:var(--pc-text);line-height:1.3;margin:0}
+      .lto-heading-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+      .lto-heading-row .lto-heading{flex:1 1 auto;min-width:0}
+      .lto-caption{font-size:11.5px;line-height:1.5;color:var(--pc-text-3);margin:0}
+      .lto-card > .lto-caption{margin-top:-4px}
+      .lto-group{display:grid;gap:8px;min-width:0;padding-top:11px;border-top:1px solid var(--pc-border-soft)}
       .lto-group:first-child{padding-top:0;border-top:0}
-      .lto-group-title{font-size:9.5px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--pc-text-3)}
-      .lto-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;min-width:0}
-      .lto-field{display:grid;gap:5px;min-width:0}
+      .lto-group-title{font-size:10.5px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--pc-accent-muted)}
+      .lto-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;min-width:0}
+      .lto-field{display:grid;gap:6px;min-width:0}
       .lto-field-full{grid-column:1/-1}
-      .lto-label{font-size:11px;font-weight:600;color:var(--pc-text-2)}
-      .lto-text{min-height:76px;resize:vertical;white-space:pre-wrap}
-      .lto-value-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
-      .lto-value{font-size:10.5px;color:var(--pc-accent-text);font-variant-numeric:tabular-nums;font-weight:600}
-      .lto-preview{position:relative;width:100%;max-width:420px;aspect-ratio:16/9;margin-inline:auto;overflow:hidden;background:#000;border:1px solid var(--pc-border-strong);border-radius:8px}
+      .lto-label{font-size:12px;font-weight:600;color:var(--pc-text);letter-spacing:.005em;line-height:1.3}
+      #pc-puppeteer .pc-text-overlay-control .lto-text{min-height:88px;line-height:1.55;resize:vertical;white-space:pre-wrap;box-shadow:var(--pc-shadow-inset)}
+      #pc-puppeteer .pc-text-overlay-control .lto-input[type=color]{width:44px;max-width:100%;height:32px;min-height:32px;padding:3px;cursor:pointer;background:linear-gradient(180deg,var(--pc-surface-2),var(--pc-surface-1));border:1px solid var(--pc-border-strong);border-radius:var(--pc-radius-sm);box-shadow:inset 0 1px 0 var(--pc-highlight),0 1px 2px rgba(var(--pc-ink-rgb),.3);transition:border-color var(--pc-ease),background var(--pc-ease),box-shadow var(--pc-ease)}
+      #pc-puppeteer .pc-text-overlay-control .lto-input[type=color]:hover{border-color:var(--pc-border-accent);background:var(--pc-surface-3);box-shadow:inset 0 1px 0 var(--pc-highlight-strong),0 2px 8px rgba(var(--pc-ink-rgb),.35)}
+      #pc-puppeteer .pc-text-overlay-control .lto-input[type=color]:focus-visible{outline:none;border-color:var(--pc-accent);box-shadow:var(--pc-ring)}
+      #pc-puppeteer .pc-text-overlay-control .lto-input[type=color]::-webkit-color-swatch-wrapper{padding:0;border-radius:5px}
+      #pc-puppeteer .pc-text-overlay-control .lto-input[type=color]::-webkit-color-swatch{border:1px solid rgba(var(--pc-soft-rgb),.36);border-radius:5px;box-shadow:inset 0 0 0 1px rgba(var(--pc-ink-rgb),.22)}
+      #pc-puppeteer .pc-text-overlay-control .lto-input[type=color]::-moz-color-swatch{border:1px solid rgba(var(--pc-soft-rgb),.36);border-radius:5px;box-shadow:inset 0 0 0 1px rgba(var(--pc-ink-rgb),.22)}
+      .lto-value-row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+      .lto-value{font-size:11px;line-height:1.55;color:var(--pc-accent-text);font-variant-numeric:tabular-nums;font-weight:700;padding:1px 7px;border:1px solid var(--pc-border-soft);border-radius:var(--pc-radius-pill);background:var(--pc-well)}
+      .lto-preview{position:relative;width:100%;max-width:440px;aspect-ratio:16/9;margin-inline:auto;overflow:hidden;background:linear-gradient(180deg,var(--pc-preview-top),var(--pc-preview-bottom));border:1px solid var(--pc-border-strong);border-radius:var(--pc-radius-md);box-shadow:inset 0 1px 0 rgba(var(--pc-soft-rgb),.08),inset 0 2px 14px rgba(var(--pc-ink-rgb),.42),0 12px 26px -14px rgba(var(--pc-ink-rgb),.7)}
       .lto-preview-text{position:absolute;max-width:90%;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.2;font-weight:600;pointer-events:none;user-select:none}
-      .lto-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 11px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px}
-      .lto-toggle-copy{display:grid;gap:3px;min-width:0}
-      .lto-toggle-title{font-size:12px;font-weight:700;color:var(--pc-text)}
+      .lto-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;background:var(--pc-sheen),var(--pc-card-bg-quiet);border:1px solid var(--pc-border);border-radius:var(--pc-radius-sm);box-shadow:inset 0 1px 0 var(--pc-highlight);cursor:pointer;transition:background var(--pc-ease),border-color var(--pc-ease),box-shadow var(--pc-ease)}
+      .lto-toggle-row:hover{border-color:var(--pc-border-strong);background:var(--pc-surface-2);box-shadow:inset 0 1px 0 var(--pc-highlight-strong)}
+      .lto-toggle-row:has(input:focus-visible){border-color:var(--pc-accent);box-shadow:var(--pc-ring)}
+      .lto-toggle-row:has(input:disabled){cursor:not-allowed}
+      .lto-toggle-row:has(input:disabled):hover{border-color:var(--pc-border);background:var(--pc-card-bg-quiet);box-shadow:none}
+      .lto-toggle-row:has(input:disabled) .lto-toggle-title,.lto-toggle-row:has(input:disabled) .lto-caption{color:var(--pc-text-disabled)} .lto-toggle-row:has(input:checked){border-color:var(--pc-border-accent);background:radial-gradient(120% 150% at 0% 0%,rgba(var(--pc-accent-rgb),.12),transparent 58%),var(--pc-card-bg);box-shadow:inset 3px 0 0 var(--pc-accent),inset 0 1px 0 var(--pc-highlight)} .lto-toggle-row:has(input:checked):hover{background:radial-gradient(120% 150% at 0% 0%,rgba(var(--pc-accent-rgb),.16),transparent 58%),var(--pc-card-bg);box-shadow:inset 3px 0 0 var(--pc-accent),inset 0 1px 0 var(--pc-highlight-strong)}
+      .lto-toggle-copy{display:grid;gap:2px;min-width:0}
+      .lto-toggle-title{font-size:12.5px;font-weight:600;color:var(--pc-text)}
       .lto-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-      .lto-actions .pc-button{min-height:34px}
-      .lto-status{min-height:17px;margin:0;color:var(--pc-text-2);font-size:11px;line-height:1.5}
-      .lto-statusbar{padding:2px 1px 0}
-      .lto-confirmed{padding:8px 10px;background:var(--pc-bg-sidebar);border:1px solid var(--pc-border);border-left:2px solid var(--pc-border-accent);border-radius:var(--pc-radius-sm);color:var(--pc-text-2);font-size:10.5px;line-height:1.5;overflow-wrap:anywhere}
-      .lto-edit-hint{font-size:10.5px;color:var(--pc-accent-text);margin:0}
-      .lto-saved-list{display:grid;gap:2px;max-height:190px;overflow:auto;padding:2px}
-      .lto-saved-row{display:flex;align-items:center;gap:6px;min-width:0;padding:5px 4px;border-top:1px solid var(--pc-border);border-radius:6px}
-      .lto-saved-row:first-child{border-top:0}
-      .lto-saved-row:hover{background:var(--pc-surface-2)}
-      .lto-saved-row.editing{background:var(--pc-surface-active)}
-      .lto-saved-name{flex:1 1 auto;min-width:0;text-align:left;background:transparent;border:0;padding:4px 6px;color:var(--pc-text);font:600 11.5px/1.3 var(--pc-font);cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:5px;transition:background var(--pc-ease),color var(--pc-ease)}
-      .lto-saved-name:hover{background:var(--pc-surface-3);color:var(--pc-accent-soft)}
+      #pc-puppeteer .pc-text-overlay-control .lto-actions .pc-button{min-height:34px;width:100%}
+      .lto-status{min-height:18px;margin:0;color:var(--pc-text-2);font-size:12px;line-height:1.5}
+      .lto-statusbar{padding:0 2px}
+      .lto-confirmed{padding:9px 2px 0;background:transparent;border:0;border-top:1px solid var(--pc-border-soft);border-radius:0;color:var(--pc-text-2);font-size:11.5px;line-height:1.5;overflow-wrap:anywhere}
+      .lto-edit-hint{font-size:11.5px;line-height:1.45;color:var(--pc-accent-text);margin:0;padding:6px 9px;border:1px solid var(--pc-accent-tint-strong);border-radius:var(--pc-radius-sm);background:var(--pc-accent-tint);box-shadow:inset 3px 0 0 var(--pc-accent)}
+      .lto-saved-list{display:grid;gap:5px;max-height:216px;overflow:auto;padding:6px;border:1px solid var(--pc-border);border-radius:var(--pc-radius-sm);background:var(--pc-well-bg);box-shadow:var(--pc-shadow-inset)}
+      .lto-saved-row{display:flex;align-items:center;gap:6px;min-width:0;padding:4px 5px;border:1px solid var(--pc-border-soft);border-radius:6px;background:linear-gradient(180deg,var(--pc-surface-1),var(--pc-bg-panel-top));box-shadow:inset 0 1px 0 rgba(var(--pc-soft-rgb),.03);transition:background var(--pc-ease),border-color var(--pc-ease),box-shadow var(--pc-ease)}
+      .lto-saved-row:first-child{border-top:1px solid var(--pc-border-soft)}
+      .lto-saved-row:hover{border-color:var(--pc-border-strong);background:var(--pc-surface-2);box-shadow:inset 0 1px 0 var(--pc-highlight)}
+      .lto-saved-row.editing{border-color:var(--pc-border-accent);background:linear-gradient(90deg,var(--pc-selected-from),var(--pc-selected-to));box-shadow:inset 3px 0 0 var(--pc-accent),inset 0 1px 0 var(--pc-highlight)} .lto-saved-row.editing .lto-saved-name{color:var(--pc-accent-soft)}
+      .lto-saved-name{flex:1 1 auto;min-width:0;display:flex;align-items:center;min-height:28px;text-align:left;background:transparent;border:0;padding:6px 4px;color:var(--pc-text);font:600 12px/1.35 var(--pc-font);cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:var(--pc-radius-sm);transition:background var(--pc-ease),color var(--pc-ease)}
+      .lto-saved-name:hover{background:var(--pc-surface-3);color:var(--pc-accent-soft);box-shadow:inset 0 1px 0 var(--pc-highlight)}
+      .lto-saved-name:active{background:var(--pc-surface-3)}
       .lto-saved-name:focus-visible{outline:none;box-shadow:var(--pc-ring)}
-      .lto-saved-actions{display:flex;gap:4px;flex:0 0 auto}
-      .lto-mini{min-height:24px!important;padding:0 7px!important;font-size:10px!important}
-      .lto-saved-empty{font-size:11px;color:var(--pc-text-3);padding:4px 2px;margin:0}
-      .lto-advanced{border:1px solid var(--pc-border);border-radius:8px;padding:9px 11px;background:var(--pc-bg-sidebar);display:grid;gap:8px}
-      .lto-advanced-title{font-size:11px;font-weight:600;color:var(--pc-text);cursor:pointer;user-select:none;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:8px}
+      .lto-saved-actions{display:flex;gap:5px;flex:0 0 auto;align-items:center}
+      #pc-puppeteer .pc-text-overlay-control .pc-button.lto-mini{min-height:28px;padding:0 10px;font-size:11px}
+      #pc-puppeteer .pc-text-overlay-control .lto-saved-actions .pc-button--ghost.lto-mini{border:1px solid var(--pc-border-strong);background:transparent;color:var(--pc-text-2);box-shadow:none}
+      #pc-puppeteer .pc-text-overlay-control .lto-saved-actions .pc-button--ghost.lto-mini:hover:not(:disabled){border-color:var(--pc-border-accent);background:var(--pc-surface-3);color:var(--pc-text)}
+      #pc-puppeteer .pc-text-overlay-control .lto-saved-actions .pc-button--ghost.lto-mini:disabled{border-color:var(--pc-border);background:transparent;color:var(--pc-text-disabled);opacity:1}
+      .lto-saved-empty{font-size:12px;color:var(--pc-text-3);padding:12px 8px;margin:0;border:1px solid var(--pc-border-soft);border-radius:6px;background:var(--pc-well);text-align:center}
+      .lto-advanced{border:1px solid var(--pc-border);border-radius:var(--pc-radius-sm);padding:0 12px 12px;background:var(--pc-well-bg);box-shadow:var(--pc-shadow-inset);display:grid;gap:9px} .lto-advanced[open]{border-color:var(--pc-border-strong);box-shadow:var(--pc-shadow-inset),inset 0 1px 0 var(--pc-highlight)}
+      .lto-advanced-title{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:34px;font-size:12px;font-weight:600;color:var(--pc-text);cursor:pointer;user-select:none;list-style:none;border-radius:var(--pc-radius-sm)}
+      .lto-advanced-title:hover{color:var(--pc-accent-soft)}
+      .lto-advanced-title:focus-visible{outline:none;box-shadow:var(--pc-ring);border-color:var(--pc-accent)}
       .lto-advanced-title::-webkit-details-marker{display:none}
-      .lto-advanced-title::after{content:"+";color:var(--pc-accent-text);font-size:13px;font-weight:700;line-height:1}
+      .lto-advanced-title::after{content:"+";color:var(--pc-accent-text);font-size:14px;font-weight:600;line-height:1}
       .lto-advanced[open] .lto-advanced-title::after{content:"−"}
       .lto-advanced .lto-group-title{display:none}
-      .lto-advanced-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+      .lto-advanced-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
       .lto-wm-actions{grid-template-columns:repeat(3,minmax(0,1fr))}
-      .lto-watermark-groups{display:grid;gap:10px;min-width:0}
-      .lto-watermark-sub{display:grid;gap:7px;min-width:0;padding-top:10px;border-top:1px solid var(--pc-border)}
+      .lto-watermark-groups{display:grid;gap:12px;min-width:0}
+      .lto-watermark-sub{display:grid;gap:8px;min-width:0;padding-top:12px;border-top:1px solid var(--pc-border-soft)}
       .lto-watermark-sub:first-child{padding-top:0;border-top:0}
-      .lto-watermark-preview{position:relative;width:100%;max-width:420px;aspect-ratio:16/9;margin-inline:auto;overflow:hidden;background:#000;border:1px solid var(--pc-border-strong);border-radius:8px}
+      .lto-watermark-preview{position:relative;width:100%;max-width:440px;aspect-ratio:16/9;margin-inline:auto;overflow:hidden;background:linear-gradient(180deg,var(--pc-preview-top),var(--pc-preview-bottom));border:1px solid var(--pc-border-strong);border-radius:var(--pc-radius-md);box-shadow:inset 0 1px 0 rgba(var(--pc-soft-rgb),.08),inset 0 2px 14px rgba(var(--pc-ink-rgb),.42),0 12px 26px -14px rgba(var(--pc-ink-rgb),.7)}
       .lto-watermark-preview[hidden]{display:none}
-      .lto-watermark-preview-layer{will-change:transform}
-      .lto-active-list{display:grid;gap:5px;min-width:0}
-      .lto-active-row{display:flex;align-items:center;gap:7px;min-width:0;flex-wrap:wrap;padding:7px 8px;border:1px solid var(--pc-border);border-radius:8px;background:var(--pc-surface-2)}
-      .lto-active-row[data-editing="true"]{border-color:var(--pc-border-accent);background:var(--pc-surface-active)}
-      .lto-active-copy{flex:1 1 140px;min-width:0;display:grid;gap:2px}
-      .lto-active-text{font-size:12px;font-weight:600;color:var(--pc-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-      .lto-active-meta{font-size:10px;color:var(--pc-text-3);overflow-wrap:anywhere}
-      .lto-active-row-actions{display:flex;align-items:center;gap:5px;flex:0 0 auto}
-      .lto-active-row-actions .pc-toggle{width:16px;height:16px;min-height:16px}
-      .lto-active-preview{position:relative;width:100%;max-width:420px;aspect-ratio:16/9;margin-inline:auto;overflow:hidden;background:#000;border:1px solid var(--pc-border-strong);border-radius:8px}
+      .lto-active-list{display:grid;gap:6px;min-width:0}
+      .lto-active-row{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap;padding:9px 10px;border:1px solid var(--pc-border);border-radius:var(--pc-radius-sm);background:var(--pc-well-bg);box-shadow:inset 0 1px 0 rgba(var(--pc-soft-rgb),.03);transition:border-color var(--pc-ease),background var(--pc-ease),box-shadow var(--pc-ease)} .lto-active-row:hover{border-color:var(--pc-border-strong);background:linear-gradient(180deg,var(--pc-surface-1),var(--pc-well))}
+      .lto-active-row[data-editing="true"]{border-color:var(--pc-border-accent);background:linear-gradient(90deg,var(--pc-selected-from),var(--pc-selected-to));box-shadow:inset 3px 0 0 var(--pc-accent),inset 0 1px 0 var(--pc-highlight)}
+      .lto-active-copy{flex:1 1 160px;min-width:0;display:grid;gap:2px}
+      .lto-active-text{font-size:12.5px;font-weight:700;letter-spacing:-.005em;color:var(--pc-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .lto-active-meta{font-size:11px;color:var(--pc-text-3);overflow-wrap:anywhere}
+      .lto-active-row-actions{display:flex;align-items:center;gap:6px;flex:0 0 auto}
+      .lto-active-preview{position:relative;width:100%;max-width:440px;aspect-ratio:16/9;margin-inline:auto;overflow:hidden;background:linear-gradient(180deg,var(--pc-preview-top),var(--pc-preview-bottom));border:1px solid var(--pc-border-strong);border-radius:var(--pc-radius-md);box-shadow:inset 0 1px 0 rgba(var(--pc-soft-rgb),.08),inset 0 2px 14px rgba(var(--pc-ink-rgb),.42),0 12px 26px -14px rgba(var(--pc-ink-rgb),.7)}
+      .lto-active-preview:empty{display:none}
       .lto-active-preview-item{position:absolute;white-space:pre-wrap;overflow-wrap:anywhere;pointer-events:none;user-select:none}
-      .lto-overlap-warning{margin:0;padding:7px 9px;border:1px solid var(--pc-warning-border,var(--pc-border-strong));border-radius:7px;background:var(--pc-warning-bg,var(--pc-surface-2));color:var(--pc-warning,var(--pc-text-2));font-size:10.5px;line-height:1.45}
+      .lto-overlap-warning{margin:0;padding:8px 10px;border:1px solid var(--pc-warning-border);border-left:3px solid var(--pc-warning);border-radius:var(--pc-radius-sm);background:var(--pc-warning-bg);color:var(--pc-warning);font-size:11.5px;line-height:1.45;box-shadow:inset 0 1px 0 rgba(var(--pc-warning-rgb),.12)}
       .lto-overlap-warning[hidden]{display:none}
-      @media(max-width:420px){.lto-fields,.lto-advanced-grid{grid-template-columns:1fr}.lto-actions,.lto-wm-actions{grid-template-columns:1fr 1fr}.lto-card{padding:11px}.lto-saved-row{flex-wrap:wrap}.lto-saved-actions{margin-left:6px}}
+      @media(max-width:480px){.lto-wm-actions{grid-template-columns:1fr 1fr}.lto-wm-actions .pc-button:last-child{grid-column:1/-1}}
+      @media(max-width:420px){.lto-fields,.lto-advanced-grid{grid-template-columns:1fr}.lto-actions{grid-template-columns:1fr 1fr}.lto-card{padding:13px}.lto-saved-row{flex-wrap:wrap;padding:5px 6px}.lto-saved-actions{margin-left:0}}
       `;
 
       const shell = make("div", "pc-text-overlay-control");
@@ -156,16 +182,28 @@
       segment.setAttribute("aria-label", "Text Overlay mode");
       const messagesTab = make("button", "lto-segment-btn", "Messages");
       messagesTab.type = "button";
+      messagesTab.id = "lto-tab-messages";
       messagesTab.setAttribute("role", "tab");
       messagesTab.setAttribute("aria-selected", "true");
+      messagesTab.setAttribute("aria-controls", "lto-panel-messages");
+      messagesTab.tabIndex = 0;
       const watermarkTab = make("button", "lto-segment-btn", "Watermark");
       watermarkTab.type = "button";
+      watermarkTab.id = "lto-tab-watermark";
       watermarkTab.setAttribute("role", "tab");
       watermarkTab.setAttribute("aria-selected", "false");
+      watermarkTab.setAttribute("aria-controls", "lto-panel-watermark");
+      watermarkTab.tabIndex = -1;
       segment.append(messagesTab, watermarkTab);
-      modeBar.append(segment, make("span", "lto-caption", "Messages and watermark are independent."));
+      modeBar.append(segment, make("span", "lto-caption", "Messages and watermarks are separate."));
       const messagesPanel = make("div", "lto-mode-panel");
+      messagesPanel.id = "lto-panel-messages";
+      messagesPanel.setAttribute("role", "tabpanel");
+      messagesPanel.setAttribute("aria-labelledby", "lto-tab-messages");
       const watermarkPanel = make("div", "lto-mode-panel");
+      watermarkPanel.id = "lto-panel-watermark";
+      watermarkPanel.setAttribute("role", "tabpanel");
+      watermarkPanel.setAttribute("aria-labelledby", "lto-tab-watermark");
       watermarkPanel.hidden = true;
       function setMode(mode) {
         const showWatermark = mode === "watermark";
@@ -180,35 +218,40 @@
       messagesTab.addEventListener("click", () => setMode("messages"));
       watermarkTab.addEventListener("click", () => setMode("watermark"));
       segment.addEventListener("keydown", event => {
-        if (!event || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
-        const next = event.key === "ArrowRight" ? (watermarkTab.getAttribute("aria-selected") === "true" ? "messages" : "watermark") : (messagesTab.getAttribute("aria-selected") === "true" ? "watermark" : "messages");
+        if (!event) return;
+        const key = event.key;
+        let next = null;
+        if (key === "ArrowRight") next = watermarkTab.getAttribute("aria-selected") === "true" ? "messages" : "watermark";
+        else if (key === "ArrowLeft") next = messagesTab.getAttribute("aria-selected") === "true" ? "watermark" : "messages";
+        else if (key === "Home") next = "messages";
+        else if (key === "End") next = "watermark";
+        if (!next) return;
+        if (typeof event.preventDefault === "function") event.preventDefault();
         setMode(next);
         (next === "watermark" ? watermarkTab : messagesTab).focus?.();
       });
 
       const compose = make("section", "lto-card lto-editor");
       const composeHead = make("div", "lto-card-head");
-      const composeTitle = make("div");
-      composeTitle.append(make("div", "lto-kicker", "Message editor"), make("div", "lto-heading", "Message"));
-      composeHead.appendChild(composeTitle);
+      composeHead.appendChild(make("h2", "lto-heading", "Message editor"));
       compose.appendChild(composeHead);
-      compose.appendChild(make("p", "lto-caption", "Write and design the text here. The preview is local; nothing is sent to the Puppet until you turn the overlay on or press Apply."));
+      compose.appendChild(make("p", "lto-caption", "Preview only. Nothing is sent until you apply or turn it on."));
 
       const nameField = make("label", "lto-field");
-      nameField.appendChild(make("span", "lto-label", "Overlay name (optional)"));
+      nameField.appendChild(make("span", "lto-label", "Name (optional)"));
       const nameInput = make("input", "pc-input lto-input");
       nameInput.type = "text";
       nameInput.maxLength = MAX_NAME_CHARS;
-      nameInput.placeholder = "Example: Short reminder";
+      nameInput.placeholder = "Optional name";
       nameInput.setAttribute("aria-label", "Saved overlay name");
       nameField.appendChild(nameInput);
 
       const textField = make("label", "lto-field");
-      textField.appendChild(make("span", "lto-label", "Text (maximum " + MAX_TEXT_CHARS + " characters)"));
+      textField.appendChild(make("span", "lto-label", "Message"));
       const textInput = make("textarea", "pc-textarea lto-text");
       textInput.rows = 3;
       textInput.maxLength = MAX_TEXT_CHARS;
-      textInput.placeholder = "Write the text to display on the Puppet's screen…";
+      textInput.placeholder = "Type a message…";
       textInput.setAttribute("aria-label", "Text Overlay message");
       textField.appendChild(textInput);
       const counter = make("span", "lto-caption", "0 / " + MAX_TEXT_CHARS);
@@ -242,7 +285,7 @@
 
       const sizeField = make("label", "lto-field");
       const sizeHead = make("div", "lto-value-row");
-      sizeHead.append(make("span", "lto-label", "Font size (screen height)"));
+      sizeHead.append(make("span", "lto-label", "Font size"));
       const sizeValue = make("span", "lto-value", "4.0%");
       sizeHead.appendChild(sizeValue);
       const sizeInput = make("input", "pc-range lto-range");
@@ -250,11 +293,13 @@
       sizeInput.min = "1";
       sizeInput.max = "10";
       sizeInput.step = "0.1";
+      sizeInput.setAttribute("aria-label", "Font size");
       sizeField.append(sizeHead, sizeInput);
 
       const positionField = make("label", "lto-field");
       positionField.appendChild(make("span", "lto-label", "Placement"));
       const positionInput = make("select", "pc-select lto-select");
+      positionInput.setAttribute("aria-label", "Placement");
       for (const [value, label] of [
         ["top-left", "Top left"], ["top-center", "Top centre"], ["top-right", "Top right"],
         ["middle-left", "Middle left"], ["center", "Centre"], ["middle-right", "Middle right"],
@@ -268,30 +313,31 @@
 
       const horizontalField = make("label", "lto-field");
       const horizontalHead = make("div", "lto-value-row");
-      horizontalHead.append(make("span", "lto-label", "Fine horizontal adjustment"), make("span", "lto-value", "0%"));
+      horizontalHead.append(make("span", "lto-label", "Horizontal offset"), make("span", "lto-value", "0%"));
       const horizontalValue = horizontalHead.lastChild;
       const horizontalInput = make("input", "pc-range lto-range");
       horizontalInput.type = "range";
       horizontalInput.min = "-20";
       horizontalInput.max = "20";
       horizontalInput.step = "1";
+      horizontalInput.setAttribute("aria-label", "Horizontal offset");
       horizontalField.append(horizontalHead, horizontalInput);
 
       const verticalField = make("label", "lto-field");
       const verticalHead = make("div", "lto-value-row");
-      verticalHead.append(make("span", "lto-label", "Fine vertical adjustment"), make("span", "lto-value", "0%"));
+      verticalHead.append(make("span", "lto-label", "Vertical offset"), make("span", "lto-value", "0%"));
       const verticalValue = verticalHead.lastChild;
       const verticalInput = make("input", "pc-range lto-range");
       verticalInput.type = "range";
       verticalInput.min = "-20";
       verticalInput.max = "20";
       verticalInput.step = "1";
+      verticalInput.setAttribute("aria-label", "Vertical offset");
       verticalField.append(verticalHead, verticalInput);
 
       // Advanced appearance settings stay collapsed so the main form stays compact.
       const advanced = make("details", "lto-advanced");
       advanced.appendChild(make("summary", "lto-advanced-title", "Advanced appearance"));
-      advanced.appendChild(make("p", "lto-caption", "Opacity, weight, alignment, spacing, wrapping, outline and background. Defaults are applied when a field is missing."));
       const advancedGrid = make("div", "lto-advanced-grid");
 
       function rangeControl(labelText, min, max, step, ariaLabel, initialText) {
@@ -354,11 +400,10 @@
       // Active messages: independent overlay instances on the Puppet's screen.
       const activeCard = make("section", "lto-card lto-active-card");
       const activeHead = make("div", "lto-heading-row");
-      const activeTitle = make("div");
-      activeTitle.append(make("div", "lto-kicker", "On the screen"), make("div", "lto-heading", "Active messages"));
+      activeHead.appendChild(make("h2", "lto-heading", "Active messages"));
       const activeCount = make("span", "lto-caption", "0 messages");
-      activeHead.append(activeTitle, activeCount);
-      const activeHint = make("p", "lto-caption", "Each message has its own text, placement and style. Adding a message keeps the others. Edit or remove one message without affecting the rest.");
+      activeHead.appendChild(activeCount);
+      const activeHint = make("p", "lto-caption", "Each message is independent.");
       const activeListEl = make("div", "lto-active-list");
       const overlapWarning = make("p", "lto-overlap-warning", "");
       overlapWarning.hidden = true;
@@ -368,7 +413,7 @@
       const addMessageButton = make("button", "pc-button pc-button--primary pc-button--compact", "Add message");
       addMessageButton.type = "button";
       addMessageButton.title = "Add the editor text as a new active message without replacing other messages";
-      const updateMessageButton = make("button", "pc-button pc-button--compact", "Update message");
+      const updateMessageButton = make("button", "pc-button pc-button--primary pc-button--compact", "Update message");
       updateMessageButton.type = "button";
       updateMessageButton.title = "Update the active message that is being edited";
       updateMessageButton.hidden = true;
@@ -381,9 +426,7 @@
       // Compact saved overlay list.
       const savedCard = make("section", "lto-card lto-saved");
       const savedHead = make("div", "lto-heading-row");
-      const savedTitle = make("div");
-      savedTitle.append(make("div", "lto-kicker", "Library"), make("div", "lto-heading", "Saved overlays"));
-      savedHead.appendChild(savedTitle);
+      savedHead.appendChild(make("h2", "lto-heading", "Saved overlays"));
       const savedHeadActions = make("span", "lto-saved-actions");
       const newOverlayButton = make("button", "pc-button pc-button--compact", "New");
       newOverlayButton.type = "button";
@@ -397,23 +440,21 @@
       editHint.hidden = true;
       const savedList = make("div", "lto-saved-list");
       savedCard.append(savedHead, editHint, savedList,
-        make("p", "lto-caption", "Click a name to load it, Edit to change it, or Apply to add it as another active message."));
+        make("p", "lto-caption", "Apply adds another active message."));
 
       const previewCard = make("section", "lto-card");
       const previewHead = make("div", "lto-card-head");
-      const previewTitle = make("div");
-      previewTitle.append(make("div", "lto-kicker", "Preview & activation"), make("div", "lto-heading", "Live preview"));
-      previewHead.appendChild(previewTitle);
+      previewHead.appendChild(make("h2", "lto-heading", "Preview & activation"));
       previewCard.appendChild(previewHead);
       const preview = make("div", "lto-preview");
       const previewText = make("div", "lto-preview-text");
       preview.appendChild(previewText);
-      previewCard.append(preview, make("p", "lto-caption", "Black 16:9 screen preview. The text is scaled to the preview and mirrors the Puppet's screen-relative size and placement."));
+      previewCard.append(preview, make("p", "lto-caption", "16:9 preview at Puppet scale."));
 
       const liveRow = make("label", "lto-toggle-row");
       const liveCopy = make("span", "lto-toggle-copy");
       liveCopy.append(make("span", "lto-toggle-title", "Overlay on Puppet"));
-      liveCopy.append(make("span", "lto-caption", "The switch changes only after the Puppet confirms it."));
+      liveCopy.append(make("span", "lto-caption", "Applies after Puppet confirmation."));
       const liveToggle = make("input", "pc-toggle lto-toggle");
       liveToggle.type = "checkbox";
       liveToggle.title = "Turn the overlay on with the current text, or turn it off";
@@ -429,23 +470,21 @@
       clearButton.title = "Turn the overlay off and clear the Puppet's overlay text";
       actions.append(applyButton, clearButton);
 
-      const confirmedLabel = make("div", "lto-confirmed", "Puppet state has not been received yet.");
+      const confirmedLabel = make("div", "lto-confirmed", "Waiting for Puppet state…");
       confirmedLabel.setAttribute("aria-live", "polite");
       previewCard.append(liveRow, actions, confirmedLabel);
 
       // Full-screen repeating watermark: independent from the normal Text Overlay.
       const watermarkCard = make("section", "lto-card lto-watermark");
       const watermarkHead = make("div", "lto-card-head");
-      const watermarkTitle = make("div");
-      watermarkTitle.append(make("div", "lto-kicker", "Screen pattern"), make("div", "lto-heading", "Screen watermark"));
-      watermarkHead.appendChild(watermarkTitle);
+      watermarkHead.appendChild(make("h2", "lto-heading", "Screen watermark"));
       watermarkCard.append(
         watermarkHead,
-        make("p", "lto-caption", "A repeating text pattern across the Puppet's whole game screen. It is separate from the normal Text Overlay, never blocks game clicks and stays below the Puppet Client menu.")
+        make("p", "lto-caption", "Repeats below the client menu and never blocks clicks.")
       );
       const wmGrid = make("div", "lto-watermark-groups");
       const wmTextField = make("label", "lto-field lto-field-full");
-      wmTextField.appendChild(make("span", "lto-label", "Watermark text (maximum " + SHARED.MAX_WATERMARK_TEXT_CHARS + " characters)"));
+      wmTextField.appendChild(make("span", "lto-label", "Watermark text"));
       const wmTextInput = make("input", "pc-input lto-input");
       wmTextInput.type = "text";
       wmTextInput.maxLength = SHARED.MAX_WATERMARK_TEXT_CHARS;
@@ -484,8 +523,7 @@
       wmGrid.append(
         watermarkGroup("Text", [wmTextField, wmColorField]),
         watermarkGroup("Appearance", [wmFontSize.field, wmOpacity.field, wmWeight.field, wmEffect.field]),
-        watermarkGroup("Angle", [wmAngle.field]),
-        watermarkGroup("Spacing & density", [wmSpacingX.field, wmSpacingY.field]),
+        watermarkGroup("Spacing & angle", [wmSpacingX.field, wmSpacingY.field, wmAngle.field]),
         watermarkGroup("Position", [wmOffsetX.field, wmOffsetY.field])
       );
 
@@ -505,12 +543,12 @@
       const wmRestoreButton = make("button", "pc-button pc-button--compact", "Restore defaults");
       wmRestoreButton.type = "button";
       wmRestoreButton.title = "Reset the local watermark settings to their defaults";
-      wmActions.append(wmPreviewButton, wmToggleButton, wmRestoreButton);
+      wmActions.append(wmToggleButton, wmPreviewButton, wmRestoreButton);
       watermarkCard.append(wmGrid, wmPreview, wmState, wmActions);
 
       const status = make("p", "lto-status", "Choose an online Puppet to synchronise Text Overlay.");
       status.setAttribute("aria-live", "polite");
-      messagesPanel.append(activeCard, compose, savedCard, previewCard);
+      messagesPanel.append(compose, previewCard, activeCard, savedCard);
       watermarkPanel.appendChild(watermarkCard);
       const statusBar = make("div", "lto-statusbar");
       statusBar.appendChild(status);
@@ -679,7 +717,7 @@
         activeRows = [];
         activeListEl.replaceChildren();
         if (!overlays.length) {
-          activeListEl.appendChild(make("p", "lto-saved-empty", "No active messages yet. Write text below and press Add message."));
+          activeListEl.appendChild(make("p", "lto-saved-empty", "No active messages yet. Add a message from the editor."));
         } else {
           for (const item of overlays) {
             const row = make("div", "lto-active-row");
@@ -688,7 +726,7 @@
             const copy = make("div", "lto-active-copy");
             copy.append(
               make("div", "lto-active-text", shortText(item.text)),
-              make("div", "lto-active-meta", item.position + " · " + item.fontSize + "% · " + item.opacity + "% opacity · " + (item.enabled ? "On" : "Off"))
+              make("div", "lto-active-meta", (POSITION_NAMES[item.position] || item.position) + " · " + item.fontSize + "% · " + item.opacity + "% opacity · " + (item.enabled ? "On" : "Off"))
             );
             const rowActions = make("span", "lto-active-row-actions");
             const toggle = make("input", "pc-toggle");
@@ -1216,7 +1254,7 @@
       function renderConfirmed() {
         const active = (confirmed.overlays || []).filter(item => item.enabled === true && String(item.text || "").trim());
         if (!remoteKnown) {
-          confirmedLabel.textContent = "Puppet state has not been received yet.";
+          confirmedLabel.textContent = "Waiting for Puppet state…";
         } else if (confirmed.enabled) {
           confirmedLabel.textContent = active.length > 1
             ? "Puppet confirmed: " + active.length + " overlays ON."
@@ -1344,7 +1382,7 @@
         }
         target.textContent = peer
           ? "Target Puppet: " + (peer.label || peer.id) + " · ID " + peer.id
-          : "No Puppet selected. Select a verified Puppet tether on Dashboard or Tethering.";
+          : "No Puppet selected.";
         if (!peer) {
           selectedBonded = false;
           status.textContent = "Choose a Puppet to configure Text Overlay.";
@@ -1355,7 +1393,7 @@
         if (!peer.bonded) {
           status.textContent = "The Puppet tether is not verified. No changes can be sent.";
         } else if (!remoteKnown) {
-          status.textContent = "Waiting for the Puppet's saved overlay state…";
+          status.textContent = "Waiting for the Puppet's saved overlays…";
         }
       }
 

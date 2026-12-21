@@ -2,7 +2,7 @@
   "manifestVersion": 1,
   "channel": "main",
   "version": "0.21.0",
-  "buildId": "2b32573f789db6c1",
+  "buildId": "a6a1d9d0a9609e01",
   "minLoaderVersion": "0.10.1",
   "runtimeContract": 1,
   "protocolVersion": "PUPPET/1",
@@ -10,26 +10,26 @@
     {
       "order": 1,
       "path": "dist/Puppet-Client.bootstrap.js",
-      "bytes": 10984,
-      "sha256": "ab51c1c2cfebf91c7b6940a8c556c0e41b0c314adc575fc906d697f6bc3d81fb"
+      "bytes": 10988,
+      "sha256": "e31fe693688c1783bc502db0dfcd344671c7b8c871e0310272801e0ddb416cf4"
     },
     {
       "order": 2,
       "path": "dist/Puppet-Client.runtime-1.js",
-      "bytes": 354977,
-      "sha256": "abd66c84b9cc1ad2914ad06c3141a25ad2b2606f37890b7830121c771b749558"
+      "bytes": 379335,
+      "sha256": "c678c0d44c1605910797820f5ad7a0d16a2c6d4acb601559fcf002dde4868b49"
     },
     {
       "order": 3,
       "path": "dist/Puppet-Client.runtime-2.js",
-      "bytes": 595095,
-      "sha256": "fcd43da4a8ab14aa820c3d03d22d18eee1b3c0aa02c2bcf88455a837ae529cce"
+      "bytes": 618213,
+      "sha256": "5b19e952b55c86cec79e9354fcde301b30b57d8dd401ab2db5e6b89c2d2e9bb6"
     },
     {
       "order": 4,
       "path": "dist/Puppet-Client.runtime-3.js",
-      "bytes": 1641720,
-      "sha256": "6f8f201f0f1b9ff3fec517137538caed5b4ae37f303ec42332ba9285965fe4c1"
+      "bytes": 1698331,
+      "sha256": "89aa292ef34a55c6b89ad369abf5ad662a6858b2b6ea33626076c829ef582f97"
     }
   ]
 }

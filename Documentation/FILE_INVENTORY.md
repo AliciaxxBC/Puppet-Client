@@ -2,6 +2,7 @@
 
 ## Installer and generated delivery
 
+- `Puppet-Client-DEV.user.js` — separate Development userscript loader (`Puppet Client DEV`), loads only from `https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client-DEV/main/` and keeps the Stable loader unchanged.
 - `Puppet-Client.user.js` — only userscript/permanent loader v0.16.0 (`@version` 0.18.0; manifest minimum loader remains 0.10.1). Resolves the release `main` commit, validates the strict manifest (format, channel, version, build ID, minimum loader, optional runtime contract/protocol, four-path allow-list/order, sizes and SHA-256), verifies bundle bytes/hash with a `new TextEncoder()` instance, retries bounded network failures, records structured failure categories and embeds the shared account runtime.
 - `dist/manifest.json` — generated manifest: manifest version, channel, application version, build ID, minimum loader version, runtime contract, protocol version, and four ordered bundle entries with bytes and SHA-256.
 - `dist/Puppet-Client.bootstrap.js` — Mod SDK vendor and Puppet Client registration.

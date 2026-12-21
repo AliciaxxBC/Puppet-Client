@@ -11,7 +11,7 @@
   ROOT.PuppetClientControlPanel.registerControl({
     id: "words",
     title: "Words",
-    description: "Set and monitor the Puppet's remaining chat word allowance.",
+    description: "Set and monitor the Puppet's chat word allowance.",
     keywords: ["words", "word count", "allowance", "chat", "communication", "limit"],
 
     mount(context, workspace) {
@@ -28,22 +28,36 @@
 
       const style = make("style");
       style.textContent = `
-      .pc-words{display:grid;gap:10px;min-width:0}
-      .lw-card{display:grid;gap:10px;min-width:0}
-      .lw-field{display:grid;gap:5px;min-width:0}
-      .lw-label{font-size:11px;font-weight:600;color:var(--pc-text-2)}
-      .lw-input{font-size:14px;font-weight:600}
-      .lw-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-      .lw-stat{padding:11px 10px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px;text-align:center;min-width:0}
-      .lw-stat-label{display:block;color:var(--pc-text-3);font-size:9.5px;text-transform:uppercase;letter-spacing:.09em;font-weight:700;margin-bottom:4px}
-      .lw-stat-value{display:block;color:var(--pc-accent-text);font-size:23px;line-height:1.1;font-weight:700;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-      .lw-progress{height:6px;overflow:hidden;border-radius:99px;background:var(--pc-surface-active)}
-      .lw-progress-fill{height:100%;width:0;border-radius:99px;background:var(--pc-accent);transition:width .18s ease}
-      .lw-lock{padding:9px 11px;border-radius:8px;border:1px solid var(--pc-border);background:var(--pc-surface-2);color:var(--pc-text-2);font-size:10.5px;font-weight:600;line-height:1.45}
-      .lw-lock-active{border-color:var(--pc-warning-border);background:var(--pc-warning-bg);color:var(--pc-warning)}
-      .lw-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-      .lw-actions .pc-button{min-height:34px}
-      @media(max-width:420px){.lw-actions{grid-template-columns:1fr}}
+      .pc-words{display:grid;gap:12px;min-width:0}
+      .pc-words .pc-feature-head{padding-bottom:10px;border-bottom:1px solid var(--pc-border-soft)}
+      .lw-card{gap:12px}
+      .lw-field{display:grid;gap:7px;min-width:0}
+      .lw-label{font-size:11px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--pc-text-3)}
+      .pc-words .lw-input{font-size:16px;font-weight:700;font-variant-numeric:tabular-nums;background:var(--pc-well-bg);box-shadow:var(--pc-shadow-inset)}
+      #pc-puppeteer .pc-words .lw-input:hover:not(:disabled){border-color:var(--pc-border-accent)}
+      .lw-hint{font-size:11.5px;line-height:1.45;color:var(--pc-text-3)}
+      .lw-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+      .lw-stat{position:relative;overflow:hidden;padding:13px 14px 12px;background:radial-gradient(120% 160% at 0% 0%,rgba(var(--pc-accent-rgb),.09),transparent 58%),linear-gradient(180deg,var(--pc-surface-2),var(--pc-surface-1) 76%);border:1px solid var(--pc-border);border-left:3px solid var(--pc-border-strong);border-radius:var(--pc-radius-md);box-shadow:inset 0 1px 0 var(--pc-highlight),var(--pc-shadow-card);min-width:0}
+      .lw-stat:first-child{border-left-color:var(--pc-accent)}
+      .lw-stat::after{content:"";position:absolute;inset:0 0 auto;height:1px;background:linear-gradient(90deg,transparent,var(--pc-highlight-strong),transparent);pointer-events:none}
+      .lw-stat-label{display:block;color:var(--pc-text-3);font-size:10.5px;text-transform:uppercase;letter-spacing:.09em;font-weight:600;margin-bottom:5px}
+      .lw-stat-value{display:block;color:var(--pc-text);font-size:28px;line-height:1.1;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+      .lw-stat-value.lw-stat-remaining{color:var(--pc-accent-soft)}
+      .lw-progress{height:8px;overflow:hidden;border-radius:99px;background:var(--pc-well);border:1px solid var(--pc-border-soft);box-shadow:var(--pc-shadow-inset)}
+      .lw-progress-fill{height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,var(--pc-accent-grad-to),var(--pc-accent-grad-from) 55%,var(--pc-accent-hover));box-shadow:inset 0 1px 0 var(--pc-highlight-strong);transition:width var(--pc-ease)}
+      .lw-lock{display:flex;align-items:center;gap:9px;padding:10px 12px;border-radius:var(--pc-radius-sm);border:1px solid var(--pc-border);border-left:3px solid var(--pc-border-strong);background:var(--pc-card-bg-quiet);color:var(--pc-text-2);font-size:11.5px;font-weight:600;line-height:1.45;box-shadow:inset 0 1px 0 var(--pc-highlight)}
+      .lw-lock::before{content:"";flex:0 0 auto;width:8px;height:8px;border-radius:50%;background:var(--pc-text-3);box-shadow:0 0 0 3px rgba(var(--pc-soft-rgb),.06)}
+      .lw-lock-active{border-color:var(--pc-warning-border);border-left-color:var(--pc-warning);background:var(--pc-warning-bg);color:var(--pc-warning);box-shadow:inset 0 1px 0 var(--pc-highlight)}
+      .lw-lock-active::before{background:var(--pc-warning);box-shadow:0 0 0 3px rgba(var(--pc-warning-rgb),.16)}
+      .lw-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+      .lw-actions .pc-button{flex:1 1 140px}
+      .lw-actions .pc-button--primary{flex:2 1 160px}
+      .lw-actions .pc-button--ghost{flex:1 1 110px}
+      #pc-puppeteer .pc-words .lw-input:disabled{opacity:1;color:var(--pc-text-disabled);-webkit-text-fill-color:var(--pc-text-disabled);background:var(--pc-surface-1);border-color:var(--pc-border);box-shadow:none;cursor:not-allowed}
+      .lw-status{display:flex;align-items:center;margin:0;min-height:34px;padding:7px 10px;border:1px solid var(--pc-border-soft);border-radius:var(--pc-radius-sm);background:var(--pc-well-bg);font-size:12px;line-height:1.5;color:var(--pc-text-2);box-shadow:var(--pc-shadow-inset)}
+      .lw-note{margin:0;padding-left:10px;border-left:2px solid var(--pc-border-soft);font-size:11.5px;line-height:1.5;color:var(--pc-text-3);max-width:62ch}
+      @media(max-width:420px){.lw-stats{grid-template-columns:1fr}}
+      @media(prefers-reduced-motion:reduce){.lw-progress-fill{transition:none}}
       `;
 
       const shell = make("div", "pc-feature pc-words");
@@ -51,9 +65,8 @@
       const compose = make("section", "pc-feature-card lw-card");
       const composeHead = make("div", "pc-feature-head");
       composeHead.append(
-        make("div", "pc-feature-kicker", "Chat limit"),
         make("h2", "pc-feature-title", "Word allowance"),
-        make("p", "pc-feature-desc", "Set how many words the Puppet may send in chat. Regular messages, whispers, and spoken /me, /action or /do text are counted once. When the allowance reaches zero, Puppet Client automatically activates Sedate's existing Block outgoing communication restriction.")
+        make("p", "pc-feature-desc", "Limit how many words the Puppet can send in chat.")
       );
       compose.append(composeHead);
 
@@ -66,13 +79,13 @@
       input.step = "1";
       input.placeholder = "Enter a word allowance";
       input.setAttribute("aria-label", "Word allowance");
-      field.appendChild(input);
+      field.append(input, make("span", "lw-hint", "Whole numbers from 0 to 1,000,000. At zero, outgoing communication locks automatically."));
       compose.appendChild(field);
 
       const stats = make("div", "lw-stats");
       const remainingCard = make("div", "lw-stat");
       const remainingLabel = make("span", "lw-stat-label", "Words remaining");
-      const remainingValue = make("strong", "lw-stat-value", "—");
+      const remainingValue = make("strong", "lw-stat-value lw-stat-remaining", "—");
       remainingCard.append(remainingLabel, remainingValue);
       const totalCard = make("div", "lw-stat");
       const totalLabel = make("span", "lw-stat-label", "Allowance");
@@ -81,21 +94,25 @@
       stats.append(remainingCard, totalCard);
 
       const progress = make("div", "lw-progress");
+      progress.setAttribute("aria-hidden", "true");
       const progressFill = make("div", "lw-progress-fill");
       progress.appendChild(progressFill);
-      const lock = make("div", "lw-lock", "Automatic communication lock: inactive");
+      const lock = make("div", "lw-lock", "Communication lock: off");
       compose.append(stats, progress, lock);
 
       const actions = make("div", "lw-actions");
       const setButton = make("button", "pc-button pc-button--primary", "Set word allowance");
       setButton.type = "button";
-      const clearButton = make("button", "pc-button", "Clear word count");
+      const clearButton = make("button", "pc-button pc-button--ghost", "Clear word count");
       clearButton.type = "button";
       actions.append(setButton, clearButton);
 
-      const status = make("p", "pc-feature-status lw-status", "Choose a verified Puppet tether to begin.");
-      const note = make("p", "pc-feature-note lw-note", "Regular chat, whisper text and spoken /me, /action or /do text are counted; utility commands and Puppet Client's hidden control traffic are not. A manual Sedate communication lock remains independent and is not removed when the word counter is cleared.");
-      shell.append(target, compose, actions, status, note);
+      const status = make("p", "pc-feature-status pc-control-state lw-status", "Choose a verified Puppet tether to begin.");
+      status.setAttribute("aria-live", "polite");
+      compose.append(actions, status);
+
+      const note = make("p", "pc-feature-note lw-note", "Chat, whispers and spoken /me, /action or /do text count; utility commands and control messages do not. Clearing the counter does not remove a manual Sedate lock.");
+      shell.append(target, compose, note);
       workspace.append(style, shell);
 
       function validLimit() {
@@ -117,7 +134,7 @@
           remainingValue.textContent = "—";
           totalValue.textContent = "—";
           progressFill.style.width = "0%";
-          lock.textContent = "Automatic communication lock: inactive";
+          lock.textContent = "Communication lock: off";
           lock.classList.remove("lw-lock-active");
           return;
         }
@@ -134,8 +151,8 @@
 
         const locked = currentWords.locked === true || remaining === 0;
         lock.textContent = locked
-          ? "Automatic communication lock: ACTIVE"
-          : "Automatic communication lock: inactive";
+          ? "Communication lock: on (Sedate)"
+          : "Communication lock: off";
         lock.classList.toggle("lw-lock-active", locked);
       }
 
@@ -148,7 +165,7 @@
             ? Math.max(0, snapshot.remaining)
             : 0;
           status.textContent = remaining === 0 || snapshot.locked === true
-            ? "Word allowance exhausted. Sedate's automatic communication lock is active."
+            ? "Word allowance used up. Sedate's communication lock is on."
             : remaining + " words remaining.";
         } else {
           status.textContent = "No active word allowance.";
@@ -160,7 +177,7 @@
         selectedBonded = !!peer?.bonded;
         target.textContent = peer
           ? "Target Puppet: " + (peer.label || peer.id) + " · ID " + peer.id
-          : "No Puppet selected. Choose one on Dashboard or press Open Control in Tethering.";
+          : "No Puppet selected.";
         renderPeer(peer);
         updateButtons();
 
@@ -180,7 +197,7 @@
           }
           status.textContent = currentWords?.enabled
             ? (currentWords.locked || currentWords.remaining === 0
-              ? "Word allowance exhausted. Sedate's automatic communication lock is active."
+              ? "Word allowance used up. Sedate's communication lock is on."
               : currentWords.remaining + " words remaining.")
             : (context.getControlStatus?.("words", peer.id)?.label || "Saved on Puppet — disabled") + ".";
         } else {

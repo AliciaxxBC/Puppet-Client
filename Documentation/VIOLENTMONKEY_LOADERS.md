@@ -2,7 +2,9 @@
 
 ## Install once
 
-Install or replace the single userscript:
+## Stable loader
+
+Install or replace the Stable userscript:
 
 `https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/main/Puppet-Client.user.js`
 
@@ -10,9 +12,22 @@ Use only one Puppet Client entry in Tampermonkey or Violentmonkey. Disable older
 
 After this one-time installation, new application releases on `main` load automatically. Users do not edit or reinstall the userscript for normal application changes.
 
+## Separate Development loader
+
+Install the separate Development userscript from the Development repository:
+
+`https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client-DEV/main/Puppet-Client-DEV.user.js`
+
+- Userscript name: **Puppet Client DEV**.
+- `@namespace` and `@homepageURL`: `https://github.com/AliciaxxBC/Puppet-Client-DEV`.
+- `@downloadURL` and `@updateURL`: `https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client-DEV/main/Puppet-Client-DEV.user.js`.
+- The loader fetches `dist/manifest.json` and all bundles only from `https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client-DEV/main/` (pinned to the resolved `main` commit, with the same manifest, size and SHA-256 checks). It does not fetch code or assets from the Stable repository.
+- Console messages use the `[Puppet Client DEV]` prefix. The startup error badge also says `Puppet Client DEV`.
+- The Stable loader `Puppet-Client.user.js` is unchanged. Do not enable the Stable and DEV loaders together on the same page: both register the single `PuppetClient` Mod SDK identity. Disable one in the userscript manager before testing the other.
+
 ## Loader contract
 
-- One `.user.js` file, loader version `0.16.0` (userscript `@version` `0.18.0` follows the application version); application bundle version comes from `package.json`/manifest.
+- One `.user.js` file per loader (Stable `Puppet-Client.user.js`, Development `Puppet-Client-DEV.user.js`), loader version `0.18.0` (userscript `@version` `0.18.0` follows the application version); application bundle version comes from `package.json`/manifest.
 - `@grant none`, `@run-at document-end`, `@inject-into page`, `@noframes`.
 - `@downloadURL` and `@updateURL` both target the main-branch installer. Userscript-manager metadata updates are separate from automatic application loading and are needed only if the bootstrap itself changes.
 - No third-party `@require`; Mod SDK 1.2.0 is bundled and loaded first.

@@ -64,6 +64,7 @@
       const unregisterCommands = [];
       let stopPresence = null;
       let popupEl = null;
+      let popupStyleEl = null;
       let popupButtons = [];
       let popupRequestId = null;
       let noticeEl = null;
@@ -263,7 +264,11 @@
         if (popupEl) {
           try { popupEl.remove(); } catch {}
         }
+        if (popupStyleEl) {
+          try { popupStyleEl.remove(); } catch {}
+        }
         popupEl = null;
+        popupStyleEl = null;
         popupButtons = [];
         popupRequestId = null;
       }
@@ -303,9 +308,9 @@
         node.style.cssText =
           "position:fixed;left:50%;top:16px;transform:translateX(-50%);" +
           "z-index:" + (POPUP_Z + 2) + ";max-width:min(420px,92vw);box-sizing:border-box;" +
-          "background:#1d1822;color:#f5edf2;border:1px solid #e85a9e;border-radius:10px;" +
-          "padding:10px 14px;box-shadow:0 10px 24px rgba(0,0,0,.5);" +
-          "font:600 12px/1.45 sans-serif;";
+          "background:linear-gradient(180deg,rgba(251,220,233,.06),rgba(251,220,233,0) 46%),radial-gradient(120% 140% at 0% 0%,rgba(194,52,123,.12),transparent 60%),linear-gradient(180deg,#27212d,#18151e);color:#f4eff6;border:1px solid #c05f8c;border-radius:11px;" +
+          "padding:10px 14px;box-shadow:0 38px 104px rgba(5,3,10,.82),0 8px 24px rgba(5,3,10,.56),inset 0 1px 0 rgba(251,220,233,.08);" +
+          "font:600 12px/1.45 system-ui,sans-serif;";
         doc.body.appendChild(node);
         noticeEl = node;
         if (setTimer) {
@@ -325,10 +330,11 @@
         button.className = "pc-button" + (primary ? " pc-button--primary" : "");
         button.textContent = label;
         button.style.cssText =
-          "appearance:none;border:1px solid " + (primary ? "#e85a9e" : "#594a63") + ";" +
-          "background:" + (primary ? "#e85a9e" : "#2c2336") + ";" +
-          "color:" + (primary ? "#1a1017" : "#f5edf2") + ";" +
-          "font:700 12px/1.2 sans-serif;padding:9px 12px;border-radius:8px;cursor:pointer;";
+          "appearance:none;border:1px solid " + (primary ? "#a52368" : "#91859b") + ";" +
+          "background:" + (primary ? "linear-gradient(180deg,#b83076,#9c2761)" : "linear-gradient(180deg,#211d27,#18151e)") + ";" +
+          "color:" + (primary ? "#fffafc" : "#f4eff6") + ";" +
+          "font:600 12px/1.2 system-ui,sans-serif;padding:9px 14px;min-height:36px;border-radius:8px;cursor:pointer;box-shadow:" + (primary ? "inset 0 1px 0 rgba(251,220,233,.26),0 6px 18px -4px rgba(126,22,82,.58),0 2px 4px rgba(5,3,10,.35)" : "inset 0 1px 0 rgba(251,220,233,.08),0 1px 2px rgba(5,3,10,.25)") + ";";
+        button.style.transition = "background .14s cubic-bezier(.2,.6,.2,1),border-color .14s cubic-bezier(.2,.6,.2,1),color .14s cubic-bezier(.2,.6,.2,1),box-shadow .14s cubic-bezier(.2,.6,.2,1),transform .14s cubic-bezier(.2,.6,.2,1)";
         button.addEventListener("click", handler);
         return button;
       }
@@ -349,7 +355,7 @@
         } catch {}
         const root = doc.createElement("div");
         root.id = "pc-orgasm-popup";
-        root.className = "pc-orgasm-popup";
+        root.className = "pc-orgasm-popup pc-orgasm-exec-popup";
         root.setAttribute("role", "dialog");
         root.setAttribute("aria-modal", "false");
         root.setAttribute("aria-label", "Orgasm request");
@@ -358,27 +364,27 @@
           ";transform:translate(-50%,-50%);" +
           "z-index:" + (POPUP_Z + 1) + ";width:min(360px,92vw);box-sizing:border-box;" +
           "max-height:" + (stacked ? "calc(50vh - 150px)" : "88vh") + ";overflow:auto;" +
-          "background:#1d1822;color:#f5edf2;border:1px solid #e85a9e;border-radius:12px;" +
-          "padding:16px;box-shadow:0 12px 32px rgba(0,0,0,.55);" +
-          "font:13px/1.45 sans-serif;";
+          "background:linear-gradient(180deg,rgba(251,220,233,.06),rgba(251,220,233,0) 42%),radial-gradient(120% 100% at 50% 0%,rgba(194,52,123,.12),transparent 58%),linear-gradient(180deg,#27212d,#18151e);color:#f4eff6;border:1px solid #c05f8c;border-radius:15px;" +
+          "padding:18px;box-shadow:0 38px 104px rgba(5,3,10,.82),0 8px 24px rgba(5,3,10,.56),inset 0 1px 0 rgba(251,220,233,.08);" +
+          "font:13px/1.45 system-ui,sans-serif;";
 
         const kicker = doc.createElement("div");
         kicker.textContent = "ORGASM CONTROLLER";
         kicker.style.cssText =
-          "font-size:9.5px;letter-spacing:.09em;font-weight:700;color:#e85a9e;margin-bottom:4px;";
+          "font-size:10.5px;letter-spacing:.1em;font-weight:600;color:#f4aecd;margin-bottom:5px;text-transform:uppercase;";
         const title = doc.createElement("div");
         title.textContent = "Orgasm requested";
-        title.style.cssText = "font-size:16px;font-weight:700;margin-bottom:6px;";
+        title.style.cssText = "font-size:17.5px;font-weight:700;letter-spacing:-.016em;line-height:1.3;color:#f4eff6;margin-bottom:6px;";
         const message = doc.createElement("p");
         message.textContent = isPuppetAsks
-          ? "An orgasm has been requested. You can ask your Puppeteer for permission, or deny the request."
-          : "Your Puppeteer requested an orgasm. Accept or deny this request.";
-        message.style.cssText = "margin:0 0 8px;font-size:12px;color:#d8cedd;";
+          ? "An orgasm was requested. Ask your Puppeteer for permission, or deny it."
+          : "Your Puppeteer requested an orgasm. Accept or deny it.";
+        message.style.cssText = "margin:0 0 8px;font-size:12.5px;line-height:1.5;color:#d5ced9;";
         const expiry = doc.createElement("p");
-        expiry.textContent = "This request expires automatically after " +
+        expiry.textContent = "This request expires in " +
           Math.round(SHARED.LIMITS.PERMISSION_TIMEOUT_MS / 1000) +
-          " seconds if no answer is given.";
-        expiry.style.cssText = "margin:0 0 12px;font-size:11px;color:#b6a7be;";
+          " seconds without an answer.";
+        expiry.style.cssText = "margin:0 0 14px;font-size:11.5px;line-height:1.5;color:#afa7b6;";
         const actions = doc.createElement("div");
         actions.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;";
 
@@ -418,6 +424,23 @@
         }
 
         root.append(kicker, title, message, expiry, actions);
+        const styleEl = doc.createElement("style");
+        styleEl.textContent =
+          ".pc-orgasm-exec-popup{animation:pc-orgasm-exec-in 120ms ease-out}" +
+          "@keyframes pc-orgasm-exec-in{from{opacity:0}to{opacity:1}}" +
+          ".pc-orgasm-exec-popup .pc-button{transition:background .14s cubic-bezier(.2,.6,.2,1),border-color .14s cubic-bezier(.2,.6,.2,1),color .14s cubic-bezier(.2,.6,.2,1),box-shadow .14s cubic-bezier(.2,.6,.2,1),transform .14s cubic-bezier(.2,.6,.2,1)}" +
+          ".pc-orgasm-exec-popup .pc-button:hover:not(:disabled){border-color:#91859b!important;background:linear-gradient(180deg,#2a2531,#211d27)!important;box-shadow:inset 0 1px 0 rgba(251,220,233,.10),0 2px 4px rgba(5,3,10,.35)!important}" +
+          ".pc-orgasm-exec-popup .pc-button--primary:hover:not(:disabled){border-color:#c83b84!important;background:linear-gradient(180deg,#be357d,#a32b6c)!important;color:#fffafc!important;box-shadow:inset 0 1px 0 rgba(251,220,233,.28),0 8px 20px -4px rgba(126,22,82,.62)!important}" +
+          ".pc-orgasm-exec-popup .pc-button:active:not(:disabled){transform:translateY(1px)!important;background:linear-gradient(180deg,#3d3546,#211d27)!important;box-shadow:inset 0 2px 4px rgba(5,3,10,.45)!important}" +
+          ".pc-orgasm-exec-popup .pc-button--primary:active:not(:disabled){border-color:#79194f!important;background:linear-gradient(180deg,#9c2761,#79194f)!important;box-shadow:inset 0 2px 4px rgba(5,3,10,.45)!important}" +
+          ".pc-orgasm-exec-popup .pc-button:disabled{opacity:1!important;cursor:not-allowed!important;background:#18151e!important;border-color:#3a3242!important;color:#8b8292!important;box-shadow:none!important}" +
+          "@media(prefers-reduced-motion:reduce){.pc-orgasm-exec-popup{animation:none}.pc-orgasm-exec-popup .pc-button{transition:none!important}.pc-orgasm-exec-popup .pc-button:active:not(:disabled){transform:none!important}}" +
+          "@media(forced-colors:active){.pc-orgasm-exec-popup .pc-button:focus-visible{outline:2px solid Highlight!important;outline-offset:2px!important;box-shadow:none!important}}";
+        const styleHost = doc.head || doc.documentElement || doc.body;
+        if (styleHost) {
+          styleHost.appendChild(styleEl);
+          popupStyleEl = styleEl;
+        }
         doc.body.appendChild(root);
         popupEl = root;
         popupRequestId = requestId;

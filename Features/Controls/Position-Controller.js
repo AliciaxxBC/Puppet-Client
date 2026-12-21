@@ -306,7 +306,7 @@
         return '<path d="M28 22 L24 29 L30 30 M36 22 L40 29 L34 30"/><path d="M30 30 L34 30" opacity=".7"/>';
       case "BackCuffs":
         // Elbows bent, wrists brought together and cuffed behind the lower back.
-        return '<path d="M28 22 L21 29 L28 35 M36 22 L43 29 L36 35"/><path d="M28 35 L36 35"/><circle cx="32" cy="35" r="2.4" fill="#ffd9ec" stroke="none"/>';
+        return '<path d="M28 22 L21 29 L28 35 M36 22 L43 29 L36 35"/><path d="M28 35 L36 35"/><circle cx="32" cy="35" r="2.4" fill="#fbdce9" stroke="none"/>';
       case "BaseUpper":
       default:
         return '<path d="M28 22 L22 36 M36 22 L42 36"/>';
@@ -329,26 +329,26 @@
 
   function svgUri(body) {
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">' +
-      '<g stroke="#ffd9ec" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round">' +
+      '<g stroke="#fbdce9" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round">' +
       body + '</g></svg>';
     return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
   }
 
   function svgForUpper(pose) {
-    return svgUri('<circle cx="32" cy="12" r="5" fill="#ffd9ec" stroke="none"/>' +
+    return svgUri('<circle cx="32" cy="12" r="5" fill="#fbdce9" stroke="none"/>' +
       '<path d="M32 22 L32 38"/>' + upperPath(pose) +
       '<path d="M30 38 L29 56 M34 38 L35 56" opacity=".35"/>');
   }
 
   function svgForLower(pose) {
-    return svgUri('<circle cx="32" cy="12" r="5" fill="#ffd9ec" stroke="none" opacity=".45"/>' +
+    return svgUri('<circle cx="32" cy="12" r="5" fill="#fbdce9" stroke="none" opacity=".45"/>' +
       '<path d="M32 22 L32 38" opacity=".35"/>' +
       '<path d="M28 22 L22 36 M36 22 L42 36" opacity=".35"/>' + lowerPath(pose));
   }
 
   function svgForAllFours() {
     return svgUri(
-      '<circle cx="14" cy="26" r="5" fill="#ffd9ec" stroke="none"/>' +
+      '<circle cx="14" cy="26" r="5" fill="#fbdce9" stroke="none"/>' +
       '<path d="M21 28 L42 34"/>' +
       '<path d="M23 31 L23 51 M31 32 L31 51"/>' +
       '<path d="M41 34 L49 52 M47 35 L57 45"/>');
@@ -357,7 +357,7 @@
   ROOT.PuppetClientControlPanel.registerControl({
     id: CONTROL_ID,
     title: "Position Controller",
-    description: "Choose Upper Body, Lower Body and Full Body All Fours poses, or lock the Puppet's position.",
+    description: "Set poses or lock the Puppet's position.",
     keywords: ["position", "pose", "stance", "kneel", "stand", "upper body", "lower body", "arms", "legs", "all fours", "lock", "position lock"],
 
     mount(context, workspace) {
@@ -382,83 +382,137 @@
 
       const style = make("style");
       style.textContent = `
-        .pc-position{display:grid;gap:8px;min-width:0;color:var(--pc-text)}
-        .pc-position .pc-control-target{min-height:28px;padding:5px 8px;font-size:10px;line-height:1.3}
-        .pos-summary-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
-        .pos-summary-chip{display:inline-flex;align-items:center;gap:4px;min-height:22px;padding:2px 7px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:6px;font-size:10px;line-height:1.25;color:var(--pc-text-2);min-width:0}
+        .pc-position{display:grid;gap:10px;min-width:0;color:var(--pc-text)}
+        .pos-summary-bar{position:relative;overflow:hidden;display:flex;flex-direction:column;align-items:stretch;gap:7px;min-width:0;padding:10px 12px 10px 14px;background:radial-gradient(110% 150% at 0% 0%,rgba(var(--pc-accent-rgb),.075),transparent 54%),linear-gradient(180deg,var(--pc-surface-2),var(--pc-surface-1));border:1px solid var(--pc-border);border-radius:var(--pc-radius-md);box-shadow:inset 3px 0 0 var(--pc-border-strong),inset 0 1px 0 var(--pc-highlight-strong),var(--pc-shadow-card)}
+        .pos-summary-bar::before{content:"";position:absolute;left:0;right:0;top:0;height:1px;background:linear-gradient(90deg,transparent,var(--pc-highlight-strong) 20%,rgba(var(--pc-accent-rgb),.28) 55%,transparent);pointer-events:none}
+        .pos-summary-facts{display:flex;flex-wrap:wrap;align-items:center;gap:6px 0;min-width:0}
+        .pos-summary-pills{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0;padding-top:7px;border-top:1px solid var(--pc-border-soft)}
+        .pos-summary-chip{display:inline-flex;align-items:baseline;gap:6px;min-width:0;padding-right:11px;font-size:11px;line-height:1.35;color:var(--pc-text-3)}
+        .pos-summary-chip>span:first-child{font-size:10px;font-weight:700;letter-spacing:.075em;text-transform:uppercase;color:var(--pc-text-3)}
+        .pos-summary-chip + .pos-summary-chip{padding-left:11px;border-left:1px solid var(--pc-border-soft)}
+        .pos-summary-chip:last-child{padding-right:0}
         .pos-summary-chip b{color:var(--pc-text);font-weight:700}
-        .pos-summary-chip .pos-chip-value{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:140px}
-        .pos-board{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(92px,.8fr);gap:8px;align-items:start;min-width:0}
-        .pos-col{display:grid;gap:6px;align-content:start;min-width:0;padding:8px;background:var(--pc-surface-1);border:1px solid var(--pc-border);border-radius:var(--pc-radius-md)}
-        .pos-col-title{font-size:9.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--pc-text-3);margin:0;line-height:1.2}
-        .pos-upper-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;min-width:0}
-        .pos-lower-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;min-width:0}
-        .pos-allfours-col{grid-template-rows:auto 1fr;border-color:var(--pc-border-accent);background:var(--pc-surface-2)}
-        .pc-position-tile{position:relative;display:grid;grid-template-rows:minmax(0,1fr) auto;align-items:center;justify-items:center;gap:3px;aspect-ratio:1/1;min-width:0;padding:6px 4px 5px;background:var(--pc-surface-2);color:var(--pc-text);border:1px solid var(--pc-border);border-radius:8px;cursor:pointer;font:inherit;transition:background var(--pc-ease),border-color var(--pc-ease),box-shadow var(--pc-ease),opacity var(--pc-ease)}
-        .pc-position-tile:hover:not(:disabled){background:var(--pc-surface-3);border-color:var(--pc-border-accent)}
+        .pos-summary-chip .pos-chip-value{color:var(--pc-accent-text);font-weight:700;letter-spacing:-.004em;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:150px}
+        .pos-board{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) minmax(132px,.7fr);gap:10px;align-items:start;min-width:0}
+        .pos-col{display:grid;gap:8px;align-content:start;min-width:0;padding:10px;background:linear-gradient(180deg,var(--pc-surface-1),var(--pc-well));border:1px solid var(--pc-border);border-radius:var(--pc-radius-md);box-shadow:inset 0 1px 0 var(--pc-highlight),0 8px 18px -14px rgba(var(--pc-ink-rgb),.8)}
+        .pos-col-head{display:flex;align-items:baseline;justify-content:space-between;gap:6px;min-width:0;padding-bottom:7px;border-bottom:1px solid var(--pc-border-soft)}
+        .pos-col-title{display:flex;align-items:center;gap:6px;font-size:10.5px;font-weight:700;letter-spacing:.085em;text-transform:uppercase;color:var(--pc-text-2);margin:0;line-height:1.3}
+        .pos-col-title::before{content:"";flex:0 0 auto;width:5px;height:5px;border-radius:50%;background:linear-gradient(180deg,var(--pc-accent-text),var(--pc-accent));box-shadow:0 0 0 2px rgba(var(--pc-accent-rgb),.14)}
+        .pos-col-note{font-size:10.5px;font-weight:600;letter-spacing:.03em;color:var(--pc-text-3);line-height:1.3;white-space:nowrap}
+        .pos-upper-grid,.pos-lower-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;min-width:0}
+        .pos-allfours-col{background:linear-gradient(180deg,var(--pc-surface-1),var(--pc-well));border-color:var(--pc-border);box-shadow:inset 0 1px 0 var(--pc-highlight),0 8px 18px -14px rgba(var(--pc-ink-rgb),.8)}
+        .pos-allfours-col:has(.pos-allfours[aria-pressed="true"]){background:linear-gradient(180deg,var(--pc-accent-tint),var(--pc-well));border-color:var(--pc-border-accent)}
+        .pos-allfours-col .pos-col-head{flex-direction:column;align-items:flex-start;gap:2px}
+        .pc-position-tile{position:relative;display:grid;grid-template-rows:minmax(0,1fr) auto;align-items:center;justify-items:center;gap:6px;min-width:0;min-height:94px;padding:9px 6px 8px;background:linear-gradient(180deg,var(--pc-surface-2) 0%,var(--pc-surface-1) 78%);color:var(--pc-text);border:1px solid var(--pc-border-strong);border-radius:var(--pc-radius-md);box-shadow:inset 0 1px 0 var(--pc-highlight),0 1px 2px rgba(var(--pc-ink-rgb),.35),0 6px 14px -10px rgba(var(--pc-ink-rgb),.8);cursor:pointer;font:inherit;transition:background var(--pc-ease),border-color var(--pc-ease),box-shadow var(--pc-ease),opacity var(--pc-ease),transform var(--pc-ease)}
+        .pc-position-tile:hover:not(:disabled){background:linear-gradient(180deg,var(--pc-surface-3),var(--pc-surface-2));border-color:var(--pc-border-accent);box-shadow:inset 0 1px 0 var(--pc-highlight-strong),var(--pc-shadow-raised)}
         .pc-position-tile:focus-visible{outline:none;border-color:var(--pc-accent);box-shadow:var(--pc-ring)}
-        .pc-position-tile[aria-pressed="true"],.pc-position-tile--selected{border-color:var(--pc-accent);background:var(--pc-surface-active);box-shadow:inset 0 0 0 1px var(--pc-border-accent)}
-        .pc-position-tile--pending{border-color:var(--pc-warning);background:var(--pc-warning-bg)}
-        .pc-position-tile--failed{border-color:var(--pc-danger-border);background:var(--pc-danger-bg)}
-        .pc-position-tile:disabled{opacity:.42;cursor:not-allowed}
-        .pc-position-tile--unavailable{opacity:.3}
-        .pc-position-icon{width:38px;height:38px;max-width:100%;max-height:100%;object-fit:contain;display:block;pointer-events:none;user-select:none}
+        .pc-position-tile:active:not(:disabled){transform:translateY(1px);box-shadow:inset 0 2px 4px rgba(var(--pc-ink-rgb),.45)}
+        .pc-position-tile[aria-pressed="true"],.pc-position-tile--selected{border-color:var(--pc-border-accent);background:radial-gradient(110% 120% at 50% 0%,rgba(var(--pc-accent-rgb),.20),transparent 62%),linear-gradient(180deg,var(--pc-selected-from),var(--pc-selected-to));box-shadow:inset 0 -2px 0 rgba(var(--pc-accent-rgb),.55),inset 0 1px 0 var(--pc-highlight-strong),0 6px 16px -10px rgba(var(--pc-ink-rgb),.85)}
+        .pc-position-tile[aria-pressed="true"]:hover:not(:disabled),.pc-position-tile--selected:hover:not(:disabled){background:radial-gradient(110% 120% at 50% 0%,rgba(var(--pc-accent-rgb),.24),transparent 62%),linear-gradient(180deg,var(--pc-selected-hover-from),var(--pc-selected-to));border-color:var(--pc-accent-text);box-shadow:inset 0 -2px 0 var(--pc-accent),inset 0 1px 0 var(--pc-highlight-strong),0 7px 18px -10px rgba(var(--pc-ink-rgb),.9)}
+        .pc-position-tile--pending,.pc-position-tile--pending:hover:not(:disabled){border-color:var(--pc-warning);background:radial-gradient(110% 120% at 50% 0%,rgba(var(--pc-warning-rgb),.14),transparent 62%),linear-gradient(180deg,var(--pc-surface-2),var(--pc-warning-bg));box-shadow:inset 0 -2px 0 rgba(var(--pc-warning-rgb),.5),inset 0 1px 0 var(--pc-highlight),0 6px 14px -10px rgba(var(--pc-ink-rgb),.8)}
+        .pc-position-tile--failed,.pc-position-tile--failed:hover:not(:disabled){border-color:var(--pc-danger-border);background:radial-gradient(110% 120% at 50% 0%,rgba(var(--pc-danger-rgb),.14),transparent 62%),linear-gradient(180deg,var(--pc-surface-2),var(--pc-danger-bg));box-shadow:inset 0 -2px 0 rgba(var(--pc-danger-rgb),.5),inset 0 1px 0 var(--pc-highlight),0 6px 14px -10px rgba(var(--pc-ink-rgb),.8)}
+        .pc-position-tile:disabled{cursor:not-allowed;opacity:1;background:linear-gradient(180deg,var(--pc-surface-1),var(--pc-well));border-color:var(--pc-border);box-shadow:inset 0 1px 0 rgba(var(--pc-soft-rgb),.03)}
+        .pc-position-tile--unavailable{opacity:1}
+        .pc-position-tile--pending:disabled,.pc-position-tile--failed:disabled{opacity:1}
+        .pc-position-tile--pending:disabled{background:linear-gradient(180deg,var(--pc-surface-2),var(--pc-warning-bg));border-color:var(--pc-warning);box-shadow:inset 0 -2px 0 rgba(var(--pc-warning-rgb),.5),inset 0 1px 0 var(--pc-highlight)}
+        .pc-position-tile--failed:disabled{background:linear-gradient(180deg,var(--pc-surface-2),var(--pc-danger-bg));border-color:var(--pc-danger-border);box-shadow:inset 0 -2px 0 rgba(var(--pc-danger-rgb),.5),inset 0 1px 0 var(--pc-highlight)}
+        .pc-position-tile[aria-pressed="true"]:disabled:not(.pc-position-tile--pending):not(.pc-position-tile--failed),.pc-position-tile--selected:disabled:not(.pc-position-tile--pending):not(.pc-position-tile--failed){background:radial-gradient(110% 120% at 50% 0%,rgba(var(--pc-accent-rgb),.18),transparent 62%),linear-gradient(180deg,var(--pc-selected-from),var(--pc-selected-to));border-color:var(--pc-border-accent);opacity:1;box-shadow:inset 0 -2px 0 rgba(var(--pc-accent-rgb),.45),inset 0 1px 0 var(--pc-highlight)}
+        .pc-position-tile--selected::after{content:"✓";position:absolute;top:5px;right:5px;display:grid;place-items:center;width:18px;height:18px;border-radius:50%;background:linear-gradient(180deg,var(--pc-accent-grad-from),var(--pc-accent-grad-to));color:var(--pc-accent-ink);font-size:10px;font-weight:800;line-height:1;border:1px solid rgba(var(--pc-soft-rgb),.30);box-shadow:inset 0 1px 0 rgba(var(--pc-soft-rgb),.28),0 2px 4px rgba(var(--pc-ink-rgb),.45)}
+        .pc-position-tile--pending::after{content:"…";position:absolute;top:5px;right:5px;display:grid;place-items:center;width:17px;height:17px;border-radius:50%;background:linear-gradient(180deg,var(--pc-warning-bg),var(--pc-well));border:1px solid var(--pc-warning-border);color:var(--pc-warning);font-size:11px;font-weight:800;line-height:1;box-shadow:inset 0 1px 0 rgba(var(--pc-soft-rgb),.08),0 1px 3px rgba(var(--pc-ink-rgb),.4)}
+        .pc-position-tile--failed::after{content:"!";position:absolute;top:5px;right:5px;display:grid;place-items:center;width:17px;height:17px;border-radius:50%;background:linear-gradient(180deg,var(--pc-danger-bg),var(--pc-well));border:1px solid var(--pc-danger-border);color:var(--pc-danger);font-size:10px;font-weight:800;line-height:1;box-shadow:inset 0 1px 0 rgba(var(--pc-soft-rgb),.08),0 1px 3px rgba(var(--pc-ink-rgb),.4)}
+        .pc-position-icon{width:40px;height:40px;max-width:100%;max-height:100%;object-fit:contain;display:block;pointer-events:none;user-select:none;opacity:.72;transition:opacity var(--pc-ease)}
+        .pc-position-tile:hover:not(:disabled) .pc-position-icon{opacity:.95}
         .pc-position-icon[hidden]{display:none}
-        .pc-position-fallback{display:grid;place-items:center;width:38px;height:38px;border:1px dashed var(--pc-border-strong);border-radius:7px;color:var(--pc-accent-text);font-size:8px;font-weight:700;line-height:1.1;text-align:center;overflow:hidden;padding:2px;box-sizing:border-box}
+        .pc-position-tile:disabled .pc-position-icon,.pc-position-tile--unavailable .pc-position-icon{opacity:.3}
+        .pc-position-tile--pending .pc-position-icon,.pc-position-tile--failed .pc-position-icon{opacity:.85}
+        .pc-position-tile--pending:disabled .pc-position-icon,.pc-position-tile--failed:disabled .pc-position-icon{opacity:.85}
+        .pc-position-tile[aria-pressed="true"] .pc-position-icon,.pc-position-tile--selected .pc-position-icon{opacity:1}
+        .pc-position-tile[aria-pressed="true"]:disabled .pc-position-icon,.pc-position-tile--selected:disabled .pc-position-icon{opacity:1}
+        .pc-position-fallback{display:grid;place-items:center;width:40px;height:40px;border:1px solid var(--pc-border-strong);border-radius:var(--pc-radius-sm);background:var(--pc-well-bg);color:var(--pc-accent-soft);font-size:10px;font-weight:600;line-height:1.1;text-align:center;overflow:hidden;padding:2px;box-sizing:border-box;box-shadow:var(--pc-shadow-inset)}
         .pc-position-fallback[hidden]{display:none}
-        .pos-tile-label{font-size:8.5px;font-weight:600;line-height:1.15;text-align:center;color:var(--pc-text-2);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-        .pc-position-tile[aria-pressed="true"] .pos-tile-label{color:var(--pc-accent-text)}
-        .pos-allfours{width:100%;aspect-ratio:1/1;min-height:88px;grid-template-rows:minmax(0,1fr) auto;padding:8px 5px 7px;background:var(--pc-surface-3);border-color:var(--pc-accent);color:var(--pc-text)}
+        .pos-tile-label{font-size:11.5px;font-weight:600;line-height:1.28;letter-spacing:.003em;text-align:center;color:var(--pc-text-2);overflow-wrap:anywhere;text-wrap:balance;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+        .pc-position-tile:disabled .pos-tile-label,.pc-position-tile--unavailable .pos-tile-label{color:var(--pc-text-disabled)}
+        .pc-position-tile--pending .pos-tile-label,.pc-position-tile--failed .pos-tile-label,.pc-position-tile--pending:disabled .pos-tile-label,.pc-position-tile--failed:disabled .pos-tile-label{color:var(--pc-text)}
+        .pc-position-tile[aria-pressed="true"] .pos-tile-label,.pc-position-tile--selected .pos-tile-label{color:var(--pc-accent-soft)}
+        .pos-allfours{width:100%;min-height:106px;grid-template-rows:minmax(0,1fr) auto;padding:10px 6px 9px;background:radial-gradient(110% 120% at 50% 0%,rgba(var(--pc-accent-rgb),.09),transparent 62%),linear-gradient(180deg,var(--pc-surface-2),var(--pc-surface-1));border-color:var(--pc-border-strong);box-shadow:inset 0 1px 0 var(--pc-highlight),0 1px 2px rgba(var(--pc-ink-rgb),.35),0 6px 14px -10px rgba(var(--pc-ink-rgb),.8)}
         .pos-allfours .pc-position-icon{width:48px;height:48px}
-        .pos-allfours .pos-tile-label{font-size:9.5px;color:var(--pc-accent-text)}
-        .pos-allfours[aria-pressed="true"]{background:var(--pc-surface-active);box-shadow:inset 0 0 0 1px var(--pc-accent)}
-        .pos-lock-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px;cursor:pointer}
-        .pos-lock-row:has(.pc-toggle:checked){border-color:var(--pc-border-accent);background:var(--pc-surface-active)}
-        .pos-lock-copy{display:flex;align-items:baseline;gap:7px;min-width:0;flex-wrap:wrap}
-        .pos-lock-title{font-size:11px;font-weight:700;color:var(--pc-text)}
-        .pos-lock-state{font-size:9.5px;font-weight:700;letter-spacing:.03em;color:var(--pc-accent-text)}
-        .pos-lock-status{font-size:10px;line-height:1.4;color:var(--pc-text-2);margin:0;min-height:1.3em}
+        .pos-allfours .pos-tile-label{font-size:12px;color:var(--pc-text)}
+        .pos-allfours[aria-pressed="true"],.pos-allfours.pc-position-tile--selected{background:radial-gradient(110% 120% at 50% 0%,rgba(var(--pc-accent-rgb),.22),transparent 62%),linear-gradient(180deg,var(--pc-selected-from),var(--pc-selected-to));border-color:var(--pc-border-accent);box-shadow:inset 0 -2px 0 rgba(var(--pc-accent-rgb),.55),inset 0 1px 0 var(--pc-highlight-strong),0 6px 16px -10px rgba(var(--pc-ink-rgb),.85)}
+        .pos-allfours[aria-pressed="true"]:hover:not(:disabled),.pos-allfours.pc-position-tile--selected:hover:not(:disabled){background:radial-gradient(110% 120% at 50% 0%,rgba(var(--pc-accent-rgb),.26),transparent 62%),linear-gradient(180deg,var(--pc-selected-hover-from),var(--pc-selected-to));border-color:var(--pc-accent-text);box-shadow:inset 0 -2px 0 var(--pc-accent),inset 0 1px 0 var(--pc-highlight-strong),0 7px 18px -10px rgba(var(--pc-ink-rgb),.9)}
+        .pos-allfours[aria-pressed="true"] .pc-position-icon,.pos-allfours.pc-position-tile--selected .pc-position-icon{opacity:1}
+        .pos-allfours[aria-pressed="true"] .pos-tile-label,.pos-allfours.pc-position-tile--selected .pos-tile-label{color:var(--pc-accent-soft)}
+        .pos-allfours.pc-position-tile--pending,.pos-allfours.pc-position-tile--pending:hover:not(:disabled),.pos-allfours.pc-position-tile--pending:disabled{border-color:var(--pc-warning);background:radial-gradient(110% 120% at 50% 0%,rgba(var(--pc-warning-rgb),.14),transparent 62%),linear-gradient(180deg,var(--pc-surface-2),var(--pc-warning-bg));box-shadow:inset 0 -2px 0 rgba(var(--pc-warning-rgb),.5),inset 0 1px 0 var(--pc-highlight),0 6px 14px -10px rgba(var(--pc-ink-rgb),.8)}
+        .pos-allfours.pc-position-tile--failed,.pos-allfours.pc-position-tile--failed:hover:not(:disabled),.pos-allfours.pc-position-tile--failed:disabled{border-color:var(--pc-danger-border);background:radial-gradient(110% 120% at 50% 0%,rgba(var(--pc-danger-rgb),.14),transparent 62%),linear-gradient(180deg,var(--pc-surface-2),var(--pc-danger-bg));box-shadow:inset 0 -2px 0 rgba(var(--pc-danger-rgb),.5),inset 0 1px 0 var(--pc-highlight),0 6px 14px -10px rgba(var(--pc-ink-rgb),.8)}
+        .pos-allfours.pc-position-tile--pending .pos-tile-label,.pos-allfours.pc-position-tile--failed .pos-tile-label{color:var(--pc-text)}
+        .pos-lock-card{display:grid;gap:8px;min-width:0;padding:12px 13px;background:var(--pc-card-bg);border:1px solid var(--pc-border);border-radius:var(--pc-radius-md);box-shadow:inset 3px 0 0 var(--pc-border-strong),inset 0 1px 0 var(--pc-highlight),var(--pc-shadow-card)}
+        .pos-lock-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;min-height:32px;cursor:pointer;border-radius:var(--pc-radius-sm);transition:box-shadow var(--pc-ease)}
+        .pos-lock-row:has(.pc-toggle:disabled){cursor:not-allowed}
+        .pos-lock-row:has(.pc-toggle:focus-visible){box-shadow:var(--pc-ring)}
+        .pos-lock-copy{display:flex;align-items:baseline;gap:8px;min-width:0;flex-wrap:wrap}
+        .pos-lock-title{font-size:13px;font-weight:600;color:var(--pc-text)}
+        .pos-lock-state{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;font-weight:700;letter-spacing:.035em;color:var(--pc-text-2)}
+        .pos-lock-state::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--pc-text-3);box-shadow:0 0 0 2px rgba(var(--pc-soft-rgb),.06)}
+        .pos-lock-row:has(.pc-toggle:checked) .pos-lock-state{color:var(--pc-accent-soft)}
+        .pos-lock-row:has(.pc-toggle:checked) .pos-lock-state::before{background:var(--pc-accent-text);box-shadow:0 0 0 3px rgba(var(--pc-accent-rgb),.18)}
+        .pos-lock-row:has(.pc-toggle:disabled) .pos-lock-title,.pos-lock-row:has(.pc-toggle:disabled) .pos-lock-state{color:var(--pc-text-disabled)}
+        .pos-lock-row:has(.pc-toggle:disabled) .pos-lock-state::before{background:var(--pc-text-disabled);box-shadow:none}
+        .pos-lock-status{font-size:12px;line-height:1.45;color:var(--pc-text-2);margin:0;min-height:1.45em}
+        .pos-lock-status:not(:empty)::before,.pos-action-status:not(:empty)::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:7px;vertical-align:1px;background:currentColor;opacity:.78}
         .pos-lock-status[data-tone="ok"]{color:var(--pc-success)}
         .pos-lock-status[data-tone="warn"]{color:var(--pc-warning)}
         .pos-lock-status[data-tone="error"]{color:var(--pc-danger)}
-        .pos-reason-notice{margin:0;font-size:10px;padding:6px 8px}
-        .pos-action-status{font-size:10px;line-height:1.4;color:var(--pc-text-2);margin:0;min-height:1.3em}
+        .pos-reason-notice{margin:0;font-size:11.5px;line-height:1.45;padding:8px 10px;border-radius:var(--pc-radius-sm)}
+        .pos-action-status{font-size:12px;line-height:1.45;color:var(--pc-text-2);margin:0;min-height:1.45em}
         .pos-action-status[data-tone="ok"]{color:var(--pc-success)}
         .pos-action-status[data-tone="warn"]{color:var(--pc-warning)}
         .pos-action-status[data-tone="error"]{color:var(--pc-danger)}
-        @media(max-width:560px){
-          .pos-board{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(84px,.75fr);gap:6px}
-          .pos-col{padding:6px;gap:5px}
-          .pc-position-icon{width:32px;height:32px}
-          .pos-allfours{min-height:76px}
+        @media(prefers-reduced-motion:reduce){
+          .pc-position-tile,.pc-position-icon,.pos-lock-row{transition:none}
         }
-        @media(max-width:380px){
-          .pos-board{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
-          .pos-allfours-col{grid-column:1 / -1;grid-template-columns:auto 1fr;grid-template-rows:auto;align-items:center}
-          .pos-allfours-col .pos-col-title{grid-column:1;grid-row:1}
-          .pos-allfours-col .pos-allfours{grid-column:2;grid-row:1;min-height:64px;aspect-ratio:auto;display:grid;grid-template-columns:36px 1fr;grid-template-rows:auto;align-items:center;gap:6px;padding:6px 8px}
-          .pos-allfours .pc-position-icon{width:34px;height:34px}
+        @media(max-width:600px){
+          .pos-board{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+          .pos-allfours-col{grid-column:1/-1}
+          .pos-allfours-col .pos-col-head{flex-direction:row;align-items:baseline;gap:6px}
+          .pos-allfours{min-height:72px;grid-template-columns:44px minmax(0,1fr);grid-template-rows:auto;justify-items:start;align-items:center;gap:10px;padding:9px 12px}
+          .pos-allfours .pc-position-icon{width:38px;height:38px}
+          .pos-allfours .pc-position-fallback{width:38px;height:38px}
+          .pos-allfours .pos-tile-label{text-align:left;font-size:12px}
+        }
+        @media(max-width:420px){
+          .pos-board{grid-template-columns:minmax(0,1fr)}
+          .pos-col{padding:9px}
+          .pos-summary-bar{gap:5px;padding:8px 10px 8px 11px}
+          .pos-summary-facts{gap:4px 10px}
+          .pos-summary-pills{padding-top:6px}
+          .pos-summary-chip{padding-right:0}
+          .pos-summary-chip + .pos-summary-chip{padding-left:0;border-left:0}
+          .pos-summary-chip .pos-chip-value{max-width:120px}
         }
       `;
 
       const shell = make("div", "pc-feature pc-position");
       const target = make("div", "pc-control-target", "No Puppet selected.");
       const summaryBar = make("div", "pos-summary-bar");
+      summaryBar.setAttribute("aria-label", "Position summary");
+      const summaryFacts = make("div", "pos-summary-facts");
+      const summaryPills = make("div", "pos-summary-pills");
       const modeChip = make("span", "pos-summary-chip pos-mode-chip");
-      const modeValueEl = make("span", "pos-chip-value pos-mode-value", "Waiting");
+      const modeValueEl = make("span", "pos-chip-value pos-mode-value", "—");
       modeChip.append(make("span", "", "Mode"), modeValueEl);
       const upperChip = make("span", "pos-summary-chip pos-upper-chip");
-      const upperValueEl = make("span", "pos-chip-value pos-upper-value", "None");
+      const upperValueEl = make("span", "pos-chip-value pos-upper-value", "—");
       upperChip.append(make("span", "", "Upper"), upperValueEl);
       const lowerChip = make("span", "pos-summary-chip pos-lower-chip");
-      const lowerValueEl = make("span", "pos-chip-value pos-lower-value", "None");
+      const lowerValueEl = make("span", "pos-chip-value pos-lower-value", "—");
       lowerChip.append(make("span", "", "Lower"), lowerValueEl);
       const lockPill = make("span", "pc-pill pc-pill--muted pos-lock-pill", "Position Lock OFF");
-      const pendingPill = make("span", "pc-pill pc-pill--muted pos-pending-pill", "Waiting");
+      const pendingPill = make("span", "pc-pill pc-pill--muted pos-pending-pill", "No target");
       const connectionChip = make("span", "pos-summary-chip pos-connection-chip");
       const connectionValueEl = make("span", "pos-chip-value pos-connection-value", "No Puppet");
       connectionChip.append(make("span", "", "Connection"), connectionValueEl);
-      summaryBar.append(modeChip, upperChip, lowerChip, lockPill, pendingPill, connectionChip);
+      summaryFacts.append(modeChip, upperChip, lowerChip, connectionChip);
+      summaryPills.append(lockPill, pendingPill);
+      summaryBar.append(summaryFacts, summaryPills);
 
       const reasonNotice = make("div", "pc-notice pc-notice--warning pos-reason-notice", "");
       reasonNotice.hidden = true;
@@ -474,8 +528,9 @@
         tile.type = "button";
         if (isUpper) tile.setAttribute("data-upper-pose", item.pose);
         else tile.setAttribute("data-lower-pose", item.pose);
-        tile.setAttribute("aria-label", (isUpper ? "Upper body: " : "Lower body: ") +
-          item.pose + " — " + item.label);
+        const baseLabel = (isUpper ? "Upper body: " : "Lower body: ") +
+          item.pose + " — " + item.label;
+        tile.setAttribute("aria-label", baseLabel);
         tile.setAttribute("aria-pressed", "false");
         tile.title = item.tooltip || item.label;
         const icon = make("img", "pc-position-icon");
@@ -499,27 +554,33 @@
           if (isUpper) requestUpper(item.pose);
           else requestLower(item.pose);
         });
-        tileEntries.set(kind + ":" + item.pose, { tile, icon, fallback, labelEl, kind, item });
+        tileEntries.set(kind + ":" + item.pose, { tile, icon, fallback, labelEl, kind, item, label: baseLabel });
         return tile;
       }
 
       const upperCol = make("section", "pos-col pos-upper-col");
       upperCol.setAttribute("aria-label", "Upper body poses");
-      upperCol.appendChild(make("h3", "pos-col-title", "Upper Body"));
+      const upperHead = make("div", "pos-col-head");
+      upperHead.appendChild(make("h3", "pos-col-title", "Upper Body"));
+      upperCol.appendChild(upperHead);
       const upperGrid = make("div", "pos-upper-grid");
       for (const item of UPPER) upperGrid.appendChild(buildOptionTile("upper", item));
       upperCol.appendChild(upperGrid);
 
       const lowerCol = make("section", "pos-col pos-lower-col");
       lowerCol.setAttribute("aria-label", "Lower body poses");
-      lowerCol.appendChild(make("h3", "pos-col-title", "Lower Body"));
+      const lowerHead = make("div", "pos-col-head");
+      lowerHead.appendChild(make("h3", "pos-col-title", "Lower Body"));
+      lowerCol.appendChild(lowerHead);
       const lowerGrid = make("div", "pos-lower-grid");
       for (const item of LOWER) lowerGrid.appendChild(buildOptionTile("lower", item));
       lowerCol.appendChild(lowerGrid);
 
       const allCol = make("section", "pos-col pos-allfours-col");
       allCol.setAttribute("aria-label", "Combined full-body pose");
-      allCol.appendChild(make("h3", "pos-col-title", "Full Body"));
+      const allColHead = make("div", "pos-col-head");
+      allColHead.append(make("h3", "pos-col-title", "Full Body"), make("span", "pos-col-note", "Overrides both"));
+      allCol.appendChild(allColHead);
       const allTile = make("button", "pc-position-tile pos-tile pos-allfours");
       allTile.type = "button";
       allTile.setAttribute("data-full-pose", ALL_FOURS.pose);
@@ -549,6 +610,8 @@
       allCol.appendChild(allTile);
       board.append(upperCol, lowerCol, allCol);
 
+      const lockCard = make("section", "pos-lock-card");
+      lockCard.setAttribute("aria-label", "Position Lock");
       const lockRow = make("label", "pos-lock-row");
       const lockCopy = make("span", "pos-lock-copy");
       const lockTitleEl = make("span", "pos-lock-title", "Position Lock");
@@ -561,12 +624,13 @@
       const lockStatus = make("p", "pos-lock-status", "Waiting for Puppet state…");
       lockStatus.setAttribute("data-tone", "");
       lockStatus.setAttribute("aria-live", "polite");
+      lockCard.append(lockRow, lockStatus);
 
       const actionStatusEl = make("p", "pos-action-status", "");
       actionStatusEl.setAttribute("aria-live", "polite");
       actionStatusEl.setAttribute("data-tone", "");
 
-      shell.append(target, summaryBar, board, lockRow, lockStatus, reasonNotice, actionStatusEl);
+      shell.append(target, summaryBar, board, lockCard, reasonNotice, actionStatusEl);
       workspace.append(style, shell);
 
       // ---- Helpers ---------------------------------------------------------
@@ -767,20 +831,20 @@
         target.textContent = selectedId
           ? "Controlling: " + ((peer && (peer.label || peer.id)) || selectedId) +
             " · ID " + selectedId + " · " + (connected ? "Connected" : connectionState === "reconnecting" ? "Reconnecting" : "Disconnected")
-          : "No Puppet selected. Choose one on Dashboard or press Open Control in Tethering.";
+          : "No Puppet selected. Choose one on Dashboard or in Tethering.";
 
         const confirmedPosText = currentPositionText(confirmed);
         modeValueEl.textContent = !remoteKnown || getLoading
-          ? "Waiting"
+          ? "—"
           : (confirmed.fullPose ? "All Fours"
             : ((!confirmed.upperPose && !confirmed.lowerPose && confirmed.available === false)
               ? "Unknown" : "Individual"));
         upperValueEl.textContent = confirmed.fullPose
           ? "Cleared"
-          : (confirmed.upperPose ? upperLabel(confirmed.upperPose) : (!remoteKnown ? "Waiting" : "None"));
+          : (confirmed.upperPose ? upperLabel(confirmed.upperPose) : (!remoteKnown ? "—" : "None"));
         lowerValueEl.textContent = confirmed.fullPose
           ? "Cleared"
-          : (confirmed.lowerPose ? lowerLabel(confirmed.lowerPose) : (!remoteKnown ? "Waiting" : "None"));
+          : (confirmed.lowerPose ? lowerLabel(confirmed.lowerPose) : (!remoteKnown ? "—" : "None"));
         connectionValueEl.textContent = !selectedId ? "No Puppet selected"
           : !selectedBonded ? "Puppet disconnected"
           : connectionState === "connected" ? "Connected"
@@ -809,7 +873,7 @@
           pendingPillText = "Puppet disconnected";
           pendingPillClass = "pc-pill pos-pending-pill pc-pill--warn";
         } else if (getLoading || !remoteKnown) {
-          pendingPillText = "Waiting";
+          pendingPillText = "Awaiting state";
           pendingPillClass = "pc-pill pos-pending-pill pc-pill--muted";
         } else if (confirmed.lockEnabled && confirmed.lockState === "failed") {
           pendingPillText = "Failed";
@@ -885,11 +949,13 @@
           entry.tile.className = classes.join(" ");
           entry.tile.setAttribute("aria-pressed", selected ? "true" : "false");
           entry.tile.disabled = cannotCommand || capsBlocked || !!unavailable;
-          let title = entry.item.tooltip || entry.item.label;
-          if (unavailable) title += " — " + (unavailable.message || "This position is unavailable with the Puppet's current restraints.");
-          else if (pendingTile) title += " — awaiting Puppet confirmation";
-          else if (selected) title += " — currently active";
-          entry.tile.title = title;
+          let stateNote = "";
+          if (unavailable) stateNote = " — " + (unavailable.message || "This position is unavailable with the Puppet's current restraints.");
+          else if (failed) stateNote = " — failed, try again";
+          else if (pendingTile) stateNote = " — awaiting Puppet confirmation";
+          else if (selected) stateNote = " — currently active";
+          entry.tile.setAttribute("aria-label", entry.label + stateNote);
+          entry.tile.title = (entry.item.tooltip || entry.item.label) + stateNote;
         }
 
         const allSelected = remoteKnown && !capsBlocked && confirmed.fullPose === ALL_FOURS.pose;
@@ -903,11 +969,13 @@
         allFoursEntry.tile.className = allClasses.join(" ");
         allFoursEntry.tile.setAttribute("aria-pressed", allSelected ? "true" : "false");
         allFoursEntry.tile.disabled = cannotCommand || capsBlocked || !!allUnavailable;
-        let allTitle = ALL_FOURS.tooltip || "All Fours";
-        if (allUnavailable) allTitle += " — " + (allUnavailable.message || "All Fours is unavailable with the Puppet's current restraints.");
-        else if (pendingAll) allTitle += " — awaiting Puppet confirmation";
-        else if (allSelected) allTitle += " — currently active";
-        allFoursEntry.tile.title = allTitle;
+        let allNote = "";
+        if (allUnavailable) allNote = " — " + (allUnavailable.message || "All Fours is unavailable with the Puppet's current restraints.");
+        else if (allFailed) allNote = " — failed, try again";
+        else if (pendingAll) allNote = " — awaiting Puppet confirmation";
+        else if (allSelected) allNote = " — currently active";
+        allFoursEntry.tile.setAttribute("aria-label", "All Fours" + allNote);
+        allFoursEntry.tile.title = (ALL_FOURS.tooltip || "All Fours") + allNote;
 
         actionStatusEl.textContent = actionStatus || "";
         actionStatusEl.setAttribute("data-tone", actionTone || "");

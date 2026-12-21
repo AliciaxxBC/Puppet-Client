@@ -169,7 +169,7 @@
   ROOT.PuppetClientControlPanel.registerControl({
     id: CONTROL_ID,
     title: "Orgasm Controller",
-    description: "Control orgasm lock, forced orgasms, an automatic orgasm timer and permission requests for the selected Puppet.",
+    description: "Control orgasm lock, forced orgasms, timers and permissions.",
     keywords: ["orgasm", "lock", "forced", "timer", "automatic", "permission", "ask", "approval", "arousal"],
 
     mount(context, workspace) {
@@ -205,31 +205,77 @@
 
       const style = make("style");
       style.textContent = `
-        .pc-orgasm{display:grid;gap:10px;min-width:0;color:var(--pc-text)}
-        .oc-card{display:grid;gap:9px;min-width:0}
-        .oc-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-        .oc-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 11px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px;cursor:pointer}
-        .oc-toggle-copy{display:grid;gap:3px;min-width:0}
-        .oc-caption{font-size:10.5px;line-height:1.5;color:var(--pc-text-3);margin:0}
-        .oc-status{font-size:11px;line-height:1.5;color:var(--pc-text-2);margin:0;min-height:1.4em}
+        .pc-orgasm{display:grid;gap:12px;min-width:0;color:var(--pc-text)}
+        .oc-card{position:relative;overflow:hidden;display:grid;gap:12px;min-width:0;background:var(--pc-card-bg);border-color:var(--pc-border);box-shadow:inset 0 1px 0 var(--pc-highlight),var(--pc-shadow-card)}
+        .oc-card::before{content:"";position:absolute;left:0;right:0;top:0;height:1px;background:linear-gradient(90deg,transparent,var(--pc-highlight-strong) 18%,rgba(var(--pc-accent-rgb),.32) 50%,var(--pc-highlight-strong) 82%,transparent);pointer-events:none}
+        .oc-head{display:grid;gap:4px;min-width:0;padding-bottom:10px;border-bottom:1px solid var(--pc-border-soft)}
+        .oc-title{display:flex;align-items:center;gap:8px;font-size:14.5px;font-weight:700;letter-spacing:-.008em;color:var(--pc-text);margin:0;line-height:1.3}
+        .oc-title::before{content:"";flex:0 0 auto;width:3px;height:13px;border-radius:99px;background:linear-gradient(180deg,var(--pc-accent-text),var(--pc-accent));box-shadow:0 0 0 1px rgba(var(--pc-accent-rgb),.16)}
+        .oc-desc{font-size:12px;line-height:1.5;color:var(--pc-text-3);margin:0}
+        .oc-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 12px 11px 14px;background:linear-gradient(180deg,var(--pc-surface-1),var(--pc-well));border:1px solid var(--pc-border);border-radius:var(--pc-radius-sm);cursor:pointer;box-shadow:inset 0 1px 0 rgba(var(--pc-soft-rgb),.05);transition:border-color var(--pc-ease),background var(--pc-ease),box-shadow var(--pc-ease)}
+        .oc-toggle-row:hover:not(:has(input:disabled)){border-color:var(--pc-border-strong);background:linear-gradient(180deg,var(--pc-surface-2),var(--pc-surface-1));box-shadow:inset 0 1px 0 var(--pc-highlight),0 2px 6px -2px rgba(var(--pc-ink-rgb),.55)}
+        .oc-toggle-row:has(input:disabled){cursor:not-allowed;opacity:.86}
+        .oc-toggle-row:has(.pc-toggle:checked){border-color:var(--pc-border-accent);background:radial-gradient(120% 140% at 0% 0%,rgba(var(--pc-accent-rgb),.12),transparent 56%),var(--pc-selected-bg);box-shadow:inset 3px 0 0 var(--pc-accent),inset 0 1px 0 var(--pc-highlight-strong),0 4px 12px -8px rgba(var(--pc-ink-rgb),.7)}
+        .oc-toggle-row:has(.pc-toggle:checked):hover:not(:has(input:disabled)){border-color:var(--pc-border-accent);background:radial-gradient(120% 140% at 0% 0%,rgba(var(--pc-accent-rgb),.16),transparent 56%),linear-gradient(180deg,var(--pc-selected-hover-from),var(--pc-selected-to))}
+        .oc-toggle-row:has(input:focus-visible),.oc-toggle-row:hover:has(input:focus-visible){border-color:var(--pc-accent);box-shadow:var(--pc-ring)}
+        .oc-toggle-row:has(.pc-toggle:checked):has(input:focus-visible),.oc-toggle-row:has(.pc-toggle:checked):hover:has(input:focus-visible){box-shadow:var(--pc-ring),inset 3px 0 0 var(--pc-accent)}
+        .oc-toggle-copy{display:grid;gap:2px;min-width:0}
+        .oc-toggle-title{font-size:13px;font-weight:600;letter-spacing:-.002em;line-height:1.35;color:var(--pc-text)}.oc-toggle-row:has(.pc-toggle:checked) .oc-toggle-title{color:var(--pc-accent-soft)}
+        .oc-caption{font-size:11.5px;line-height:1.45;color:var(--pc-text-3);margin:0}.oc-toggle-row:has(.pc-toggle:checked) .oc-caption{color:var(--pc-text-2)}
+        .oc-status{font-size:12px;line-height:1.45;color:var(--pc-text-2);margin:0;min-height:1.45em}
+        .oc-status:not(:empty)::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:7px;vertical-align:1px;background:currentColor;opacity:.78}
         .oc-status[data-tone="ok"]{color:var(--pc-success)}
         .oc-status[data-tone="warn"]{color:var(--pc-warning)}
         .oc-status[data-tone="error"]{color:var(--pc-danger)}
-        .oc-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
-        .oc-actions--four{grid-template-columns:repeat(4,minmax(0,1fr))}
-        .oc-actions .pc-button{width:100%;min-height:34px}
-        .oc-interval{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;min-width:0}
+        .oc-actions{display:flex;flex-wrap:wrap;gap:8px;min-width:0}
+        .oc-actions .pc-button{flex:0 1 auto;min-width:128px;min-height:34px}
+        .oc-actions .pc-button--primary{font-weight:700;letter-spacing:.005em}
+        .oc-actions [hidden]{display:none!important}
+        .oc-actions--four{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+        .oc-actions--four .pc-button{width:100%;min-width:0}
+        .oc-interval{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:8px;min-width:0}
+        .oc-interval .pc-control-field{display:grid;gap:5px;min-width:0}
+        .oc-interval .pc-control-field>span{font-size:10.5px;font-weight:700;letter-spacing:.075em;text-transform:uppercase;color:var(--pc-text-3)}
         .oc-interval .pc-input,.oc-interval .pc-select{width:100%;min-width:0}
-        .oc-permissions{display:grid;gap:7px}
-        .oc-permission{display:grid;grid-template-columns:auto minmax(0,1fr);gap:9px;align-items:start;padding:9px 10px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px;cursor:pointer}
-        .oc-permission[data-checked="true"]{border-color:var(--pc-border-accent);background:var(--pc-surface-active)}
-        .oc-permission input{margin-top:2px}
-        .oc-permission-title{display:block;font-size:11.5px;font-weight:700;color:var(--pc-text)}
-        .oc-permission-desc{display:block;font-size:10.5px;line-height:1.45;color:var(--pc-text-3);margin-top:2px}
-        .oc-capability{font-size:10.5px;line-height:1.45;color:var(--pc-danger);margin:0}
-        .oc-next{font-size:11px;font-weight:600;color:var(--pc-accent-text);font-variant-numeric:tabular-nums;margin:0}
-        .oc-statusbar{padding:2px 1px 0}
-        @media(max-width:420px){.oc-actions--four{grid-template-columns:repeat(2,minmax(0,1fr))}.oc-interval{grid-template-columns:1fr}}
+        .oc-readout{display:grid;gap:4px;padding:11px 12px 11px 14px;background:radial-gradient(100% 140% at 0% 0%,rgba(var(--pc-accent-rgb),.07),transparent 60%),var(--pc-well-bg);border:1px solid var(--pc-border);border-left:3px solid var(--pc-accent);border-radius:var(--pc-radius-sm);min-width:0;box-shadow:var(--pc-shadow-inset)}
+        .oc-next{font-size:15px;font-weight:700;letter-spacing:-.01em;color:var(--pc-accent-text);font-variant-numeric:tabular-nums;margin:0;line-height:1.35}
+        .oc-readout .oc-status{font-size:11.5px}
+        .oc-permissions{display:grid;gap:8px;min-width:0}
+        .oc-permission{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr);gap:11px;align-items:start;padding:11px 12px 11px 14px;background:linear-gradient(180deg,var(--pc-surface-1),var(--pc-well));border:1px solid var(--pc-border);border-radius:var(--pc-radius-sm);cursor:pointer;box-shadow:inset 0 1px 0 rgba(var(--pc-soft-rgb),.05);transition:border-color var(--pc-ease),background var(--pc-ease),box-shadow var(--pc-ease)}
+        .oc-permission:hover:not(:has(input:disabled)){border-color:var(--pc-border-strong);background:linear-gradient(180deg,var(--pc-surface-2),var(--pc-surface-1));box-shadow:inset 0 1px 0 var(--pc-highlight),0 2px 6px -2px rgba(var(--pc-ink-rgb),.55)}
+        .oc-permission:has(input:disabled){cursor:not-allowed;opacity:.86}
+        .oc-permission[data-checked="true"]{border-color:var(--pc-border-accent);background:radial-gradient(120% 140% at 0% 0%,rgba(var(--pc-accent-rgb),.13),transparent 56%),var(--pc-selected-bg);box-shadow:inset 3px 0 0 var(--pc-accent),inset 0 1px 0 var(--pc-highlight-strong),0 4px 12px -8px rgba(var(--pc-ink-rgb),.7)}
+        .oc-permission[data-checked="true"]:hover:not(:has(input:disabled)){border-color:var(--pc-border-accent);background:radial-gradient(120% 140% at 0% 0%,rgba(var(--pc-accent-rgb),.17),transparent 56%),linear-gradient(180deg,var(--pc-selected-hover-from),var(--pc-selected-to));box-shadow:inset 3px 0 0 var(--pc-accent),inset 0 1px 0 var(--pc-highlight-strong),0 4px 12px -8px rgba(var(--pc-ink-rgb),.7)}
+        .oc-permission:has(input:focus-visible),.oc-permission:hover:has(input:focus-visible){border-color:var(--pc-accent);box-shadow:var(--pc-ring)}
+        .oc-permission[data-checked="true"]:has(input:focus-visible),.oc-permission[data-checked="true"]:hover:has(input:focus-visible){border-color:var(--pc-accent);box-shadow:var(--pc-ring),inset 3px 0 0 var(--pc-accent)}
+        .oc-permission input{appearance:none;-webkit-appearance:none;width:16px;height:16px;margin:1px 0 0;flex:0 0 16px;border-radius:50%;border:1.5px solid var(--pc-border-strong);background:radial-gradient(circle at 35% 28%,rgba(var(--pc-soft-rgb),.11),transparent 60%),var(--pc-well);box-shadow:inset 0 1px 2px rgba(var(--pc-ink-rgb),.4);cursor:pointer;transition:border-color var(--pc-ease),background var(--pc-ease),box-shadow var(--pc-ease)}
+        .oc-permission:hover:not(:has(input:disabled)) input:not(:checked){border-color:var(--pc-border-accent);box-shadow:inset 0 1px 2px rgba(var(--pc-ink-rgb),.35),0 0 0 3px rgba(var(--pc-accent-rgb),.12)}
+        .oc-permission input:checked{border-color:var(--pc-accent);background:radial-gradient(circle at 50% 50%,var(--pc-accent-ink) 0 3.2px,transparent 3.7px),linear-gradient(180deg,var(--pc-accent-grad-from),var(--pc-accent-grad-to));box-shadow:inset 0 1px 0 rgba(var(--pc-soft-rgb),.28),0 1px 3px rgba(var(--pc-ink-rgb),.45)}
+        #pc-puppeteer .oc-permission input:focus-visible{box-shadow:inset 0 1px 2px rgba(var(--pc-ink-rgb),.35)}
+        #pc-puppeteer .oc-permission input:checked:focus-visible{box-shadow:inset 0 1px 0 rgba(var(--pc-soft-rgb),.28),0 1px 3px rgba(var(--pc-ink-rgb),.45)}
+        #pc-puppeteer .oc-permission input:disabled{opacity:.5;cursor:not-allowed}
+        @media(forced-colors:active){
+          .oc-permission input{appearance:auto;-webkit-appearance:auto;width:16px;height:16px;border:initial;border-radius:initial;background:initial;box-shadow:none}
+          .oc-permission input:checked{background:initial;border-color:initial;box-shadow:none}
+          #pc-puppeteer .oc-permission input:focus-visible,#pc-puppeteer .oc-permission input:checked:focus-visible{box-shadow:none}
+          .oc-permission:has(input:focus-visible){outline:2px solid Highlight;outline-offset:2px}
+        }
+        .oc-permission-title{display:block;font-size:13px;font-weight:600;letter-spacing:-.002em;color:var(--pc-text);line-height:1.35}
+        .oc-permission[data-checked="true"] .oc-permission-title{color:var(--pc-accent-soft)}
+        .oc-permission-desc{display:block;font-size:12px;line-height:1.45;color:var(--pc-text-3);margin-top:2px}
+        .oc-permission[data-checked="true"] .oc-permission-desc{color:var(--pc-text-2)}
+        .oc-capability{font-size:11.5px;line-height:1.45;color:var(--pc-danger-soft);margin:0}
+        .oc-capability:not(:empty){padding:8px 10px;border:1px solid var(--pc-danger-border);border-radius:var(--pc-radius-sm);background:linear-gradient(180deg,var(--pc-danger-bg),var(--pc-danger-grad-to));font-weight:600;box-shadow:inset 0 1px 0 rgba(var(--pc-danger-rgb),.12)}
+        .oc-capability:empty{display:none}
+        .oc-statusbar{padding:0 1px;min-height:18px}
+        .oc-statusbar .oc-status{font-weight:600}
+        @media(prefers-reduced-motion:reduce){
+          .oc-toggle-row,.oc-permission,.oc-permission input{transition:none}
+        }
+        @media(max-width:420px){
+          .oc-actions--four{grid-template-columns:repeat(2,minmax(0,1fr))}
+          .oc-interval{grid-template-columns:1fr}
+        }
       `;
 
       const shell = make("div", "pc-feature pc-orgasm");
@@ -239,17 +285,16 @@
 
       // ---- Orgasm Lock -----------------------------------------------------
       const lockCard = make("section", "pc-feature-card oc-card");
-      const lockHead = make("div", "pc-feature-head");
+      const lockHead = make("div", "oc-head");
       lockHead.append(
-        make("div", "pc-feature-kicker", "Permission control"),
-        make("h2", "pc-feature-title", "Orgasm Lock"),
-        make("p", "pc-feature-desc", "Prevent the Puppet from reaching or starting an orgasm while the lock is on. The Puppet enforces the lock in its own game client.")
+        make("h2", "oc-title", "Orgasm Lock"),
+        make("p", "oc-desc", "Block orgasms while enabled.")
       );
       const lockToggleRow = make("label", "oc-toggle-row");
       const lockToggleCopy = make("span", "oc-toggle-copy");
       lockToggleCopy.append(
-        make("span", "pc-control-value", "Orgasm Lock ON / OFF"),
-        make("span", "oc-caption", "The switch changes only after the Puppet confirms it.")
+        make("span", "oc-toggle-title", "Enable Orgasm Lock"),
+        make("span", "oc-caption", "Takes effect after Puppet confirmation.")
       );
       const lockToggle = make("input", "pc-toggle");
       lockToggle.type = "checkbox";
@@ -262,38 +307,38 @@
 
       // ---- Forced Orgasm ---------------------------------------------------
       const forceCard = make("section", "pc-feature-card oc-card");
-      const forceHead = make("div", "pc-feature-head");
+      const forceHead = make("div", "oc-head");
       forceHead.append(
-        make("div", "pc-feature-kicker", "One-shot action"),
-        make("h2", "pc-feature-title", "Forced Orgasm"),
-        make("p", "pc-feature-desc", "Ask the Puppet to trigger one orgasm through its game API. The result is shown only after the Puppet confirms it.")
+        make("h2", "oc-title", "Forced Orgasm"),
+        make("p", "oc-desc", "Trigger one orgasm on the Puppet.")
       );
       const forceButton = make("button", "pc-button pc-button--primary", "Force Orgasm");
       forceButton.type = "button";
       const cancelButton = make("button", "pc-button pc-button--danger pc-button--compact", "Cancel Pending Request");
       cancelButton.type = "button";
       cancelButton.hidden = true;
-      cancelButton.title = "Cancel the orgasm request that is waiting for approval";
-      const forceStatus = make("p", "oc-status", "No forced orgasm request sent yet.");
+      cancelButton.title = "Cancel the pending orgasm request";
+      const forceActions = make("div", "oc-actions");
+      forceActions.append(forceButton, cancelButton);
+      const forceStatus = make("p", "oc-status", "Nothing sent yet.");
       forceStatus.setAttribute("data-tone", "");
       forceStatus.setAttribute("aria-live", "polite");
       const forceCapability = make("p", "oc-capability", "");
       forceCapability.hidden = true;
-      forceCard.append(forceHead, forceButton, cancelButton, forceStatus, forceCapability);
+      forceCard.append(forceHead, forceActions, forceStatus, forceCapability);
 
       // ---- Automatic Timer -------------------------------------------------
       const timerCard = make("section", "pc-feature-card oc-card");
-      const timerHead = make("div", "pc-feature-head");
+      const timerHead = make("div", "oc-head");
       timerHead.append(
-        make("div", "pc-feature-kicker", "Repeating schedule"),
-        make("h2", "pc-feature-title", "Automatic Timer"),
-        make("p", "pc-feature-desc", "Schedule a repeating orgasm on the Puppet. The Puppet owns the schedule and runs it even when this panel is closed.")
+        make("h2", "oc-title", "Automatic Timer"),
+        make("p", "oc-desc", "Run orgasms on a repeating schedule.")
       );
       const timerToggleRow = make("label", "oc-toggle-row");
       const timerToggleCopy = make("span", "oc-toggle-copy");
       timerToggleCopy.append(
-        make("span", "pc-control-value", "Enable automatic timer"),
-        make("span", "oc-caption", "Turning this off stops the timer and schedules no more events.")
+        make("span", "oc-toggle-title", "Enable automatic timer"),
+        make("span", "oc-caption", "Stopping the timer cancels future events.")
       );
       const timerToggle = make("input", "pc-toggle");
       timerToggle.type = "checkbox";
@@ -324,10 +369,6 @@
       intervalUnitField.appendChild(intervalUnitSelect);
       intervalGrid.append(intervalNumberField, intervalUnitField);
 
-      const timerStatus = make("p", "oc-status", "Automatic timer is disabled.");
-      timerStatus.setAttribute("data-tone", "");
-      timerStatus.setAttribute("aria-live", "polite");
-      const nextEvent = make("p", "oc-next", "No scheduled event");
       const timerActions = make("div", "oc-actions oc-actions--four");
       const startButton = make("button", "pc-button pc-button--primary pc-button--compact", "Start");
       startButton.type = "button";
@@ -335,26 +376,34 @@
       pauseButton.type = "button";
       const resumeButton = make("button", "pc-button pc-button--compact", "Resume");
       resumeButton.type = "button";
-      const stopButton = make("button", "pc-button pc-button--compact", "Stop");
+      const stopButton = make("button", "pc-button pc-button--danger pc-button--compact", "Stop");
       stopButton.type = "button";
       timerActions.append(startButton, pauseButton, resumeButton, stopButton);
-      timerCard.append(timerHead, timerToggleRow, intervalGrid, timerActions, nextEvent, timerStatus);
+
+      const timerReadout = make("div", "oc-readout");
+      const nextEvent = make("p", "oc-next", "No scheduled event");
+      const timerStatus = make("p", "oc-status", "Automatic timer is disabled.");
+      timerStatus.setAttribute("data-tone", "");
+      timerStatus.setAttribute("aria-live", "polite");
+      timerReadout.append(nextEvent, timerStatus);
+      timerCard.append(timerHead, timerToggleRow, intervalGrid, timerActions, timerReadout);
 
       // ---- Permission Settings --------------------------------------------
       const permissionCard = make("section", "pc-feature-card oc-card");
-      const permissionHead = make("div", "pc-feature-head");
+      const permissionHead = make("div", "oc-head");
       permissionHead.append(
-        make("div", "pc-feature-kicker", "Permission workflow"),
-        make("h2", "pc-feature-title", "Permission Settings"),
-        make("p", "pc-feature-desc", "Choose how the Puppet handles a forced or scheduled orgasm before it executes.")
+        make("h2", "oc-title", "Permissions"),
+        make("p", "oc-desc", "Choose who approves a forced or scheduled orgasm.")
       );
       const permissionList = make("div", "oc-permissions");
+      permissionList.setAttribute("role", "radiogroup");
+      permissionList.setAttribute("aria-label", "Orgasm approval mode");
       const permissionRadios = [];
       const permissionRadioName = "pc-orgasm-permission-" + Math.random().toString(36).slice(2, 8);
       for (const [value, title, description] of [
-        ["none", "No approval needed", "The Puppet executes a forced or scheduled orgasm immediately."],
-        ["ask-puppet", "Ask Puppet Before Orgasm", "The Puppet sees a popup and must Accept or Deny before anything executes."],
-        ["puppet-asks", "Puppet Asks Puppeteer", "The Puppet sees a popup and can ask you. You receive a second popup and must Accept or Deny. The Puppet then receives your decision."]
+        ["none", "No approval needed", "Runs immediately."],
+        ["ask-puppet", "Ask Puppet Before Orgasm", "The Puppet accepts or denies first."],
+        ["puppet-asks", "Puppet Asks Puppeteer", "The Puppet can ask you. You decide in a second popup."]
       ]) {
         const row = make("label", "oc-permission");
         row.setAttribute("data-checked", "false");
@@ -867,7 +916,7 @@
           }
         }
         switch (forceState.status) {
-          case "idle": return { text: "No forced orgasm request sent yet.", tone: "" };
+          case "idle": return { text: "Nothing sent yet.", tone: "" };
           case "sending": return { text: "Sending forced orgasm request…", tone: "" };
           case "awaiting-confirm": return { text: forceState.message || "Awaiting confirmation from the Puppet…", tone: "warn" };
           case "pending-approval": return { text: forceState.message || "Waiting for the Puppet to Accept or Deny.", tone: "warn" };
@@ -876,7 +925,7 @@
           case "denied": return { text: forceState.message ? (/denied by the puppet/i.test(forceState.message) ? forceState.message : "Denied by the Puppet. " + forceState.message) : "Denied by the Puppet. Nothing executed.", tone: "warn" };
           case "expired": return { text: forceState.message || "Expired — no approval arrived in time. Nothing executed.", tone: "warn" };
           case "cancelled": return { text: forceState.message || "Cancelled. Nothing executed.", tone: "warn" };
-          case "busy": return { text: forceState.message || "The Puppet already has an orgasm request pending.", tone: "warn" };
+          case "busy": return { text: forceState.message || "An orgasm request is already pending.", tone: "warn" };
           case "failed": return { text: "Failed: " + (forceState.message || "the Puppet could not execute the action."), tone: "error" };
           default: return { text: "Waiting for the Puppet's confirmation…", tone: "warn" };
         }
@@ -956,7 +1005,7 @@
         }
         target.textContent = peer && peer.id
           ? "Controlling: " + (peer.label || peer.id) + " · ID " + peer.id
-          : "No Puppet selected. Choose one on Dashboard or press Open Control in Tethering.";
+          : "No Puppet selected. Choose one on Dashboard or in Tethering.";
 
         const connected = connectionState === "connected";
         const busy = hasPendingBlocking();

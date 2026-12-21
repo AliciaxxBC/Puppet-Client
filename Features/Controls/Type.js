@@ -11,7 +11,7 @@
   ROOT.PuppetClientControlPanel.registerControl({
     id: "type",
     title: "Type",
-    description: "Send a private on-screen sentence that the Puppet must type repeatedly.",
+    description: "Send a private sentence the Puppet must type on screen.",
     keywords: ["type", "typing", "sentence", "repeat", "blackout", "screen", "task", "strict"],
 
     mount(context, workspace) {
@@ -28,20 +28,43 @@
 
       const style = make("style");
       style.textContent = `
-      .pc-type{display:grid;gap:10px;min-width:0}
-      .lt-card{display:grid;gap:10px;min-width:0}
-      .lt-field{display:grid;gap:5px;min-width:0}
-      .lt-field-label{font-size:11px;font-weight:600;color:var(--pc-text-2)}
-      .lt-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
-      #pc-puppeteer .lt-number{width:100px;flex:0 0 100px}
-      .lt-hint{font-size:10px;color:var(--pc-text-3);line-height:1.45}
-      .lt-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 11px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px;cursor:pointer}
-      .lt-toggle-copy{display:grid;gap:3px;min-width:0}
-      .lt-toggle-title{font-size:12px;font-weight:700;color:var(--pc-text)}
-      .lt-toggle-description{font-size:10.5px;color:var(--pc-text-3);line-height:1.45}
-      .lt-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-      .lt-actions .pc-button{min-height:34px}
-      @media(max-width:420px){.lt-actions{grid-template-columns:1fr}#pc-puppeteer .lt-number{width:88px;flex-basis:88px}}
+      .pc-type{display:grid;gap:12px;min-width:0}
+      .pc-type .pc-feature-head{padding-bottom:10px;border-bottom:1px solid var(--pc-border-soft)}
+      .lt-card{gap:12px}
+      .lt-field{display:grid;gap:7px;min-width:0}
+      .lt-field-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+      .lt-field-label{font-size:11px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--pc-text-3)}
+      #pc-puppeteer .pc-type .lt-sentence{min-height:156px;padding:13px 14px;font-size:13.5px;line-height:1.6;resize:vertical;background:var(--pc-well-bg);border-color:var(--pc-border);box-shadow:var(--pc-shadow-inset)}
+      #pc-puppeteer .pc-type .lt-sentence:hover:not(:disabled){border-color:var(--pc-border-accent)}
+      .lt-sentence-count{display:inline-flex;align-items:center;min-height:22px;padding:0 8px;border:1px solid var(--pc-border-soft);border-radius:var(--pc-radius-pill);background:var(--pc-well);font-size:11px;font-weight:600;color:var(--pc-text-2);font-variant-numeric:tabular-nums;box-shadow:var(--pc-shadow-inset)}
+      .lt-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--pc-border-soft);border-radius:var(--pc-radius-sm);background:linear-gradient(180deg,var(--pc-surface-2),var(--pc-surface-1));box-shadow:inset 0 1px 0 var(--pc-highlight)}
+      .lt-repeat-copy{display:grid;gap:2px;min-width:0}
+      .lt-repeat-copy .lt-field-label{font-size:12px;letter-spacing:0;text-transform:none;color:var(--pc-text)}
+      .pc-type .lt-number{width:96px;flex:0 0 96px;text-align:right;font-size:15px;font-weight:700;font-variant-numeric:tabular-nums;background:var(--pc-well-bg);box-shadow:var(--pc-shadow-inset)}
+      .lt-hint{font-size:11.5px;color:var(--pc-text-3);line-height:1.45}
+      .lt-options{display:grid;gap:8px;margin:0}
+      .lt-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 12px;border:1px solid var(--pc-border);border-radius:var(--pc-radius-sm);background:linear-gradient(180deg,var(--pc-surface-2),var(--pc-surface-1));box-shadow:inset 0 1px 0 var(--pc-highlight);cursor:pointer;min-width:0;transition:background var(--pc-ease),border-color var(--pc-ease),box-shadow var(--pc-ease)}
+      .lt-toggle-row:hover{border-color:var(--pc-border-strong);background:linear-gradient(180deg,var(--pc-surface-3),var(--pc-surface-2));box-shadow:inset 0 1px 0 var(--pc-highlight),var(--pc-shadow-card)}
+      .lt-toggle-row:focus-within{border-color:var(--pc-border-accent);background:var(--pc-accent-tint);box-shadow:var(--pc-ring),inset 3px 0 0 var(--pc-accent)}
+      #pc-puppeteer .lt-toggle-row:focus-within .pc-toggle:focus-visible{box-shadow:none}
+      .lt-toggle-row:has(.pc-toggle:checked){border-color:var(--pc-border-accent);background:linear-gradient(180deg,rgba(var(--pc-accent-rgb),.18),var(--pc-selected-to));box-shadow:inset 3px 0 0 var(--pc-accent),inset 0 1px 0 var(--pc-highlight-strong),var(--pc-shadow-card)}
+      .lt-toggle-row:has(.pc-toggle:checked):hover:not(:has(.pc-toggle:disabled)){border-color:var(--pc-border-accent);background:linear-gradient(180deg,rgba(var(--pc-accent-rgb),.24),var(--pc-selected-to));box-shadow:inset 3px 0 0 var(--pc-accent),inset 0 1px 0 var(--pc-highlight-strong),var(--pc-shadow-raised)}
+      .lt-toggle-row:has(.pc-toggle:checked) .lt-toggle-title{color:var(--pc-accent-soft)}
+      .lt-toggle-row:has(.pc-toggle:checked) .lt-toggle-description{color:var(--pc-text-2)}
+      .lt-toggle-row:has(.pc-toggle:disabled){cursor:not-allowed;border-color:var(--pc-border);background:var(--pc-surface-1);box-shadow:none}
+      .lt-toggle-row:has(.pc-toggle:disabled):hover{background:var(--pc-surface-1);border-color:var(--pc-border);box-shadow:none}
+      .lt-toggle-row:has(.pc-toggle:disabled) .lt-toggle-title,.lt-toggle-row:has(.pc-toggle:disabled) .lt-toggle-description{color:var(--pc-text-disabled)}
+      .lt-toggle-copy{display:grid;gap:2px;min-width:0}
+      .lt-toggle-title{font-size:12.5px;font-weight:600;color:var(--pc-text);line-height:1.35;transition:color var(--pc-ease)}
+      .lt-toggle-description{font-size:11.5px;color:var(--pc-text-3);line-height:1.45}
+      .lt-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+      .lt-actions .pc-button{flex:1 1 140px}
+      .lt-actions .pc-button--primary{flex:2 1 160px}
+      .lt-actions .pc-button--ghost{flex:1 1 110px}
+      .lt-status{display:flex;align-items:center;margin:0;min-height:34px;padding:7px 10px;border:1px solid var(--pc-border-soft);border-radius:var(--pc-radius-sm);background:var(--pc-well-bg);font-size:12px;line-height:1.5;color:var(--pc-text-2);box-shadow:var(--pc-shadow-inset)}
+      .lt-note{margin:0;padding-left:10px;border-left:2px solid var(--pc-border-soft);font-size:11.5px;line-height:1.5;color:var(--pc-text-3);max-width:62ch}
+      @media(max-width:420px){.lt-row{flex-wrap:wrap}.pc-type .lt-number{width:100%;flex:1 1 100%}.lt-toggle-row{align-items:flex-start}}
+      @media(prefers-reduced-motion:reduce){.lt-toggle-row,.lt-toggle-title,.lt-toggle-row:has(.pc-toggle:checked){transition:none}}
       `;
 
       const shell = make("div", "pc-feature pc-type");
@@ -49,28 +72,29 @@
       const compose = make("section", "pc-feature-card lt-card");
       const composeHead = make("div", "pc-feature-head");
       composeHead.append(
-        make("div", "pc-feature-kicker", "On-screen task"),
         make("h2", "pc-feature-title", "Typing task"),
-        make("p", "pc-feature-desc", "Enter the sentence exactly as you want it displayed. Completion is detected automatically as the Puppet types; the sentence is never sent to game chat.")
+        make("p", "pc-feature-desc", "Shown on the Puppet's screen only; never sent to game chat.")
       );
       compose.append(composeHead);
 
       const sentenceField = make("label", "lt-field");
-      sentenceField.appendChild(make("span", "lt-field-label", "Sentence to type"));
+      const sentenceHead = make("span", "lt-field-head");
+      const sentenceCount = make("span", "lt-sentence-count", "0 / 2000");
+      sentenceHead.append(make("span", "lt-field-label", "Sentence to type"), sentenceCount);
       const sentence = make("textarea", "pc-textarea lt-sentence");
       sentence.rows = 3;
       sentence.maxLength = 2000;
       sentence.placeholder = "Write the sentence here…";
       sentence.setAttribute("aria-label", "Sentence the Puppet must type");
       sentence.spellcheck = false;
-      sentenceField.appendChild(sentence);
+      sentenceField.append(sentenceHead, sentence);
 
       const repeatField = make("label", "lt-field");
       const repeatRow = make("div", "lt-row");
-      const repeatCopy = make("div", "");
+      const repeatCopy = make("div", "lt-repeat-copy");
       repeatCopy.append(
-        make("div", "lt-field-label", "Number of repetitions"),
-        make("div", "lt-hint", "The same sentence must be entered this many times.")
+        make("span", "lt-field-label", "Repetitions"),
+        make("span", "lt-hint", "Times the Puppet must type it.")
       );
       const repetitions = make("input", "pc-input lt-number");
       repetitions.type = "number";
@@ -82,11 +106,12 @@
       repeatRow.append(repeatCopy, repetitions);
       repeatField.appendChild(repeatRow);
 
+      const options = make("div", "lt-options");
       const blackoutRow = make("label", "lt-toggle-row");
       const blackoutCopy = make("span", "lt-toggle-copy");
       blackoutCopy.append(
         make("span", "lt-toggle-title", "Full-screen blackout"),
-        make("span", "lt-toggle-description", "Makes the area behind the typing interface completely black.")
+        make("span", "lt-toggle-description", "Black out the area behind the typing interface.")
       );
       const blackout = make("input", "pc-toggle lt-toggle");
       blackout.type = "checkbox";
@@ -96,25 +121,27 @@
       const strictCopy = make("span", "lt-toggle-copy");
       strictCopy.append(
         make("span", "lt-toggle-title", "Strict mode"),
-        make("span", "lt-toggle-description", "One incorrect character immediately clears the Puppet's entry.")
+        make("span", "lt-toggle-description", "An incorrect character clears the entry immediately.")
       );
       const strictMode = make("input", "pc-toggle lt-toggle");
       strictMode.type = "checkbox";
       strictMode.setAttribute("aria-label", "Enable strict typing mode");
       strictRow.append(strictCopy, strictMode);
-
-      compose.append(sentenceField, repeatField, blackoutRow, strictRow);
+      options.append(blackoutRow, strictRow);
 
       const actions = make("div", "lt-actions");
-      const sendButton = make("button", "pc-button pc-button--primary", "Send typing task");
+      const sendButton = make("button", "pc-button pc-button--primary", "Send task");
       sendButton.type = "button";
-      const clearButton = make("button", "pc-button", "Clear task");
+      const clearButton = make("button", "pc-button pc-button--ghost", "Clear task");
       clearButton.type = "button";
       actions.append(sendButton, clearButton);
 
-      const status = make("p", "pc-feature-status lt-status", "Choose a verified Puppet tether to begin.");
-      const note = make("p", "pc-feature-note lt-note", "The Puppet sees a Puppet Client overlay, not a chat message. Exact matches complete automatically. In normal mode Enter clears the current entry; Strict mode clears it immediately after an incorrect character. You can also clear the whole task here.");
-      shell.append(target, compose, actions, status, note);
+      const status = make("p", "pc-feature-status pc-control-state lt-status", "Choose a verified Puppet tether to begin.");
+      status.setAttribute("aria-live", "polite");
+
+      compose.append(sentenceField, repeatField, options, actions, status);
+      const note = make("p", "pc-feature-note lt-note", "The Puppet types into a Puppet Client overlay, not chat. Exact matches complete automatically; Enter clears an entry, or Strict clears on the first wrong character.");
+      shell.append(target, compose, note);
       workspace.append(style, shell);
 
       function onlinePeer() {
@@ -126,7 +153,8 @@
         const peer = context.getSelectedParticipant();
         target.textContent = peer
           ? "Target Puppet: " + (peer.label || peer.id) + " · ID " + peer.id
-          : "No Puppet selected. Choose one on Dashboard or press Open Control in Tethering.";
+          : "No Puppet selected.";
+        sentenceCount.textContent = sentence.value.length + " / " + sentence.maxLength;
 
         sendButton.disabled = !peer?.bonded || !sentence.value.trim();
         clearButton.disabled = !peer?.bonded;

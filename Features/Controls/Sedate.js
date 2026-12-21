@@ -11,7 +11,7 @@
   ROOT.PuppetClientControlPanel.registerControl({
     id: "sedate",
     title: "Sedate",
-    description: "Manage movement, interaction and communication restrictions for the selected Puppet.",
+    description: "Restrict escape, tying others and outgoing chat.",
     keywords: [
       "sedate", "restrictions", "remove", "struggle", "escape",
       "tie", "items", "chat", "whisper", "emote", "silence"
@@ -34,124 +34,113 @@
         return node;
       };
 
-      const shell = make("div", "pc-feature pc-sedate");
-      const target = make("div", "pc-control-target", "No Puppet selected.");
-      const status = make("p", "pc-feature-status pc-control-state", "Choose a Puppet to configure Sedate.");
-      const feedback = make("div", "pc-sedate-feedback");
-      feedback.append(
-        make("span", "pc-sedate-feedback-label", "Blocked-action feedback"),
-        make("span", "pc-sedate-feedback-message", "(Puppet Client forbids talking sweetie:3) · (Puppet Client forbids escaping sweetie:3) · (Puppet Client forbids tying others sweetie:3)")
-      );
-
-      const controls = {};
-
-      function createSection(title, subtitle, entries, open = true) {
-        const section = make("details", "pc-sedate-section");
-        section.open = open;
-
-        const summary = make("summary", "pc-sedate-section-summary");
-        const heading = make("span", "pc-sedate-section-title", title);
-        const description = make("span", "pc-sedate-section-subtitle", subtitle);
-        summary.append(heading, description);
-        section.appendChild(summary);
-
-        const grid = make("div", "pc-sedate-grid");
-        for (const entry of entries) {
-          const card = make("label", "pc-sedate-card");
-          const copy = make("span", "pc-sedate-card-copy");
-          copy.append(
-            make("span", "pc-sedate-card-title", entry.title),
-            make("span", "pc-sedate-card-description", entry.description)
-          );
-
-          const toggle = make("input", "pc-toggle pc-sedate-toggle");
-          toggle.type = "checkbox";
-          toggle.checked = state[entry.key];
-          toggle.addEventListener("change", () => {
-            state[entry.key] = toggle.checked;
-            update();
-            sendState(context.getSelectedParticipant(), true);
-          });
-
-          controls[entry.key] = toggle;
-
-          const switchWrap = make("span", "pc-sedate-switch");
-          switchWrap.appendChild(toggle);
-          card.append(copy, switchWrap);
-          grid.appendChild(card);
-        }
-
-        section.appendChild(grid);
-        return section;
-      }
-
       const style = make("style");
       style.textContent = `
-        .pc-sedate{display:grid;gap:10px;min-width:0}
-        .pc-sedate-header{display:flex;align-items:center;justify-content:space-between;gap:10px}
-        .pc-sedate-kicker{font-size:9.5px;font-weight:700;letter-spacing:.11em;color:var(--pc-accent);text-transform:uppercase}
-        .pc-sedate-pill{font-size:10px}
-        .pc-sedate-intro{font-size:11px;line-height:1.5;color:var(--pc-text-3);margin:0}
-        .pc-sedate-section{background:var(--pc-surface-1);border:1px solid var(--pc-border);border-radius:var(--pc-radius-md);overflow:hidden;min-width:0}
-        .pc-sedate-section[open]{border-color:var(--pc-border-strong)}
-        .pc-sedate-section-summary{list-style:none;cursor:pointer;display:flex;flex-direction:column;gap:3px;padding:11px 13px;position:relative;background:transparent;transition:background var(--pc-ease)}
-        .pc-sedate-section-summary::-webkit-details-marker{display:none}
-        .pc-sedate-section-summary:hover{background:var(--pc-surface-2)}
-        .pc-sedate-section-summary:focus-visible{outline:none;box-shadow:var(--pc-ring);border-radius:var(--pc-radius-md)}
-        .pc-sedate-section-summary:after{content:"+";position:absolute;right:13px;top:10px;color:var(--pc-text-3);font-size:15px;font-weight:600;line-height:1}
-        .pc-sedate-section[open]>.pc-sedate-section-summary:after{content:"−";color:var(--pc-accent-text)}
-        .pc-sedate-section-title{font-size:12.5px;font-weight:700;color:var(--pc-text);padding-right:24px;line-height:1.3}
-        .pc-sedate-section-subtitle{font-size:10.5px;color:var(--pc-text-3);padding-right:24px;line-height:1.45}
-        .pc-sedate-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:0 11px 11px}
-        .pc-sedate-card{min-width:0;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 11px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px;cursor:pointer;transition:background var(--pc-ease),border-color var(--pc-ease)}
-        .pc-sedate-card:hover{border-color:var(--pc-border-accent);background:var(--pc-surface-hover)}
-        .pc-sedate-card-copy{display:grid;gap:3px;min-width:0}
-        .pc-sedate-card-title{font-size:12px;font-weight:700;color:var(--pc-text);line-height:1.35}
-        .pc-sedate-card-description{font-size:10.5px;line-height:1.45;color:var(--pc-text-3)}
+        .pc-sedate{display:grid;gap:12px;min-width:0}
+        .pc-sedate-card{gap:0}
+        .pc-sedate-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;min-width:0;flex-wrap:wrap;padding-bottom:12px;border-bottom:1px solid var(--pc-border-soft)}
+        .pc-sedate-heading{display:grid;gap:3px;min-width:0}
+        .pc-sedate-pill{flex:0 0 auto;margin-top:1px}
+        .pc-sedate-rows{display:grid;gap:8px;margin-top:14px}
+        .pc-sedate-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 12px;border:1px solid var(--pc-border);border-radius:var(--pc-radius-sm);background:linear-gradient(180deg,var(--pc-surface-2),var(--pc-surface-1));box-shadow:inset 0 1px 0 var(--pc-highlight);cursor:pointer;min-width:0;transition:background var(--pc-ease),border-color var(--pc-ease),box-shadow var(--pc-ease)}
+        .pc-sedate-row:not(:has(.pc-sedate-toggle:disabled)):hover{border-color:var(--pc-border-strong);background:linear-gradient(180deg,var(--pc-surface-3),var(--pc-surface-2));box-shadow:inset 0 1px 0 var(--pc-highlight),var(--pc-shadow-card)}
+        .pc-sedate-row:focus-within{border-color:var(--pc-border-accent);background:var(--pc-accent-tint);box-shadow:var(--pc-ring),inset 3px 0 0 var(--pc-accent)}
+        #pc-puppeteer .pc-sedate-row:focus-within .pc-toggle:focus-visible{box-shadow:none}
+        .pc-sedate-row:has(.pc-sedate-toggle:checked){border-color:var(--pc-border-accent);background:linear-gradient(180deg,rgba(var(--pc-accent-rgb),.18),var(--pc-selected-to));box-shadow:inset 3px 0 0 var(--pc-accent),inset 0 1px 0 var(--pc-highlight-strong),var(--pc-shadow-card)}
+        .pc-sedate-row:has(.pc-sedate-toggle:checked):hover:not(:has(.pc-sedate-toggle:disabled)){border-color:var(--pc-border-accent);background:linear-gradient(180deg,rgba(var(--pc-accent-rgb),.24),var(--pc-selected-to));box-shadow:inset 3px 0 0 var(--pc-accent),inset 0 1px 0 var(--pc-highlight-strong),var(--pc-shadow-raised)}
+        .pc-sedate-row:has(.pc-sedate-toggle:checked) .pc-sedate-row-title{color:var(--pc-accent-soft)}
+        .pc-sedate-row:has(.pc-sedate-toggle:checked) .pc-sedate-row-desc{color:var(--pc-text-2)}
+        .pc-sedate-row:has(.pc-sedate-toggle:disabled){cursor:not-allowed;border-color:var(--pc-border);background:var(--pc-surface-1);box-shadow:none}
+        .pc-sedate-row:has(.pc-sedate-toggle:disabled) .pc-sedate-row-title{color:var(--pc-text-disabled)}
+        .pc-sedate-row:has(.pc-sedate-toggle:disabled) .pc-sedate-row-desc{color:var(--pc-text-disabled)}
+        .pc-sedate-row:has(.pc-sedate-toggle:disabled):hover{background:var(--pc-surface-1);border-color:var(--pc-border);box-shadow:none}
+        .pc-sedate-row-copy{display:grid;gap:2px;min-width:0}
+        .pc-sedate-row-title{font-size:12.5px;font-weight:600;color:var(--pc-text);line-height:1.35;transition:color var(--pc-ease)}
+        .pc-sedate-row-desc{font-size:11.5px;line-height:1.45;color:var(--pc-text-3);overflow-wrap:anywhere}
         .pc-sedate-switch{flex:0 0 auto;display:flex;align-items:center}
-        .pc-sedate-feedback{display:grid;gap:4px;padding:9px 11px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-left:2px solid var(--pc-border-accent);border-radius:8px}
-        .pc-sedate-feedback-label{font-size:9.5px;text-transform:uppercase;letter-spacing:.09em;color:var(--pc-text-3);font-weight:700}
-        .pc-sedate-feedback-message{font-size:11px;color:var(--pc-text);font-weight:600;line-height:1.45}
-        .pc-sedate-note{font-size:10px;color:var(--pc-text-3);line-height:1.55;margin:0}
-        @media(max-width:460px){.pc-sedate-grid{grid-template-columns:1fr}.pc-sedate-card{padding:9px 10px}}
+        .pc-sedate-feedback{margin-top:12px;padding:0 10px;border:1px solid var(--pc-border-soft);border-radius:var(--pc-radius-sm);background:var(--pc-well-bg);box-shadow:var(--pc-shadow-inset);min-width:0}
+        .pc-sedate-feedback[open]{border-color:var(--pc-border);background:linear-gradient(180deg,var(--pc-well),var(--pc-surface-1))}
+        .pc-sedate-feedback-label{cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;font-weight:600;color:var(--pc-text-2);min-height:34px;padding:2px;margin:0;border-radius:var(--pc-radius-sm);transition:background var(--pc-ease),color var(--pc-ease)}
+        .pc-sedate-feedback-label::-webkit-details-marker{display:none}
+        .pc-sedate-feedback-label::after{content:"+";display:grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--pc-surface-2);border:1px solid var(--pc-border-soft);color:var(--pc-text-3);font-size:13px;font-weight:600;line-height:1}
+        .pc-sedate-feedback[open] .pc-sedate-feedback-label::after{content:"−";color:var(--pc-accent-soft);border-color:var(--pc-border-accent);background:var(--pc-accent-tint)}
+        .pc-sedate-feedback-label:hover{color:var(--pc-text)}
+        .pc-sedate-feedback-label:active{color:var(--pc-accent-soft)}
+        .pc-sedate-feedback-label:focus-visible{outline:none;box-shadow:var(--pc-ring)}
+        .pc-sedate-feedback-message{font-size:11.5px;line-height:1.5;color:var(--pc-text-2);margin:0;padding:9px 2px 10px;border-top:1px solid var(--pc-border-soft);overflow-wrap:anywhere}
+        .pc-sedate .pc-control-state{margin:0;min-height:18px;padding-left:10px;border-left:2px solid var(--pc-border-soft);font-size:12px;line-height:1.5;color:var(--pc-text-2)}
+        .pc-sedate-note{font-size:11.5px;line-height:1.5;color:var(--pc-text-3);margin:0;padding:8px 10px;border:1px solid var(--pc-border-soft);border-radius:var(--pc-radius-sm);background:var(--pc-bg-panel-top);max-width:62ch}
+        @media(max-width:420px){.pc-sedate-row{align-items:flex-start}}
+        @media(prefers-reduced-motion:reduce){.pc-sedate-row,.pc-sedate-row-title,.pc-sedate-feedback-label{transition:none}}
       `;
 
-      const header = make("div", "pc-sedate-header");
-      header.append(
-        make("span", "pc-sedate-kicker", "Puppet RESTRICTIONS"),
-        make("span", "pc-pill pc-pill--muted pc-sedate-pill", "Expandable controls")
+      const shell = make("div", "pc-feature pc-sedate");
+      const target = make("div", "pc-control-target", "No Puppet selected.");
+
+      const card = make("section", "pc-feature-card pc-sedate-card");
+      const header = make("div", "pc-sedate-head");
+      const heading = make("div", "pc-sedate-heading");
+      heading.append(
+        make("h2", "pc-feature-title", "Restrictions"),
+        make("p", "pc-feature-desc", "Stop escape attempts, tying others and outgoing messages.")
+      );
+      const activePill = make("span", "pc-pill pc-pill--muted pc-sedate-pill", "None active");
+      header.append(heading, activePill);
+
+      const controls = {};
+      const rows = make("div", "pc-sedate-rows");
+      const entries = [
+        {
+          key: "blockSelfEscape",
+          title: "Block removal & escape",
+          description: "Blocks Remove, Struggle, Dismount and Escape."
+        },
+        {
+          key: "blockTyingOthers",
+          title: "Forbid tying others",
+          description: "Blocks using items on other characters."
+        },
+        {
+          key: "blockCommunication",
+          title: "Block outgoing communication",
+          description: "Blocks public chat, whispers, emotes, OOC, typed commands and outgoing beeps."
+        }
+      ];
+      for (const entry of entries) {
+        const row = make("label", "pc-sedate-row");
+        const copy = make("span", "pc-sedate-row-copy");
+        copy.append(
+          make("span", "pc-sedate-row-title", entry.title),
+          make("span", "pc-sedate-row-desc", entry.description)
+        );
+        const toggle = make("input", "pc-toggle pc-sedate-toggle");
+        toggle.type = "checkbox";
+        toggle.checked = state[entry.key];
+        toggle.setAttribute("aria-label", entry.title);
+        toggle.addEventListener("change", () => {
+          state[entry.key] = toggle.checked;
+          update();
+          sendState(context.getSelectedParticipant(), true);
+        });
+        controls[entry.key] = toggle;
+        const switchWrap = make("span", "pc-sedate-switch");
+        switchWrap.appendChild(toggle);
+        row.append(copy, switchWrap);
+        rows.appendChild(row);
+      }
+
+      const feedback = make("details", "pc-sedate-feedback");
+      feedback.append(
+        make("summary", "pc-sedate-feedback-label", "Blocked-action replies"),
+        make("p", "pc-sedate-feedback-message",
+          "Puppet Client forbids talking sweetie:3 · Puppet Client forbids escaping sweetie:3 · Puppet Client forbids tying others sweetie:3")
       );
 
-      shell.append(
-        header,
-        make("p", "pc-sedate-intro", "Configure restrictions for the selected Puppet. Each category can be expanded or collapsed, and each restriction can be controlled independently."),
-        target,
-        createSection("Movement & escape", "Control the Puppet's ability to remove restraints or escape.", [
-          {
-            key: "blockSelfEscape",
-            title: "Block removal & escape",
-            description: "Prevents Remove, Struggle, Dismount and Escape actions on the Puppet's own character."
-          }
-        ]),
-        createSection("Interactions", "Control item use against other people in the room.", [
-          {
-            key: "blockTyingOthers",
-            title: "Forbid tying others",
-            description: "Prevents the Puppet from using items on other characters."
-          }
-        ]),
-        createSection("Communication", "Restrict outgoing messages across the available chat channels.", [
-          {
-            key: "blockCommunication",
-            title: "Block outgoing communication",
-            description: "Blocks public chat, whispers, emotes, OOC, typed commands and outgoing beeps."
-          }
-        ]),
-        feedback,
-        make("p", "pc-sedate-note", "Changes are applied on the Puppet's client. Puppet Client's private hidden control messages remain available so the browser interface and Puppet can stay connected."),
-        status
-      );
-
+      card.append(header, rows, feedback);
+      const status = make("p", "pc-feature-status pc-control-state", "Choose a Puppet to configure restrictions.");
+      status.setAttribute("aria-live", "polite");
+      const note = make("p", "pc-sedate-note", "Restrictions apply on the Puppet's client. Private control messages stay enabled.");
+      shell.append(target, card, status, note);
       workspace.append(style, shell);
 
       function normalise(value) {
@@ -167,10 +156,14 @@
           controls[key].checked = state[key];
         }
 
+        const active = Object.values(state).filter(Boolean).length;
+        activePill.textContent = active === 0 ? "None active" : active + " active";
+        activePill.className = "pc-pill pc-sedate-pill " + (active ? "pc-pill--accent" : "pc-pill--muted");
+
         const peer = context.getSelectedParticipant();
         target.textContent = peer
           ? "Controlling: " + (peer.label || peer.id) + " · ID " + peer.id
-          : "No Puppet selected. Choose one on Dashboard or press Open Control in Tethering.";
+          : "No Puppet selected.";
 
         const disabled = !peer || !peer.bonded;
         for (const toggle of Object.values(controls)) toggle.disabled = disabled;
@@ -185,7 +178,7 @@
         const payload = { ...state };
         if (save) context.setSetting("state", payload, peer.id);
 
-        status.textContent = "Sending Sedate settings…";
+        status.textContent = "Sending restriction settings…";
         try {
           context.sendCommand("sedate.set", payload, peer.id);
         } catch (error) {
@@ -203,7 +196,7 @@
         if (peer?.bonded) {
           const info = context.getControlStatus?.("sedate", peer.id);
           status.textContent = !info || info.status === "none"
-            ? "No saved Sedate state on this Puppet yet."
+            ? "No saved restriction settings yet."
             : info.status === "pending"
               ? "Saved locally — pending delivery to the Puppet."
               : info.status === "failed"
@@ -212,7 +205,7 @@
         } else {
           status.textContent = peer
             ? "The Puppet tether is not verified. Settings will apply when connected."
-            : "Choose a Puppet to configure Sedate.";
+            : "Choose a Puppet to configure restrictions.";
         }
       }
 
@@ -222,11 +215,11 @@
             String(message.from) !== String(selectedId)) return;
 
         if (message.status === "ok") {
-          status.textContent = "Sedate restrictions saved and confirmed on Puppet.";
+          status.textContent = "Restrictions saved and confirmed on Puppet."
         } else if (["queued", "pending", "timeout"].includes(message.status)) {
           status.textContent = "Saved locally — pending delivery. Waiting for Puppet confirmation; delivery retries automatically.";
         } else {
-          status.textContent = "Puppet could not apply Sedate settings: " +
+          status.textContent = "Puppet could not apply restrictions: " +
             (message.error?.message || message.status || "unknown error");
         }
       });

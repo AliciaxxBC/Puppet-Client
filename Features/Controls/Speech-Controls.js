@@ -19,7 +19,7 @@
   ROOT.PuppetClientControlPanel.registerControl({
     id: "speech-controls",
     title: "Speech Controls",
-    description: "Manage blocked words, word replacements, message limits, shouting and forced speech.",
+    description: "Filter words, replace text, limit messages and send Forced Speech.",
     keywords: [
       "speech", "chat", "blocked", "words", "replacement", "shouting",
       "limit", "characters", "forced speech", "puppet says", "filter"
@@ -66,61 +66,108 @@
 
       const style = make("style");
       style.textContent = `
-        .pc-speech{display:grid;gap:10px;min-width:0}
-        .pc-speech-nav{display:flex;gap:6px;flex-wrap:wrap}
-        .pc-speech-tab{min-height:30px;padding:0 10px;border:1px solid var(--pc-border);border-radius:999px;background:var(--pc-surface-1);color:var(--pc-text-2);font:600 11px/1 var(--pc-font);cursor:pointer;transition:background var(--pc-ease),border-color var(--pc-ease),color var(--pc-ease)}
-        .pc-speech-tab:hover{border-color:var(--pc-border-accent);color:var(--pc-text)}
-        .pc-speech-tab.active{background:var(--pc-accent-soft);border-color:var(--pc-accent);color:var(--pc-accent-ink)}
-        .pc-speech-tab:focus-visible{outline:none;box-shadow:var(--pc-ring)}
-        .pc-speech-card{display:grid;gap:10px;min-width:0}
-        .pc-speech-section{display:grid;gap:8px;min-width:0}
-        .pc-speech-section[hidden]{display:none}
-        .pc-speech-row{display:flex;gap:8px;align-items:center;min-width:0;flex-wrap:wrap}
-        .pc-speech-row > .pc-input{flex:1 1 150px;min-width:0}
-        .pc-speech-label{font-size:11px;font-weight:600;color:var(--pc-text-2)}
-        .pc-speech-meta{font-size:10.5px;line-height:1.5;color:var(--pc-text-3);margin:0}
-        .pc-speech-error{font-size:11px;line-height:1.45;color:var(--pc-danger);margin:0;min-height:0}
-        .pc-speech-error:empty{display:none}
-        .pc-speech-list{list-style:none;margin:0;padding:0;display:grid;gap:6px;max-height:220px;overflow-y:auto;scrollbar-width:thin}
-        .pc-speech-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:7px;min-width:0;flex-wrap:wrap}
-        .pc-speech-edit-options{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:1 1 100%;min-width:0}
-        .pc-speech-inline-range{width:110px;flex:0 1 110px;min-width:60px}
-        .pc-speech-inline-number{width:64px;flex:0 0 64px;text-align:right}
-        .pc-speech-pill-row[hidden]{display:none}
-        .pc-speech-item-text{font-size:11.5px;color:var(--pc-text);overflow-wrap:anywhere;min-width:0;flex:1 1 auto}
-        .pc-speech-item-actions{display:flex;gap:5px;flex:0 0 auto}
-        .pc-speech-item > .pc-input{flex:1 1 90px;min-width:0;width:auto}
-        .pc-speech-count{font-size:10px;color:var(--pc-text-3);font-weight:600}
-        .pc-speech-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-        .pc-speech-savebar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:9px 11px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px}
+        .pc-speech{display:grid;gap:12px;min-width:0}
+        .pc-speech [hidden]{display:none!important}
+        .pc-speech .pc-control-state{margin:0;min-height:18px;font-size:12px;line-height:1.5;color:var(--pc-text-2)}
+        .pc-speech .pc-empty{padding:16px 12px;border:1px solid var(--pc-border-soft);border-radius:var(--pc-radius-sm);background:var(--pc-well-bg);color:var(--pc-text-3);font-size:12px;line-height:1.5;text-align:center;box-shadow:var(--pc-shadow-inset)}
+        .pc-speech-nav{display:flex;gap:4px;min-width:0;padding:4px;overflow-x:auto;overflow-y:hidden;border:1px solid var(--pc-border-soft);border-radius:var(--pc-radius-md);background:var(--pc-well-bg);box-shadow:var(--pc-shadow-inset);scrollbar-width:none}
+        .pc-speech-nav::-webkit-scrollbar{display:none}
+        .pc-speech-tab{flex:0 0 auto;min-height:32px;padding:0 12px;margin:0;border:1px solid transparent;border-radius:var(--pc-radius-sm);background:transparent;color:var(--pc-text-2);font:600 12px/1 var(--pc-font);cursor:pointer;white-space:nowrap;transition:color var(--pc-ease),border-color var(--pc-ease),background var(--pc-ease),box-shadow var(--pc-ease)}
+        .pc-speech-tab:hover{color:var(--pc-text);background:rgba(var(--pc-soft-rgb),.05)}
+        .pc-speech-tab.active{color:var(--pc-accent-soft);border-color:var(--pc-border-accent);background:linear-gradient(180deg,rgba(var(--pc-accent-rgb),.22),rgba(var(--pc-accent-rgb),.09));box-shadow:inset 0 1px 0 var(--pc-highlight-strong),inset 0 -2px 0 var(--pc-accent)}
+        .pc-speech-tab.active:hover{color:var(--pc-accent-soft);background:linear-gradient(180deg,rgba(var(--pc-accent-rgb),.28),rgba(var(--pc-accent-rgb),.13))}
+        .pc-speech-tab:active{background:rgba(var(--pc-soft-rgb),.08)}
+        .pc-speech-tab.active:active{background:linear-gradient(180deg,rgba(var(--pc-accent-rgb),.30),rgba(var(--pc-accent-rgb),.15))}
+        .pc-speech-tab:focus-visible{outline:none;box-shadow:var(--pc-ring);border-radius:var(--pc-radius-sm)}
+        .pc-speech-savebar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--pc-border);border-left:3px solid var(--pc-border-strong);border-radius:var(--pc-radius-sm);background:linear-gradient(180deg,var(--pc-surface-2),var(--pc-surface-1));box-shadow:inset 0 1px 0 var(--pc-highlight),var(--pc-shadow-card)}
         .pc-speech-savebar .pc-button{flex:0 0 auto}
-        .pc-speech-save-status{font-size:11px;line-height:1.45;color:var(--pc-text-2);margin:0;min-width:0;flex:1 1 auto;overflow-wrap:anywhere}
+        .pc-speech-save-status{font-size:12px;line-height:1.45;color:var(--pc-text-2);margin:0;min-width:0;flex:1 1 180px;overflow-wrap:anywhere}
         .pc-speech-save-status.dirty{color:var(--pc-warning)}
         .pc-speech-save-status.ok{color:var(--pc-success)}
-        .pc-speech-limit{display:grid;gap:7px;padding:10px 11px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px;min-width:0}
+        .pc-speech-section-wrap{min-width:0}
+        .pc-speech-card{display:grid;gap:12px;min-width:0}
+        .pc-speech-section{display:grid;gap:12px;min-width:0}
+        .pc-speech-section[hidden]{display:none}
+        .pc-speech-head{display:grid;gap:3px;min-width:0;padding-bottom:2px}
+        .pc-speech-head-row{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;min-width:0;flex-wrap:wrap;padding-bottom:10px;border-bottom:1px solid var(--pc-border-soft)}
+        .pc-speech-help{font-size:11.5px;line-height:1.5;color:var(--pc-text-3);margin:0}
+        .pc-speech-enable{display:inline-flex;align-items:center;gap:8px;flex:0 0 auto;min-height:30px;padding:4px 9px;border:1px solid var(--pc-border);border-radius:var(--pc-radius-pill);background:var(--pc-card-bg-quiet);font-size:11.5px;font-weight:600;color:var(--pc-text-2);cursor:pointer;white-space:nowrap;box-shadow:inset 0 1px 0 var(--pc-highlight);transition:background var(--pc-ease),border-color var(--pc-ease),color var(--pc-ease),box-shadow var(--pc-ease)}
+        .pc-speech-enable:hover{color:var(--pc-text);border-color:var(--pc-border-strong);background:var(--pc-surface-2)}
+        .pc-speech-enable:has(input:checked){border-color:var(--pc-border-accent);background:linear-gradient(180deg,rgba(var(--pc-accent-rgb),.20),rgba(var(--pc-accent-rgb),.08));color:var(--pc-accent-soft);box-shadow:inset 0 1px 0 var(--pc-highlight-strong),0 2px 8px -4px rgba(var(--pc-accent-rgb),.45)}
+        .pc-speech-enable:has(input:focus-visible){box-shadow:var(--pc-ring);background:rgba(var(--pc-soft-rgb),.05)}
+        #pc-puppeteer .pc-speech-enable:has(input:focus-visible) .pc-toggle:focus-visible{box-shadow:none}
+        .pc-speech-enable:has(input:disabled){color:var(--pc-text-disabled);cursor:not-allowed;border-color:var(--pc-border);background:var(--pc-surface-1);box-shadow:none}
+        .pc-speech-enable:has(input:disabled):hover{color:var(--pc-text-disabled);background:var(--pc-surface-1)}
+        .pc-speech-row{display:flex;gap:8px;align-items:center;min-width:0;flex-wrap:wrap}
+        .pc-speech-addrow > .pc-input{flex:1 1 180px;min-width:0}
+        .pc-speech-label{font-size:12px;font-weight:600;color:var(--pc-text-2)}
+        .pc-speech-meta{font-size:11.5px;line-height:1.5;color:var(--pc-text-3);margin:0}
+        .pc-speech-error{font-size:11.5px;line-height:1.45;color:var(--pc-danger-soft);margin:0;padding:6px 9px;border:1px solid var(--pc-danger-border);border-radius:var(--pc-radius-sm);background:var(--pc-danger-bg);min-height:0}
+        .pc-speech-error:empty{display:none}
+        .pc-speech-listhead{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
+        .pc-speech-list{list-style:none;margin:0;padding:4px;display:grid;gap:2px;max-height:250px;overflow-y:auto;overflow-x:hidden;border:1px solid var(--pc-border-soft);border-radius:var(--pc-radius-sm);background:var(--pc-well-bg);box-shadow:var(--pc-shadow-inset)}
+        .pc-speech-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 8px;border:0;border-bottom:1px solid var(--pc-border-soft);border-radius:var(--pc-radius-sm);min-width:0;flex-wrap:wrap;transition:background var(--pc-ease)}
+        .pc-speech-item:last-child{border-bottom:0}
+        .pc-speech-item:hover{background:rgba(var(--pc-soft-rgb),.045)}
+        .pc-speech-item-text{font-size:12.5px;font-weight:500;color:var(--pc-text);overflow-wrap:anywhere;min-width:0;flex:1 1 160px;line-height:1.45}
+        .pc-speech-item-actions{display:flex;gap:6px;flex:0 0 auto}
+        .pc-speech-item > .pc-input{flex:1 1 110px;min-width:0;width:auto;background:var(--pc-well-bg);box-shadow:var(--pc-shadow-inset)}
+        .pc-speech-edit-options{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:1 1 100%;min-width:0;padding:8px;border:1px solid var(--pc-border-soft);border-radius:var(--pc-radius-sm);background:var(--pc-surface-1)}
+        .pc-speech-edit-options > .pc-input{flex:1 1 120px;width:auto;min-width:0}
+        .pc-speech-pill-row{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+        .pc-speech-pill-row[hidden]{display:none}
+        .pc-speech .pc-speech-inline-range{width:clamp(90px,22vw,160px);flex:0 1 160px;min-width:70px}
+        .pc-speech .pc-speech-inline-number{width:72px;flex:0 0 72px;text-align:right;background:var(--pc-well-bg);box-shadow:var(--pc-shadow-inset)}
+        .pc-speech-modebar{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;padding:10px 12px;background:var(--pc-well-bg);border:1px solid var(--pc-border);border-left:3px solid var(--pc-border-strong);border-radius:var(--pc-radius-sm);min-width:0;box-shadow:var(--pc-shadow-inset)}
+        .pc-speech .pc-speech-mode-select{width:auto;min-width:140px;flex:0 1 auto}
+        .pc-speech-count{display:inline-flex;align-items:center;min-height:22px;padding:0 8px;border:1px solid var(--pc-border-soft);border-radius:var(--pc-radius-pill);background:var(--pc-surface-2);font-size:11px;color:var(--pc-text-2);font-weight:600;font-variant-numeric:tabular-nums}
+        .pc-speech-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+        .pc-speech-tool{display:grid;gap:9px;padding:12px;border:1px solid var(--pc-border-soft);border-radius:var(--pc-radius-sm);background:var(--pc-well-bg);box-shadow:var(--pc-shadow-inset);min-width:0}
+        .pc-speech-tool .pc-button{justify-self:start}
+        .pc-speech-limit{display:grid;gap:8px;padding:11px 12px;border:1px solid var(--pc-border);border-radius:var(--pc-radius-sm);background:linear-gradient(180deg,var(--pc-surface-2),var(--pc-surface-1));box-shadow:inset 0 1px 0 var(--pc-highlight);min-width:0}
         .pc-speech-limit-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
-        .pc-speech-limit-title{font-size:12px;font-weight:700;color:var(--pc-text)}
+        .pc-speech-limit-title{font-size:12.5px;font-weight:600;color:var(--pc-text);line-height:1.35}
         .pc-speech-limit-body{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-        .pc-speech-limit-body .pc-input{width:96px;flex:0 0 auto}
-        .pc-speech-preview{min-height:38px;padding:8px 10px;background:var(--pc-bg-sidebar);border:1px solid var(--pc-border);border-radius:7px;color:var(--pc-text);font-size:11.5px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
-        .pc-speech-result{padding:8px 10px;border-radius:7px;border:1px solid var(--pc-border);background:var(--pc-surface-2);font-size:11px;line-height:1.5;color:var(--pc-text-2);overflow-wrap:anywhere}
-        .pc-speech-result.bad{border-color:var(--pc-danger);color:var(--pc-danger)}
-        .pc-speech-result.good{border-color:var(--pc-success);color:var(--pc-success)}
-        .pc-speech-counter{font-size:10px;color:var(--pc-text-3);font-variant-numeric:tabular-nums;margin-left:auto}
-        .pc-speech-pill-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-        @media(max-width:420px){
-          .pc-speech-item{flex-direction:column;align-items:stretch}
-          .pc-speech-item-actions{justify-content:flex-end}
-          .pc-speech-savebar{align-items:stretch}
-          .pc-speech-savebar .pc-button{width:100%}
+        .pc-speech .pc-speech-limit-input{width:96px;flex:0 0 96px;text-align:right;font-weight:600;font-variant-numeric:tabular-nums;background:var(--pc-well-bg);box-shadow:var(--pc-shadow-inset)}
+        #pc-puppeteer .pc-speech .pc-speech-limit-input:disabled{opacity:1;color:var(--pc-text-disabled);-webkit-text-fill-color:var(--pc-text-disabled);background:var(--pc-surface-1);border-color:var(--pc-border);box-shadow:none;cursor:not-allowed}
+        .pc-speech-preview{min-height:46px;padding:11px 13px;background:linear-gradient(180deg,var(--pc-well),var(--pc-surface-1));border:1px solid var(--pc-border);border-left:3px solid var(--pc-accent);border-radius:var(--pc-radius-sm);box-shadow:inset 0 1px 0 var(--pc-highlight);color:var(--pc-text);font-size:12.5px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+        .pc-speech-preview-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+        .pc-speech-preview-label{font-size:11px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--pc-text-3)}
+        .pc-speech-result{padding:11px 13px;border-radius:var(--pc-radius-sm);border:1px solid var(--pc-border);border-left:3px solid var(--pc-border-strong);background:var(--pc-well-bg);box-shadow:var(--pc-shadow-inset);font-size:12px;line-height:1.5;color:var(--pc-text-2);overflow-wrap:anywhere}
+        .pc-speech-result.bad{border-color:var(--pc-danger-border);border-left-color:var(--pc-danger);background:var(--pc-danger-bg);color:var(--pc-text);box-shadow:inset 3px 0 0 var(--pc-danger)}
+        .pc-speech-result.good{border-color:var(--pc-success-border);border-left-color:var(--pc-success);background:var(--pc-success-bg);color:var(--pc-text);box-shadow:inset 3px 0 0 var(--pc-success)}
+        .pc-speech-counter{font-size:11px;color:var(--pc-text-3);font-variant-numeric:tabular-nums}
+        .pc-speech-details{margin-top:2px;padding:0 10px;border:1px solid var(--pc-border-soft);border-radius:var(--pc-radius-sm);background:var(--pc-well-bg);box-shadow:var(--pc-shadow-inset)}
+        .pc-speech-details summary{cursor:pointer;font-size:11.5px;font-weight:600;color:var(--pc-text-2);list-style:none;display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:34px;padding:2px;margin:0;border-radius:var(--pc-radius-sm);transition:background var(--pc-ease),color var(--pc-ease)}
+        .pc-speech-details summary::-webkit-details-marker{display:none}
+        .pc-speech-details summary::after{content:"+";display:grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--pc-surface-2);border:1px solid var(--pc-border-soft);color:var(--pc-text-3);font-size:13px;line-height:1;font-weight:600}
+        .pc-speech-details[open] summary::after{content:"−";color:var(--pc-accent-soft);border-color:var(--pc-border-accent);background:var(--pc-accent-tint)}
+        .pc-speech-details summary:hover{color:var(--pc-text)}
+        .pc-speech-details summary:active{color:var(--pc-accent-soft)}
+        .pc-speech-details summary:focus-visible{outline:none;box-shadow:var(--pc-ring)}
+        .pc-speech-details p{margin:0;padding:8px 2px 10px;border-top:1px solid var(--pc-border-soft);font-size:11.5px;line-height:1.5;color:var(--pc-text-2)}
+        .pc-speech-shout-body{display:grid;gap:9px;padding:10px 0 0;border-top:1px solid var(--pc-border-soft);min-width:0}
+        .pc-speech-range-row{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap;min-width:0}
+        .pc-speech-range-row .pc-range{flex:1 1 140px;width:auto;min-width:100px}
+        .pc-speech-range-value{font-size:12px;font-weight:600;flex:0 0 auto;font-variant-numeric:tabular-nums}
+        @media(max-width:560px){
+          .pc-speech-nav{flex-wrap:wrap;overflow-x:visible}
+          .pc-speech-tab{padding:0 10px}
         }
+        @media(max-width:480px){
+          .pc-speech-savebar{align-items:stretch;border-left-width:1px}
+          .pc-speech-savebar .pc-button{width:100%}
+          .pc-speech-item{align-items:flex-start}
+          .pc-speech-item-actions{width:100%;justify-content:flex-end}
+          .pc-speech-tool .pc-button{justify-self:stretch}
+          .pc-speech .pc-speech-mode-select{flex:1 1 100%;width:100%}
+        }
+        @media(prefers-reduced-motion:reduce){.pc-speech-tab,.pc-speech-enable,.pc-speech-item,.pc-speech-details summary{transition:none}}
       `;
 
       const shell = make("div", "pc-feature pc-speech");
       const target = make("div", "pc-control-target", "No Puppet selected.");
 
-      const nav = make("div", "pc-speech-nav");
-      nav.setAttribute("role", "tablist");
       const tabs = [
         ["blocked", "Blocked Words"],
         ["replacements", "Word Replacement"],
@@ -128,11 +175,16 @@
         ["shouting", "Shouting"],
         ["forced", "Forced Speech"]
       ];
+      const nav = make("div", "pc-speech-nav");
+      nav.setAttribute("role", "tablist");
+      nav.setAttribute("aria-label", "Speech Controls sections");
       const tabButtons = new Map();
       for (const [id, label] of tabs) {
         const button = make("button", "pc-speech-tab", label);
         button.type = "button";
+        button.id = "pc-speech-tab-" + id;
         button.setAttribute("role", "tab");
+        button.setAttribute("aria-controls", "pc-speech-section-" + id);
         button.dataset.section = id;
         button.addEventListener("click", () => {
           activeSection = id;
@@ -141,6 +193,20 @@
         tabButtons.set(id, button);
         nav.appendChild(button);
       }
+      nav.addEventListener("keydown", event => {
+        const ids = tabs.map(item => item[0]);
+        const index = ids.indexOf(activeSection);
+        let next = -1;
+        if (event.key === "ArrowRight") next = (index + 1) % ids.length;
+        else if (event.key === "ArrowLeft") next = (index - 1 + ids.length) % ids.length;
+        else if (event.key === "Home") next = 0;
+        else if (event.key === "End") next = ids.length - 1;
+        if (next < 0) return;
+        event.preventDefault();
+        activeSection = ids[next];
+        refreshSections();
+        tabButtons.get(activeSection).focus();
+      });
 
       const saveStatus = make("p", "pc-speech-save-status", "Choose a Puppet to configure Speech Controls.");
       saveStatus.setAttribute("aria-live", "polite");
@@ -153,57 +219,61 @@
 
       // ---- Blocked Words ---------------------------------------------------
       const blockedSection = make("section", "pc-feature-card pc-speech-card pc-speech-section");
-      blockedSection.append(
-        make("div", "pc-feature-kicker", "Speech filter"),
+      const blockedHead = make("div", "pc-speech-head");
+      blockedHead.append(
         make("h2", "pc-feature-title", "Blocked Words"),
-        make("p", "pc-feature-desc", "Messages containing these words or phrases are blocked before sending. Matching ignores case, spacing, punctuation and hyphen separators, repeated letters and small evasions. Whole words are matched, so blocking \"ass\" does not block \"class\".")
+        make("p", "pc-feature-desc", "Block messages containing these words or phrases."),
+        make("p", "pc-speech-help", "Whole words and phrases only. Matching ignores case, spacing and punctuation.")
       );
-      const blockedInputRow = make("div", "pc-speech-row");
+      const blockedInputRow = make("div", "pc-speech-row pc-speech-addrow");
       const blockedInput = make("input", "pc-input");
       blockedInput.type = "text";
       blockedInput.placeholder = "Add a blocked word or phrase";
       blockedInput.setAttribute("aria-label", "New blocked word or phrase");
       blockedInput.maxLength = RULES.LIMITS.MAX_ENTRY_CHARS;
-      const blockedAdd = make("button", "pc-button pc-button--primary pc-button--compact", "Add");
+      const blockedAdd = make("button", "pc-button pc-button--primary", "Add");
       blockedAdd.type = "button";
       blockedInputRow.append(blockedInput, blockedAdd);
       const blockedError = make("p", "pc-speech-error", "");
       const blockedCount = make("span", "pc-speech-count", "0 / " + RULES.LIMITS.MAX_BLOCKED_WORDS);
-      const blockedHead = make("div", "pc-speech-row");
-      blockedHead.append(make("span", "pc-speech-label", "Blocked entries"), blockedCount);
+      const blockedListHead = make("div", "pc-speech-listhead");
+      blockedListHead.append(make("span", "pc-speech-label", "Blocked entries"), blockedCount);
       const blockedList = make("ul", "pc-speech-list");
-      const blockedEmpty = make("div", "pc-empty", "No blocked words yet. Add a word or phrase above.");
-      blockedSection.append(blockedInputRow, blockedError, blockedHead, blockedList, blockedEmpty);
+      const blockedEmpty = make("div", "pc-empty", "No blocked words yet.");
+      blockedSection.append(blockedHead, blockedInputRow, blockedError, blockedListHead, blockedList, blockedEmpty);
 
-      const blockedTest = make("div", "pc-speech-limit");
-      blockedTest.append(make("span", "pc-speech-label", "Test a message against this list"));
+      const blockedTest = make("div", "pc-speech-tool");
+      blockedTest.append(make("span", "pc-speech-label", "Test a message"));
       const blockedTestInput = make("textarea", "pc-textarea");
       blockedTestInput.rows = 2;
       blockedTestInput.placeholder = "Type a message to check whether it would be blocked";
+      blockedTestInput.setAttribute("aria-label", "Message to test against blocked words");
       const blockedTestButton = make("button", "pc-button pc-button--compact", "Check message");
       blockedTestButton.type = "button";
       const blockedTestResult = make("div", "pc-speech-result", "Results appear here.");
+      blockedTestResult.setAttribute("aria-live", "polite");
       blockedTest.append(blockedTestInput, blockedTestButton, blockedTestResult);
       blockedSection.append(blockedTest);
 
       // ---- Word Replacement ------------------------------------------------
       const replacementSection = make("section", "pc-feature-card pc-speech-card pc-speech-section");
-      replacementSection.append(
-        make("div", "pc-feature-kicker", "Speech transform"),
+      const replacementHead = make("div", "pc-speech-head");
+      replacementHead.append(
         make("h2", "pc-feature-title", "Word Replacement"),
-        make("p", "pc-feature-desc", "Automatically replace words before the message is sent. Use the format word:replacementword. Longer matches win, replacements never run recursively, and the transformed message is checked against Blocked Words and every limit.")
+        make("p", "pc-feature-desc", "Replace words before sending. Use the format word:replacementword."),
+        make("p", "pc-speech-help", "Longest match wins. Replacements do not run twice.")
       );
-      const replaceInputRow = make("div", "pc-speech-row");
+      const replaceInputRow = make("div", "pc-speech-row pc-speech-addrow");
       const replaceInput = make("input", "pc-input");
       replaceInput.type = "text";
       replaceInput.placeholder = "word:replacementword";
       replaceInput.setAttribute("aria-label", "New word replacement in word:replacementword format");
       replaceInput.maxLength = RULES.LIMITS.MAX_ENTRY_CHARS * 2 + 8;
-      const replaceAdd = make("button", "pc-button pc-button--primary pc-button--compact", "Add");
+      const replaceAdd = make("button", "pc-button pc-button--primary", "Add");
       replaceAdd.type = "button";
       replaceInputRow.append(replaceInput, replaceAdd);
-      const replaceOptions = make("div", "pc-speech-limit-body");
-      const replaceModeSelect = make("select", "pc-input");
+      const replaceOptions = make("div", "pc-speech-modebar");
+      const replaceModeSelect = make("select", "pc-select pc-speech-mode-select");
       replaceModeSelect.setAttribute("aria-label", "Replacement mode");
       for (const [value, label] of [["chance", "Chance"], ["every", "Every Nth occurrence"]]) {
         const option = make("option", "", label);
@@ -251,30 +321,33 @@
       }
       const replaceError = make("p", "pc-speech-error", "");
       const replaceCount = make("span", "pc-speech-count", "0 / " + RULES.LIMITS.MAX_REPLACEMENTS);
-      const replaceHead = make("div", "pc-speech-row");
+      const replaceHead = make("div", "pc-speech-listhead");
       replaceHead.append(make("span", "pc-speech-label", "Saved replacements"), replaceCount);
       const replaceList = make("ul", "pc-speech-list");
       const replaceEmpty = make("div", "pc-empty", "No replacements yet. Add an entry using word:replacementword.");
-      replacementSection.append(replaceInputRow, replaceOptions, replaceError, replaceHead, replaceList, replaceEmpty);
+      replacementSection.append(replacementHead, replaceInputRow, replaceOptions, replaceError, replaceHead, replaceList, replaceEmpty);
 
-      const replaceTest = make("div", "pc-speech-limit");
+      const replaceTest = make("div", "pc-speech-tool");
       replaceTest.append(make("span", "pc-speech-label", "Preview a message"));
       const replaceTestInput = make("textarea", "pc-textarea");
       replaceTestInput.rows = 2;
       replaceTestInput.placeholder = "Type a message to preview replacements and rule checks";
+      replaceTestInput.setAttribute("aria-label", "Message to preview against Speech Controls");
       const replaceTestButton = make("button", "pc-button pc-button--compact", "Preview message");
       replaceTestButton.type = "button";
       const replaceTestResult = make("div", "pc-speech-result", "The transformed message and rule checks appear here.");
+      replaceTestResult.setAttribute("aria-live", "polite");
       replaceTest.append(replaceTestInput, replaceTestButton, replaceTestResult);
       replacementSection.append(replaceTest);
 
       // ---- Message Limits --------------------------------------------------
       const limitsSection = make("section", "pc-feature-card pc-speech-card pc-speech-section");
-      limitsSection.append(
-        make("div", "pc-feature-kicker", "Message size"),
+      const limitsHead = make("div", "pc-speech-head");
+      limitsHead.append(
         make("h2", "pc-feature-title", "Message Limits"),
-        make("p", "pc-feature-desc", "Block messages that are too long, too short, or that contain a word over the character limit. Word count splits on whitespace; a token counts as a word when it contains a letter or number. Hyphenated expressions count as one word; hyphen-separated parts are checked separately for the character limit. Surrounding punctuation and symbols are ignored, and emoji/graphemes count as one visible character.")
+        make("p", "pc-feature-desc", "Block messages that break these size limits.")
       );
+      limitsSection.append(limitsHead);
       const limits = {};
       function limitCard(key, title, description, min, max) {
         const card = make("div", "pc-speech-limit");
@@ -285,7 +358,7 @@
         toggle.setAttribute("aria-label", title);
         head.append(titleEl, toggle);
         const body = make("div", "pc-speech-limit-body");
-        const input = make("input", "pc-input");
+        const input = make("input", "pc-input pc-speech-limit-input");
         input.type = "number";
         input.min = String(min);
         input.max = String(max);
@@ -307,36 +380,42 @@
         limits[key] = { toggle, input };
         limitsSection.append(card);
       }
-      limitCard("maxWords", "Maximum words per message", "Blocks messages with more words than this limit.", 1, RULES.LIMITS.MAX_WORDS_MAX);
-      limitCard("minWords", "Minimum words per message", "Blocks messages with fewer words than this limit.", 0, RULES.LIMITS.MAX_WORDS_MAX);
-      limitCard("maxCharsPerWord", "Maximum characters per word", "Blocks messages containing any single word longer than this limit.", 1, RULES.LIMITS.MAX_CHARS_PER_WORD_MAX);
+      limitCard("maxWords", "Maximum words per message", "Blocks messages with more words than this.", 1, RULES.LIMITS.MAX_WORDS_MAX);
+      limitCard("minWords", "Minimum words per message", "Blocks messages with fewer words than this.", 0, RULES.LIMITS.MAX_WORDS_MAX);
+      limitCard("maxCharsPerWord", "Maximum characters per word", "Blocks messages with a word longer than this.", 1, RULES.LIMITS.MAX_CHARS_PER_WORD_MAX);
       const limitsError = make("p", "pc-speech-error", "");
-      limitsSection.append(limitsError);
+      const countingDetails = make("details", "pc-speech-details");
+      countingDetails.append(
+        make("summary", "", "How words are counted"),
+        make("p", "", "Words are split on whitespace and must contain a letter or number. Hyphenated expressions count as one word; their parts are checked separately for the character limit. Surrounding punctuation is ignored, and emoji count as one visible character.")
+      );
+      limitsSection.append(limitsError, countingDetails);
 
       // ---- Shouting --------------------------------------------------------
       const shoutingSection = make("section", "pc-feature-card pc-speech-card pc-speech-section");
-      shoutingSection.append(
-        make("div", "pc-feature-kicker", "Tone"),
+      const shoutingHeadRow = make("div", "pc-speech-head-row");
+      const shoutingHead = make("div", "pc-speech-head");
+      shoutingHead.append(
         make("h2", "pc-feature-title", "Forbid Shouting"),
-        make("p", "pc-feature-desc", "Blocks messages where too much of the text is uppercase. Punctuation and numbers are ignored, and short all-capital acronyms such as UK, ID or OK are not counted as shouting.")
+        make("p", "pc-feature-desc", "Block messages with too many uppercase letters.")
       );
-      const shoutingCard = make("div", "pc-speech-limit");
-      const shoutingHead = make("div", "pc-speech-limit-head");
-      shoutingHead.append(make("span", "pc-speech-limit-title", "Forbid Shouting"));
+      const shoutingSwitch = make("label", "pc-speech-enable");
       const shoutingToggle = make("input", "pc-toggle");
       shoutingToggle.type = "checkbox";
       shoutingToggle.setAttribute("aria-label", "Forbid Shouting");
-      shoutingHead.appendChild(shoutingToggle);
-      const shoutingBody = make("div", "pc-speech-limit-body");
+      shoutingSwitch.append(make("span", "", "Enabled"), shoutingToggle);
+      shoutingHeadRow.append(shoutingHead, shoutingSwitch);
+      const shoutingCard = make("div", "pc-speech-shout-body");
+      const shoutingBody = make("div", "pc-speech-range-row");
       const shoutingRange = make("input", "pc-range");
       shoutingRange.type = "range";
       shoutingRange.min = String(RULES.LIMITS.SHOUTING_THRESHOLD_MIN);
       shoutingRange.max = String(RULES.LIMITS.SHOUTING_THRESHOLD_MAX);
       shoutingRange.step = "5";
       shoutingRange.setAttribute("aria-label", "Shouting sensitivity threshold");
-      const shoutingValue = make("span", "pc-control-value", "60%");
+      const shoutingValue = make("span", "pc-control-value pc-speech-range-value", "60%");
       shoutingBody.append(make("span", "pc-speech-label", "Uppercase threshold"), shoutingRange, shoutingValue);
-      shoutingCard.append(shoutingHead, shoutingBody, make("p", "pc-speech-meta", "A message is treated as shouting when the share of uppercase letters reaches this threshold (and it has at least three uppercase letters). Lower values are stricter."));
+      shoutingCard.append(shoutingBody, make("p", "pc-speech-meta", "Flags a message when uppercase letters reach this share (at least three). Lower values are stricter; short acronyms like UK, ID or OK do not count."));
       shoutingToggle.addEventListener("change", () => {
         config.shouting.enabled = shoutingToggle.checked === true;
         shoutingRange.disabled = !config.shouting.enabled;
@@ -347,14 +426,15 @@
         shoutingValue.textContent = config.shouting.threshold + "%";
         markChanged();
       });
-      shoutingSection.append(shoutingCard);
+      shoutingSection.append(shoutingHeadRow, shoutingCard);
 
       // ---- Forced Speech ---------------------------------------------------
       const forcedSection = make("section", "pc-feature-card pc-speech-card pc-speech-section");
-      forcedSection.append(
-        make("div", "pc-feature-kicker", "Puppeteer message"),
+      const forcedHead = make("div", "pc-speech-head");
+      forcedHead.append(
         make("h2", "pc-feature-title", "Forced Speech"),
-        make("p", "pc-feature-desc", "Write a message and send it as ordinary room chat from your Puppet's character. Only plain room chat is supported; commands, emotes, whispers and OOC syntax are rejected. Blocked Words, replacements, shouting and message limits apply to the final text.")
+        make("p", "pc-feature-desc", "Send a message as your Puppet in room chat."),
+        make("p", "pc-speech-help", "Plain room chat only; commands, emotes, whispers and OOC are rejected. Speech Controls still apply.")
       );
       const forcedPillRow = make("div", "pc-speech-pill-row");
       const forcedConnectionPill = make("span", "pc-pill pc-pill--muted", "No Puppet selected");
@@ -364,17 +444,19 @@
       forcedInput.rows = 3;
       forcedInput.placeholder = "Message for your Puppet to say in room chat";
       forcedInput.setAttribute("aria-label", "Forced Speech message");
+      const forcedPreviewHead = make("div", "pc-speech-preview-head");
       const forcedCounter = make("span", "pc-speech-counter", "0 / " + chatLimit());
+      forcedPreviewHead.append(make("span", "pc-speech-preview-label", "Preview"), forcedCounter);
       const forcedPreview = make("div", "pc-speech-preview", "Preview appears here.");
       const forcedActions = make("div", "pc-speech-actions");
       const forcedSend = make("button", "pc-button pc-button--primary", "Send as Puppet");
       forcedSend.type = "button";
-      const forcedClear = make("button", "pc-button", "Clear");
+      const forcedClear = make("button", "pc-button pc-button--ghost", "Clear");
       forcedClear.type = "button";
-      forcedActions.append(forcedSend, forcedClear, forcedCounter);
-      const forcedStatus = make("p", "pc-feature-status", "Choose a verified Puppet tether to use Forced Speech.");
+      forcedActions.append(forcedSend, forcedClear);
+      const forcedStatus = make("p", "pc-feature-status pc-control-state", "Choose a verified Puppet tether to use Forced Speech.");
       forcedStatus.setAttribute("aria-live", "polite");
-      forcedSection.append(forcedPillRow, forcedInput, forcedPreview, forcedActions, forcedStatus);
+      forcedSection.append(forcedHead, forcedPillRow, forcedInput, forcedPreviewHead, forcedPreview, forcedActions, forcedStatus);
 
       sectionsHost.append(blockedSection, replacementSection, limitsSection, shoutingSection, forcedSection);
       sectionRefs.set("blocked", blockedSection);
@@ -382,6 +464,11 @@
       sectionRefs.set("limits", limitsSection);
       sectionRefs.set("shouting", shoutingSection);
       sectionRefs.set("forced", forcedSection);
+      for (const [id, node] of sectionRefs) {
+        node.id = "pc-speech-section-" + id;
+        node.setAttribute("role", "tabpanel");
+        node.setAttribute("aria-labelledby", "pc-speech-tab-" + id);
+      }
 
       shell.append(target, nav, saveBar, sectionsHost);
       workspace.append(style, shell);
@@ -404,7 +491,7 @@
         saveStatus.classList.toggle("dirty", dirty && validation.ok && saveState !== "ok");
         saveStatus.classList.toggle("ok", saveState === "ok");
         if (saveState === "sending") {
-          saveStatus.textContent = "Sending Speech Controls to Puppet…";
+          saveStatus.textContent = "Sending to Puppet…";
         } else if (!selectedId) {
           saveStatus.textContent = "Choose a Puppet to configure Speech Controls.";
         } else if (!selectedBonded) {
@@ -418,12 +505,12 @@
         } else if (saveState === "error") {
           // Error text is set by the response handler until the next edit.
         } else if (dirty) {
-          saveStatus.textContent = "Unsaved changes. Press Apply to Puppet.";
+          saveStatus.textContent = "Unsaved changes.";
         } else if (saveState) {
           saveStatus.textContent = saveState;
         } else {
           const info = context.getControlStatus?.("speech-controls", selectedId);
-          if (!info || info.status === "none") saveStatus.textContent = "No saved Speech Controls on this Puppet yet.";
+          if (!info || info.status === "none") saveStatus.textContent = "No saved speech rules yet.";
           else if (info.status === "pending") saveStatus.textContent = "Saved locally — pending delivery to the Puppet.";
           else if (info.status === "failed") saveStatus.textContent = "Last change failed: " + (info.error || "not applied") + ".";
           else saveStatus.textContent = (info.label || "Saved") + " · revision " + info.revision + ".";
@@ -471,6 +558,7 @@
           const on = id === activeSection;
           button.classList.toggle("active", on);
           button.setAttribute("aria-selected", on ? "true" : "false");
+          button.tabIndex = on ? 0 : -1;
         }
       }
 
@@ -560,7 +648,7 @@
             toInput.maxLength = RULES.LIMITS.MAX_ENTRY_CHARS;
             toInput.setAttribute("aria-label", "Replacement destination word");
             const editOptions = make("div", "pc-speech-edit-options");
-            const editMode = make("select", "pc-input");
+            const editMode = make("select", "pc-select pc-speech-mode-select");
             editMode.setAttribute("aria-label", "Edit replacement mode");
             for (const [value, label] of [["chance", "Chance"], ["every", "Every Nth occurrence"]]) {
               const option = make("option", "", label);
@@ -773,7 +861,7 @@
         } else if (!bonded) {
           forcedStatus.textContent = "The Puppet tether is not verified. Forced Speech is disabled.";
         } else {
-          forcedStatus.textContent = "Ready. The Puppet validates the active tether and Speech Controls before sending.";
+          forcedStatus.textContent = "Ready. Tether and your rules are checked before sending.";
         }
       }
 
@@ -782,7 +870,7 @@
         selectedBonded = !!peer?.bonded;
         target.textContent = peer
           ? "Target Puppet: " + (peer.label || peer.id) + " · ID " + peer.id
-          : "No Puppet selected. Choose one on Dashboard or press Open Control in Tethering.";
+          : "No Puppet selected.";
         const saved = peer ? context.getSetting("state", null, peer.id) : null;
         config = saved ? RULES.sanitiseConfig(saved) : RULES.defaultConfig();
         savedSnapshot = JSON.stringify(config);

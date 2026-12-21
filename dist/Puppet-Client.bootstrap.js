@@ -54,7 +54,7 @@ var bcModSdk=function(){"use strict";const o="1.2.0";function e(o){alert("Mod ER
     name: "PuppetClient",
     fullName: "Puppet Client",
     version: "1.31.0",
-    repository: "https://github.com/AliciaxxBC/Puppet-Client"
+    repository: "https://github.com/AliciaxxBC/Puppet-Client-DEV"
   });
 
   const previous = ROOT[REGISTRATION_KEY];

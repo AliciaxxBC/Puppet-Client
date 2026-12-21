@@ -40,7 +40,7 @@
   ROOT.PuppetClientControlPanel.registerControl({
     id: "speech-controls",
     title: "Speech Controls",
-    description: "Manage blocked words, word replacements, message limits, shouting and forced speech.",
+    description: "Filter words, replace text, limit messages and send Forced Speech.",
     keywords: [
       "speech", "chat", "blocked", "words", "replacement", "shouting",
       "limit", "characters", "forced speech", "puppet says", "filter"
@@ -87,61 +87,108 @@
 
       const style = make("style");
       style.textContent = `
-        .pc-speech{display:grid;gap:10px;min-width:0}
-        .pc-speech-nav{display:flex;gap:6px;flex-wrap:wrap}
-        .pc-speech-tab{min-height:30px;padding:0 10px;border:1px solid var(--pc-border);border-radius:999px;background:var(--pc-surface-1);color:var(--pc-text-2);font:600 11px/1 var(--pc-font);cursor:pointer;transition:background var(--pc-ease),border-color var(--pc-ease),color var(--pc-ease)}
-        .pc-speech-tab:hover{border-color:var(--pc-border-accent);color:var(--pc-text)}
-        .pc-speech-tab.active{background:var(--pc-accent-soft);border-color:var(--pc-accent);color:var(--pc-accent-ink)}
-        .pc-speech-tab:focus-visible{outline:none;box-shadow:var(--pc-ring)}
-        .pc-speech-card{display:grid;gap:10px;min-width:0}
-        .pc-speech-section{display:grid;gap:8px;min-width:0}
-        .pc-speech-section[hidden]{display:none}
-        .pc-speech-row{display:flex;gap:8px;align-items:center;min-width:0;flex-wrap:wrap}
-        .pc-speech-row > .pc-input{flex:1 1 150px;min-width:0}
-        .pc-speech-label{font-size:11px;font-weight:600;color:var(--pc-text-2)}
-        .pc-speech-meta{font-size:10.5px;line-height:1.5;color:var(--pc-text-3);margin:0}
-        .pc-speech-error{font-size:11px;line-height:1.45;color:var(--pc-danger);margin:0;min-height:0}
-        .pc-speech-error:empty{display:none}
-        .pc-speech-list{list-style:none;margin:0;padding:0;display:grid;gap:6px;max-height:220px;overflow-y:auto;scrollbar-width:thin}
-        .pc-speech-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:7px;min-width:0;flex-wrap:wrap}
-        .pc-speech-edit-options{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:1 1 100%;min-width:0}
-        .pc-speech-inline-range{width:110px;flex:0 1 110px;min-width:60px}
-        .pc-speech-inline-number{width:64px;flex:0 0 64px;text-align:right}
-        .pc-speech-pill-row[hidden]{display:none}
-        .pc-speech-item-text{font-size:11.5px;color:var(--pc-text);overflow-wrap:anywhere;min-width:0;flex:1 1 auto}
-        .pc-speech-item-actions{display:flex;gap:5px;flex:0 0 auto}
-        .pc-speech-item > .pc-input{flex:1 1 90px;min-width:0;width:auto}
-        .pc-speech-count{font-size:10px;color:var(--pc-text-3);font-weight:600}
-        .pc-speech-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-        .pc-speech-savebar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:9px 11px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px}
+        .pc-speech{display:grid;gap:12px;min-width:0}
+        .pc-speech [hidden]{display:none!important}
+        .pc-speech .pc-control-state{margin:0;min-height:18px;font-size:12px;line-height:1.5;color:var(--pc-text-2)}
+        .pc-speech .pc-empty{padding:16px 12px;border:1px solid var(--pc-border-soft);border-radius:var(--pc-radius-sm);background:var(--pc-well-bg);color:var(--pc-text-3);font-size:12px;line-height:1.5;text-align:center;box-shadow:var(--pc-shadow-inset)}
+        .pc-speech-nav{display:flex;gap:4px;min-width:0;padding:4px;overflow-x:auto;overflow-y:hidden;border:1px solid var(--pc-border-soft);border-radius:var(--pc-radius-md);background:var(--pc-well-bg);box-shadow:var(--pc-shadow-inset);scrollbar-width:none}
+        .pc-speech-nav::-webkit-scrollbar{display:none}
+        .pc-speech-tab{flex:0 0 auto;min-height:32px;padding:0 12px;margin:0;border:1px solid transparent;border-radius:var(--pc-radius-sm);background:transparent;color:var(--pc-text-2);font:600 12px/1 var(--pc-font);cursor:pointer;white-space:nowrap;transition:color var(--pc-ease),border-color var(--pc-ease),background var(--pc-ease),box-shadow var(--pc-ease)}
+        .pc-speech-tab:hover{color:var(--pc-text);background:rgba(var(--pc-soft-rgb),.05)}
+        .pc-speech-tab.active{color:var(--pc-accent-soft);border-color:var(--pc-border-accent);background:linear-gradient(180deg,rgba(var(--pc-accent-rgb),.22),rgba(var(--pc-accent-rgb),.09));box-shadow:inset 0 1px 0 var(--pc-highlight-strong),inset 0 -2px 0 var(--pc-accent)}
+        .pc-speech-tab.active:hover{color:var(--pc-accent-soft);background:linear-gradient(180deg,rgba(var(--pc-accent-rgb),.28),rgba(var(--pc-accent-rgb),.13))}
+        .pc-speech-tab:active{background:rgba(var(--pc-soft-rgb),.08)}
+        .pc-speech-tab.active:active{background:linear-gradient(180deg,rgba(var(--pc-accent-rgb),.30),rgba(var(--pc-accent-rgb),.15))}
+        .pc-speech-tab:focus-visible{outline:none;box-shadow:var(--pc-ring);border-radius:var(--pc-radius-sm)}
+        .pc-speech-savebar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--pc-border);border-left:3px solid var(--pc-border-strong);border-radius:var(--pc-radius-sm);background:linear-gradient(180deg,var(--pc-surface-2),var(--pc-surface-1));box-shadow:inset 0 1px 0 var(--pc-highlight),var(--pc-shadow-card)}
         .pc-speech-savebar .pc-button{flex:0 0 auto}
-        .pc-speech-save-status{font-size:11px;line-height:1.45;color:var(--pc-text-2);margin:0;min-width:0;flex:1 1 auto;overflow-wrap:anywhere}
+        .pc-speech-save-status{font-size:12px;line-height:1.45;color:var(--pc-text-2);margin:0;min-width:0;flex:1 1 180px;overflow-wrap:anywhere}
         .pc-speech-save-status.dirty{color:var(--pc-warning)}
         .pc-speech-save-status.ok{color:var(--pc-success)}
-        .pc-speech-limit{display:grid;gap:7px;padding:10px 11px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px;min-width:0}
+        .pc-speech-section-wrap{min-width:0}
+        .pc-speech-card{display:grid;gap:12px;min-width:0}
+        .pc-speech-section{display:grid;gap:12px;min-width:0}
+        .pc-speech-section[hidden]{display:none}
+        .pc-speech-head{display:grid;gap:3px;min-width:0;padding-bottom:2px}
+        .pc-speech-head-row{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;min-width:0;flex-wrap:wrap;padding-bottom:10px;border-bottom:1px solid var(--pc-border-soft)}
+        .pc-speech-help{font-size:11.5px;line-height:1.5;color:var(--pc-text-3);margin:0}
+        .pc-speech-enable{display:inline-flex;align-items:center;gap:8px;flex:0 0 auto;min-height:30px;padding:4px 9px;border:1px solid var(--pc-border);border-radius:var(--pc-radius-pill);background:var(--pc-card-bg-quiet);font-size:11.5px;font-weight:600;color:var(--pc-text-2);cursor:pointer;white-space:nowrap;box-shadow:inset 0 1px 0 var(--pc-highlight);transition:background var(--pc-ease),border-color var(--pc-ease),color var(--pc-ease),box-shadow var(--pc-ease)}
+        .pc-speech-enable:hover{color:var(--pc-text);border-color:var(--pc-border-strong);background:var(--pc-surface-2)}
+        .pc-speech-enable:has(input:checked){border-color:var(--pc-border-accent);background:linear-gradient(180deg,rgba(var(--pc-accent-rgb),.20),rgba(var(--pc-accent-rgb),.08));color:var(--pc-accent-soft);box-shadow:inset 0 1px 0 var(--pc-highlight-strong),0 2px 8px -4px rgba(var(--pc-accent-rgb),.45)}
+        .pc-speech-enable:has(input:focus-visible){box-shadow:var(--pc-ring);background:rgba(var(--pc-soft-rgb),.05)}
+        #pc-puppeteer .pc-speech-enable:has(input:focus-visible) .pc-toggle:focus-visible{box-shadow:none}
+        .pc-speech-enable:has(input:disabled){color:var(--pc-text-disabled);cursor:not-allowed;border-color:var(--pc-border);background:var(--pc-surface-1);box-shadow:none}
+        .pc-speech-enable:has(input:disabled):hover{color:var(--pc-text-disabled);background:var(--pc-surface-1)}
+        .pc-speech-row{display:flex;gap:8px;align-items:center;min-width:0;flex-wrap:wrap}
+        .pc-speech-addrow > .pc-input{flex:1 1 180px;min-width:0}
+        .pc-speech-label{font-size:12px;font-weight:600;color:var(--pc-text-2)}
+        .pc-speech-meta{font-size:11.5px;line-height:1.5;color:var(--pc-text-3);margin:0}
+        .pc-speech-error{font-size:11.5px;line-height:1.45;color:var(--pc-danger-soft);margin:0;padding:6px 9px;border:1px solid var(--pc-danger-border);border-radius:var(--pc-radius-sm);background:var(--pc-danger-bg);min-height:0}
+        .pc-speech-error:empty{display:none}
+        .pc-speech-listhead{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
+        .pc-speech-list{list-style:none;margin:0;padding:4px;display:grid;gap:2px;max-height:250px;overflow-y:auto;overflow-x:hidden;border:1px solid var(--pc-border-soft);border-radius:var(--pc-radius-sm);background:var(--pc-well-bg);box-shadow:var(--pc-shadow-inset)}
+        .pc-speech-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 8px;border:0;border-bottom:1px solid var(--pc-border-soft);border-radius:var(--pc-radius-sm);min-width:0;flex-wrap:wrap;transition:background var(--pc-ease)}
+        .pc-speech-item:last-child{border-bottom:0}
+        .pc-speech-item:hover{background:rgba(var(--pc-soft-rgb),.045)}
+        .pc-speech-item-text{font-size:12.5px;font-weight:500;color:var(--pc-text);overflow-wrap:anywhere;min-width:0;flex:1 1 160px;line-height:1.45}
+        .pc-speech-item-actions{display:flex;gap:6px;flex:0 0 auto}
+        .pc-speech-item > .pc-input{flex:1 1 110px;min-width:0;width:auto;background:var(--pc-well-bg);box-shadow:var(--pc-shadow-inset)}
+        .pc-speech-edit-options{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:1 1 100%;min-width:0;padding:8px;border:1px solid var(--pc-border-soft);border-radius:var(--pc-radius-sm);background:var(--pc-surface-1)}
+        .pc-speech-edit-options > .pc-input{flex:1 1 120px;width:auto;min-width:0}
+        .pc-speech-pill-row{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+        .pc-speech-pill-row[hidden]{display:none}
+        .pc-speech .pc-speech-inline-range{width:clamp(90px,22vw,160px);flex:0 1 160px;min-width:70px}
+        .pc-speech .pc-speech-inline-number{width:72px;flex:0 0 72px;text-align:right;background:var(--pc-well-bg);box-shadow:var(--pc-shadow-inset)}
+        .pc-speech-modebar{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;padding:10px 12px;background:var(--pc-well-bg);border:1px solid var(--pc-border);border-left:3px solid var(--pc-border-strong);border-radius:var(--pc-radius-sm);min-width:0;box-shadow:var(--pc-shadow-inset)}
+        .pc-speech .pc-speech-mode-select{width:auto;min-width:140px;flex:0 1 auto}
+        .pc-speech-count{display:inline-flex;align-items:center;min-height:22px;padding:0 8px;border:1px solid var(--pc-border-soft);border-radius:var(--pc-radius-pill);background:var(--pc-surface-2);font-size:11px;color:var(--pc-text-2);font-weight:600;font-variant-numeric:tabular-nums}
+        .pc-speech-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+        .pc-speech-tool{display:grid;gap:9px;padding:12px;border:1px solid var(--pc-border-soft);border-radius:var(--pc-radius-sm);background:var(--pc-well-bg);box-shadow:var(--pc-shadow-inset);min-width:0}
+        .pc-speech-tool .pc-button{justify-self:start}
+        .pc-speech-limit{display:grid;gap:8px;padding:11px 12px;border:1px solid var(--pc-border);border-radius:var(--pc-radius-sm);background:linear-gradient(180deg,var(--pc-surface-2),var(--pc-surface-1));box-shadow:inset 0 1px 0 var(--pc-highlight);min-width:0}
         .pc-speech-limit-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
-        .pc-speech-limit-title{font-size:12px;font-weight:700;color:var(--pc-text)}
+        .pc-speech-limit-title{font-size:12.5px;font-weight:600;color:var(--pc-text);line-height:1.35}
         .pc-speech-limit-body{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-        .pc-speech-limit-body .pc-input{width:96px;flex:0 0 auto}
-        .pc-speech-preview{min-height:38px;padding:8px 10px;background:var(--pc-bg-sidebar);border:1px solid var(--pc-border);border-radius:7px;color:var(--pc-text);font-size:11.5px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
-        .pc-speech-result{padding:8px 10px;border-radius:7px;border:1px solid var(--pc-border);background:var(--pc-surface-2);font-size:11px;line-height:1.5;color:var(--pc-text-2);overflow-wrap:anywhere}
-        .pc-speech-result.bad{border-color:var(--pc-danger);color:var(--pc-danger)}
-        .pc-speech-result.good{border-color:var(--pc-success);color:var(--pc-success)}
-        .pc-speech-counter{font-size:10px;color:var(--pc-text-3);font-variant-numeric:tabular-nums;margin-left:auto}
-        .pc-speech-pill-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-        @media(max-width:420px){
-          .pc-speech-item{flex-direction:column;align-items:stretch}
-          .pc-speech-item-actions{justify-content:flex-end}
-          .pc-speech-savebar{align-items:stretch}
-          .pc-speech-savebar .pc-button{width:100%}
+        .pc-speech .pc-speech-limit-input{width:96px;flex:0 0 96px;text-align:right;font-weight:600;font-variant-numeric:tabular-nums;background:var(--pc-well-bg);box-shadow:var(--pc-shadow-inset)}
+        #pc-puppeteer .pc-speech .pc-speech-limit-input:disabled{opacity:1;color:var(--pc-text-disabled);-webkit-text-fill-color:var(--pc-text-disabled);background:var(--pc-surface-1);border-color:var(--pc-border);box-shadow:none;cursor:not-allowed}
+        .pc-speech-preview{min-height:46px;padding:11px 13px;background:linear-gradient(180deg,var(--pc-well),var(--pc-surface-1));border:1px solid var(--pc-border);border-left:3px solid var(--pc-accent);border-radius:var(--pc-radius-sm);box-shadow:inset 0 1px 0 var(--pc-highlight);color:var(--pc-text);font-size:12.5px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+        .pc-speech-preview-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+        .pc-speech-preview-label{font-size:11px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--pc-text-3)}
+        .pc-speech-result{padding:11px 13px;border-radius:var(--pc-radius-sm);border:1px solid var(--pc-border);border-left:3px solid var(--pc-border-strong);background:var(--pc-well-bg);box-shadow:var(--pc-shadow-inset);font-size:12px;line-height:1.5;color:var(--pc-text-2);overflow-wrap:anywhere}
+        .pc-speech-result.bad{border-color:var(--pc-danger-border);border-left-color:var(--pc-danger);background:var(--pc-danger-bg);color:var(--pc-text);box-shadow:inset 3px 0 0 var(--pc-danger)}
+        .pc-speech-result.good{border-color:var(--pc-success-border);border-left-color:var(--pc-success);background:var(--pc-success-bg);color:var(--pc-text);box-shadow:inset 3px 0 0 var(--pc-success)}
+        .pc-speech-counter{font-size:11px;color:var(--pc-text-3);font-variant-numeric:tabular-nums}
+        .pc-speech-details{margin-top:2px;padding:0 10px;border:1px solid var(--pc-border-soft);border-radius:var(--pc-radius-sm);background:var(--pc-well-bg);box-shadow:var(--pc-shadow-inset)}
+        .pc-speech-details summary{cursor:pointer;font-size:11.5px;font-weight:600;color:var(--pc-text-2);list-style:none;display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:34px;padding:2px;margin:0;border-radius:var(--pc-radius-sm);transition:background var(--pc-ease),color var(--pc-ease)}
+        .pc-speech-details summary::-webkit-details-marker{display:none}
+        .pc-speech-details summary::after{content:"+";display:grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--pc-surface-2);border:1px solid var(--pc-border-soft);color:var(--pc-text-3);font-size:13px;line-height:1;font-weight:600}
+        .pc-speech-details[open] summary::after{content:"−";color:var(--pc-accent-soft);border-color:var(--pc-border-accent);background:var(--pc-accent-tint)}
+        .pc-speech-details summary:hover{color:var(--pc-text)}
+        .pc-speech-details summary:active{color:var(--pc-accent-soft)}
+        .pc-speech-details summary:focus-visible{outline:none;box-shadow:var(--pc-ring)}
+        .pc-speech-details p{margin:0;padding:8px 2px 10px;border-top:1px solid var(--pc-border-soft);font-size:11.5px;line-height:1.5;color:var(--pc-text-2)}
+        .pc-speech-shout-body{display:grid;gap:9px;padding:10px 0 0;border-top:1px solid var(--pc-border-soft);min-width:0}
+        .pc-speech-range-row{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap;min-width:0}
+        .pc-speech-range-row .pc-range{flex:1 1 140px;width:auto;min-width:100px}
+        .pc-speech-range-value{font-size:12px;font-weight:600;flex:0 0 auto;font-variant-numeric:tabular-nums}
+        @media(max-width:560px){
+          .pc-speech-nav{flex-wrap:wrap;overflow-x:visible}
+          .pc-speech-tab{padding:0 10px}
         }
+        @media(max-width:480px){
+          .pc-speech-savebar{align-items:stretch;border-left-width:1px}
+          .pc-speech-savebar .pc-button{width:100%}
+          .pc-speech-item{align-items:flex-start}
+          .pc-speech-item-actions{width:100%;justify-content:flex-end}
+          .pc-speech-tool .pc-button{justify-self:stretch}
+          .pc-speech .pc-speech-mode-select{flex:1 1 100%;width:100%}
+        }
+        @media(prefers-reduced-motion:reduce){.pc-speech-tab,.pc-speech-enable,.pc-speech-item,.pc-speech-details summary{transition:none}}
       `;
 
       const shell = make("div", "pc-feature pc-speech");
       const target = make("div", "pc-control-target", "No Puppet selected.");
 
-      const nav = make("div", "pc-speech-nav");
-      nav.setAttribute("role", "tablist");
       const tabs = [
         ["blocked", "Blocked Words"],
         ["replacements", "Word Replacement"],
@@ -149,11 +196,16 @@
         ["shouting", "Shouting"],
         ["forced", "Forced Speech"]
       ];
+      const nav = make("div", "pc-speech-nav");
+      nav.setAttribute("role", "tablist");
+      nav.setAttribute("aria-label", "Speech Controls sections");
       const tabButtons = new Map();
       for (const [id, label] of tabs) {
         const button = make("button", "pc-speech-tab", label);
         button.type = "button";
+        button.id = "pc-speech-tab-" + id;
         button.setAttribute("role", "tab");
+        button.setAttribute("aria-controls", "pc-speech-section-" + id);
         button.dataset.section = id;
         button.addEventListener("click", () => {
           activeSection = id;
@@ -162,6 +214,20 @@
         tabButtons.set(id, button);
         nav.appendChild(button);
       }
+      nav.addEventListener("keydown", event => {
+        const ids = tabs.map(item => item[0]);
+        const index = ids.indexOf(activeSection);
+        let next = -1;
+        if (event.key === "ArrowRight") next = (index + 1) % ids.length;
+        else if (event.key === "ArrowLeft") next = (index - 1 + ids.length) % ids.length;
+        else if (event.key === "Home") next = 0;
+        else if (event.key === "End") next = ids.length - 1;
+        if (next < 0) return;
+        event.preventDefault();
+        activeSection = ids[next];
+        refreshSections();
+        tabButtons.get(activeSection).focus();
+      });
 
       const saveStatus = make("p", "pc-speech-save-status", "Choose a Puppet to configure Speech Controls.");
       saveStatus.setAttribute("aria-live", "polite");
@@ -174,57 +240,61 @@
 
       // ---- Blocked Words ---------------------------------------------------
       const blockedSection = make("section", "pc-feature-card pc-speech-card pc-speech-section");
-      blockedSection.append(
-        make("div", "pc-feature-kicker", "Speech filter"),
+      const blockedHead = make("div", "pc-speech-head");
+      blockedHead.append(
         make("h2", "pc-feature-title", "Blocked Words"),
-        make("p", "pc-feature-desc", "Messages containing these words or phrases are blocked before sending. Matching ignores case, spacing, punctuation and hyphen separators, repeated letters and small evasions. Whole words are matched, so blocking \"ass\" does not block \"class\".")
+        make("p", "pc-feature-desc", "Block messages containing these words or phrases."),
+        make("p", "pc-speech-help", "Whole words and phrases only. Matching ignores case, spacing and punctuation.")
       );
-      const blockedInputRow = make("div", "pc-speech-row");
+      const blockedInputRow = make("div", "pc-speech-row pc-speech-addrow");
       const blockedInput = make("input", "pc-input");
       blockedInput.type = "text";
       blockedInput.placeholder = "Add a blocked word or phrase";
       blockedInput.setAttribute("aria-label", "New blocked word or phrase");
       blockedInput.maxLength = RULES.LIMITS.MAX_ENTRY_CHARS;
-      const blockedAdd = make("button", "pc-button pc-button--primary pc-button--compact", "Add");
+      const blockedAdd = make("button", "pc-button pc-button--primary", "Add");
       blockedAdd.type = "button";
       blockedInputRow.append(blockedInput, blockedAdd);
       const blockedError = make("p", "pc-speech-error", "");
       const blockedCount = make("span", "pc-speech-count", "0 / " + RULES.LIMITS.MAX_BLOCKED_WORDS);
-      const blockedHead = make("div", "pc-speech-row");
-      blockedHead.append(make("span", "pc-speech-label", "Blocked entries"), blockedCount);
+      const blockedListHead = make("div", "pc-speech-listhead");
+      blockedListHead.append(make("span", "pc-speech-label", "Blocked entries"), blockedCount);
       const blockedList = make("ul", "pc-speech-list");
-      const blockedEmpty = make("div", "pc-empty", "No blocked words yet. Add a word or phrase above.");
-      blockedSection.append(blockedInputRow, blockedError, blockedHead, blockedList, blockedEmpty);
+      const blockedEmpty = make("div", "pc-empty", "No blocked words yet.");
+      blockedSection.append(blockedHead, blockedInputRow, blockedError, blockedListHead, blockedList, blockedEmpty);
 
-      const blockedTest = make("div", "pc-speech-limit");
-      blockedTest.append(make("span", "pc-speech-label", "Test a message against this list"));
+      const blockedTest = make("div", "pc-speech-tool");
+      blockedTest.append(make("span", "pc-speech-label", "Test a message"));
       const blockedTestInput = make("textarea", "pc-textarea");
       blockedTestInput.rows = 2;
       blockedTestInput.placeholder = "Type a message to check whether it would be blocked";
+      blockedTestInput.setAttribute("aria-label", "Message to test against blocked words");
       const blockedTestButton = make("button", "pc-button pc-button--compact", "Check message");
       blockedTestButton.type = "button";
       const blockedTestResult = make("div", "pc-speech-result", "Results appear here.");
+      blockedTestResult.setAttribute("aria-live", "polite");
       blockedTest.append(blockedTestInput, blockedTestButton, blockedTestResult);
       blockedSection.append(blockedTest);
 
       // ---- Word Replacement ------------------------------------------------
       const replacementSection = make("section", "pc-feature-card pc-speech-card pc-speech-section");
-      replacementSection.append(
-        make("div", "pc-feature-kicker", "Speech transform"),
+      const replacementHead = make("div", "pc-speech-head");
+      replacementHead.append(
         make("h2", "pc-feature-title", "Word Replacement"),
-        make("p", "pc-feature-desc", "Automatically replace words before the message is sent. Use the format word:replacementword. Longer matches win, replacements never run recursively, and the transformed message is checked against Blocked Words and every limit.")
+        make("p", "pc-feature-desc", "Replace words before sending. Use the format word:replacementword."),
+        make("p", "pc-speech-help", "Longest match wins. Replacements do not run twice.")
       );
-      const replaceInputRow = make("div", "pc-speech-row");
+      const replaceInputRow = make("div", "pc-speech-row pc-speech-addrow");
       const replaceInput = make("input", "pc-input");
       replaceInput.type = "text";
       replaceInput.placeholder = "word:replacementword";
       replaceInput.setAttribute("aria-label", "New word replacement in word:replacementword format");
       replaceInput.maxLength = RULES.LIMITS.MAX_ENTRY_CHARS * 2 + 8;
-      const replaceAdd = make("button", "pc-button pc-button--primary pc-button--compact", "Add");
+      const replaceAdd = make("button", "pc-button pc-button--primary", "Add");
       replaceAdd.type = "button";
       replaceInputRow.append(replaceInput, replaceAdd);
-      const replaceOptions = make("div", "pc-speech-limit-body");
-      const replaceModeSelect = make("select", "pc-input");
+      const replaceOptions = make("div", "pc-speech-modebar");
+      const replaceModeSelect = make("select", "pc-select pc-speech-mode-select");
       replaceModeSelect.setAttribute("aria-label", "Replacement mode");
       for (const [value, label] of [["chance", "Chance"], ["every", "Every Nth occurrence"]]) {
         const option = make("option", "", label);
@@ -272,30 +342,33 @@
       }
       const replaceError = make("p", "pc-speech-error", "");
       const replaceCount = make("span", "pc-speech-count", "0 / " + RULES.LIMITS.MAX_REPLACEMENTS);
-      const replaceHead = make("div", "pc-speech-row");
+      const replaceHead = make("div", "pc-speech-listhead");
       replaceHead.append(make("span", "pc-speech-label", "Saved replacements"), replaceCount);
       const replaceList = make("ul", "pc-speech-list");
       const replaceEmpty = make("div", "pc-empty", "No replacements yet. Add an entry using word:replacementword.");
-      replacementSection.append(replaceInputRow, replaceOptions, replaceError, replaceHead, replaceList, replaceEmpty);
+      replacementSection.append(replacementHead, replaceInputRow, replaceOptions, replaceError, replaceHead, replaceList, replaceEmpty);
 
-      const replaceTest = make("div", "pc-speech-limit");
+      const replaceTest = make("div", "pc-speech-tool");
       replaceTest.append(make("span", "pc-speech-label", "Preview a message"));
       const replaceTestInput = make("textarea", "pc-textarea");
       replaceTestInput.rows = 2;
       replaceTestInput.placeholder = "Type a message to preview replacements and rule checks";
+      replaceTestInput.setAttribute("aria-label", "Message to preview against Speech Controls");
       const replaceTestButton = make("button", "pc-button pc-button--compact", "Preview message");
       replaceTestButton.type = "button";
       const replaceTestResult = make("div", "pc-speech-result", "The transformed message and rule checks appear here.");
+      replaceTestResult.setAttribute("aria-live", "polite");
       replaceTest.append(replaceTestInput, replaceTestButton, replaceTestResult);
       replacementSection.append(replaceTest);
 
       // ---- Message Limits --------------------------------------------------
       const limitsSection = make("section", "pc-feature-card pc-speech-card pc-speech-section");
-      limitsSection.append(
-        make("div", "pc-feature-kicker", "Message size"),
+      const limitsHead = make("div", "pc-speech-head");
+      limitsHead.append(
         make("h2", "pc-feature-title", "Message Limits"),
-        make("p", "pc-feature-desc", "Block messages that are too long, too short, or that contain a word over the character limit. Word count splits on whitespace; a token counts as a word when it contains a letter or number. Hyphenated expressions count as one word; hyphen-separated parts are checked separately for the character limit. Surrounding punctuation and symbols are ignored, and emoji/graphemes count as one visible character.")
+        make("p", "pc-feature-desc", "Block messages that break these size limits.")
       );
+      limitsSection.append(limitsHead);
       const limits = {};
       function limitCard(key, title, description, min, max) {
         const card = make("div", "pc-speech-limit");
@@ -306,7 +379,7 @@
         toggle.setAttribute("aria-label", title);
         head.append(titleEl, toggle);
         const body = make("div", "pc-speech-limit-body");
-        const input = make("input", "pc-input");
+        const input = make("input", "pc-input pc-speech-limit-input");
         input.type = "number";
         input.min = String(min);
         input.max = String(max);
@@ -328,36 +401,42 @@
         limits[key] = { toggle, input };
         limitsSection.append(card);
       }
-      limitCard("maxWords", "Maximum words per message", "Blocks messages with more words than this limit.", 1, RULES.LIMITS.MAX_WORDS_MAX);
-      limitCard("minWords", "Minimum words per message", "Blocks messages with fewer words than this limit.", 0, RULES.LIMITS.MAX_WORDS_MAX);
-      limitCard("maxCharsPerWord", "Maximum characters per word", "Blocks messages containing any single word longer than this limit.", 1, RULES.LIMITS.MAX_CHARS_PER_WORD_MAX);
+      limitCard("maxWords", "Maximum words per message", "Blocks messages with more words than this.", 1, RULES.LIMITS.MAX_WORDS_MAX);
+      limitCard("minWords", "Minimum words per message", "Blocks messages with fewer words than this.", 0, RULES.LIMITS.MAX_WORDS_MAX);
+      limitCard("maxCharsPerWord", "Maximum characters per word", "Blocks messages with a word longer than this.", 1, RULES.LIMITS.MAX_CHARS_PER_WORD_MAX);
       const limitsError = make("p", "pc-speech-error", "");
-      limitsSection.append(limitsError);
+      const countingDetails = make("details", "pc-speech-details");
+      countingDetails.append(
+        make("summary", "", "How words are counted"),
+        make("p", "", "Words are split on whitespace and must contain a letter or number. Hyphenated expressions count as one word; their parts are checked separately for the character limit. Surrounding punctuation is ignored, and emoji count as one visible character.")
+      );
+      limitsSection.append(limitsError, countingDetails);
 
       // ---- Shouting --------------------------------------------------------
       const shoutingSection = make("section", "pc-feature-card pc-speech-card pc-speech-section");
-      shoutingSection.append(
-        make("div", "pc-feature-kicker", "Tone"),
+      const shoutingHeadRow = make("div", "pc-speech-head-row");
+      const shoutingHead = make("div", "pc-speech-head");
+      shoutingHead.append(
         make("h2", "pc-feature-title", "Forbid Shouting"),
-        make("p", "pc-feature-desc", "Blocks messages where too much of the text is uppercase. Punctuation and numbers are ignored, and short all-capital acronyms such as UK, ID or OK are not counted as shouting.")
+        make("p", "pc-feature-desc", "Block messages with too many uppercase letters.")
       );
-      const shoutingCard = make("div", "pc-speech-limit");
-      const shoutingHead = make("div", "pc-speech-limit-head");
-      shoutingHead.append(make("span", "pc-speech-limit-title", "Forbid Shouting"));
+      const shoutingSwitch = make("label", "pc-speech-enable");
       const shoutingToggle = make("input", "pc-toggle");
       shoutingToggle.type = "checkbox";
       shoutingToggle.setAttribute("aria-label", "Forbid Shouting");
-      shoutingHead.appendChild(shoutingToggle);
-      const shoutingBody = make("div", "pc-speech-limit-body");
+      shoutingSwitch.append(make("span", "", "Enabled"), shoutingToggle);
+      shoutingHeadRow.append(shoutingHead, shoutingSwitch);
+      const shoutingCard = make("div", "pc-speech-shout-body");
+      const shoutingBody = make("div", "pc-speech-range-row");
       const shoutingRange = make("input", "pc-range");
       shoutingRange.type = "range";
       shoutingRange.min = String(RULES.LIMITS.SHOUTING_THRESHOLD_MIN);
       shoutingRange.max = String(RULES.LIMITS.SHOUTING_THRESHOLD_MAX);
       shoutingRange.step = "5";
       shoutingRange.setAttribute("aria-label", "Shouting sensitivity threshold");
-      const shoutingValue = make("span", "pc-control-value", "60%");
+      const shoutingValue = make("span", "pc-control-value pc-speech-range-value", "60%");
       shoutingBody.append(make("span", "pc-speech-label", "Uppercase threshold"), shoutingRange, shoutingValue);
-      shoutingCard.append(shoutingHead, shoutingBody, make("p", "pc-speech-meta", "A message is treated as shouting when the share of uppercase letters reaches this threshold (and it has at least three uppercase letters). Lower values are stricter."));
+      shoutingCard.append(shoutingBody, make("p", "pc-speech-meta", "Flags a message when uppercase letters reach this share (at least three). Lower values are stricter; short acronyms like UK, ID or OK do not count."));
       shoutingToggle.addEventListener("change", () => {
         config.shouting.enabled = shoutingToggle.checked === true;
         shoutingRange.disabled = !config.shouting.enabled;
@@ -368,14 +447,15 @@
         shoutingValue.textContent = config.shouting.threshold + "%";
         markChanged();
       });
-      shoutingSection.append(shoutingCard);
+      shoutingSection.append(shoutingHeadRow, shoutingCard);
 
       // ---- Forced Speech ---------------------------------------------------
       const forcedSection = make("section", "pc-feature-card pc-speech-card pc-speech-section");
-      forcedSection.append(
-        make("div", "pc-feature-kicker", "Puppeteer message"),
+      const forcedHead = make("div", "pc-speech-head");
+      forcedHead.append(
         make("h2", "pc-feature-title", "Forced Speech"),
-        make("p", "pc-feature-desc", "Write a message and send it as ordinary room chat from your Puppet's character. Only plain room chat is supported; commands, emotes, whispers and OOC syntax are rejected. Blocked Words, replacements, shouting and message limits apply to the final text.")
+        make("p", "pc-feature-desc", "Send a message as your Puppet in room chat."),
+        make("p", "pc-speech-help", "Plain room chat only; commands, emotes, whispers and OOC are rejected. Speech Controls still apply.")
       );
       const forcedPillRow = make("div", "pc-speech-pill-row");
       const forcedConnectionPill = make("span", "pc-pill pc-pill--muted", "No Puppet selected");
@@ -385,17 +465,19 @@
       forcedInput.rows = 3;
       forcedInput.placeholder = "Message for your Puppet to say in room chat";
       forcedInput.setAttribute("aria-label", "Forced Speech message");
+      const forcedPreviewHead = make("div", "pc-speech-preview-head");
       const forcedCounter = make("span", "pc-speech-counter", "0 / " + chatLimit());
+      forcedPreviewHead.append(make("span", "pc-speech-preview-label", "Preview"), forcedCounter);
       const forcedPreview = make("div", "pc-speech-preview", "Preview appears here.");
       const forcedActions = make("div", "pc-speech-actions");
       const forcedSend = make("button", "pc-button pc-button--primary", "Send as Puppet");
       forcedSend.type = "button";
-      const forcedClear = make("button", "pc-button", "Clear");
+      const forcedClear = make("button", "pc-button pc-button--ghost", "Clear");
       forcedClear.type = "button";
-      forcedActions.append(forcedSend, forcedClear, forcedCounter);
-      const forcedStatus = make("p", "pc-feature-status", "Choose a verified Puppet tether to use Forced Speech.");
+      forcedActions.append(forcedSend, forcedClear);
+      const forcedStatus = make("p", "pc-feature-status pc-control-state", "Choose a verified Puppet tether to use Forced Speech.");
       forcedStatus.setAttribute("aria-live", "polite");
-      forcedSection.append(forcedPillRow, forcedInput, forcedPreview, forcedActions, forcedStatus);
+      forcedSection.append(forcedHead, forcedPillRow, forcedInput, forcedPreviewHead, forcedPreview, forcedActions, forcedStatus);
 
       sectionsHost.append(blockedSection, replacementSection, limitsSection, shoutingSection, forcedSection);
       sectionRefs.set("blocked", blockedSection);
@@ -403,6 +485,11 @@
       sectionRefs.set("limits", limitsSection);
       sectionRefs.set("shouting", shoutingSection);
       sectionRefs.set("forced", forcedSection);
+      for (const [id, node] of sectionRefs) {
+        node.id = "pc-speech-section-" + id;
+        node.setAttribute("role", "tabpanel");
+        node.setAttribute("aria-labelledby", "pc-speech-tab-" + id);
+      }
 
       shell.append(target, nav, saveBar, sectionsHost);
       workspace.append(style, shell);
@@ -425,7 +512,7 @@
         saveStatus.classList.toggle("dirty", dirty && validation.ok && saveState !== "ok");
         saveStatus.classList.toggle("ok", saveState === "ok");
         if (saveState === "sending") {
-          saveStatus.textContent = "Sending Speech Controls to Puppet…";
+          saveStatus.textContent = "Sending to Puppet…";
         } else if (!selectedId) {
           saveStatus.textContent = "Choose a Puppet to configure Speech Controls.";
         } else if (!selectedBonded) {
@@ -439,12 +526,12 @@
         } else if (saveState === "error") {
           // Error text is set by the response handler until the next edit.
         } else if (dirty) {
-          saveStatus.textContent = "Unsaved changes. Press Apply to Puppet.";
+          saveStatus.textContent = "Unsaved changes.";
         } else if (saveState) {
           saveStatus.textContent = saveState;
         } else {
           const info = context.getControlStatus?.("speech-controls", selectedId);
-          if (!info || info.status === "none") saveStatus.textContent = "No saved Speech Controls on this Puppet yet.";
+          if (!info || info.status === "none") saveStatus.textContent = "No saved speech rules yet.";
           else if (info.status === "pending") saveStatus.textContent = "Saved locally — pending delivery to the Puppet.";
           else if (info.status === "failed") saveStatus.textContent = "Last change failed: " + (info.error || "not applied") + ".";
           else saveStatus.textContent = (info.label || "Saved") + " · revision " + info.revision + ".";
@@ -492,6 +579,7 @@
           const on = id === activeSection;
           button.classList.toggle("active", on);
           button.setAttribute("aria-selected", on ? "true" : "false");
+          button.tabIndex = on ? 0 : -1;
         }
       }
 
@@ -581,7 +669,7 @@
             toInput.maxLength = RULES.LIMITS.MAX_ENTRY_CHARS;
             toInput.setAttribute("aria-label", "Replacement destination word");
             const editOptions = make("div", "pc-speech-edit-options");
-            const editMode = make("select", "pc-input");
+            const editMode = make("select", "pc-select pc-speech-mode-select");
             editMode.setAttribute("aria-label", "Edit replacement mode");
             for (const [value, label] of [["chance", "Chance"], ["every", "Every Nth occurrence"]]) {
               const option = make("option", "", label);
@@ -794,7 +882,7 @@
         } else if (!bonded) {
           forcedStatus.textContent = "The Puppet tether is not verified. Forced Speech is disabled.";
         } else {
-          forcedStatus.textContent = "Ready. The Puppet validates the active tether and Speech Controls before sending.";
+          forcedStatus.textContent = "Ready. Tether and your rules are checked before sending.";
         }
       }
 
@@ -803,7 +891,7 @@
         selectedBonded = !!peer?.bonded;
         target.textContent = peer
           ? "Target Puppet: " + (peer.label || peer.id) + " · ID " + peer.id
-          : "No Puppet selected. Choose one on Dashboard or press Open Control in Tethering.";
+          : "No Puppet selected.";
         const saved = peer ? context.getSetting("state", null, peer.id) : null;
         config = saved ? RULES.sanitiseConfig(saved) : RULES.defaultConfig();
         savedSnapshot = JSON.stringify(config);
@@ -1005,47 +1093,95 @@
   const ROOT=window;
   if(!ROOT.PuppetClientControlPanel){console.error("[Puppet Client Luck] Control panel is not loaded.");return;}
   ROOT.PuppetClientControlPanel.registerControl({
-    id:"luck",title:"Luck",description:"Adjust the selected Puppet's outgoing dice-roll weighting.",
+    id:"luck",title:"Luck",description:"Adjust the selected Puppet's dice-roll weighting.",
     keywords:["dice","rolls","random","probability","boost","penalty"],
     mount(context,workspace){
       let enabled=false,luck=0,selectedId=null;
       const make=(tag,cls,value)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(value!==undefined)n.textContent=String(value);return n;};
+      const style=make("style");
+      style.textContent=`
+        .pc-luck{display:grid;gap:12px;min-width:0}
+        .pc-luck-card{gap:12px}
+        .pc-luck-head{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;padding-bottom:10px;border-bottom:1px solid var(--pc-border-soft)}
+        .pc-luck-heading{display:grid;gap:3px;min-width:0}
+        .pc-luck-enable{display:inline-flex;align-items:center;gap:8px;flex:0 0 auto;min-height:30px;padding:4px 9px;border:1px solid var(--pc-border);border-radius:var(--pc-radius-pill);background:var(--pc-card-bg-quiet);font-size:11.5px;font-weight:600;color:var(--pc-text-2);cursor:pointer;white-space:nowrap;box-shadow:inset 0 1px 0 var(--pc-highlight);transition:background var(--pc-ease),border-color var(--pc-ease),color var(--pc-ease),box-shadow var(--pc-ease)}
+        .pc-luck-enable:hover{color:var(--pc-text);border-color:var(--pc-border-strong);background:var(--pc-surface-2)}
+        .pc-luck-enable:has(input:checked){border-color:var(--pc-border-accent);background:linear-gradient(180deg,rgba(var(--pc-accent-rgb),.20),rgba(var(--pc-accent-rgb),.08));color:var(--pc-accent-soft);box-shadow:inset 0 1px 0 var(--pc-highlight-strong),0 2px 8px -4px rgba(var(--pc-accent-rgb),.45)}
+        .pc-luck-enable:has(input:focus-visible){box-shadow:var(--pc-ring);background:rgba(var(--pc-soft-rgb),.05)}
+        #pc-puppeteer .pc-luck-enable:has(input:focus-visible) .pc-toggle:focus-visible{box-shadow:none}
+        .pc-luck-enable.pc-luck-disabled{color:var(--pc-text-disabled);cursor:not-allowed;border-color:var(--pc-border);background:var(--pc-surface-1);box-shadow:none}
+        .pc-luck-enable.pc-luck-disabled:hover{color:var(--pc-text-disabled);background:var(--pc-surface-1)}
+        .pc-luck .pc-luck-field{gap:7px}
+        .pc-luck-field-top{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+        .pc-luck-label{font-size:11px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--pc-text-3)}
+        .pc-luck-value{display:inline-flex;align-items:center;min-height:22px;padding:0 8px;border:1px solid var(--pc-border-soft);border-radius:var(--pc-radius-pill);background:var(--pc-well);font-size:12px;font-weight:700;color:var(--pc-text-2);font-variant-numeric:tabular-nums;box-shadow:var(--pc-shadow-inset)}
+        #pc-puppeteer .pc-luck .pc-luck-input{max-width:190px;font-size:16px;font-weight:700;font-variant-numeric:tabular-nums;background:var(--pc-well-bg);box-shadow:var(--pc-shadow-inset)}
+        #pc-puppeteer .pc-luck .pc-luck-input:hover:not(:disabled){border-color:var(--pc-border-accent)}
+        #pc-puppeteer .pc-luck .pc-luck-input:disabled{opacity:1;color:var(--pc-text-disabled);-webkit-text-fill-color:var(--pc-text-disabled);background:var(--pc-surface-1);border-color:var(--pc-border);box-shadow:none;cursor:not-allowed}
+        .pc-luck .pc-control-scale{font-size:11px;gap:8px;color:var(--pc-text-3);font-variant-numeric:tabular-nums}
+        .pc-luck-note{margin:0;font-size:11.5px;line-height:1.5;color:var(--pc-text-3);max-width:62ch}
+        .pc-luck-readout{position:relative;display:grid;gap:5px;padding:14px 16px 14px 18px;overflow:hidden;border:1px solid var(--pc-border-accent);border-radius:var(--pc-radius-md);background:radial-gradient(120% 160% at 0% 0%,rgba(var(--pc-accent-rgb),.15),transparent 58%),linear-gradient(180deg,var(--pc-surface-2),var(--pc-surface-1) 78%);box-shadow:inset 3px 0 0 var(--pc-accent),inset 0 1px 0 var(--pc-highlight-strong),var(--pc-shadow-card);min-width:0}
+        .pc-luck-readout::after{content:"";position:absolute;inset:0 0 auto;height:1px;background:linear-gradient(90deg,transparent,var(--pc-highlight-strong),transparent);pointer-events:none}
+        .pc-luck-readout-top{display:flex;align-items:baseline;justify-content:space-between;gap:10px;min-width:0}
+        .pc-luck-readout-label{font-size:10.5px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;color:var(--pc-accent-muted)}
+        .pc-luck-multiplier-value{font-size:31px;font-weight:700;line-height:1.05;letter-spacing:-.025em;color:var(--pc-accent-soft);font-variant-numeric:tabular-nums;text-shadow:0 2px 10px rgba(0,0,0,.28)}
+        .pc-luck-readout-note{font-size:11.5px;line-height:1.45;color:var(--pc-text-2)}
+        .pc-luck .pc-control-state{margin:0;min-height:18px;padding-left:10px;border-left:2px solid var(--pc-border-soft);font-size:12px;line-height:1.5;color:var(--pc-text-2)}
+        @media(max-width:420px){.pc-luck-head{flex-wrap:wrap}#pc-puppeteer .pc-luck .pc-luck-input{max-width:none}}
+        @media(prefers-reduced-motion:reduce){.pc-luck-enable{transition:none}}
+      `;
+
+      const shell=make("div","pc-feature pc-luck");
+      const target=make("div","pc-control-target","No Puppet selected.");
+
+      const card=make("section","pc-feature-card pc-luck-card");
+      const head=make("div","pc-luck-head");
+      const heading=make("div","pc-luck-heading");
+      heading.append(make("h2","pc-feature-title","Dice weighting"));
       const toggle=make("input","pc-toggle");
       toggle.type="checkbox";
-      const number=make("input","pc-input");
+      toggle.setAttribute("aria-label","Enable luck control");
+      const enableLabel=make("label","pc-luck-enable");
+      enableLabel.append(make("span","","Enabled"),toggle);
+      head.append(heading,enableLabel);
+
+      const valueField=make("div","pc-control-field pc-luck-field");
+      const fieldTop=make("div","pc-luck-field-top");
+      const valueLabel=make("span","pc-control-value pc-luck-value","0");
+      fieldTop.append(make("span","pc-luck-label","Luck value"),valueLabel);
+      const number=make("input","pc-input pc-luck-input");
       number.type="number";number.min="-99";number.max="10000";number.step="1";number.value="0";
-      number.setAttribute("aria-label","Luck setting");
-      const valueLabel=make("span","pc-control-value","0");
-      const multiplier=make("div","pc-control-multiplier");
-      const status=make("p","pc-feature-status pc-control-state","");
-      const target=make("div","pc-control-target","No Puppet selected.");
-      const shell=make("div","pc-feature pc-luck");
-      const card=make("section","pc-feature-card");
-      const head=make("div","pc-feature-head");
-      head.append(
-        make("div","pc-feature-kicker","Dice weighting"),
-        make("h2","pc-feature-title","Luck"),
-        make("p","pc-feature-desc","Adjust the selected Puppet's outgoing dice-roll weighting.")
+      number.setAttribute("aria-label","Luck value");
+      const scale=make("div","pc-control-scale");
+      scale.append(make("span","","-99"),make("span","","0 = Fair"),make("span","","+10,000"));
+      valueField.append(
+        fieldTop,number,scale,
+        make("p","pc-control-note pc-luck-note","Positive values favor higher rolls; negative values favor lower rolls. Zero keeps rolls fair.")
       );
-      const enableLabel=make("label","pc-control-toggle");
-      enableLabel.append(toggle,make("span","","Enable luck control"));
-      const valueField=make("div","pc-control-field");
-      const label=make("label","");label.append("Luck setting · ",valueLabel);
-      valueField.append(label,number);
-      const scale=make("div","pc-control-scale");scale.append(make("span","","-99"),make("span","","0 = Fair"),make("span","","+10,000"));
-      valueField.append(scale);
-      card.append(head,enableLabel,valueField,multiplier,make("p","pc-control-note","Positive values favour higher dice results. Negative values favour lower results. A value of 0 keeps normal fair rolls."),status);
-      shell.append(target,card);
-      workspace.append(shell);
+
+      const multiplier=make("div","pc-luck-readout");
+      const multiplierTop=make("div","pc-luck-readout-top");
+      const multiplierValue=make("span","pc-control-value pc-luck-multiplier-value","1.00×");
+      multiplierTop.append(make("span","pc-luck-readout-label","Effective luck"),multiplierValue);
+      const multiplierNote=make("div","pc-luck-readout-note","Fair dice rolls");
+      multiplier.append(multiplierTop,multiplierNote);
+
+      card.append(head,valueField,multiplier);
+      const status=make("p","pc-feature-status pc-control-state","");
+      status.setAttribute("aria-live","polite");
+      shell.append(target,card,status);
+      workspace.append(style,shell);
 
       function update(){
         toggle.checked=enabled;number.value=String(luck);valueLabel.textContent=luck>0?"+"+luck:String(luck);
         const m=1+luck/100;
-        multiplier.textContent=luck===0?"Effective luck: 1.00× · Fair dice rolls":
-          "Effective luck: "+m.toFixed(2)+"× · "+(m>=1?"best of "+m.toFixed(2)+" dice":"worst of "+(1/m).toFixed(1)+" dice");
+        multiplierValue.textContent=m.toFixed(2)+"×";
+        multiplierNote.textContent=luck===0?"Fair dice rolls":(m>=1?"Best of "+m.toFixed(2)+" dice":"Worst of "+(1/m).toFixed(1)+" dice");
         const peer=context.getSelectedParticipant();
-        target.textContent=peer?"Controlling: "+(peer.label||peer.id)+" · ID "+peer.id:"No Puppet selected. Choose one on Dashboard or press Open Control in Tethering.";
-        toggle.disabled=number.disabled=!peer||!peer.bonded;
+        target.textContent=peer?"Controlling: "+(peer.label||peer.id)+" · ID "+peer.id:"No Puppet selected.";
+        const disabled=!peer||!peer.bonded;
+        toggle.disabled=number.disabled=disabled;
+        enableLabel.classList.toggle("pc-luck-disabled",disabled);
       }
       function normaliseState(value){
         if(!value||typeof value!=="object")return {enabled:false,luck:0};
@@ -1062,7 +1198,7 @@
       }
       function persistedStatus(peer){
         const info=context.getControlStatus?.("luck",peer.id);
-        if(!info||info.status==="none")return "No saved Luck state on this Puppet yet.";
+        if(!info||info.status==="none")return "No saved luck settings yet.";
         if(info.status==="pending")return "Saved locally — pending delivery to the Puppet.";
         if(info.status==="failed")return "Last Luck change failed: "+(info.error||"not applied")+".";
         return info.label+" · revision "+info.revision+".";
@@ -1096,7 +1232,7 @@
         }
       });
       loadFor(context.getSelectedParticipant(),true);
-      return()=>{offSelection?.();offResponse?.();};
+      return()=>{offSelection?.();offResponse?.();style.remove();};
     }
   });
   console.info("[Puppet Client Luck] browser interface control registered.");
@@ -1116,7 +1252,7 @@
   ROOT.PuppetClientControlPanel.registerControl({
     id: "sedate",
     title: "Sedate",
-    description: "Manage movement, interaction and communication restrictions for the selected Puppet.",
+    description: "Restrict escape, tying others and outgoing chat.",
     keywords: [
       "sedate", "restrictions", "remove", "struggle", "escape",
       "tie", "items", "chat", "whisper", "emote", "silence"
@@ -1139,124 +1275,113 @@
         return node;
       };
 
-      const shell = make("div", "pc-feature pc-sedate");
-      const target = make("div", "pc-control-target", "No Puppet selected.");
-      const status = make("p", "pc-feature-status pc-control-state", "Choose a Puppet to configure Sedate.");
-      const feedback = make("div", "pc-sedate-feedback");
-      feedback.append(
-        make("span", "pc-sedate-feedback-label", "Blocked-action feedback"),
-        make("span", "pc-sedate-feedback-message", "(Puppet Client forbids talking sweetie:3) · (Puppet Client forbids escaping sweetie:3) · (Puppet Client forbids tying others sweetie:3)")
-      );
-
-      const controls = {};
-
-      function createSection(title, subtitle, entries, open = true) {
-        const section = make("details", "pc-sedate-section");
-        section.open = open;
-
-        const summary = make("summary", "pc-sedate-section-summary");
-        const heading = make("span", "pc-sedate-section-title", title);
-        const description = make("span", "pc-sedate-section-subtitle", subtitle);
-        summary.append(heading, description);
-        section.appendChild(summary);
-
-        const grid = make("div", "pc-sedate-grid");
-        for (const entry of entries) {
-          const card = make("label", "pc-sedate-card");
-          const copy = make("span", "pc-sedate-card-copy");
-          copy.append(
-            make("span", "pc-sedate-card-title", entry.title),
-            make("span", "pc-sedate-card-description", entry.description)
-          );
-
-          const toggle = make("input", "pc-toggle pc-sedate-toggle");
-          toggle.type = "checkbox";
-          toggle.checked = state[entry.key];
-          toggle.addEventListener("change", () => {
-            state[entry.key] = toggle.checked;
-            update();
-            sendState(context.getSelectedParticipant(), true);
-          });
-
-          controls[entry.key] = toggle;
-
-          const switchWrap = make("span", "pc-sedate-switch");
-          switchWrap.appendChild(toggle);
-          card.append(copy, switchWrap);
-          grid.appendChild(card);
-        }
-
-        section.appendChild(grid);
-        return section;
-      }
-
       const style = make("style");
       style.textContent = `
-        .pc-sedate{display:grid;gap:10px;min-width:0}
-        .pc-sedate-header{display:flex;align-items:center;justify-content:space-between;gap:10px}
-        .pc-sedate-kicker{font-size:9.5px;font-weight:700;letter-spacing:.11em;color:var(--pc-accent);text-transform:uppercase}
-        .pc-sedate-pill{font-size:10px}
-        .pc-sedate-intro{font-size:11px;line-height:1.5;color:var(--pc-text-3);margin:0}
-        .pc-sedate-section{background:var(--pc-surface-1);border:1px solid var(--pc-border);border-radius:var(--pc-radius-md);overflow:hidden;min-width:0}
-        .pc-sedate-section[open]{border-color:var(--pc-border-strong)}
-        .pc-sedate-section-summary{list-style:none;cursor:pointer;display:flex;flex-direction:column;gap:3px;padding:11px 13px;position:relative;background:transparent;transition:background var(--pc-ease)}
-        .pc-sedate-section-summary::-webkit-details-marker{display:none}
-        .pc-sedate-section-summary:hover{background:var(--pc-surface-2)}
-        .pc-sedate-section-summary:focus-visible{outline:none;box-shadow:var(--pc-ring);border-radius:var(--pc-radius-md)}
-        .pc-sedate-section-summary:after{content:"+";position:absolute;right:13px;top:10px;color:var(--pc-text-3);font-size:15px;font-weight:600;line-height:1}
-        .pc-sedate-section[open]>.pc-sedate-section-summary:after{content:"−";color:var(--pc-accent-text)}
-        .pc-sedate-section-title{font-size:12.5px;font-weight:700;color:var(--pc-text);padding-right:24px;line-height:1.3}
-        .pc-sedate-section-subtitle{font-size:10.5px;color:var(--pc-text-3);padding-right:24px;line-height:1.45}
-        .pc-sedate-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:0 11px 11px}
-        .pc-sedate-card{min-width:0;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 11px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px;cursor:pointer;transition:background var(--pc-ease),border-color var(--pc-ease)}
-        .pc-sedate-card:hover{border-color:var(--pc-border-accent);background:var(--pc-surface-hover)}
-        .pc-sedate-card-copy{display:grid;gap:3px;min-width:0}
-        .pc-sedate-card-title{font-size:12px;font-weight:700;color:var(--pc-text);line-height:1.35}
-        .pc-sedate-card-description{font-size:10.5px;line-height:1.45;color:var(--pc-text-3)}
+        .pc-sedate{display:grid;gap:12px;min-width:0}
+        .pc-sedate-card{gap:0}
+        .pc-sedate-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;min-width:0;flex-wrap:wrap;padding-bottom:12px;border-bottom:1px solid var(--pc-border-soft)}
+        .pc-sedate-heading{display:grid;gap:3px;min-width:0}
+        .pc-sedate-pill{flex:0 0 auto;margin-top:1px}
+        .pc-sedate-rows{display:grid;gap:8px;margin-top:14px}
+        .pc-sedate-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 12px;border:1px solid var(--pc-border);border-radius:var(--pc-radius-sm);background:linear-gradient(180deg,var(--pc-surface-2),var(--pc-surface-1));box-shadow:inset 0 1px 0 var(--pc-highlight);cursor:pointer;min-width:0;transition:background var(--pc-ease),border-color var(--pc-ease),box-shadow var(--pc-ease)}
+        .pc-sedate-row:not(:has(.pc-sedate-toggle:disabled)):hover{border-color:var(--pc-border-strong);background:linear-gradient(180deg,var(--pc-surface-3),var(--pc-surface-2));box-shadow:inset 0 1px 0 var(--pc-highlight),var(--pc-shadow-card)}
+        .pc-sedate-row:focus-within{border-color:var(--pc-border-accent);background:var(--pc-accent-tint);box-shadow:var(--pc-ring),inset 3px 0 0 var(--pc-accent)}
+        #pc-puppeteer .pc-sedate-row:focus-within .pc-toggle:focus-visible{box-shadow:none}
+        .pc-sedate-row:has(.pc-sedate-toggle:checked){border-color:var(--pc-border-accent);background:linear-gradient(180deg,rgba(var(--pc-accent-rgb),.18),var(--pc-selected-to));box-shadow:inset 3px 0 0 var(--pc-accent),inset 0 1px 0 var(--pc-highlight-strong),var(--pc-shadow-card)}
+        .pc-sedate-row:has(.pc-sedate-toggle:checked):hover:not(:has(.pc-sedate-toggle:disabled)){border-color:var(--pc-border-accent);background:linear-gradient(180deg,rgba(var(--pc-accent-rgb),.24),var(--pc-selected-to));box-shadow:inset 3px 0 0 var(--pc-accent),inset 0 1px 0 var(--pc-highlight-strong),var(--pc-shadow-raised)}
+        .pc-sedate-row:has(.pc-sedate-toggle:checked) .pc-sedate-row-title{color:var(--pc-accent-soft)}
+        .pc-sedate-row:has(.pc-sedate-toggle:checked) .pc-sedate-row-desc{color:var(--pc-text-2)}
+        .pc-sedate-row:has(.pc-sedate-toggle:disabled){cursor:not-allowed;border-color:var(--pc-border);background:var(--pc-surface-1);box-shadow:none}
+        .pc-sedate-row:has(.pc-sedate-toggle:disabled) .pc-sedate-row-title{color:var(--pc-text-disabled)}
+        .pc-sedate-row:has(.pc-sedate-toggle:disabled) .pc-sedate-row-desc{color:var(--pc-text-disabled)}
+        .pc-sedate-row:has(.pc-sedate-toggle:disabled):hover{background:var(--pc-surface-1);border-color:var(--pc-border);box-shadow:none}
+        .pc-sedate-row-copy{display:grid;gap:2px;min-width:0}
+        .pc-sedate-row-title{font-size:12.5px;font-weight:600;color:var(--pc-text);line-height:1.35;transition:color var(--pc-ease)}
+        .pc-sedate-row-desc{font-size:11.5px;line-height:1.45;color:var(--pc-text-3);overflow-wrap:anywhere}
         .pc-sedate-switch{flex:0 0 auto;display:flex;align-items:center}
-        .pc-sedate-feedback{display:grid;gap:4px;padding:9px 11px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-left:2px solid var(--pc-border-accent);border-radius:8px}
-        .pc-sedate-feedback-label{font-size:9.5px;text-transform:uppercase;letter-spacing:.09em;color:var(--pc-text-3);font-weight:700}
-        .pc-sedate-feedback-message{font-size:11px;color:var(--pc-text);font-weight:600;line-height:1.45}
-        .pc-sedate-note{font-size:10px;color:var(--pc-text-3);line-height:1.55;margin:0}
-        @media(max-width:460px){.pc-sedate-grid{grid-template-columns:1fr}.pc-sedate-card{padding:9px 10px}}
+        .pc-sedate-feedback{margin-top:12px;padding:0 10px;border:1px solid var(--pc-border-soft);border-radius:var(--pc-radius-sm);background:var(--pc-well-bg);box-shadow:var(--pc-shadow-inset);min-width:0}
+        .pc-sedate-feedback[open]{border-color:var(--pc-border);background:linear-gradient(180deg,var(--pc-well),var(--pc-surface-1))}
+        .pc-sedate-feedback-label{cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;font-weight:600;color:var(--pc-text-2);min-height:34px;padding:2px;margin:0;border-radius:var(--pc-radius-sm);transition:background var(--pc-ease),color var(--pc-ease)}
+        .pc-sedate-feedback-label::-webkit-details-marker{display:none}
+        .pc-sedate-feedback-label::after{content:"+";display:grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--pc-surface-2);border:1px solid var(--pc-border-soft);color:var(--pc-text-3);font-size:13px;font-weight:600;line-height:1}
+        .pc-sedate-feedback[open] .pc-sedate-feedback-label::after{content:"−";color:var(--pc-accent-soft);border-color:var(--pc-border-accent);background:var(--pc-accent-tint)}
+        .pc-sedate-feedback-label:hover{color:var(--pc-text)}
+        .pc-sedate-feedback-label:active{color:var(--pc-accent-soft)}
+        .pc-sedate-feedback-label:focus-visible{outline:none;box-shadow:var(--pc-ring)}
+        .pc-sedate-feedback-message{font-size:11.5px;line-height:1.5;color:var(--pc-text-2);margin:0;padding:9px 2px 10px;border-top:1px solid var(--pc-border-soft);overflow-wrap:anywhere}
+        .pc-sedate .pc-control-state{margin:0;min-height:18px;padding-left:10px;border-left:2px solid var(--pc-border-soft);font-size:12px;line-height:1.5;color:var(--pc-text-2)}
+        .pc-sedate-note{font-size:11.5px;line-height:1.5;color:var(--pc-text-3);margin:0;padding:8px 10px;border:1px solid var(--pc-border-soft);border-radius:var(--pc-radius-sm);background:var(--pc-bg-panel-top);max-width:62ch}
+        @media(max-width:420px){.pc-sedate-row{align-items:flex-start}}
+        @media(prefers-reduced-motion:reduce){.pc-sedate-row,.pc-sedate-row-title,.pc-sedate-feedback-label{transition:none}}
       `;
 
-      const header = make("div", "pc-sedate-header");
-      header.append(
-        make("span", "pc-sedate-kicker", "Puppet RESTRICTIONS"),
-        make("span", "pc-pill pc-pill--muted pc-sedate-pill", "Expandable controls")
+      const shell = make("div", "pc-feature pc-sedate");
+      const target = make("div", "pc-control-target", "No Puppet selected.");
+
+      const card = make("section", "pc-feature-card pc-sedate-card");
+      const header = make("div", "pc-sedate-head");
+      const heading = make("div", "pc-sedate-heading");
+      heading.append(
+        make("h2", "pc-feature-title", "Restrictions"),
+        make("p", "pc-feature-desc", "Stop escape attempts, tying others and outgoing messages.")
+      );
+      const activePill = make("span", "pc-pill pc-pill--muted pc-sedate-pill", "None active");
+      header.append(heading, activePill);
+
+      const controls = {};
+      const rows = make("div", "pc-sedate-rows");
+      const entries = [
+        {
+          key: "blockSelfEscape",
+          title: "Block removal & escape",
+          description: "Blocks Remove, Struggle, Dismount and Escape."
+        },
+        {
+          key: "blockTyingOthers",
+          title: "Forbid tying others",
+          description: "Blocks using items on other characters."
+        },
+        {
+          key: "blockCommunication",
+          title: "Block outgoing communication",
+          description: "Blocks public chat, whispers, emotes, OOC, typed commands and outgoing beeps."
+        }
+      ];
+      for (const entry of entries) {
+        const row = make("label", "pc-sedate-row");
+        const copy = make("span", "pc-sedate-row-copy");
+        copy.append(
+          make("span", "pc-sedate-row-title", entry.title),
+          make("span", "pc-sedate-row-desc", entry.description)
+        );
+        const toggle = make("input", "pc-toggle pc-sedate-toggle");
+        toggle.type = "checkbox";
+        toggle.checked = state[entry.key];
+        toggle.setAttribute("aria-label", entry.title);
+        toggle.addEventListener("change", () => {
+          state[entry.key] = toggle.checked;
+          update();
+          sendState(context.getSelectedParticipant(), true);
+        });
+        controls[entry.key] = toggle;
+        const switchWrap = make("span", "pc-sedate-switch");
+        switchWrap.appendChild(toggle);
+        row.append(copy, switchWrap);
+        rows.appendChild(row);
+      }
+
+      const feedback = make("details", "pc-sedate-feedback");
+      feedback.append(
+        make("summary", "pc-sedate-feedback-label", "Blocked-action replies"),
+        make("p", "pc-sedate-feedback-message",
+          "Puppet Client forbids talking sweetie:3 · Puppet Client forbids escaping sweetie:3 · Puppet Client forbids tying others sweetie:3")
       );
 
-      shell.append(
-        header,
-        make("p", "pc-sedate-intro", "Configure restrictions for the selected Puppet. Each category can be expanded or collapsed, and each restriction can be controlled independently."),
-        target,
-        createSection("Movement & escape", "Control the Puppet's ability to remove restraints or escape.", [
-          {
-            key: "blockSelfEscape",
-            title: "Block removal & escape",
-            description: "Prevents Remove, Struggle, Dismount and Escape actions on the Puppet's own character."
-          }
-        ]),
-        createSection("Interactions", "Control item use against other people in the room.", [
-          {
-            key: "blockTyingOthers",
-            title: "Forbid tying others",
-            description: "Prevents the Puppet from using items on other characters."
-          }
-        ]),
-        createSection("Communication", "Restrict outgoing messages across the available chat channels.", [
-          {
-            key: "blockCommunication",
-            title: "Block outgoing communication",
-            description: "Blocks public chat, whispers, emotes, OOC, typed commands and outgoing beeps."
-          }
-        ]),
-        feedback,
-        make("p", "pc-sedate-note", "Changes are applied on the Puppet's client. Puppet Client's private hidden control messages remain available so the browser interface and Puppet can stay connected."),
-        status
-      );
-
+      card.append(header, rows, feedback);
+      const status = make("p", "pc-feature-status pc-control-state", "Choose a Puppet to configure restrictions.");
+      status.setAttribute("aria-live", "polite");
+      const note = make("p", "pc-sedate-note", "Restrictions apply on the Puppet's client. Private control messages stay enabled.");
+      shell.append(target, card, status, note);
       workspace.append(style, shell);
 
       function normalise(value) {
@@ -1272,10 +1397,14 @@
           controls[key].checked = state[key];
         }
 
+        const active = Object.values(state).filter(Boolean).length;
+        activePill.textContent = active === 0 ? "None active" : active + " active";
+        activePill.className = "pc-pill pc-sedate-pill " + (active ? "pc-pill--accent" : "pc-pill--muted");
+
         const peer = context.getSelectedParticipant();
         target.textContent = peer
           ? "Controlling: " + (peer.label || peer.id) + " · ID " + peer.id
-          : "No Puppet selected. Choose one on Dashboard or press Open Control in Tethering.";
+          : "No Puppet selected.";
 
         const disabled = !peer || !peer.bonded;
         for (const toggle of Object.values(controls)) toggle.disabled = disabled;
@@ -1290,7 +1419,7 @@
         const payload = { ...state };
         if (save) context.setSetting("state", payload, peer.id);
 
-        status.textContent = "Sending Sedate settings…";
+        status.textContent = "Sending restriction settings…";
         try {
           context.sendCommand("sedate.set", payload, peer.id);
         } catch (error) {
@@ -1308,7 +1437,7 @@
         if (peer?.bonded) {
           const info = context.getControlStatus?.("sedate", peer.id);
           status.textContent = !info || info.status === "none"
-            ? "No saved Sedate state on this Puppet yet."
+            ? "No saved restriction settings yet."
             : info.status === "pending"
               ? "Saved locally — pending delivery to the Puppet."
               : info.status === "failed"
@@ -1317,7 +1446,7 @@
         } else {
           status.textContent = peer
             ? "The Puppet tether is not verified. Settings will apply when connected."
-            : "Choose a Puppet to configure Sedate.";
+            : "Choose a Puppet to configure restrictions.";
         }
       }
 
@@ -1327,11 +1456,11 @@
             String(message.from) !== String(selectedId)) return;
 
         if (message.status === "ok") {
-          status.textContent = "Sedate restrictions saved and confirmed on Puppet.";
+          status.textContent = "Restrictions saved and confirmed on Puppet."
         } else if (["queued", "pending", "timeout"].includes(message.status)) {
           status.textContent = "Saved locally — pending delivery. Waiting for Puppet confirmation; delivery retries automatically.";
         } else {
-          status.textContent = "Puppet could not apply Sedate settings: " +
+          status.textContent = "Puppet could not apply restrictions: " +
             (message.error?.message || message.status || "unknown error");
         }
       });
@@ -1368,7 +1497,7 @@
   }
   ROOT.PuppetClientControlPanel.registerControl({
     id: "blindness", title: "Blindness",
-    description: "Apply persistent blur and blackout overlays to the Puppet's room and/or chat, with an optional countdown timer.",
+    description: "Blur or black out the Puppet's room or chat, optionally on a timer.",
     keywords: ["blindness", "blur", "blackout", "overlay", "opacity", "obscure", "screen", "timer", "countdown", "timed"],
     mount(context, workspace) {
       const TIMER = ROOT.PuppetClientBlindnessTimer;
@@ -1396,7 +1525,7 @@
       const coverageGroups = {};
       const percentControls = {};
       const timerInputs = [];
-      const previewBase = "https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client/reform/Features/Controls/assets/";
+      const previewBase = "https://raw.githubusercontent.com/AliciaxxBC/Puppet-Client-DEV/main/Features/Controls/assets/";
       const positionLabels = { "top-left": "Top left", "top-center": "Top centre", "top-right": "Top right", "middle-left": "Middle left", "center": "Centre", "middle-right": "Middle right", "bottom-left": "Bottom left", "bottom-center": "Bottom centre", "bottom-right": "Bottom right" };
 
       function refreshPreviews() {
@@ -1413,60 +1542,90 @@
           preview.blur.style.backdropFilter = blurApplies && previewBlurPx > 0 ? "blur(" + previewBlurPx + "px)" : "none";
           preview.blur.style.webkitBackdropFilter = blurApplies && previewBlurPx > 0 ? "blur(" + previewBlurPx + "px)" : "none";
           preview.darken.style.opacity = darkenApplies ? String(state.blackoutOpacity / 100) : "0";
+          preview.card.dataset.active = blurApplies || darkenApplies ? "true" : "false";
         }
       }
 
       const style = el("style");
       style.textContent = `
-        .pc-blindness{display:grid;gap:10px;min-width:0}
-        .lb-card{display:grid;gap:10px;min-width:0}
-        .lb-heading{font-size:11.5px;font-weight:700;color:var(--pc-text)}
-        .lb-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 11px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px;cursor:pointer}
-        .lb-toggle-row .lb-heading{font-size:12px;font-weight:700}
-        .lb-value-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
-        .lb-coverage{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
-        .lb-coverage .pc-button{width:100%}
-        #pc-puppeteer .lb-number{width:78px;flex:0 0 78px;text-align:right}
-        .lb-caption{font-size:10.5px;line-height:1.5;color:var(--pc-text-3);margin:0}
-        .lb-preview-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-        .lb-preview-card{position:relative;min-width:0;aspect-ratio:1.42;overflow:hidden;border:1px solid var(--pc-border-strong);border-radius:8px;background:#0c0b10}
+        .pc-blindness{display:grid;gap:12px;min-width:0}
+        .lb-overlay-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;min-width:0}
+        .lb-card{display:grid;gap:11px;align-content:start;min-width:0;position:relative}
+        .lb-card.pc-feature-card{padding:15px 16px;background:var(--pc-sheen),var(--pc-card-bg);border-color:var(--pc-border);border-radius:var(--pc-radius-md);box-shadow:var(--pc-shadow-card)}
+        .lb-card .pc-feature-title{font-size:14px;font-weight:700;letter-spacing:-.01em} .lb-card:not(.tb-section):not(.lb-preview-section):has(.pc-toggle:checked){border-color:var(--pc-border-accent);background:radial-gradient(120% 150% at 0% 0%,rgba(var(--pc-accent-rgb),.12),transparent 58%),var(--pc-card-bg);box-shadow:var(--pc-shadow-raised),inset 3px 0 0 var(--pc-accent)} .lb-card:not(.tb-section):not(.lb-preview-section):has(.pc-toggle:checked) .pc-feature-title{color:var(--pc-accent-soft)}
+        .lb-heading{font-size:12px;font-weight:600;line-height:1.35;color:var(--pc-text)}
+        .lb-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 2px;background:transparent;border:0;border-top:1px solid var(--pc-border);border-radius:0;box-shadow:none;cursor:pointer;transition:background var(--pc-ease),border-color var(--pc-ease),box-shadow var(--pc-ease)}
+        .lb-toggle-row:hover{background:rgba(var(--pc-soft-rgb),.05);box-shadow:inset 0 0 0 1px rgba(var(--pc-soft-rgb),.04)}
+        .lb-toggle-row:has(input:focus-visible){background:var(--pc-surface-2);border-radius:var(--pc-radius-sm);box-shadow:var(--pc-ring)}
+        .lb-toggle-row:has(input:disabled){cursor:not-allowed}
+        .lb-toggle-row:has(input:disabled):hover{background:transparent;box-shadow:none}
+        .lb-toggle-row > div{min-width:0} .lb-toggle-row:has(input:disabled) .lb-heading,.lb-toggle-row:has(input:disabled) .lb-caption{color:var(--pc-text-disabled)}
+        .lb-toggle-row .lb-heading{font-size:12.5px;font-weight:600}
+        .lb-toggle-row .lb-caption{margin-top:2px}
+        .lb-value-row{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
+        .lb-field-stack{display:grid;gap:6px;min-width:0} .lb-field-stack .lb-heading{font-size:11.5px;font-weight:600;color:var(--pc-text-2);letter-spacing:.01em}
+        .lb-coverage{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;padding:3px;background:var(--pc-well-bg);border:1px solid var(--pc-border);border-radius:var(--pc-radius-sm);box-shadow:var(--pc-shadow-inset)}
+        #pc-puppeteer .lb-coverage .pc-button{width:100%;min-height:30px;padding:0 4px;border-color:transparent;background:transparent;color:var(--pc-text-2);font-size:11.5px;font-weight:600;border-radius:5px;box-shadow:none}
+        #pc-puppeteer .lb-coverage .pc-button:hover:not(:disabled){background:var(--pc-surface-2);border-color:transparent;color:var(--pc-text)}
+        #pc-puppeteer .lb-coverage .pc-button:active:not(:disabled){transform:translateY(1px)}
+        #pc-puppeteer .lb-coverage .pc-button[aria-pressed="true"]{background:var(--pc-selected-bg);border-color:var(--pc-border-accent);color:var(--pc-accent-soft);font-weight:700;box-shadow:inset 0 1px 0 var(--pc-highlight-strong),0 2px 6px rgba(var(--pc-ink-rgb),.3)}
+        #pc-puppeteer .lb-coverage .pc-button[aria-pressed="true"]:hover:not(:disabled){background:linear-gradient(180deg,var(--pc-selected-hover-from),var(--pc-selected-to));border-color:var(--pc-border-accent);color:var(--pc-accent-soft);box-shadow:inset 0 1px 0 var(--pc-highlight-strong),0 2px 6px rgba(var(--pc-ink-rgb),.3)}
+        #pc-puppeteer .lb-number{width:68px;flex:0 0 68px;text-align:right;padding:6px 8px;font-weight:600;color:var(--pc-text);font-variant-numeric:tabular-nums}
+        .lb-caption{font-size:11.5px;line-height:1.5;color:var(--pc-text-3);margin:0}
+        .lb-preview-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+        .lb-preview-card{position:relative;min-width:0;aspect-ratio:1.42;overflow:hidden;border:1px solid var(--pc-border-strong);border-radius:var(--pc-radius-md);background:linear-gradient(180deg,var(--pc-preview-top),var(--pc-preview-bottom));box-shadow:inset 0 1px 0 rgba(var(--pc-soft-rgb),.08),inset 0 2px 14px rgba(var(--pc-ink-rgb),.42),0 12px 26px -14px rgba(var(--pc-ink-rgb),.7);transition:border-color var(--pc-ease),box-shadow var(--pc-ease)} .lb-preview-card[data-active="true"]{border-color:var(--pc-border-accent);box-shadow:inset 0 1px 0 rgba(var(--pc-soft-rgb),.10),inset 0 2px 14px rgba(var(--pc-ink-rgb),.42),0 10px 24px -12px rgba(126,22,82,.55)}
+        .lb-preview-card::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 1px 0 rgba(var(--pc-soft-rgb),.12),inset 0 0 0 1px rgba(var(--pc-soft-rgb),.06);pointer-events:none;z-index:1}
         .lb-preview-image{display:block;width:100%;height:100%;object-fit:cover;object-position:center}
         .lb-preview-blur{position:absolute;inset:0;pointer-events:none;-webkit-backdrop-filter:blur(0);backdrop-filter:blur(0)}
-        .lb-preview-darken{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity .12s ease}
-        .lb-preview-label{position:absolute;left:8px;top:8px;padding:3px 7px;border-radius:5px;background:rgba(11,9,14,.82);border:1px solid rgba(255,255,255,.08);color:var(--pc-text);font-size:9.5px;font-weight:700;letter-spacing:.05em;pointer-events:none}
-        .tb-section{display:grid;gap:9px;min-width:0}
-        .tb-duration-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px}
-        .tb-duration-grid .pc-button{width:100%;padding:6px 3px;font-size:10px}
-        .tb-duration-grid .pc-button[aria-pressed="true"]{border-color:var(--pc-accent,#c084fc);background:var(--pc-surface-3)}
+        .lb-preview-darken{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity var(--pc-ease)}
+        .lb-preview-label{position:absolute;left:8px;top:8px;z-index:2;padding:3px 8px;border-radius:5px;background:rgba(var(--pc-ink-rgb),.88);border:1px solid rgba(var(--pc-soft-rgb),.20);color:var(--pc-text-2);font-size:10px;font-weight:700;letter-spacing:.1em;line-height:1.3;pointer-events:none;box-shadow:0 2px 6px rgba(var(--pc-ink-rgb),.35)} .lb-preview-card[data-active="true"] .lb-preview-label{color:var(--pc-accent-soft);border-color:var(--pc-border-accent);background:rgba(var(--pc-ink-rgb),.9)}
+        .tb-section{display:grid;gap:12px;min-width:0}
+        .tb-duration-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+        #pc-puppeteer .tb-duration-grid .pc-button{width:100%;min-height:30px;padding:0 4px;font-size:11px;border-radius:5px}
+        #pc-puppeteer .tb-duration-grid .pc-button:active:not(:disabled){transform:translateY(1px)}
+        #pc-puppeteer .tb-duration-grid .pc-button[aria-pressed="true"]{border-color:var(--pc-border-accent);background:var(--pc-selected-bg);color:var(--pc-accent-soft);font-weight:700;box-shadow:inset 0 1px 0 var(--pc-highlight-strong),0 2px 6px rgba(var(--pc-ink-rgb),.3)}
+        #pc-puppeteer .tb-duration-grid .pc-button[aria-pressed="true"]:hover:not(:disabled){border-color:var(--pc-border-accent);background:linear-gradient(180deg,var(--pc-selected-hover-from),var(--pc-selected-to));color:var(--pc-accent-soft);box-shadow:inset 0 1px 0 var(--pc-highlight-strong),0 2px 6px rgba(var(--pc-ink-rgb),.3)}
         .tb-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-        .tb-select{min-width:0;flex:1 1 120px}
-        .tb-custom-duration{display:flex;align-items:center;gap:6px}
-        .tb-custom-duration input{width:74px;text-align:right}
-        .tb-preview{position:relative;height:96px;overflow:hidden;border:1px solid var(--pc-border-strong);border-radius:8px;background:linear-gradient(135deg,#0b0a0e 0%,#1d1424 48%,#07070a 100%)}
-        .tb-preview::before{content:"";position:absolute;inset:-18%;background:radial-gradient(circle at 30% 35%,rgba(192,132,252,.38),transparent 42%),radial-gradient(circle at 72% 62%,rgba(244,114,182,.25),transparent 46%);filter:blur(12px);opacity:.9}
+        #pc-puppeteer .tb-select{min-width:0;width:auto;flex:1 1 140px}
+        .tb-custom-duration{display:flex;align-items:center;gap:8px}
+        #pc-puppeteer .tb-custom-duration input{width:84px;flex:0 0 84px;text-align:right;font-variant-numeric:tabular-nums}
+        .tb-preview{position:relative;height:104px;overflow:hidden;border:1px solid var(--pc-border-strong);border-radius:var(--pc-radius-md);background:linear-gradient(180deg,var(--pc-preview-top),var(--pc-preview-bottom));box-shadow:inset 0 1px 0 rgba(var(--pc-soft-rgb),.08),inset 0 2px 14px rgba(var(--pc-ink-rgb),.42),0 12px 26px -14px rgba(var(--pc-ink-rgb),.7)}
         .tb-preview-timer{position:absolute;z-index:1;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:.05em;line-height:1.1;white-space:nowrap;padding:4px 9px;border-radius:9px;max-width:calc(100% - 10px);overflow:hidden;text-overflow:ellipsis}
-        .tb-preview-caption{position:absolute;right:7px;bottom:6px;z-index:1;font-size:8.5px;letter-spacing:.08em;text-transform:uppercase;color:rgba(255,255,255,.55);pointer-events:none}
-        .tb-details{border:1px solid var(--pc-border);border-radius:8px;background:var(--pc-surface-2);padding:8px 10px}
-        .tb-details summary{cursor:pointer;font-size:11.5px;font-weight:700;color:var(--pc-text)}
-        .tb-details-grid{display:grid;gap:8px;margin-top:9px}
-        .tb-color{width:44px;height:26px;padding:0;border:1px solid var(--pc-border);border-radius:6px;background:transparent}
-        .tb-size{display:flex;align-items:center;gap:6px}
+        .tb-preview-caption{position:absolute;right:9px;bottom:7px;z-index:1;font-size:10.5px;letter-spacing:.05em;color:var(--pc-text-2);padding:2px 6px;border-radius:5px;background:rgba(var(--pc-ink-rgb),.86);border:1px solid rgba(var(--pc-soft-rgb),.16);pointer-events:none;box-shadow:0 2px 6px rgba(var(--pc-ink-rgb),.3)}
+        .tb-details{border:1px solid var(--pc-border);border-radius:var(--pc-radius-sm);background:var(--pc-well-bg);box-shadow:var(--pc-shadow-inset);padding:0 12px}
+        .tb-details summary{display:flex;align-items:center;gap:7px;min-height:34px;cursor:pointer;font-size:12px;font-weight:600;color:var(--pc-text);border-radius:var(--pc-radius-sm);list-style:none}
+        .tb-details summary::-webkit-details-marker{display:none}
+        .tb-details summary::before{content:"+";color:var(--pc-accent-text);font-size:14px;font-weight:600;line-height:1;flex:0 0 auto}
+        .tb-details[open] summary::before{content:"−"}
+        .tb-details summary:hover{color:var(--pc-accent-soft)}
+        .tb-details summary:focus-visible{outline:none;box-shadow:var(--pc-ring);border-color:var(--pc-accent)}
+        .tb-details-grid{display:grid;gap:9px;margin:0 0 11px}
+        .tb-color{width:44px;height:32px;padding:3px;border:1px solid var(--pc-border-strong);border-radius:var(--pc-radius-sm);background:linear-gradient(180deg,var(--pc-surface-2),var(--pc-surface-1));box-shadow:inset 0 1px 0 var(--pc-highlight),0 1px 2px rgba(var(--pc-ink-rgb),.3);cursor:pointer;transition:border-color var(--pc-ease),background var(--pc-ease),box-shadow var(--pc-ease)}
+        .tb-color:hover{border-color:var(--pc-border-accent);background:var(--pc-surface-3);box-shadow:inset 0 1px 0 var(--pc-highlight-strong),0 2px 8px rgba(var(--pc-ink-rgb),.35)}
+        .tb-color:focus-visible{outline:none;border-color:var(--pc-accent);box-shadow:var(--pc-ring)}
+        .tb-color::-webkit-color-swatch-wrapper{padding:0;border-radius:5px}
+        .tb-color::-webkit-color-swatch{border:1px solid rgba(var(--pc-soft-rgb),.30);border-radius:5px;box-shadow:inset 0 0 0 1px rgba(var(--pc-ink-rgb),.22)}
+        .tb-color::-moz-color-swatch{border:1px solid rgba(var(--pc-soft-rgb),.30);border-radius:5px;box-shadow:inset 0 0 0 1px rgba(var(--pc-ink-rgb),.22)}
+        .tb-size{display:flex;align-items:center;gap:7px}
         .tb-size input[type=range]{flex:1;min-width:0}
-        .tb-size input[type=number]{width:58px;text-align:right}
-        .tb-actions{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px}
-        .tb-actions .pc-button{width:100%}
-        .tb-adjust{display:grid;gap:7px;padding:9px 10px;border:1px solid var(--pc-border);border-radius:8px;background:var(--pc-bg-sidebar)}
+        #pc-puppeteer .tb-size input[type=number]{width:62px;flex:0 0 62px;text-align:right;padding:5px 8px;font-variant-numeric:tabular-nums}
+        .tb-actions{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+        #pc-puppeteer .tb-actions .pc-button{width:100%;min-height:34px}
+        .tb-adjust{display:grid;gap:9px;padding:11px 12px;border:1px solid var(--pc-border);border-radius:var(--pc-radius-sm);background:var(--pc-well-bg);box-shadow:var(--pc-shadow-inset)}
         .tb-adjust-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
-        .tb-adjust-grid .pc-button{width:100%;padding:6px 4px;font-size:10px}
-        .tb-custom-adjust{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-        .tb-custom-adjust input{width:88px;text-align:right}
-        .tb-custom-adjust .pc-button{flex:1 1 auto}
-        .tb-status{font-size:10.5px;line-height:1.45;color:var(--pc-text-2);margin:0;min-height:1.4em}
-        .tb-status[data-timer-state="failed"]{color:#ff9c9c}
-        .tb-status[data-timer-state="expired"]{color:#ffd28a}
-        .tb-status[data-timer-state="updating"]{color:#ffd28a}
-        .tb-error{font-size:10px;line-height:1.4;color:#ff9c9c;margin:0;min-height:0}
-        @media(max-width:360px){.lb-preview-grid{gap:6px}.lb-preview-label{left:5px;top:5px;padding:2px 5px;font-size:9px}.tb-duration-grid{gap:3px}.tb-duration-grid .pc-button{font-size:9px;padding:5px 2px}.tb-adjust-grid{gap:3px}.tb-adjust-grid .pc-button{font-size:9px;padding:5px 2px}}
+        #pc-puppeteer .tb-adjust-grid .pc-button{width:100%;min-height:30px;padding:0 4px;font-size:11px}
+        .tb-custom-adjust{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+        .tb-custom-adjust .lb-caption{flex:1 1 100%}
+        #pc-puppeteer .tb-custom-adjust input{width:110px;flex:0 0 110px;text-align:right;font-variant-numeric:tabular-nums}
+        #pc-puppeteer .tb-custom-adjust .pc-button{flex:1 1 auto;width:auto}
+        .tb-status{font-size:11.5px;line-height:1.5;color:var(--pc-text-2);margin:0;min-height:1.5em} .tb-status[data-timer-state="configuring"]{color:var(--pc-text-3)} .tb-status[data-timer-state="running"]{color:var(--pc-success)}
+        .tb-status[data-timer-state="failed"]{color:var(--pc-danger)}
+        .tb-status[data-timer-state="expired"],.tb-status[data-timer-state="updating"]{color:var(--pc-warning)}
+        .tb-error{font-size:11.5px;line-height:1.45;color:var(--pc-danger);margin:0;min-height:0}
+        .pc-blindness > .pc-feature-note{font-size:11.5px;line-height:1.5;color:var(--pc-text-3)}
+        @media(max-width:480px){.lb-overlay-grid{grid-template-columns:1fr}}
+        @media(max-width:460px){.lb-preview-grid{gap:7px}.lb-preview-label{left:6px;top:6px;padding:2px 6px}}
+        @media(max-width:360px){.lb-card.pc-feature-card{padding:12px}.tb-duration-grid{gap:4px}#pc-puppeteer .tb-duration-grid .pc-button,#pc-puppeteer .tb-adjust-grid .pc-button{font-size:11px;padding:0 2px}.tb-adjust-grid{gap:4px}}
       `;
 
       function field(label, control) {
@@ -1474,6 +1633,11 @@
         const l = el("div", "lb-value-row");
         l.append(el("span", "lb-heading", label), control);
         wrap.append(l);
+        return wrap;
+      }
+      function fieldStack(label, control) {
+        const wrap = el("div", "lb-field-stack");
+        wrap.append(el("div", "lb-heading", label), control);
         return wrap;
       }
       function markTimerInput(node) { timerInputs.push(node); return node; }
@@ -1584,12 +1748,12 @@
 
       const blur = el("section", "pc-feature-card lb-card");
       const blurHead = el("div", "pc-feature-head");
-      blurHead.append(el("div", "pc-feature-kicker", "Visual overlay"), el("h2", "pc-feature-title", "Blur"));
-      blur.append(blurHead, makeToggle("blurEnabled", "Enable blur", "Applies a backdrop blur to the selected area."), field("Coverage", makeCoverage("blurCoverage")), makePercent("blurStrength", "Blur strength"));
+      blurHead.append(el("h2", "pc-feature-title", "Blur"));
+      blur.append(blurHead, makeToggle("blurEnabled", "Enable blur", "Softens the selected area."), fieldStack("Coverage", makeCoverage("blurCoverage")), makePercent("blurStrength", "Blur strength"));
 
       const previewSection = el("section", "pc-feature-card lb-card lb-preview-section");
       const previewHead = el("div", "pc-feature-head");
-      previewHead.append(el("div", "pc-feature-kicker", "Preview"), el("h2", "pc-feature-title", "What the Puppet sees"));
+      previewHead.append(el("h2", "pc-feature-title", "Preview"));
       previewSection.append(previewHead);
       const previewGrid = el("div", "lb-preview-grid");
       for (const [area, label, file] of [["room", "ROOM", "pc-blindness-room.webp"], ["chat", "CHAT", "pc-blindness-chat.webp"]]) {
@@ -1606,22 +1770,22 @@
         previewGrid.append(card);
         previews[area] = { card, image, blur: blurNode, darken };
       }
-      previewSection.append(previewGrid, el("div", "lb-caption", "These previews mirror the selected Puppet's Room and Chat blur and blackout settings."));
+      previewSection.append(previewGrid, el("div", "lb-caption", "Live preview. Room and Chat split the screen 50/50."));
 
       const blackout = el("section", "pc-feature-card lb-card");
       const blackoutHead = el("div", "pc-feature-head");
-      blackoutHead.append(el("div", "pc-feature-kicker", "Visual overlay"), el("h2", "pc-feature-title", "Blackout"));
-      blackout.append(blackoutHead, makeToggle("blackoutEnabled", "Enable blackout", "Adds a black overlay; percentage controls its opacity."), field("Coverage", makeCoverage("blackoutCoverage")), makePercent("blackoutOpacity", "Blackout opacity"));
+      blackoutHead.append(el("h2", "pc-feature-title", "Blackout"));
+      blackout.append(blackoutHead, makeToggle("blackoutEnabled", "Enable blackout", "Covers the selected area in black."), fieldStack("Coverage", makeCoverage("blackoutCoverage")), makePercent("blackoutOpacity", "Blackout opacity"));
 
       // Optional Timed Blindness section. Draft changes never send commands or
       // start a timer; only Apply/Adjust sends a validated timer operation.
       const timerSection = el("section", "pc-feature-card lb-card tb-section");
       const timerHead = el("div", "pc-feature-head");
-      timerHead.append(el("div", "pc-feature-kicker", "Optional countdown"), el("h2", "pc-feature-title", "Timed Blindness"));
+      timerHead.append(el("h2", "pc-feature-title", "Timed Blindness"));
       timerSection.append(timerHead);
 
       const timerToggleCopy = el("div", "");
-      timerToggleCopy.append(el("div", "lb-heading", "Enable timer"), el("div", "lb-caption", "One switch turns Timed Blindness on or off. The Puppet enforces expiry; blindness remains indefinite without a timer."));
+      timerToggleCopy.append(el("div", "lb-heading", "Enable timer"), el("div", "lb-caption", "Expires automatically. Without a timer, blindness stays active."));
       const timerToggle = markTimerInput(el("input", "pc-toggle lb-toggle"));
       timerToggle.type = "checkbox";
       timerToggle.setAttribute("aria-label", "Enable Timed Blindness timer");
@@ -1681,7 +1845,7 @@
       const customGrid = el("div", "tb-details-grid");
       const colorInput = markTimerInput(el("input", "tb-color"));
       colorInput.type = "color"; colorInput.value = draft.style.color; colorInput.setAttribute("aria-label", "Timer text colour");
-      const sizeRange = markTimerInput(el("input"));
+      const sizeRange = markTimerInput(el("input", "pc-range"));
       sizeRange.type = "range"; sizeRange.min = String(TIMER.LIMITS.MIN_FONT_SIZE); sizeRange.max = String(TIMER.LIMITS.MAX_FONT_SIZE); sizeRange.step = "1";
       sizeRange.value = String(draft.style.fontSize); sizeRange.setAttribute("aria-label", "Timer text size");
       const sizeNumber = markTimerInput(el("input", "pc-input"));
@@ -1695,9 +1859,9 @@
         const option = el("option", "", positionLabels[position]);
         option.value = position; placementSelect.append(option);
       }
-      const backgroundInput = markTimerInput(el("input"));
+      const backgroundInput = markTimerInput(el("input", "pc-toggle"));
       backgroundInput.type = "checkbox"; backgroundInput.checked = draft.style.background !== false; backgroundInput.setAttribute("aria-label", "Timer backing");
-      const outlineInput = markTimerInput(el("input"));
+      const outlineInput = markTimerInput(el("input", "pc-toggle"));
       outlineInput.type = "checkbox"; outlineInput.checked = draft.style.outline !== false; outlineInput.setAttribute("aria-label", "Timer outline");
       const saveNameInput = markTimerInput(el("input", "pc-input"));
       saveNameInput.type = "text"; saveNameInput.maxLength = TIMER.LIMITS.MAX_PRESET_NAME_CHARS; saveNameInput.placeholder = "Preset name";
@@ -1734,7 +1898,7 @@
         timerPreviewText.textContent = validDuration ? TIMER.formatCountdown(sample) : "--:--";
         timerPreviewText.style.color = previewStyle.color;
         timerPreviewText.style.fontSize = Math.max(12, Math.round(previewStyle.fontSize * 0.55)) + "px";
-        timerPreviewText.style.background = previewStyle.background ? "rgba(8,7,12,.72)" : "transparent";
+        timerPreviewText.style.background = previewStyle.background ? "rgba(5,3,10,.76)" : "transparent";
         timerPreviewText.style.textShadow = previewStyle.outline ? "0 1px 3px #000, 0 0 6px rgba(0,0,0,.95)" : "none";
         timerPreviewText.style.border = previewStyle.background ? "1px solid rgba(255,255,255,.14)" : "1px solid transparent";
         const placement = currentPlacementStyle(previewStyle.position);
@@ -1831,7 +1995,7 @@
         refreshAppearanceOptions(); savePrefs();
       });
 
-      const timerStatus = el("p", "tb-status", "Timer optional — configure it here, then apply Black or Blur and press Apply Timer.");
+      const timerStatus = el("p", "tb-status", "Optional — set Blur or Blackout first, then press Apply Timer.");
       timerStatus.setAttribute("role", "status");
       timerStatus.dataset.timerState = "configuring";
       const applyTimerButton = markTimerInput(el("button", "pc-button pc-button--primary", "Apply Timer"));
@@ -1846,7 +2010,7 @@
       // own remaining time and replies with the new confirmed timer state.
       const adjustBox = el("div", "tb-adjust");
       adjustBox.append(el("div", "lb-heading", "Adjust active timer"),
-        el("p", "lb-caption", "Changes the remaining time on the Puppet immediately. Blindness stays active."));
+        el("p", "lb-caption", "Changes remaining time immediately. Blindness stays active."));
       const adjustGrid = el("div", "tb-adjust-grid");
       const adjustButtons = [];
       for (const preset of TIMER.ADJUSTMENT_PRESETS) {
@@ -1879,9 +2043,11 @@
       adjustBox.append(customAdjustRow);
       timerSection.append(adjustBox);
 
-      timerSection.append(timerStatus, el("p", "lb-caption", "Apply Timer starts the configured duration. Set new duration replaces an active timer. +30s, +1m, -30s and custom adjustments change remaining time immediately without removing blindness. Manual removal, Safeword or release clears both."));
+      timerSection.append(timerStatus, el("p", "lb-caption", "Expiry removes blindness. Safeword or release clears both."));
 
-      root.append(target, blur, previewSection, blackout, timerSection, status, el("p", "pc-feature-note lb-caption", "Effects remain active on the Puppet until changed or disabled by the Puppeteer. Overlays are click-through. Room/chat bounds use a fixed 50/50 screen split."));
+      const overlayGrid = el("div", "lb-overlay-grid");
+      overlayGrid.append(blur, blackout);
+      root.append(target, overlayGrid, previewSection, timerSection, status, el("p", "pc-feature-note lb-caption", "Overlays ignore clicks and stay active until changed or disabled."));
       workspace.append(style, root);
       refreshPreviews();
       refreshAppearanceOptions();
@@ -1980,7 +2146,7 @@
           setTimerStatus("Awaiting confirmation", "Timer pending Puppet confirmation.", "awaiting-confirmation"); return;
         }
         if (info?.status === "failed" && !tickOnly) { setTimerStatus("Failed", "Last Blindness change failed: " + (info.error || "not applied") + ".", "failed"); return; }
-        if (!draft.enabled) { setTimerStatus("Configuring", "Timer disabled — blindness remains indefinite, exactly as before.", "configuring"); return; }
+        if (!draft.enabled) { setTimerStatus("Configuring", "Timer off — blindness stays active until you turn it off.", "configuring"); return; }
         setTimerStatus("Configuring", visualActive() ? "Timer configured. Press Apply Timer to attach it to the active blindness." : "Timer configured. Apply Black or Blur blindness first, then press Apply Timer.", "configuring");
       }
       function refreshTimerControls() {
@@ -2006,7 +2172,7 @@
       }
       function update() {
         const p = context.getSelectedParticipant();
-        target.textContent = p ? "Controlling: " + (p.label || p.id) + " · ID " + p.id : "No Puppet selected. Choose one on Dashboard or press Open Control in Tethering.";
+        target.textContent = p ? "Controlling: " + (p.label || p.id) + " · ID " + p.id : "No Puppet selected. Choose one on Dashboard.";
         const disabled = !p || !p.bonded;
         for (const c of Object.values(controls)) c.disabled = disabled;
         for (const c of timerInputs) c.disabled = disabled;
@@ -2358,7 +2524,7 @@
   ROOT.PuppetClientControlPanel.registerControl({
     id: "type",
     title: "Type",
-    description: "Send a private on-screen sentence that the Puppet must type repeatedly.",
+    description: "Send a private sentence the Puppet must type on screen.",
     keywords: ["type", "typing", "sentence", "repeat", "blackout", "screen", "task", "strict"],
 
     mount(context, workspace) {
@@ -2375,20 +2541,43 @@
 
       const style = make("style");
       style.textContent = `
-      .pc-type{display:grid;gap:10px;min-width:0}
-      .lt-card{display:grid;gap:10px;min-width:0}
-      .lt-field{display:grid;gap:5px;min-width:0}
-      .lt-field-label{font-size:11px;font-weight:600;color:var(--pc-text-2)}
-      .lt-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
-      #pc-puppeteer .lt-number{width:100px;flex:0 0 100px}
-      .lt-hint{font-size:10px;color:var(--pc-text-3);line-height:1.45}
-      .lt-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 11px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px;cursor:pointer}
-      .lt-toggle-copy{display:grid;gap:3px;min-width:0}
-      .lt-toggle-title{font-size:12px;font-weight:700;color:var(--pc-text)}
-      .lt-toggle-description{font-size:10.5px;color:var(--pc-text-3);line-height:1.45}
-      .lt-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-      .lt-actions .pc-button{min-height:34px}
-      @media(max-width:420px){.lt-actions{grid-template-columns:1fr}#pc-puppeteer .lt-number{width:88px;flex-basis:88px}}
+      .pc-type{display:grid;gap:12px;min-width:0}
+      .pc-type .pc-feature-head{padding-bottom:10px;border-bottom:1px solid var(--pc-border-soft)}
+      .lt-card{gap:12px}
+      .lt-field{display:grid;gap:7px;min-width:0}
+      .lt-field-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+      .lt-field-label{font-size:11px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--pc-text-3)}
+      #pc-puppeteer .pc-type .lt-sentence{min-height:156px;padding:13px 14px;font-size:13.5px;line-height:1.6;resize:vertical;background:var(--pc-well-bg);border-color:var(--pc-border);box-shadow:var(--pc-shadow-inset)}
+      #pc-puppeteer .pc-type .lt-sentence:hover:not(:disabled){border-color:var(--pc-border-accent)}
+      .lt-sentence-count{display:inline-flex;align-items:center;min-height:22px;padding:0 8px;border:1px solid var(--pc-border-soft);border-radius:var(--pc-radius-pill);background:var(--pc-well);font-size:11px;font-weight:600;color:var(--pc-text-2);font-variant-numeric:tabular-nums;box-shadow:var(--pc-shadow-inset)}
+      .lt-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--pc-border-soft);border-radius:var(--pc-radius-sm);background:linear-gradient(180deg,var(--pc-surface-2),var(--pc-surface-1));box-shadow:inset 0 1px 0 var(--pc-highlight)}
+      .lt-repeat-copy{display:grid;gap:2px;min-width:0}
+      .lt-repeat-copy .lt-field-label{font-size:12px;letter-spacing:0;text-transform:none;color:var(--pc-text)}
+      .pc-type .lt-number{width:96px;flex:0 0 96px;text-align:right;font-size:15px;font-weight:700;font-variant-numeric:tabular-nums;background:var(--pc-well-bg);box-shadow:var(--pc-shadow-inset)}
+      .lt-hint{font-size:11.5px;color:var(--pc-text-3);line-height:1.45}
+      .lt-options{display:grid;gap:8px;margin:0}
+      .lt-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 12px;border:1px solid var(--pc-border);border-radius:var(--pc-radius-sm);background:linear-gradient(180deg,var(--pc-surface-2),var(--pc-surface-1));box-shadow:inset 0 1px 0 var(--pc-highlight);cursor:pointer;min-width:0;transition:background var(--pc-ease),border-color var(--pc-ease),box-shadow var(--pc-ease)}
+      .lt-toggle-row:hover{border-color:var(--pc-border-strong);background:linear-gradient(180deg,var(--pc-surface-3),var(--pc-surface-2));box-shadow:inset 0 1px 0 var(--pc-highlight),var(--pc-shadow-card)}
+      .lt-toggle-row:focus-within{border-color:var(--pc-border-accent);background:var(--pc-accent-tint);box-shadow:var(--pc-ring),inset 3px 0 0 var(--pc-accent)}
+      #pc-puppeteer .lt-toggle-row:focus-within .pc-toggle:focus-visible{box-shadow:none}
+      .lt-toggle-row:has(.pc-toggle:checked){border-color:var(--pc-border-accent);background:linear-gradient(180deg,rgba(var(--pc-accent-rgb),.18),var(--pc-selected-to));box-shadow:inset 3px 0 0 var(--pc-accent),inset 0 1px 0 var(--pc-highlight-strong),var(--pc-shadow-card)}
+      .lt-toggle-row:has(.pc-toggle:checked):hover:not(:has(.pc-toggle:disabled)){border-color:var(--pc-border-accent);background:linear-gradient(180deg,rgba(var(--pc-accent-rgb),.24),var(--pc-selected-to));box-shadow:inset 3px 0 0 var(--pc-accent),inset 0 1px 0 var(--pc-highlight-strong),var(--pc-shadow-raised)}
+      .lt-toggle-row:has(.pc-toggle:checked) .lt-toggle-title{color:var(--pc-accent-soft)}
+      .lt-toggle-row:has(.pc-toggle:checked) .lt-toggle-description{color:var(--pc-text-2)}
+      .lt-toggle-row:has(.pc-toggle:disabled){cursor:not-allowed;border-color:var(--pc-border);background:var(--pc-surface-1);box-shadow:none}
+      .lt-toggle-row:has(.pc-toggle:disabled):hover{background:var(--pc-surface-1);border-color:var(--pc-border);box-shadow:none}
+      .lt-toggle-row:has(.pc-toggle:disabled) .lt-toggle-title,.lt-toggle-row:has(.pc-toggle:disabled) .lt-toggle-description{color:var(--pc-text-disabled)}
+      .lt-toggle-copy{display:grid;gap:2px;min-width:0}
+      .lt-toggle-title{font-size:12.5px;font-weight:600;color:var(--pc-text);line-height:1.35;transition:color var(--pc-ease)}
+      .lt-toggle-description{font-size:11.5px;color:var(--pc-text-3);line-height:1.45}
+      .lt-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+      .lt-actions .pc-button{flex:1 1 140px}
+      .lt-actions .pc-button--primary{flex:2 1 160px}
+      .lt-actions .pc-button--ghost{flex:1 1 110px}
+      .lt-status{display:flex;align-items:center;margin:0;min-height:34px;padding:7px 10px;border:1px solid var(--pc-border-soft);border-radius:var(--pc-radius-sm);background:var(--pc-well-bg);font-size:12px;line-height:1.5;color:var(--pc-text-2);box-shadow:var(--pc-shadow-inset)}
+      .lt-note{margin:0;padding-left:10px;border-left:2px solid var(--pc-border-soft);font-size:11.5px;line-height:1.5;color:var(--pc-text-3);max-width:62ch}
+      @media(max-width:420px){.lt-row{flex-wrap:wrap}.pc-type .lt-number{width:100%;flex:1 1 100%}.lt-toggle-row{align-items:flex-start}}
+      @media(prefers-reduced-motion:reduce){.lt-toggle-row,.lt-toggle-title,.lt-toggle-row:has(.pc-toggle:checked){transition:none}}
       `;
 
       const shell = make("div", "pc-feature pc-type");
@@ -2396,28 +2585,29 @@
       const compose = make("section", "pc-feature-card lt-card");
       const composeHead = make("div", "pc-feature-head");
       composeHead.append(
-        make("div", "pc-feature-kicker", "On-screen task"),
         make("h2", "pc-feature-title", "Typing task"),
-        make("p", "pc-feature-desc", "Enter the sentence exactly as you want it displayed. Completion is detected automatically as the Puppet types; the sentence is never sent to game chat.")
+        make("p", "pc-feature-desc", "Shown on the Puppet's screen only; never sent to game chat.")
       );
       compose.append(composeHead);
 
       const sentenceField = make("label", "lt-field");
-      sentenceField.appendChild(make("span", "lt-field-label", "Sentence to type"));
+      const sentenceHead = make("span", "lt-field-head");
+      const sentenceCount = make("span", "lt-sentence-count", "0 / 2000");
+      sentenceHead.append(make("span", "lt-field-label", "Sentence to type"), sentenceCount);
       const sentence = make("textarea", "pc-textarea lt-sentence");
       sentence.rows = 3;
       sentence.maxLength = 2000;
       sentence.placeholder = "Write the sentence here…";
       sentence.setAttribute("aria-label", "Sentence the Puppet must type");
       sentence.spellcheck = false;
-      sentenceField.appendChild(sentence);
+      sentenceField.append(sentenceHead, sentence);
 
       const repeatField = make("label", "lt-field");
       const repeatRow = make("div", "lt-row");
-      const repeatCopy = make("div", "");
+      const repeatCopy = make("div", "lt-repeat-copy");
       repeatCopy.append(
-        make("div", "lt-field-label", "Number of repetitions"),
-        make("div", "lt-hint", "The same sentence must be entered this many times.")
+        make("span", "lt-field-label", "Repetitions"),
+        make("span", "lt-hint", "Times the Puppet must type it.")
       );
       const repetitions = make("input", "pc-input lt-number");
       repetitions.type = "number";
@@ -2429,11 +2619,12 @@
       repeatRow.append(repeatCopy, repetitions);
       repeatField.appendChild(repeatRow);
 
+      const options = make("div", "lt-options");
       const blackoutRow = make("label", "lt-toggle-row");
       const blackoutCopy = make("span", "lt-toggle-copy");
       blackoutCopy.append(
         make("span", "lt-toggle-title", "Full-screen blackout"),
-        make("span", "lt-toggle-description", "Makes the area behind the typing interface completely black.")
+        make("span", "lt-toggle-description", "Black out the area behind the typing interface.")
       );
       const blackout = make("input", "pc-toggle lt-toggle");
       blackout.type = "checkbox";
@@ -2443,25 +2634,27 @@
       const strictCopy = make("span", "lt-toggle-copy");
       strictCopy.append(
         make("span", "lt-toggle-title", "Strict mode"),
-        make("span", "lt-toggle-description", "One incorrect character immediately clears the Puppet's entry.")
+        make("span", "lt-toggle-description", "An incorrect character clears the entry immediately.")
       );
       const strictMode = make("input", "pc-toggle lt-toggle");
       strictMode.type = "checkbox";
       strictMode.setAttribute("aria-label", "Enable strict typing mode");
       strictRow.append(strictCopy, strictMode);
-
-      compose.append(sentenceField, repeatField, blackoutRow, strictRow);
+      options.append(blackoutRow, strictRow);
 
       const actions = make("div", "lt-actions");
-      const sendButton = make("button", "pc-button pc-button--primary", "Send typing task");
+      const sendButton = make("button", "pc-button pc-button--primary", "Send task");
       sendButton.type = "button";
-      const clearButton = make("button", "pc-button", "Clear task");
+      const clearButton = make("button", "pc-button pc-button--ghost", "Clear task");
       clearButton.type = "button";
       actions.append(sendButton, clearButton);
 
-      const status = make("p", "pc-feature-status lt-status", "Choose a verified Puppet tether to begin.");
-      const note = make("p", "pc-feature-note lt-note", "The Puppet sees a Puppet Client overlay, not a chat message. Exact matches complete automatically. In normal mode Enter clears the current entry; Strict mode clears it immediately after an incorrect character. You can also clear the whole task here.");
-      shell.append(target, compose, actions, status, note);
+      const status = make("p", "pc-feature-status pc-control-state lt-status", "Choose a verified Puppet tether to begin.");
+      status.setAttribute("aria-live", "polite");
+
+      compose.append(sentenceField, repeatField, options, actions, status);
+      const note = make("p", "pc-feature-note lt-note", "The Puppet types into a Puppet Client overlay, not chat. Exact matches complete automatically; Enter clears an entry, or Strict clears on the first wrong character.");
+      shell.append(target, compose, note);
       workspace.append(style, shell);
 
       function onlinePeer() {
@@ -2473,7 +2666,8 @@
         const peer = context.getSelectedParticipant();
         target.textContent = peer
           ? "Target Puppet: " + (peer.label || peer.id) + " · ID " + peer.id
-          : "No Puppet selected. Choose one on Dashboard or press Open Control in Tethering.";
+          : "No Puppet selected.";
+        sentenceCount.textContent = sentence.value.length + " / " + sentence.maxLength;
 
         sendButton.disabled = !peer?.bonded || !sentence.value.trim();
         clearButton.disabled = !peer?.bonded;
@@ -2633,7 +2827,7 @@
   ROOT.PuppetClientControlPanel.registerControl({
     id: "words",
     title: "Words",
-    description: "Set and monitor the Puppet's remaining chat word allowance.",
+    description: "Set and monitor the Puppet's chat word allowance.",
     keywords: ["words", "word count", "allowance", "chat", "communication", "limit"],
 
     mount(context, workspace) {
@@ -2650,22 +2844,36 @@
 
       const style = make("style");
       style.textContent = `
-      .pc-words{display:grid;gap:10px;min-width:0}
-      .lw-card{display:grid;gap:10px;min-width:0}
-      .lw-field{display:grid;gap:5px;min-width:0}
-      .lw-label{font-size:11px;font-weight:600;color:var(--pc-text-2)}
-      .lw-input{font-size:14px;font-weight:600}
-      .lw-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-      .lw-stat{padding:11px 10px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px;text-align:center;min-width:0}
-      .lw-stat-label{display:block;color:var(--pc-text-3);font-size:9.5px;text-transform:uppercase;letter-spacing:.09em;font-weight:700;margin-bottom:4px}
-      .lw-stat-value{display:block;color:var(--pc-accent-text);font-size:23px;line-height:1.1;font-weight:700;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-      .lw-progress{height:6px;overflow:hidden;border-radius:99px;background:var(--pc-surface-active)}
-      .lw-progress-fill{height:100%;width:0;border-radius:99px;background:var(--pc-accent);transition:width .18s ease}
-      .lw-lock{padding:9px 11px;border-radius:8px;border:1px solid var(--pc-border);background:var(--pc-surface-2);color:var(--pc-text-2);font-size:10.5px;font-weight:600;line-height:1.45}
-      .lw-lock-active{border-color:var(--pc-warning-border);background:var(--pc-warning-bg);color:var(--pc-warning)}
-      .lw-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-      .lw-actions .pc-button{min-height:34px}
-      @media(max-width:420px){.lw-actions{grid-template-columns:1fr}}
+      .pc-words{display:grid;gap:12px;min-width:0}
+      .pc-words .pc-feature-head{padding-bottom:10px;border-bottom:1px solid var(--pc-border-soft)}
+      .lw-card{gap:12px}
+      .lw-field{display:grid;gap:7px;min-width:0}
+      .lw-label{font-size:11px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--pc-text-3)}
+      .pc-words .lw-input{font-size:16px;font-weight:700;font-variant-numeric:tabular-nums;background:var(--pc-well-bg);box-shadow:var(--pc-shadow-inset)}
+      #pc-puppeteer .pc-words .lw-input:hover:not(:disabled){border-color:var(--pc-border-accent)}
+      .lw-hint{font-size:11.5px;line-height:1.45;color:var(--pc-text-3)}
+      .lw-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+      .lw-stat{position:relative;overflow:hidden;padding:13px 14px 12px;background:radial-gradient(120% 160% at 0% 0%,rgba(var(--pc-accent-rgb),.09),transparent 58%),linear-gradient(180deg,var(--pc-surface-2),var(--pc-surface-1) 76%);border:1px solid var(--pc-border);border-left:3px solid var(--pc-border-strong);border-radius:var(--pc-radius-md);box-shadow:inset 0 1px 0 var(--pc-highlight),var(--pc-shadow-card);min-width:0}
+      .lw-stat:first-child{border-left-color:var(--pc-accent)}
+      .lw-stat::after{content:"";position:absolute;inset:0 0 auto;height:1px;background:linear-gradient(90deg,transparent,var(--pc-highlight-strong),transparent);pointer-events:none}
+      .lw-stat-label{display:block;color:var(--pc-text-3);font-size:10.5px;text-transform:uppercase;letter-spacing:.09em;font-weight:600;margin-bottom:5px}
+      .lw-stat-value{display:block;color:var(--pc-text);font-size:28px;line-height:1.1;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+      .lw-stat-value.lw-stat-remaining{color:var(--pc-accent-soft)}
+      .lw-progress{height:8px;overflow:hidden;border-radius:99px;background:var(--pc-well);border:1px solid var(--pc-border-soft);box-shadow:var(--pc-shadow-inset)}
+      .lw-progress-fill{height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,var(--pc-accent-grad-to),var(--pc-accent-grad-from) 55%,var(--pc-accent-hover));box-shadow:inset 0 1px 0 var(--pc-highlight-strong);transition:width var(--pc-ease)}
+      .lw-lock{display:flex;align-items:center;gap:9px;padding:10px 12px;border-radius:var(--pc-radius-sm);border:1px solid var(--pc-border);border-left:3px solid var(--pc-border-strong);background:var(--pc-card-bg-quiet);color:var(--pc-text-2);font-size:11.5px;font-weight:600;line-height:1.45;box-shadow:inset 0 1px 0 var(--pc-highlight)}
+      .lw-lock::before{content:"";flex:0 0 auto;width:8px;height:8px;border-radius:50%;background:var(--pc-text-3);box-shadow:0 0 0 3px rgba(var(--pc-soft-rgb),.06)}
+      .lw-lock-active{border-color:var(--pc-warning-border);border-left-color:var(--pc-warning);background:var(--pc-warning-bg);color:var(--pc-warning);box-shadow:inset 0 1px 0 var(--pc-highlight)}
+      .lw-lock-active::before{background:var(--pc-warning);box-shadow:0 0 0 3px rgba(var(--pc-warning-rgb),.16)}
+      .lw-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+      .lw-actions .pc-button{flex:1 1 140px}
+      .lw-actions .pc-button--primary{flex:2 1 160px}
+      .lw-actions .pc-button--ghost{flex:1 1 110px}
+      #pc-puppeteer .pc-words .lw-input:disabled{opacity:1;color:var(--pc-text-disabled);-webkit-text-fill-color:var(--pc-text-disabled);background:var(--pc-surface-1);border-color:var(--pc-border);box-shadow:none;cursor:not-allowed}
+      .lw-status{display:flex;align-items:center;margin:0;min-height:34px;padding:7px 10px;border:1px solid var(--pc-border-soft);border-radius:var(--pc-radius-sm);background:var(--pc-well-bg);font-size:12px;line-height:1.5;color:var(--pc-text-2);box-shadow:var(--pc-shadow-inset)}
+      .lw-note{margin:0;padding-left:10px;border-left:2px solid var(--pc-border-soft);font-size:11.5px;line-height:1.5;color:var(--pc-text-3);max-width:62ch}
+      @media(max-width:420px){.lw-stats{grid-template-columns:1fr}}
+      @media(prefers-reduced-motion:reduce){.lw-progress-fill{transition:none}}
       `;
 
       const shell = make("div", "pc-feature pc-words");
@@ -2673,9 +2881,8 @@
       const compose = make("section", "pc-feature-card lw-card");
       const composeHead = make("div", "pc-feature-head");
       composeHead.append(
-        make("div", "pc-feature-kicker", "Chat limit"),
         make("h2", "pc-feature-title", "Word allowance"),
-        make("p", "pc-feature-desc", "Set how many words the Puppet may send in chat. Regular messages, whispers, and spoken /me, /action or /do text are counted once. When the allowance reaches zero, Puppet Client automatically activates Sedate's existing Block outgoing communication restriction.")
+        make("p", "pc-feature-desc", "Limit how many words the Puppet can send in chat.")
       );
       compose.append(composeHead);
 
@@ -2688,13 +2895,13 @@
       input.step = "1";
       input.placeholder = "Enter a word allowance";
       input.setAttribute("aria-label", "Word allowance");
-      field.appendChild(input);
+      field.append(input, make("span", "lw-hint", "Whole numbers from 0 to 1,000,000. At zero, outgoing communication locks automatically."));
       compose.appendChild(field);
 
       const stats = make("div", "lw-stats");
       const remainingCard = make("div", "lw-stat");
       const remainingLabel = make("span", "lw-stat-label", "Words remaining");
-      const remainingValue = make("strong", "lw-stat-value", "—");
+      const remainingValue = make("strong", "lw-stat-value lw-stat-remaining", "—");
       remainingCard.append(remainingLabel, remainingValue);
       const totalCard = make("div", "lw-stat");
       const totalLabel = make("span", "lw-stat-label", "Allowance");
@@ -2703,21 +2910,25 @@
       stats.append(remainingCard, totalCard);
 
       const progress = make("div", "lw-progress");
+      progress.setAttribute("aria-hidden", "true");
       const progressFill = make("div", "lw-progress-fill");
       progress.appendChild(progressFill);
-      const lock = make("div", "lw-lock", "Automatic communication lock: inactive");
+      const lock = make("div", "lw-lock", "Communication lock: off");
       compose.append(stats, progress, lock);
 
       const actions = make("div", "lw-actions");
       const setButton = make("button", "pc-button pc-button--primary", "Set word allowance");
       setButton.type = "button";
-      const clearButton = make("button", "pc-button", "Clear word count");
+      const clearButton = make("button", "pc-button pc-button--ghost", "Clear word count");
       clearButton.type = "button";
       actions.append(setButton, clearButton);
 
-      const status = make("p", "pc-feature-status lw-status", "Choose a verified Puppet tether to begin.");
-      const note = make("p", "pc-feature-note lw-note", "Regular chat, whisper text and spoken /me, /action or /do text are counted; utility commands and Puppet Client's hidden control traffic are not. A manual Sedate communication lock remains independent and is not removed when the word counter is cleared.");
-      shell.append(target, compose, actions, status, note);
+      const status = make("p", "pc-feature-status pc-control-state lw-status", "Choose a verified Puppet tether to begin.");
+      status.setAttribute("aria-live", "polite");
+      compose.append(actions, status);
+
+      const note = make("p", "pc-feature-note lw-note", "Chat, whispers and spoken /me, /action or /do text count; utility commands and control messages do not. Clearing the counter does not remove a manual Sedate lock.");
+      shell.append(target, compose, note);
       workspace.append(style, shell);
 
       function validLimit() {
@@ -2739,7 +2950,7 @@
           remainingValue.textContent = "—";
           totalValue.textContent = "—";
           progressFill.style.width = "0%";
-          lock.textContent = "Automatic communication lock: inactive";
+          lock.textContent = "Communication lock: off";
           lock.classList.remove("lw-lock-active");
           return;
         }
@@ -2756,8 +2967,8 @@
 
         const locked = currentWords.locked === true || remaining === 0;
         lock.textContent = locked
-          ? "Automatic communication lock: ACTIVE"
-          : "Automatic communication lock: inactive";
+          ? "Communication lock: on (Sedate)"
+          : "Communication lock: off";
         lock.classList.toggle("lw-lock-active", locked);
       }
 
@@ -2770,7 +2981,7 @@
             ? Math.max(0, snapshot.remaining)
             : 0;
           status.textContent = remaining === 0 || snapshot.locked === true
-            ? "Word allowance exhausted. Sedate's automatic communication lock is active."
+            ? "Word allowance used up. Sedate's communication lock is on."
             : remaining + " words remaining.";
         } else {
           status.textContent = "No active word allowance.";
@@ -2782,7 +2993,7 @@
         selectedBonded = !!peer?.bonded;
         target.textContent = peer
           ? "Target Puppet: " + (peer.label || peer.id) + " · ID " + peer.id
-          : "No Puppet selected. Choose one on Dashboard or press Open Control in Tethering.";
+          : "No Puppet selected.";
         renderPeer(peer);
         updateButtons();
 
@@ -2802,7 +3013,7 @@
           }
           status.textContent = currentWords?.enabled
             ? (currentWords.locked || currentWords.remaining === 0
-              ? "Word allowance exhausted. Sedate's automatic communication lock is active."
+              ? "Word allowance used up. Sedate's communication lock is on."
               : currentWords.remaining + " words remaining.")
             : (context.getControlStatus?.("words", peer.id)?.label || "Saved on Puppet — disabled") + ".";
         } else {
@@ -2918,6 +3129,11 @@
   const MAX_NAME_CHARS = 40;
   const defaults = SHARED.defaults;
   const normalise = SHARED.normaliseOverlay;
+  const POSITION_NAMES = Object.freeze({
+    "top-left": "Top left", "top-center": "Top centre", "top-right": "Top right",
+    "middle-left": "Middle left", "center": "Centre", "middle-right": "Middle right",
+    "bottom-left": "Bottom left", "bottom-center": "Bottom centre", "bottom-right": "Bottom right"
+  });
 
   function derivedName(text) {
     const line = String(text || "").split(/\r?\n/).map(part => part.trim()).find(Boolean) || "Overlay";
@@ -2928,7 +3144,7 @@
   ROOT.PuppetClientControlPanel.registerControl({
     id: "text-overlay",
     title: "Text Overlay",
-    description: "Design messages, save reusable overlays and display several independent overlays on the selected Puppet's screen.",
+    description: "Show text messages and a repeating watermark on the Puppet's screen.",
     keywords: ["text", "overlay", "screen", "message", "font", "colour", "color", "position", "saved", "preset", "template"],
 
     mount(context, workspace) {
@@ -2970,80 +3186,101 @@
 
       const style = make("style");
       style.textContent = `
-      .pc-text-overlay-control{display:grid;gap:10px;color:var(--pc-text);min-width:0}
-      .lto-modebar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-      .lto-segment{display:inline-flex;padding:3px;gap:2px;background:var(--pc-bg-sidebar);border:1px solid var(--pc-border);border-radius:8px}
-      .lto-segment-btn{appearance:none;border:1px solid transparent;background:transparent;color:var(--pc-text-2);font:600 11.5px/1 var(--pc-font);padding:7px 12px;min-height:28px;border-radius:6px;cursor:pointer;transition:background var(--pc-ease),color var(--pc-ease),border-color var(--pc-ease)}
+      .pc-text-overlay-control{display:grid;gap:13px;color:var(--pc-text);min-width:0}
+      .lto-modebar{display:flex;align-items:center;justify-content:flex-start;gap:6px 12px;flex-wrap:wrap}
+      .lto-segment{display:inline-flex;padding:3px;gap:3px;background:var(--pc-well-bg);border:1px solid var(--pc-border);border-radius:var(--pc-radius-sm);box-shadow:var(--pc-shadow-inset)}
+      .lto-segment-btn{appearance:none;border:1px solid transparent;background:transparent;color:var(--pc-text-2);font:600 12px/1 var(--pc-font);padding:0 14px;min-height:30px;border-radius:5px;cursor:pointer;transition:background var(--pc-ease),color var(--pc-ease),border-color var(--pc-ease),box-shadow var(--pc-ease),transform var(--pc-ease)}
       .lto-segment-btn:hover{color:var(--pc-text);background:var(--pc-surface-2)}
-      .lto-segment-btn[aria-selected="true"]{background:var(--pc-surface-active);border-color:var(--pc-border-accent);color:var(--pc-accent-soft)}
+      .lto-segment-btn:active{transform:translateY(1px)}
+      .lto-segment-btn[aria-selected="true"]{background:var(--pc-selected-bg);border-color:var(--pc-border-accent);color:var(--pc-accent-soft);font-weight:700;box-shadow:inset 0 1px 0 var(--pc-highlight-strong),0 2px 6px rgba(var(--pc-ink-rgb),.3)}
+      .lto-segment-btn[aria-selected="true"]:hover{background:linear-gradient(180deg,var(--pc-selected-hover-from),var(--pc-selected-to));color:var(--pc-accent-soft);box-shadow:inset 0 1px 0 var(--pc-highlight-strong),0 2px 6px rgba(var(--pc-ink-rgb),.3)}
+      .lto-segment-btn[aria-selected="true"]:active{transform:translateY(1px)}
       .lto-segment-btn:focus-visible{outline:none;box-shadow:var(--pc-ring)}
-      .lto-mode-panel{display:grid;gap:10px;min-width:0}
+      .lto-mode-panel{display:grid;gap:12px;min-width:0}
       .lto-mode-panel[hidden]{display:none}
-      .lto-card{display:grid;gap:10px;padding:13px;background:var(--pc-surface-1);border:1px solid var(--pc-border);border-radius:var(--pc-radius-md);min-width:0}
-      .lto-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-      .lto-heading{font-size:13px;font-weight:700;color:var(--pc-text);line-height:1.3}
-      .lto-heading-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-      .lto-kicker{font-size:9.5px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--pc-accent);margin-bottom:3px}
-      .lto-caption{font-size:10.5px;line-height:1.5;color:var(--pc-text-3);margin:0}
-      .lto-group{display:grid;gap:8px;min-width:0;padding-top:10px;border-top:1px solid var(--pc-border)}
+      .lto-card{display:grid;gap:11px;padding:15px 16px;background:var(--pc-sheen),var(--pc-card-bg);border:1px solid var(--pc-border);border-radius:var(--pc-radius-md);box-shadow:var(--pc-shadow-card);min-width:0}
+      .lto-card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+      .lto-heading{font-size:14px;font-weight:700;letter-spacing:-.01em;color:var(--pc-text);line-height:1.3;margin:0}
+      .lto-heading-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+      .lto-heading-row .lto-heading{flex:1 1 auto;min-width:0}
+      .lto-caption{font-size:11.5px;line-height:1.5;color:var(--pc-text-3);margin:0}
+      .lto-card > .lto-caption{margin-top:-4px}
+      .lto-group{display:grid;gap:8px;min-width:0;padding-top:11px;border-top:1px solid var(--pc-border-soft)}
       .lto-group:first-child{padding-top:0;border-top:0}
-      .lto-group-title{font-size:9.5px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--pc-text-3)}
-      .lto-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;min-width:0}
-      .lto-field{display:grid;gap:5px;min-width:0}
+      .lto-group-title{font-size:10.5px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--pc-accent-muted)}
+      .lto-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;min-width:0}
+      .lto-field{display:grid;gap:6px;min-width:0}
       .lto-field-full{grid-column:1/-1}
-      .lto-label{font-size:11px;font-weight:600;color:var(--pc-text-2)}
-      .lto-text{min-height:76px;resize:vertical;white-space:pre-wrap}
-      .lto-value-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
-      .lto-value{font-size:10.5px;color:var(--pc-accent-text);font-variant-numeric:tabular-nums;font-weight:600}
-      .lto-preview{position:relative;width:100%;max-width:420px;aspect-ratio:16/9;margin-inline:auto;overflow:hidden;background:#000;border:1px solid var(--pc-border-strong);border-radius:8px}
+      .lto-label{font-size:12px;font-weight:600;color:var(--pc-text);letter-spacing:.005em;line-height:1.3}
+      #pc-puppeteer .pc-text-overlay-control .lto-text{min-height:88px;line-height:1.55;resize:vertical;white-space:pre-wrap;box-shadow:var(--pc-shadow-inset)}
+      #pc-puppeteer .pc-text-overlay-control .lto-input[type=color]{width:44px;max-width:100%;height:32px;min-height:32px;padding:3px;cursor:pointer;background:linear-gradient(180deg,var(--pc-surface-2),var(--pc-surface-1));border:1px solid var(--pc-border-strong);border-radius:var(--pc-radius-sm);box-shadow:inset 0 1px 0 var(--pc-highlight),0 1px 2px rgba(var(--pc-ink-rgb),.3);transition:border-color var(--pc-ease),background var(--pc-ease),box-shadow var(--pc-ease)}
+      #pc-puppeteer .pc-text-overlay-control .lto-input[type=color]:hover{border-color:var(--pc-border-accent);background:var(--pc-surface-3);box-shadow:inset 0 1px 0 var(--pc-highlight-strong),0 2px 8px rgba(var(--pc-ink-rgb),.35)}
+      #pc-puppeteer .pc-text-overlay-control .lto-input[type=color]:focus-visible{outline:none;border-color:var(--pc-accent);box-shadow:var(--pc-ring)}
+      #pc-puppeteer .pc-text-overlay-control .lto-input[type=color]::-webkit-color-swatch-wrapper{padding:0;border-radius:5px}
+      #pc-puppeteer .pc-text-overlay-control .lto-input[type=color]::-webkit-color-swatch{border:1px solid rgba(var(--pc-soft-rgb),.36);border-radius:5px;box-shadow:inset 0 0 0 1px rgba(var(--pc-ink-rgb),.22)}
+      #pc-puppeteer .pc-text-overlay-control .lto-input[type=color]::-moz-color-swatch{border:1px solid rgba(var(--pc-soft-rgb),.36);border-radius:5px;box-shadow:inset 0 0 0 1px rgba(var(--pc-ink-rgb),.22)}
+      .lto-value-row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+      .lto-value{font-size:11px;line-height:1.55;color:var(--pc-accent-text);font-variant-numeric:tabular-nums;font-weight:700;padding:1px 7px;border:1px solid var(--pc-border-soft);border-radius:var(--pc-radius-pill);background:var(--pc-well)}
+      .lto-preview{position:relative;width:100%;max-width:440px;aspect-ratio:16/9;margin-inline:auto;overflow:hidden;background:linear-gradient(180deg,var(--pc-preview-top),var(--pc-preview-bottom));border:1px solid var(--pc-border-strong);border-radius:var(--pc-radius-md);box-shadow:inset 0 1px 0 rgba(var(--pc-soft-rgb),.08),inset 0 2px 14px rgba(var(--pc-ink-rgb),.42),0 12px 26px -14px rgba(var(--pc-ink-rgb),.7)}
       .lto-preview-text{position:absolute;max-width:90%;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.2;font-weight:600;pointer-events:none;user-select:none}
-      .lto-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 11px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px}
-      .lto-toggle-copy{display:grid;gap:3px;min-width:0}
-      .lto-toggle-title{font-size:12px;font-weight:700;color:var(--pc-text)}
+      .lto-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;background:var(--pc-sheen),var(--pc-card-bg-quiet);border:1px solid var(--pc-border);border-radius:var(--pc-radius-sm);box-shadow:inset 0 1px 0 var(--pc-highlight);cursor:pointer;transition:background var(--pc-ease),border-color var(--pc-ease),box-shadow var(--pc-ease)}
+      .lto-toggle-row:hover{border-color:var(--pc-border-strong);background:var(--pc-surface-2);box-shadow:inset 0 1px 0 var(--pc-highlight-strong)}
+      .lto-toggle-row:has(input:focus-visible){border-color:var(--pc-accent);box-shadow:var(--pc-ring)}
+      .lto-toggle-row:has(input:disabled){cursor:not-allowed}
+      .lto-toggle-row:has(input:disabled):hover{border-color:var(--pc-border);background:var(--pc-card-bg-quiet);box-shadow:none}
+      .lto-toggle-row:has(input:disabled) .lto-toggle-title,.lto-toggle-row:has(input:disabled) .lto-caption{color:var(--pc-text-disabled)} .lto-toggle-row:has(input:checked){border-color:var(--pc-border-accent);background:radial-gradient(120% 150% at 0% 0%,rgba(var(--pc-accent-rgb),.12),transparent 58%),var(--pc-card-bg);box-shadow:inset 3px 0 0 var(--pc-accent),inset 0 1px 0 var(--pc-highlight)} .lto-toggle-row:has(input:checked):hover{background:radial-gradient(120% 150% at 0% 0%,rgba(var(--pc-accent-rgb),.16),transparent 58%),var(--pc-card-bg);box-shadow:inset 3px 0 0 var(--pc-accent),inset 0 1px 0 var(--pc-highlight-strong)}
+      .lto-toggle-copy{display:grid;gap:2px;min-width:0}
+      .lto-toggle-title{font-size:12.5px;font-weight:600;color:var(--pc-text)}
       .lto-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-      .lto-actions .pc-button{min-height:34px}
-      .lto-status{min-height:17px;margin:0;color:var(--pc-text-2);font-size:11px;line-height:1.5}
-      .lto-statusbar{padding:2px 1px 0}
-      .lto-confirmed{padding:8px 10px;background:var(--pc-bg-sidebar);border:1px solid var(--pc-border);border-left:2px solid var(--pc-border-accent);border-radius:var(--pc-radius-sm);color:var(--pc-text-2);font-size:10.5px;line-height:1.5;overflow-wrap:anywhere}
-      .lto-edit-hint{font-size:10.5px;color:var(--pc-accent-text);margin:0}
-      .lto-saved-list{display:grid;gap:2px;max-height:190px;overflow:auto;padding:2px}
-      .lto-saved-row{display:flex;align-items:center;gap:6px;min-width:0;padding:5px 4px;border-top:1px solid var(--pc-border);border-radius:6px}
-      .lto-saved-row:first-child{border-top:0}
-      .lto-saved-row:hover{background:var(--pc-surface-2)}
-      .lto-saved-row.editing{background:var(--pc-surface-active)}
-      .lto-saved-name{flex:1 1 auto;min-width:0;text-align:left;background:transparent;border:0;padding:4px 6px;color:var(--pc-text);font:600 11.5px/1.3 var(--pc-font);cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:5px;transition:background var(--pc-ease),color var(--pc-ease)}
-      .lto-saved-name:hover{background:var(--pc-surface-3);color:var(--pc-accent-soft)}
+      #pc-puppeteer .pc-text-overlay-control .lto-actions .pc-button{min-height:34px;width:100%}
+      .lto-status{min-height:18px;margin:0;color:var(--pc-text-2);font-size:12px;line-height:1.5}
+      .lto-statusbar{padding:0 2px}
+      .lto-confirmed{padding:9px 2px 0;background:transparent;border:0;border-top:1px solid var(--pc-border-soft);border-radius:0;color:var(--pc-text-2);font-size:11.5px;line-height:1.5;overflow-wrap:anywhere}
+      .lto-edit-hint{font-size:11.5px;line-height:1.45;color:var(--pc-accent-text);margin:0;padding:6px 9px;border:1px solid var(--pc-accent-tint-strong);border-radius:var(--pc-radius-sm);background:var(--pc-accent-tint);box-shadow:inset 3px 0 0 var(--pc-accent)}
+      .lto-saved-list{display:grid;gap:5px;max-height:216px;overflow:auto;padding:6px;border:1px solid var(--pc-border);border-radius:var(--pc-radius-sm);background:var(--pc-well-bg);box-shadow:var(--pc-shadow-inset)}
+      .lto-saved-row{display:flex;align-items:center;gap:6px;min-width:0;padding:4px 5px;border:1px solid var(--pc-border-soft);border-radius:6px;background:linear-gradient(180deg,var(--pc-surface-1),var(--pc-bg-panel-top));box-shadow:inset 0 1px 0 rgba(var(--pc-soft-rgb),.03);transition:background var(--pc-ease),border-color var(--pc-ease),box-shadow var(--pc-ease)}
+      .lto-saved-row:first-child{border-top:1px solid var(--pc-border-soft)}
+      .lto-saved-row:hover{border-color:var(--pc-border-strong);background:var(--pc-surface-2);box-shadow:inset 0 1px 0 var(--pc-highlight)}
+      .lto-saved-row.editing{border-color:var(--pc-border-accent);background:linear-gradient(90deg,var(--pc-selected-from),var(--pc-selected-to));box-shadow:inset 3px 0 0 var(--pc-accent),inset 0 1px 0 var(--pc-highlight)} .lto-saved-row.editing .lto-saved-name{color:var(--pc-accent-soft)}
+      .lto-saved-name{flex:1 1 auto;min-width:0;display:flex;align-items:center;min-height:28px;text-align:left;background:transparent;border:0;padding:6px 4px;color:var(--pc-text);font:600 12px/1.35 var(--pc-font);cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:var(--pc-radius-sm);transition:background var(--pc-ease),color var(--pc-ease)}
+      .lto-saved-name:hover{background:var(--pc-surface-3);color:var(--pc-accent-soft);box-shadow:inset 0 1px 0 var(--pc-highlight)}
+      .lto-saved-name:active{background:var(--pc-surface-3)}
       .lto-saved-name:focus-visible{outline:none;box-shadow:var(--pc-ring)}
-      .lto-saved-actions{display:flex;gap:4px;flex:0 0 auto}
-      .lto-mini{min-height:24px!important;padding:0 7px!important;font-size:10px!important}
-      .lto-saved-empty{font-size:11px;color:var(--pc-text-3);padding:4px 2px;margin:0}
-      .lto-advanced{border:1px solid var(--pc-border);border-radius:8px;padding:9px 11px;background:var(--pc-bg-sidebar);display:grid;gap:8px}
-      .lto-advanced-title{font-size:11px;font-weight:600;color:var(--pc-text);cursor:pointer;user-select:none;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:8px}
+      .lto-saved-actions{display:flex;gap:5px;flex:0 0 auto;align-items:center}
+      #pc-puppeteer .pc-text-overlay-control .pc-button.lto-mini{min-height:28px;padding:0 10px;font-size:11px}
+      #pc-puppeteer .pc-text-overlay-control .lto-saved-actions .pc-button--ghost.lto-mini{border:1px solid var(--pc-border-strong);background:transparent;color:var(--pc-text-2);box-shadow:none}
+      #pc-puppeteer .pc-text-overlay-control .lto-saved-actions .pc-button--ghost.lto-mini:hover:not(:disabled){border-color:var(--pc-border-accent);background:var(--pc-surface-3);color:var(--pc-text)}
+      #pc-puppeteer .pc-text-overlay-control .lto-saved-actions .pc-button--ghost.lto-mini:disabled{border-color:var(--pc-border);background:transparent;color:var(--pc-text-disabled);opacity:1}
+      .lto-saved-empty{font-size:12px;color:var(--pc-text-3);padding:12px 8px;margin:0;border:1px solid var(--pc-border-soft);border-radius:6px;background:var(--pc-well);text-align:center}
+      .lto-advanced{border:1px solid var(--pc-border);border-radius:var(--pc-radius-sm);padding:0 12px 12px;background:var(--pc-well-bg);box-shadow:var(--pc-shadow-inset);display:grid;gap:9px} .lto-advanced[open]{border-color:var(--pc-border-strong);box-shadow:var(--pc-shadow-inset),inset 0 1px 0 var(--pc-highlight)}
+      .lto-advanced-title{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:34px;font-size:12px;font-weight:600;color:var(--pc-text);cursor:pointer;user-select:none;list-style:none;border-radius:var(--pc-radius-sm)}
+      .lto-advanced-title:hover{color:var(--pc-accent-soft)}
+      .lto-advanced-title:focus-visible{outline:none;box-shadow:var(--pc-ring);border-color:var(--pc-accent)}
       .lto-advanced-title::-webkit-details-marker{display:none}
-      .lto-advanced-title::after{content:"+";color:var(--pc-accent-text);font-size:13px;font-weight:700;line-height:1}
+      .lto-advanced-title::after{content:"+";color:var(--pc-accent-text);font-size:14px;font-weight:600;line-height:1}
       .lto-advanced[open] .lto-advanced-title::after{content:"−"}
       .lto-advanced .lto-group-title{display:none}
-      .lto-advanced-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+      .lto-advanced-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
       .lto-wm-actions{grid-template-columns:repeat(3,minmax(0,1fr))}
-      .lto-watermark-groups{display:grid;gap:10px;min-width:0}
-      .lto-watermark-sub{display:grid;gap:7px;min-width:0;padding-top:10px;border-top:1px solid var(--pc-border)}
+      .lto-watermark-groups{display:grid;gap:12px;min-width:0}
+      .lto-watermark-sub{display:grid;gap:8px;min-width:0;padding-top:12px;border-top:1px solid var(--pc-border-soft)}
       .lto-watermark-sub:first-child{padding-top:0;border-top:0}
-      .lto-watermark-preview{position:relative;width:100%;max-width:420px;aspect-ratio:16/9;margin-inline:auto;overflow:hidden;background:#000;border:1px solid var(--pc-border-strong);border-radius:8px}
+      .lto-watermark-preview{position:relative;width:100%;max-width:440px;aspect-ratio:16/9;margin-inline:auto;overflow:hidden;background:linear-gradient(180deg,var(--pc-preview-top),var(--pc-preview-bottom));border:1px solid var(--pc-border-strong);border-radius:var(--pc-radius-md);box-shadow:inset 0 1px 0 rgba(var(--pc-soft-rgb),.08),inset 0 2px 14px rgba(var(--pc-ink-rgb),.42),0 12px 26px -14px rgba(var(--pc-ink-rgb),.7)}
       .lto-watermark-preview[hidden]{display:none}
-      .lto-watermark-preview-layer{will-change:transform}
-      .lto-active-list{display:grid;gap:5px;min-width:0}
-      .lto-active-row{display:flex;align-items:center;gap:7px;min-width:0;flex-wrap:wrap;padding:7px 8px;border:1px solid var(--pc-border);border-radius:8px;background:var(--pc-surface-2)}
-      .lto-active-row[data-editing="true"]{border-color:var(--pc-border-accent);background:var(--pc-surface-active)}
-      .lto-active-copy{flex:1 1 140px;min-width:0;display:grid;gap:2px}
-      .lto-active-text{font-size:12px;font-weight:600;color:var(--pc-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-      .lto-active-meta{font-size:10px;color:var(--pc-text-3);overflow-wrap:anywhere}
-      .lto-active-row-actions{display:flex;align-items:center;gap:5px;flex:0 0 auto}
-      .lto-active-row-actions .pc-toggle{width:16px;height:16px;min-height:16px}
-      .lto-active-preview{position:relative;width:100%;max-width:420px;aspect-ratio:16/9;margin-inline:auto;overflow:hidden;background:#000;border:1px solid var(--pc-border-strong);border-radius:8px}
+      .lto-active-list{display:grid;gap:6px;min-width:0}
+      .lto-active-row{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap;padding:9px 10px;border:1px solid var(--pc-border);border-radius:var(--pc-radius-sm);background:var(--pc-well-bg);box-shadow:inset 0 1px 0 rgba(var(--pc-soft-rgb),.03);transition:border-color var(--pc-ease),background var(--pc-ease),box-shadow var(--pc-ease)} .lto-active-row:hover{border-color:var(--pc-border-strong);background:linear-gradient(180deg,var(--pc-surface-1),var(--pc-well))}
+      .lto-active-row[data-editing="true"]{border-color:var(--pc-border-accent);background:linear-gradient(90deg,var(--pc-selected-from),var(--pc-selected-to));box-shadow:inset 3px 0 0 var(--pc-accent),inset 0 1px 0 var(--pc-highlight)}
+      .lto-active-copy{flex:1 1 160px;min-width:0;display:grid;gap:2px}
+      .lto-active-text{font-size:12.5px;font-weight:700;letter-spacing:-.005em;color:var(--pc-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .lto-active-meta{font-size:11px;color:var(--pc-text-3);overflow-wrap:anywhere}
+      .lto-active-row-actions{display:flex;align-items:center;gap:6px;flex:0 0 auto}
+      .lto-active-preview{position:relative;width:100%;max-width:440px;aspect-ratio:16/9;margin-inline:auto;overflow:hidden;background:linear-gradient(180deg,var(--pc-preview-top),var(--pc-preview-bottom));border:1px solid var(--pc-border-strong);border-radius:var(--pc-radius-md);box-shadow:inset 0 1px 0 rgba(var(--pc-soft-rgb),.08),inset 0 2px 14px rgba(var(--pc-ink-rgb),.42),0 12px 26px -14px rgba(var(--pc-ink-rgb),.7)}
+      .lto-active-preview:empty{display:none}
       .lto-active-preview-item{position:absolute;white-space:pre-wrap;overflow-wrap:anywhere;pointer-events:none;user-select:none}
-      .lto-overlap-warning{margin:0;padding:7px 9px;border:1px solid var(--pc-warning-border,var(--pc-border-strong));border-radius:7px;background:var(--pc-warning-bg,var(--pc-surface-2));color:var(--pc-warning,var(--pc-text-2));font-size:10.5px;line-height:1.45}
+      .lto-overlap-warning{margin:0;padding:8px 10px;border:1px solid var(--pc-warning-border);border-left:3px solid var(--pc-warning);border-radius:var(--pc-radius-sm);background:var(--pc-warning-bg);color:var(--pc-warning);font-size:11.5px;line-height:1.45;box-shadow:inset 0 1px 0 rgba(var(--pc-warning-rgb),.12)}
       .lto-overlap-warning[hidden]{display:none}
-      @media(max-width:420px){.lto-fields,.lto-advanced-grid{grid-template-columns:1fr}.lto-actions,.lto-wm-actions{grid-template-columns:1fr 1fr}.lto-card{padding:11px}.lto-saved-row{flex-wrap:wrap}.lto-saved-actions{margin-left:6px}}
+      @media(max-width:480px){.lto-wm-actions{grid-template-columns:1fr 1fr}.lto-wm-actions .pc-button:last-child{grid-column:1/-1}}
+      @media(max-width:420px){.lto-fields,.lto-advanced-grid{grid-template-columns:1fr}.lto-actions{grid-template-columns:1fr 1fr}.lto-card{padding:13px}.lto-saved-row{flex-wrap:wrap;padding:5px 6px}.lto-saved-actions{margin-left:0}}
       `;
 
       const shell = make("div", "pc-text-overlay-control");
@@ -3056,16 +3293,28 @@
       segment.setAttribute("aria-label", "Text Overlay mode");
       const messagesTab = make("button", "lto-segment-btn", "Messages");
       messagesTab.type = "button";
+      messagesTab.id = "lto-tab-messages";
       messagesTab.setAttribute("role", "tab");
       messagesTab.setAttribute("aria-selected", "true");
+      messagesTab.setAttribute("aria-controls", "lto-panel-messages");
+      messagesTab.tabIndex = 0;
       const watermarkTab = make("button", "lto-segment-btn", "Watermark");
       watermarkTab.type = "button";
+      watermarkTab.id = "lto-tab-watermark";
       watermarkTab.setAttribute("role", "tab");
       watermarkTab.setAttribute("aria-selected", "false");
+      watermarkTab.setAttribute("aria-controls", "lto-panel-watermark");
+      watermarkTab.tabIndex = -1;
       segment.append(messagesTab, watermarkTab);
-      modeBar.append(segment, make("span", "lto-caption", "Messages and watermark are independent."));
+      modeBar.append(segment, make("span", "lto-caption", "Messages and watermarks are separate."));
       const messagesPanel = make("div", "lto-mode-panel");
+      messagesPanel.id = "lto-panel-messages";
+      messagesPanel.setAttribute("role", "tabpanel");
+      messagesPanel.setAttribute("aria-labelledby", "lto-tab-messages");
       const watermarkPanel = make("div", "lto-mode-panel");
+      watermarkPanel.id = "lto-panel-watermark";
+      watermarkPanel.setAttribute("role", "tabpanel");
+      watermarkPanel.setAttribute("aria-labelledby", "lto-tab-watermark");
       watermarkPanel.hidden = true;
       function setMode(mode) {
         const showWatermark = mode === "watermark";
@@ -3080,35 +3329,40 @@
       messagesTab.addEventListener("click", () => setMode("messages"));
       watermarkTab.addEventListener("click", () => setMode("watermark"));
       segment.addEventListener("keydown", event => {
-        if (!event || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
-        const next = event.key === "ArrowRight" ? (watermarkTab.getAttribute("aria-selected") === "true" ? "messages" : "watermark") : (messagesTab.getAttribute("aria-selected") === "true" ? "watermark" : "messages");
+        if (!event) return;
+        const key = event.key;
+        let next = null;
+        if (key === "ArrowRight") next = watermarkTab.getAttribute("aria-selected") === "true" ? "messages" : "watermark";
+        else if (key === "ArrowLeft") next = messagesTab.getAttribute("aria-selected") === "true" ? "watermark" : "messages";
+        else if (key === "Home") next = "messages";
+        else if (key === "End") next = "watermark";
+        if (!next) return;
+        if (typeof event.preventDefault === "function") event.preventDefault();
         setMode(next);
         (next === "watermark" ? watermarkTab : messagesTab).focus?.();
       });
 
       const compose = make("section", "lto-card lto-editor");
       const composeHead = make("div", "lto-card-head");
-      const composeTitle = make("div");
-      composeTitle.append(make("div", "lto-kicker", "Message editor"), make("div", "lto-heading", "Message"));
-      composeHead.appendChild(composeTitle);
+      composeHead.appendChild(make("h2", "lto-heading", "Message editor"));
       compose.appendChild(composeHead);
-      compose.appendChild(make("p", "lto-caption", "Write and design the text here. The preview is local; nothing is sent to the Puppet until you turn the overlay on or press Apply."));
+      compose.appendChild(make("p", "lto-caption", "Preview only. Nothing is sent until you apply or turn it on."));
 
       const nameField = make("label", "lto-field");
-      nameField.appendChild(make("span", "lto-label", "Overlay name (optional)"));
+      nameField.appendChild(make("span", "lto-label", "Name (optional)"));
       const nameInput = make("input", "pc-input lto-input");
       nameInput.type = "text";
       nameInput.maxLength = MAX_NAME_CHARS;
-      nameInput.placeholder = "Example: Short reminder";
+      nameInput.placeholder = "Optional name";
       nameInput.setAttribute("aria-label", "Saved overlay name");
       nameField.appendChild(nameInput);
 
       const textField = make("label", "lto-field");
-      textField.appendChild(make("span", "lto-label", "Text (maximum " + MAX_TEXT_CHARS + " characters)"));
+      textField.appendChild(make("span", "lto-label", "Message"));
       const textInput = make("textarea", "pc-textarea lto-text");
       textInput.rows = 3;
       textInput.maxLength = MAX_TEXT_CHARS;
-      textInput.placeholder = "Write the text to display on the Puppet's screen…";
+      textInput.placeholder = "Type a message…";
       textInput.setAttribute("aria-label", "Text Overlay message");
       textField.appendChild(textInput);
       const counter = make("span", "lto-caption", "0 / " + MAX_TEXT_CHARS);
@@ -3142,7 +3396,7 @@
 
       const sizeField = make("label", "lto-field");
       const sizeHead = make("div", "lto-value-row");
-      sizeHead.append(make("span", "lto-label", "Font size (screen height)"));
+      sizeHead.append(make("span", "lto-label", "Font size"));
       const sizeValue = make("span", "lto-value", "4.0%");
       sizeHead.appendChild(sizeValue);
       const sizeInput = make("input", "pc-range lto-range");
@@ -3150,11 +3404,13 @@
       sizeInput.min = "1";
       sizeInput.max = "10";
       sizeInput.step = "0.1";
+      sizeInput.setAttribute("aria-label", "Font size");
       sizeField.append(sizeHead, sizeInput);
 
       const positionField = make("label", "lto-field");
       positionField.appendChild(make("span", "lto-label", "Placement"));
       const positionInput = make("select", "pc-select lto-select");
+      positionInput.setAttribute("aria-label", "Placement");
       for (const [value, label] of [
         ["top-left", "Top left"], ["top-center", "Top centre"], ["top-right", "Top right"],
         ["middle-left", "Middle left"], ["center", "Centre"], ["middle-right", "Middle right"],
@@ -3168,30 +3424,31 @@
 
       const horizontalField = make("label", "lto-field");
       const horizontalHead = make("div", "lto-value-row");
-      horizontalHead.append(make("span", "lto-label", "Fine horizontal adjustment"), make("span", "lto-value", "0%"));
+      horizontalHead.append(make("span", "lto-label", "Horizontal offset"), make("span", "lto-value", "0%"));
       const horizontalValue = horizontalHead.lastChild;
       const horizontalInput = make("input", "pc-range lto-range");
       horizontalInput.type = "range";
       horizontalInput.min = "-20";
       horizontalInput.max = "20";
       horizontalInput.step = "1";
+      horizontalInput.setAttribute("aria-label", "Horizontal offset");
       horizontalField.append(horizontalHead, horizontalInput);
 
       const verticalField = make("label", "lto-field");
       const verticalHead = make("div", "lto-value-row");
-      verticalHead.append(make("span", "lto-label", "Fine vertical adjustment"), make("span", "lto-value", "0%"));
+      verticalHead.append(make("span", "lto-label", "Vertical offset"), make("span", "lto-value", "0%"));
       const verticalValue = verticalHead.lastChild;
       const verticalInput = make("input", "pc-range lto-range");
       verticalInput.type = "range";
       verticalInput.min = "-20";
       verticalInput.max = "20";
       verticalInput.step = "1";
+      verticalInput.setAttribute("aria-label", "Vertical offset");
       verticalField.append(verticalHead, verticalInput);
 
       // Advanced appearance settings stay collapsed so the main form stays compact.
       const advanced = make("details", "lto-advanced");
       advanced.appendChild(make("summary", "lto-advanced-title", "Advanced appearance"));
-      advanced.appendChild(make("p", "lto-caption", "Opacity, weight, alignment, spacing, wrapping, outline and background. Defaults are applied when a field is missing."));
       const advancedGrid = make("div", "lto-advanced-grid");
 
       function rangeControl(labelText, min, max, step, ariaLabel, initialText) {
@@ -3254,11 +3511,10 @@
       // Active messages: independent overlay instances on the Puppet's screen.
       const activeCard = make("section", "lto-card lto-active-card");
       const activeHead = make("div", "lto-heading-row");
-      const activeTitle = make("div");
-      activeTitle.append(make("div", "lto-kicker", "On the screen"), make("div", "lto-heading", "Active messages"));
+      activeHead.appendChild(make("h2", "lto-heading", "Active messages"));
       const activeCount = make("span", "lto-caption", "0 messages");
-      activeHead.append(activeTitle, activeCount);
-      const activeHint = make("p", "lto-caption", "Each message has its own text, placement and style. Adding a message keeps the others. Edit or remove one message without affecting the rest.");
+      activeHead.appendChild(activeCount);
+      const activeHint = make("p", "lto-caption", "Each message is independent.");
       const activeListEl = make("div", "lto-active-list");
       const overlapWarning = make("p", "lto-overlap-warning", "");
       overlapWarning.hidden = true;
@@ -3268,7 +3524,7 @@
       const addMessageButton = make("button", "pc-button pc-button--primary pc-button--compact", "Add message");
       addMessageButton.type = "button";
       addMessageButton.title = "Add the editor text as a new active message without replacing other messages";
-      const updateMessageButton = make("button", "pc-button pc-button--compact", "Update message");
+      const updateMessageButton = make("button", "pc-button pc-button--primary pc-button--compact", "Update message");
       updateMessageButton.type = "button";
       updateMessageButton.title = "Update the active message that is being edited";
       updateMessageButton.hidden = true;
@@ -3281,9 +3537,7 @@
       // Compact saved overlay list.
       const savedCard = make("section", "lto-card lto-saved");
       const savedHead = make("div", "lto-heading-row");
-      const savedTitle = make("div");
-      savedTitle.append(make("div", "lto-kicker", "Library"), make("div", "lto-heading", "Saved overlays"));
-      savedHead.appendChild(savedTitle);
+      savedHead.appendChild(make("h2", "lto-heading", "Saved overlays"));
       const savedHeadActions = make("span", "lto-saved-actions");
       const newOverlayButton = make("button", "pc-button pc-button--compact", "New");
       newOverlayButton.type = "button";
@@ -3297,23 +3551,21 @@
       editHint.hidden = true;
       const savedList = make("div", "lto-saved-list");
       savedCard.append(savedHead, editHint, savedList,
-        make("p", "lto-caption", "Click a name to load it, Edit to change it, or Apply to add it as another active message."));
+        make("p", "lto-caption", "Apply adds another active message."));
 
       const previewCard = make("section", "lto-card");
       const previewHead = make("div", "lto-card-head");
-      const previewTitle = make("div");
-      previewTitle.append(make("div", "lto-kicker", "Preview & activation"), make("div", "lto-heading", "Live preview"));
-      previewHead.appendChild(previewTitle);
+      previewHead.appendChild(make("h2", "lto-heading", "Preview & activation"));
       previewCard.appendChild(previewHead);
       const preview = make("div", "lto-preview");
       const previewText = make("div", "lto-preview-text");
       preview.appendChild(previewText);
-      previewCard.append(preview, make("p", "lto-caption", "Black 16:9 screen preview. The text is scaled to the preview and mirrors the Puppet's screen-relative size and placement."));
+      previewCard.append(preview, make("p", "lto-caption", "16:9 preview at Puppet scale."));
 
       const liveRow = make("label", "lto-toggle-row");
       const liveCopy = make("span", "lto-toggle-copy");
       liveCopy.append(make("span", "lto-toggle-title", "Overlay on Puppet"));
-      liveCopy.append(make("span", "lto-caption", "The switch changes only after the Puppet confirms it."));
+      liveCopy.append(make("span", "lto-caption", "Applies after Puppet confirmation."));
       const liveToggle = make("input", "pc-toggle lto-toggle");
       liveToggle.type = "checkbox";
       liveToggle.title = "Turn the overlay on with the current text, or turn it off";
@@ -3329,23 +3581,21 @@
       clearButton.title = "Turn the overlay off and clear the Puppet's overlay text";
       actions.append(applyButton, clearButton);
 
-      const confirmedLabel = make("div", "lto-confirmed", "Puppet state has not been received yet.");
+      const confirmedLabel = make("div", "lto-confirmed", "Waiting for Puppet state…");
       confirmedLabel.setAttribute("aria-live", "polite");
       previewCard.append(liveRow, actions, confirmedLabel);
 
       // Full-screen repeating watermark: independent from the normal Text Overlay.
       const watermarkCard = make("section", "lto-card lto-watermark");
       const watermarkHead = make("div", "lto-card-head");
-      const watermarkTitle = make("div");
-      watermarkTitle.append(make("div", "lto-kicker", "Screen pattern"), make("div", "lto-heading", "Screen watermark"));
-      watermarkHead.appendChild(watermarkTitle);
+      watermarkHead.appendChild(make("h2", "lto-heading", "Screen watermark"));
       watermarkCard.append(
         watermarkHead,
-        make("p", "lto-caption", "A repeating text pattern across the Puppet's whole game screen. It is separate from the normal Text Overlay, never blocks game clicks and stays below the Puppet Client menu.")
+        make("p", "lto-caption", "Repeats below the client menu and never blocks clicks.")
       );
       const wmGrid = make("div", "lto-watermark-groups");
       const wmTextField = make("label", "lto-field lto-field-full");
-      wmTextField.appendChild(make("span", "lto-label", "Watermark text (maximum " + SHARED.MAX_WATERMARK_TEXT_CHARS + " characters)"));
+      wmTextField.appendChild(make("span", "lto-label", "Watermark text"));
       const wmTextInput = make("input", "pc-input lto-input");
       wmTextInput.type = "text";
       wmTextInput.maxLength = SHARED.MAX_WATERMARK_TEXT_CHARS;
@@ -3384,8 +3634,7 @@
       wmGrid.append(
         watermarkGroup("Text", [wmTextField, wmColorField]),
         watermarkGroup("Appearance", [wmFontSize.field, wmOpacity.field, wmWeight.field, wmEffect.field]),
-        watermarkGroup("Angle", [wmAngle.field]),
-        watermarkGroup("Spacing & density", [wmSpacingX.field, wmSpacingY.field]),
+        watermarkGroup("Spacing & angle", [wmSpacingX.field, wmSpacingY.field, wmAngle.field]),
         watermarkGroup("Position", [wmOffsetX.field, wmOffsetY.field])
       );
 
@@ -3405,12 +3654,12 @@
       const wmRestoreButton = make("button", "pc-button pc-button--compact", "Restore defaults");
       wmRestoreButton.type = "button";
       wmRestoreButton.title = "Reset the local watermark settings to their defaults";
-      wmActions.append(wmPreviewButton, wmToggleButton, wmRestoreButton);
+      wmActions.append(wmToggleButton, wmPreviewButton, wmRestoreButton);
       watermarkCard.append(wmGrid, wmPreview, wmState, wmActions);
 
       const status = make("p", "lto-status", "Choose an online Puppet to synchronise Text Overlay.");
       status.setAttribute("aria-live", "polite");
-      messagesPanel.append(activeCard, compose, savedCard, previewCard);
+      messagesPanel.append(compose, previewCard, activeCard, savedCard);
       watermarkPanel.appendChild(watermarkCard);
       const statusBar = make("div", "lto-statusbar");
       statusBar.appendChild(status);
@@ -3579,7 +3828,7 @@
         activeRows = [];
         activeListEl.replaceChildren();
         if (!overlays.length) {
-          activeListEl.appendChild(make("p", "lto-saved-empty", "No active messages yet. Write text below and press Add message."));
+          activeListEl.appendChild(make("p", "lto-saved-empty", "No active messages yet. Add a message from the editor."));
         } else {
           for (const item of overlays) {
             const row = make("div", "lto-active-row");
@@ -3588,7 +3837,7 @@
             const copy = make("div", "lto-active-copy");
             copy.append(
               make("div", "lto-active-text", shortText(item.text)),
-              make("div", "lto-active-meta", item.position + " · " + item.fontSize + "% · " + item.opacity + "% opacity · " + (item.enabled ? "On" : "Off"))
+              make("div", "lto-active-meta", (POSITION_NAMES[item.position] || item.position) + " · " + item.fontSize + "% · " + item.opacity + "% opacity · " + (item.enabled ? "On" : "Off"))
             );
             const rowActions = make("span", "lto-active-row-actions");
             const toggle = make("input", "pc-toggle");
@@ -4116,7 +4365,7 @@
       function renderConfirmed() {
         const active = (confirmed.overlays || []).filter(item => item.enabled === true && String(item.text || "").trim());
         if (!remoteKnown) {
-          confirmedLabel.textContent = "Puppet state has not been received yet.";
+          confirmedLabel.textContent = "Waiting for Puppet state…";
         } else if (confirmed.enabled) {
           confirmedLabel.textContent = active.length > 1
             ? "Puppet confirmed: " + active.length + " overlays ON."
@@ -4244,7 +4493,7 @@
         }
         target.textContent = peer
           ? "Target Puppet: " + (peer.label || peer.id) + " · ID " + peer.id
-          : "No Puppet selected. Select a verified Puppet tether on Dashboard or Tethering.";
+          : "No Puppet selected.";
         if (!peer) {
           selectedBonded = false;
           status.textContent = "Choose a Puppet to configure Text Overlay.";
@@ -4255,7 +4504,7 @@
         if (!peer.bonded) {
           status.textContent = "The Puppet tether is not verified. No changes can be sent.";
         } else if (!remoteKnown) {
-          status.textContent = "Waiting for the Puppet's saved overlay state…";
+          status.textContent = "Waiting for the Puppet's saved overlays…";
         }
       }
 
@@ -4744,7 +4993,7 @@
   ROOT.PuppetClientControlPanel.registerControl({
     id: CONTROL_ID,
     title: "Orgasm Controller",
-    description: "Control orgasm lock, forced orgasms, an automatic orgasm timer and permission requests for the selected Puppet.",
+    description: "Control orgasm lock, forced orgasms, timers and permissions.",
     keywords: ["orgasm", "lock", "forced", "timer", "automatic", "permission", "ask", "approval", "arousal"],
 
     mount(context, workspace) {
@@ -4780,31 +5029,77 @@
 
       const style = make("style");
       style.textContent = `
-        .pc-orgasm{display:grid;gap:10px;min-width:0;color:var(--pc-text)}
-        .oc-card{display:grid;gap:9px;min-width:0}
-        .oc-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-        .oc-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 11px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px;cursor:pointer}
-        .oc-toggle-copy{display:grid;gap:3px;min-width:0}
-        .oc-caption{font-size:10.5px;line-height:1.5;color:var(--pc-text-3);margin:0}
-        .oc-status{font-size:11px;line-height:1.5;color:var(--pc-text-2);margin:0;min-height:1.4em}
+        .pc-orgasm{display:grid;gap:12px;min-width:0;color:var(--pc-text)}
+        .oc-card{position:relative;overflow:hidden;display:grid;gap:12px;min-width:0;background:var(--pc-card-bg);border-color:var(--pc-border);box-shadow:inset 0 1px 0 var(--pc-highlight),var(--pc-shadow-card)}
+        .oc-card::before{content:"";position:absolute;left:0;right:0;top:0;height:1px;background:linear-gradient(90deg,transparent,var(--pc-highlight-strong) 18%,rgba(var(--pc-accent-rgb),.32) 50%,var(--pc-highlight-strong) 82%,transparent);pointer-events:none}
+        .oc-head{display:grid;gap:4px;min-width:0;padding-bottom:10px;border-bottom:1px solid var(--pc-border-soft)}
+        .oc-title{display:flex;align-items:center;gap:8px;font-size:14.5px;font-weight:700;letter-spacing:-.008em;color:var(--pc-text);margin:0;line-height:1.3}
+        .oc-title::before{content:"";flex:0 0 auto;width:3px;height:13px;border-radius:99px;background:linear-gradient(180deg,var(--pc-accent-text),var(--pc-accent));box-shadow:0 0 0 1px rgba(var(--pc-accent-rgb),.16)}
+        .oc-desc{font-size:12px;line-height:1.5;color:var(--pc-text-3);margin:0}
+        .oc-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 12px 11px 14px;background:linear-gradient(180deg,var(--pc-surface-1),var(--pc-well));border:1px solid var(--pc-border);border-radius:var(--pc-radius-sm);cursor:pointer;box-shadow:inset 0 1px 0 rgba(var(--pc-soft-rgb),.05);transition:border-color var(--pc-ease),background var(--pc-ease),box-shadow var(--pc-ease)}
+        .oc-toggle-row:hover:not(:has(input:disabled)){border-color:var(--pc-border-strong);background:linear-gradient(180deg,var(--pc-surface-2),var(--pc-surface-1));box-shadow:inset 0 1px 0 var(--pc-highlight),0 2px 6px -2px rgba(var(--pc-ink-rgb),.55)}
+        .oc-toggle-row:has(input:disabled){cursor:not-allowed;opacity:.86}
+        .oc-toggle-row:has(.pc-toggle:checked){border-color:var(--pc-border-accent);background:radial-gradient(120% 140% at 0% 0%,rgba(var(--pc-accent-rgb),.12),transparent 56%),var(--pc-selected-bg);box-shadow:inset 3px 0 0 var(--pc-accent),inset 0 1px 0 var(--pc-highlight-strong),0 4px 12px -8px rgba(var(--pc-ink-rgb),.7)}
+        .oc-toggle-row:has(.pc-toggle:checked):hover:not(:has(input:disabled)){border-color:var(--pc-border-accent);background:radial-gradient(120% 140% at 0% 0%,rgba(var(--pc-accent-rgb),.16),transparent 56%),linear-gradient(180deg,var(--pc-selected-hover-from),var(--pc-selected-to))}
+        .oc-toggle-row:has(input:focus-visible),.oc-toggle-row:hover:has(input:focus-visible){border-color:var(--pc-accent);box-shadow:var(--pc-ring)}
+        .oc-toggle-row:has(.pc-toggle:checked):has(input:focus-visible),.oc-toggle-row:has(.pc-toggle:checked):hover:has(input:focus-visible){box-shadow:var(--pc-ring),inset 3px 0 0 var(--pc-accent)}
+        .oc-toggle-copy{display:grid;gap:2px;min-width:0}
+        .oc-toggle-title{font-size:13px;font-weight:600;letter-spacing:-.002em;line-height:1.35;color:var(--pc-text)}.oc-toggle-row:has(.pc-toggle:checked) .oc-toggle-title{color:var(--pc-accent-soft)}
+        .oc-caption{font-size:11.5px;line-height:1.45;color:var(--pc-text-3);margin:0}.oc-toggle-row:has(.pc-toggle:checked) .oc-caption{color:var(--pc-text-2)}
+        .oc-status{font-size:12px;line-height:1.45;color:var(--pc-text-2);margin:0;min-height:1.45em}
+        .oc-status:not(:empty)::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:7px;vertical-align:1px;background:currentColor;opacity:.78}
         .oc-status[data-tone="ok"]{color:var(--pc-success)}
         .oc-status[data-tone="warn"]{color:var(--pc-warning)}
         .oc-status[data-tone="error"]{color:var(--pc-danger)}
-        .oc-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
-        .oc-actions--four{grid-template-columns:repeat(4,minmax(0,1fr))}
-        .oc-actions .pc-button{width:100%;min-height:34px}
-        .oc-interval{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;min-width:0}
+        .oc-actions{display:flex;flex-wrap:wrap;gap:8px;min-width:0}
+        .oc-actions .pc-button{flex:0 1 auto;min-width:128px;min-height:34px}
+        .oc-actions .pc-button--primary{font-weight:700;letter-spacing:.005em}
+        .oc-actions [hidden]{display:none!important}
+        .oc-actions--four{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+        .oc-actions--four .pc-button{width:100%;min-width:0}
+        .oc-interval{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:8px;min-width:0}
+        .oc-interval .pc-control-field{display:grid;gap:5px;min-width:0}
+        .oc-interval .pc-control-field>span{font-size:10.5px;font-weight:700;letter-spacing:.075em;text-transform:uppercase;color:var(--pc-text-3)}
         .oc-interval .pc-input,.oc-interval .pc-select{width:100%;min-width:0}
-        .oc-permissions{display:grid;gap:7px}
-        .oc-permission{display:grid;grid-template-columns:auto minmax(0,1fr);gap:9px;align-items:start;padding:9px 10px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px;cursor:pointer}
-        .oc-permission[data-checked="true"]{border-color:var(--pc-border-accent);background:var(--pc-surface-active)}
-        .oc-permission input{margin-top:2px}
-        .oc-permission-title{display:block;font-size:11.5px;font-weight:700;color:var(--pc-text)}
-        .oc-permission-desc{display:block;font-size:10.5px;line-height:1.45;color:var(--pc-text-3);margin-top:2px}
-        .oc-capability{font-size:10.5px;line-height:1.45;color:var(--pc-danger);margin:0}
-        .oc-next{font-size:11px;font-weight:600;color:var(--pc-accent-text);font-variant-numeric:tabular-nums;margin:0}
-        .oc-statusbar{padding:2px 1px 0}
-        @media(max-width:420px){.oc-actions--four{grid-template-columns:repeat(2,minmax(0,1fr))}.oc-interval{grid-template-columns:1fr}}
+        .oc-readout{display:grid;gap:4px;padding:11px 12px 11px 14px;background:radial-gradient(100% 140% at 0% 0%,rgba(var(--pc-accent-rgb),.07),transparent 60%),var(--pc-well-bg);border:1px solid var(--pc-border);border-left:3px solid var(--pc-accent);border-radius:var(--pc-radius-sm);min-width:0;box-shadow:var(--pc-shadow-inset)}
+        .oc-next{font-size:15px;font-weight:700;letter-spacing:-.01em;color:var(--pc-accent-text);font-variant-numeric:tabular-nums;margin:0;line-height:1.35}
+        .oc-readout .oc-status{font-size:11.5px}
+        .oc-permissions{display:grid;gap:8px;min-width:0}
+        .oc-permission{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr);gap:11px;align-items:start;padding:11px 12px 11px 14px;background:linear-gradient(180deg,var(--pc-surface-1),var(--pc-well));border:1px solid var(--pc-border);border-radius:var(--pc-radius-sm);cursor:pointer;box-shadow:inset 0 1px 0 rgba(var(--pc-soft-rgb),.05);transition:border-color var(--pc-ease),background var(--pc-ease),box-shadow var(--pc-ease)}
+        .oc-permission:hover:not(:has(input:disabled)){border-color:var(--pc-border-strong);background:linear-gradient(180deg,var(--pc-surface-2),var(--pc-surface-1));box-shadow:inset 0 1px 0 var(--pc-highlight),0 2px 6px -2px rgba(var(--pc-ink-rgb),.55)}
+        .oc-permission:has(input:disabled){cursor:not-allowed;opacity:.86}
+        .oc-permission[data-checked="true"]{border-color:var(--pc-border-accent);background:radial-gradient(120% 140% at 0% 0%,rgba(var(--pc-accent-rgb),.13),transparent 56%),var(--pc-selected-bg);box-shadow:inset 3px 0 0 var(--pc-accent),inset 0 1px 0 var(--pc-highlight-strong),0 4px 12px -8px rgba(var(--pc-ink-rgb),.7)}
+        .oc-permission[data-checked="true"]:hover:not(:has(input:disabled)){border-color:var(--pc-border-accent);background:radial-gradient(120% 140% at 0% 0%,rgba(var(--pc-accent-rgb),.17),transparent 56%),linear-gradient(180deg,var(--pc-selected-hover-from),var(--pc-selected-to));box-shadow:inset 3px 0 0 var(--pc-accent),inset 0 1px 0 var(--pc-highlight-strong),0 4px 12px -8px rgba(var(--pc-ink-rgb),.7)}
+        .oc-permission:has(input:focus-visible),.oc-permission:hover:has(input:focus-visible){border-color:var(--pc-accent);box-shadow:var(--pc-ring)}
+        .oc-permission[data-checked="true"]:has(input:focus-visible),.oc-permission[data-checked="true"]:hover:has(input:focus-visible){border-color:var(--pc-accent);box-shadow:var(--pc-ring),inset 3px 0 0 var(--pc-accent)}
+        .oc-permission input{appearance:none;-webkit-appearance:none;width:16px;height:16px;margin:1px 0 0;flex:0 0 16px;border-radius:50%;border:1.5px solid var(--pc-border-strong);background:radial-gradient(circle at 35% 28%,rgba(var(--pc-soft-rgb),.11),transparent 60%),var(--pc-well);box-shadow:inset 0 1px 2px rgba(var(--pc-ink-rgb),.4);cursor:pointer;transition:border-color var(--pc-ease),background var(--pc-ease),box-shadow var(--pc-ease)}
+        .oc-permission:hover:not(:has(input:disabled)) input:not(:checked){border-color:var(--pc-border-accent);box-shadow:inset 0 1px 2px rgba(var(--pc-ink-rgb),.35),0 0 0 3px rgba(var(--pc-accent-rgb),.12)}
+        .oc-permission input:checked{border-color:var(--pc-accent);background:radial-gradient(circle at 50% 50%,var(--pc-accent-ink) 0 3.2px,transparent 3.7px),linear-gradient(180deg,var(--pc-accent-grad-from),var(--pc-accent-grad-to));box-shadow:inset 0 1px 0 rgba(var(--pc-soft-rgb),.28),0 1px 3px rgba(var(--pc-ink-rgb),.45)}
+        #pc-puppeteer .oc-permission input:focus-visible{box-shadow:inset 0 1px 2px rgba(var(--pc-ink-rgb),.35)}
+        #pc-puppeteer .oc-permission input:checked:focus-visible{box-shadow:inset 0 1px 0 rgba(var(--pc-soft-rgb),.28),0 1px 3px rgba(var(--pc-ink-rgb),.45)}
+        #pc-puppeteer .oc-permission input:disabled{opacity:.5;cursor:not-allowed}
+        @media(forced-colors:active){
+          .oc-permission input{appearance:auto;-webkit-appearance:auto;width:16px;height:16px;border:initial;border-radius:initial;background:initial;box-shadow:none}
+          .oc-permission input:checked{background:initial;border-color:initial;box-shadow:none}
+          #pc-puppeteer .oc-permission input:focus-visible,#pc-puppeteer .oc-permission input:checked:focus-visible{box-shadow:none}
+          .oc-permission:has(input:focus-visible){outline:2px solid Highlight;outline-offset:2px}
+        }
+        .oc-permission-title{display:block;font-size:13px;font-weight:600;letter-spacing:-.002em;color:var(--pc-text);line-height:1.35}
+        .oc-permission[data-checked="true"] .oc-permission-title{color:var(--pc-accent-soft)}
+        .oc-permission-desc{display:block;font-size:12px;line-height:1.45;color:var(--pc-text-3);margin-top:2px}
+        .oc-permission[data-checked="true"] .oc-permission-desc{color:var(--pc-text-2)}
+        .oc-capability{font-size:11.5px;line-height:1.45;color:var(--pc-danger-soft);margin:0}
+        .oc-capability:not(:empty){padding:8px 10px;border:1px solid var(--pc-danger-border);border-radius:var(--pc-radius-sm);background:linear-gradient(180deg,var(--pc-danger-bg),var(--pc-danger-grad-to));font-weight:600;box-shadow:inset 0 1px 0 rgba(var(--pc-danger-rgb),.12)}
+        .oc-capability:empty{display:none}
+        .oc-statusbar{padding:0 1px;min-height:18px}
+        .oc-statusbar .oc-status{font-weight:600}
+        @media(prefers-reduced-motion:reduce){
+          .oc-toggle-row,.oc-permission,.oc-permission input{transition:none}
+        }
+        @media(max-width:420px){
+          .oc-actions--four{grid-template-columns:repeat(2,minmax(0,1fr))}
+          .oc-interval{grid-template-columns:1fr}
+        }
       `;
 
       const shell = make("div", "pc-feature pc-orgasm");
@@ -4814,17 +5109,16 @@
 
       // ---- Orgasm Lock -----------------------------------------------------
       const lockCard = make("section", "pc-feature-card oc-card");
-      const lockHead = make("div", "pc-feature-head");
+      const lockHead = make("div", "oc-head");
       lockHead.append(
-        make("div", "pc-feature-kicker", "Permission control"),
-        make("h2", "pc-feature-title", "Orgasm Lock"),
-        make("p", "pc-feature-desc", "Prevent the Puppet from reaching or starting an orgasm while the lock is on. The Puppet enforces the lock in its own game client.")
+        make("h2", "oc-title", "Orgasm Lock"),
+        make("p", "oc-desc", "Block orgasms while enabled.")
       );
       const lockToggleRow = make("label", "oc-toggle-row");
       const lockToggleCopy = make("span", "oc-toggle-copy");
       lockToggleCopy.append(
-        make("span", "pc-control-value", "Orgasm Lock ON / OFF"),
-        make("span", "oc-caption", "The switch changes only after the Puppet confirms it.")
+        make("span", "oc-toggle-title", "Enable Orgasm Lock"),
+        make("span", "oc-caption", "Takes effect after Puppet confirmation.")
       );
       const lockToggle = make("input", "pc-toggle");
       lockToggle.type = "checkbox";
@@ -4837,38 +5131,38 @@
 
       // ---- Forced Orgasm ---------------------------------------------------
       const forceCard = make("section", "pc-feature-card oc-card");
-      const forceHead = make("div", "pc-feature-head");
+      const forceHead = make("div", "oc-head");
       forceHead.append(
-        make("div", "pc-feature-kicker", "One-shot action"),
-        make("h2", "pc-feature-title", "Forced Orgasm"),
-        make("p", "pc-feature-desc", "Ask the Puppet to trigger one orgasm through its game API. The result is shown only after the Puppet confirms it.")
+        make("h2", "oc-title", "Forced Orgasm"),
+        make("p", "oc-desc", "Trigger one orgasm on the Puppet.")
       );
       const forceButton = make("button", "pc-button pc-button--primary", "Force Orgasm");
       forceButton.type = "button";
       const cancelButton = make("button", "pc-button pc-button--danger pc-button--compact", "Cancel Pending Request");
       cancelButton.type = "button";
       cancelButton.hidden = true;
-      cancelButton.title = "Cancel the orgasm request that is waiting for approval";
-      const forceStatus = make("p", "oc-status", "No forced orgasm request sent yet.");
+      cancelButton.title = "Cancel the pending orgasm request";
+      const forceActions = make("div", "oc-actions");
+      forceActions.append(forceButton, cancelButton);
+      const forceStatus = make("p", "oc-status", "Nothing sent yet.");
       forceStatus.setAttribute("data-tone", "");
       forceStatus.setAttribute("aria-live", "polite");
       const forceCapability = make("p", "oc-capability", "");
       forceCapability.hidden = true;
-      forceCard.append(forceHead, forceButton, cancelButton, forceStatus, forceCapability);
+      forceCard.append(forceHead, forceActions, forceStatus, forceCapability);
 
       // ---- Automatic Timer -------------------------------------------------
       const timerCard = make("section", "pc-feature-card oc-card");
-      const timerHead = make("div", "pc-feature-head");
+      const timerHead = make("div", "oc-head");
       timerHead.append(
-        make("div", "pc-feature-kicker", "Repeating schedule"),
-        make("h2", "pc-feature-title", "Automatic Timer"),
-        make("p", "pc-feature-desc", "Schedule a repeating orgasm on the Puppet. The Puppet owns the schedule and runs it even when this panel is closed.")
+        make("h2", "oc-title", "Automatic Timer"),
+        make("p", "oc-desc", "Run orgasms on a repeating schedule.")
       );
       const timerToggleRow = make("label", "oc-toggle-row");
       const timerToggleCopy = make("span", "oc-toggle-copy");
       timerToggleCopy.append(
-        make("span", "pc-control-value", "Enable automatic timer"),
-        make("span", "oc-caption", "Turning this off stops the timer and schedules no more events.")
+        make("span", "oc-toggle-title", "Enable automatic timer"),
+        make("span", "oc-caption", "Stopping the timer cancels future events.")
       );
       const timerToggle = make("input", "pc-toggle");
       timerToggle.type = "checkbox";
@@ -4899,10 +5193,6 @@
       intervalUnitField.appendChild(intervalUnitSelect);
       intervalGrid.append(intervalNumberField, intervalUnitField);
 
-      const timerStatus = make("p", "oc-status", "Automatic timer is disabled.");
-      timerStatus.setAttribute("data-tone", "");
-      timerStatus.setAttribute("aria-live", "polite");
-      const nextEvent = make("p", "oc-next", "No scheduled event");
       const timerActions = make("div", "oc-actions oc-actions--four");
       const startButton = make("button", "pc-button pc-button--primary pc-button--compact", "Start");
       startButton.type = "button";
@@ -4910,26 +5200,34 @@
       pauseButton.type = "button";
       const resumeButton = make("button", "pc-button pc-button--compact", "Resume");
       resumeButton.type = "button";
-      const stopButton = make("button", "pc-button pc-button--compact", "Stop");
+      const stopButton = make("button", "pc-button pc-button--danger pc-button--compact", "Stop");
       stopButton.type = "button";
       timerActions.append(startButton, pauseButton, resumeButton, stopButton);
-      timerCard.append(timerHead, timerToggleRow, intervalGrid, timerActions, nextEvent, timerStatus);
+
+      const timerReadout = make("div", "oc-readout");
+      const nextEvent = make("p", "oc-next", "No scheduled event");
+      const timerStatus = make("p", "oc-status", "Automatic timer is disabled.");
+      timerStatus.setAttribute("data-tone", "");
+      timerStatus.setAttribute("aria-live", "polite");
+      timerReadout.append(nextEvent, timerStatus);
+      timerCard.append(timerHead, timerToggleRow, intervalGrid, timerActions, timerReadout);
 
       // ---- Permission Settings --------------------------------------------
       const permissionCard = make("section", "pc-feature-card oc-card");
-      const permissionHead = make("div", "pc-feature-head");
+      const permissionHead = make("div", "oc-head");
       permissionHead.append(
-        make("div", "pc-feature-kicker", "Permission workflow"),
-        make("h2", "pc-feature-title", "Permission Settings"),
-        make("p", "pc-feature-desc", "Choose how the Puppet handles a forced or scheduled orgasm before it executes.")
+        make("h2", "oc-title", "Permissions"),
+        make("p", "oc-desc", "Choose who approves a forced or scheduled orgasm.")
       );
       const permissionList = make("div", "oc-permissions");
+      permissionList.setAttribute("role", "radiogroup");
+      permissionList.setAttribute("aria-label", "Orgasm approval mode");
       const permissionRadios = [];
       const permissionRadioName = "pc-orgasm-permission-" + Math.random().toString(36).slice(2, 8);
       for (const [value, title, description] of [
-        ["none", "No approval needed", "The Puppet executes a forced or scheduled orgasm immediately."],
-        ["ask-puppet", "Ask Puppet Before Orgasm", "The Puppet sees a popup and must Accept or Deny before anything executes."],
-        ["puppet-asks", "Puppet Asks Puppeteer", "The Puppet sees a popup and can ask you. You receive a second popup and must Accept or Deny. The Puppet then receives your decision."]
+        ["none", "No approval needed", "Runs immediately."],
+        ["ask-puppet", "Ask Puppet Before Orgasm", "The Puppet accepts or denies first."],
+        ["puppet-asks", "Puppet Asks Puppeteer", "The Puppet can ask you. You decide in a second popup."]
       ]) {
         const row = make("label", "oc-permission");
         row.setAttribute("data-checked", "false");
@@ -5442,7 +5740,7 @@
           }
         }
         switch (forceState.status) {
-          case "idle": return { text: "No forced orgasm request sent yet.", tone: "" };
+          case "idle": return { text: "Nothing sent yet.", tone: "" };
           case "sending": return { text: "Sending forced orgasm request…", tone: "" };
           case "awaiting-confirm": return { text: forceState.message || "Awaiting confirmation from the Puppet…", tone: "warn" };
           case "pending-approval": return { text: forceState.message || "Waiting for the Puppet to Accept or Deny.", tone: "warn" };
@@ -5451,7 +5749,7 @@
           case "denied": return { text: forceState.message ? (/denied by the puppet/i.test(forceState.message) ? forceState.message : "Denied by the Puppet. " + forceState.message) : "Denied by the Puppet. Nothing executed.", tone: "warn" };
           case "expired": return { text: forceState.message || "Expired — no approval arrived in time. Nothing executed.", tone: "warn" };
           case "cancelled": return { text: forceState.message || "Cancelled. Nothing executed.", tone: "warn" };
-          case "busy": return { text: forceState.message || "The Puppet already has an orgasm request pending.", tone: "warn" };
+          case "busy": return { text: forceState.message || "An orgasm request is already pending.", tone: "warn" };
           case "failed": return { text: "Failed: " + (forceState.message || "the Puppet could not execute the action."), tone: "error" };
           default: return { text: "Waiting for the Puppet's confirmation…", tone: "warn" };
         }
@@ -5531,7 +5829,7 @@
         }
         target.textContent = peer && peer.id
           ? "Controlling: " + (peer.label || peer.id) + " · ID " + peer.id
-          : "No Puppet selected. Choose one on Dashboard or press Open Control in Tethering.";
+          : "No Puppet selected. Choose one on Dashboard or in Tethering.";
 
         const connected = connectionState === "connected";
         const busy = hasPendingBlocking();
@@ -6307,7 +6605,7 @@
         return '<path d="M28 22 L24 29 L30 30 M36 22 L40 29 L34 30"/><path d="M30 30 L34 30" opacity=".7"/>';
       case "BackCuffs":
         // Elbows bent, wrists brought together and cuffed behind the lower back.
-        return '<path d="M28 22 L21 29 L28 35 M36 22 L43 29 L36 35"/><path d="M28 35 L36 35"/><circle cx="32" cy="35" r="2.4" fill="#ffd9ec" stroke="none"/>';
+        return '<path d="M28 22 L21 29 L28 35 M36 22 L43 29 L36 35"/><path d="M28 35 L36 35"/><circle cx="32" cy="35" r="2.4" fill="#fbdce9" stroke="none"/>';
       case "BaseUpper":
       default:
         return '<path d="M28 22 L22 36 M36 22 L42 36"/>';
@@ -6330,26 +6628,26 @@
 
   function svgUri(body) {
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">' +
-      '<g stroke="#ffd9ec" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round">' +
+      '<g stroke="#fbdce9" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round">' +
       body + '</g></svg>';
     return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
   }
 
   function svgForUpper(pose) {
-    return svgUri('<circle cx="32" cy="12" r="5" fill="#ffd9ec" stroke="none"/>' +
+    return svgUri('<circle cx="32" cy="12" r="5" fill="#fbdce9" stroke="none"/>' +
       '<path d="M32 22 L32 38"/>' + upperPath(pose) +
       '<path d="M30 38 L29 56 M34 38 L35 56" opacity=".35"/>');
   }
 
   function svgForLower(pose) {
-    return svgUri('<circle cx="32" cy="12" r="5" fill="#ffd9ec" stroke="none" opacity=".45"/>' +
+    return svgUri('<circle cx="32" cy="12" r="5" fill="#fbdce9" stroke="none" opacity=".45"/>' +
       '<path d="M32 22 L32 38" opacity=".35"/>' +
       '<path d="M28 22 L22 36 M36 22 L42 36" opacity=".35"/>' + lowerPath(pose));
   }
 
   function svgForAllFours() {
     return svgUri(
-      '<circle cx="14" cy="26" r="5" fill="#ffd9ec" stroke="none"/>' +
+      '<circle cx="14" cy="26" r="5" fill="#fbdce9" stroke="none"/>' +
       '<path d="M21 28 L42 34"/>' +
       '<path d="M23 31 L23 51 M31 32 L31 51"/>' +
       '<path d="M41 34 L49 52 M47 35 L57 45"/>');
@@ -6358,7 +6656,7 @@
   ROOT.PuppetClientControlPanel.registerControl({
     id: CONTROL_ID,
     title: "Position Controller",
-    description: "Choose Upper Body, Lower Body and Full Body All Fours poses, or lock the Puppet's position.",
+    description: "Set poses or lock the Puppet's position.",
     keywords: ["position", "pose", "stance", "kneel", "stand", "upper body", "lower body", "arms", "legs", "all fours", "lock", "position lock"],
 
     mount(context, workspace) {
@@ -6383,83 +6681,137 @@
 
       const style = make("style");
       style.textContent = `
-        .pc-position{display:grid;gap:8px;min-width:0;color:var(--pc-text)}
-        .pc-position .pc-control-target{min-height:28px;padding:5px 8px;font-size:10px;line-height:1.3}
-        .pos-summary-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
-        .pos-summary-chip{display:inline-flex;align-items:center;gap:4px;min-height:22px;padding:2px 7px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:6px;font-size:10px;line-height:1.25;color:var(--pc-text-2);min-width:0}
+        .pc-position{display:grid;gap:10px;min-width:0;color:var(--pc-text)}
+        .pos-summary-bar{position:relative;overflow:hidden;display:flex;flex-direction:column;align-items:stretch;gap:7px;min-width:0;padding:10px 12px 10px 14px;background:radial-gradient(110% 150% at 0% 0%,rgba(var(--pc-accent-rgb),.075),transparent 54%),linear-gradient(180deg,var(--pc-surface-2),var(--pc-surface-1));border:1px solid var(--pc-border);border-radius:var(--pc-radius-md);box-shadow:inset 3px 0 0 var(--pc-border-strong),inset 0 1px 0 var(--pc-highlight-strong),var(--pc-shadow-card)}
+        .pos-summary-bar::before{content:"";position:absolute;left:0;right:0;top:0;height:1px;background:linear-gradient(90deg,transparent,var(--pc-highlight-strong) 20%,rgba(var(--pc-accent-rgb),.28) 55%,transparent);pointer-events:none}
+        .pos-summary-facts{display:flex;flex-wrap:wrap;align-items:center;gap:6px 0;min-width:0}
+        .pos-summary-pills{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0;padding-top:7px;border-top:1px solid var(--pc-border-soft)}
+        .pos-summary-chip{display:inline-flex;align-items:baseline;gap:6px;min-width:0;padding-right:11px;font-size:11px;line-height:1.35;color:var(--pc-text-3)}
+        .pos-summary-chip>span:first-child{font-size:10px;font-weight:700;letter-spacing:.075em;text-transform:uppercase;color:var(--pc-text-3)}
+        .pos-summary-chip + .pos-summary-chip{padding-left:11px;border-left:1px solid var(--pc-border-soft)}
+        .pos-summary-chip:last-child{padding-right:0}
         .pos-summary-chip b{color:var(--pc-text);font-weight:700}
-        .pos-summary-chip .pos-chip-value{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:140px}
-        .pos-board{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(92px,.8fr);gap:8px;align-items:start;min-width:0}
-        .pos-col{display:grid;gap:6px;align-content:start;min-width:0;padding:8px;background:var(--pc-surface-1);border:1px solid var(--pc-border);border-radius:var(--pc-radius-md)}
-        .pos-col-title{font-size:9.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--pc-text-3);margin:0;line-height:1.2}
-        .pos-upper-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;min-width:0}
-        .pos-lower-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;min-width:0}
-        .pos-allfours-col{grid-template-rows:auto 1fr;border-color:var(--pc-border-accent);background:var(--pc-surface-2)}
-        .pc-position-tile{position:relative;display:grid;grid-template-rows:minmax(0,1fr) auto;align-items:center;justify-items:center;gap:3px;aspect-ratio:1/1;min-width:0;padding:6px 4px 5px;background:var(--pc-surface-2);color:var(--pc-text);border:1px solid var(--pc-border);border-radius:8px;cursor:pointer;font:inherit;transition:background var(--pc-ease),border-color var(--pc-ease),box-shadow var(--pc-ease),opacity var(--pc-ease)}
-        .pc-position-tile:hover:not(:disabled){background:var(--pc-surface-3);border-color:var(--pc-border-accent)}
+        .pos-summary-chip .pos-chip-value{color:var(--pc-accent-text);font-weight:700;letter-spacing:-.004em;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:150px}
+        .pos-board{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) minmax(132px,.7fr);gap:10px;align-items:start;min-width:0}
+        .pos-col{display:grid;gap:8px;align-content:start;min-width:0;padding:10px;background:linear-gradient(180deg,var(--pc-surface-1),var(--pc-well));border:1px solid var(--pc-border);border-radius:var(--pc-radius-md);box-shadow:inset 0 1px 0 var(--pc-highlight),0 8px 18px -14px rgba(var(--pc-ink-rgb),.8)}
+        .pos-col-head{display:flex;align-items:baseline;justify-content:space-between;gap:6px;min-width:0;padding-bottom:7px;border-bottom:1px solid var(--pc-border-soft)}
+        .pos-col-title{display:flex;align-items:center;gap:6px;font-size:10.5px;font-weight:700;letter-spacing:.085em;text-transform:uppercase;color:var(--pc-text-2);margin:0;line-height:1.3}
+        .pos-col-title::before{content:"";flex:0 0 auto;width:5px;height:5px;border-radius:50%;background:linear-gradient(180deg,var(--pc-accent-text),var(--pc-accent));box-shadow:0 0 0 2px rgba(var(--pc-accent-rgb),.14)}
+        .pos-col-note{font-size:10.5px;font-weight:600;letter-spacing:.03em;color:var(--pc-text-3);line-height:1.3;white-space:nowrap}
+        .pos-upper-grid,.pos-lower-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;min-width:0}
+        .pos-allfours-col{background:linear-gradient(180deg,var(--pc-surface-1),var(--pc-well));border-color:var(--pc-border);box-shadow:inset 0 1px 0 var(--pc-highlight),0 8px 18px -14px rgba(var(--pc-ink-rgb),.8)}
+        .pos-allfours-col:has(.pos-allfours[aria-pressed="true"]){background:linear-gradient(180deg,var(--pc-accent-tint),var(--pc-well));border-color:var(--pc-border-accent)}
+        .pos-allfours-col .pos-col-head{flex-direction:column;align-items:flex-start;gap:2px}
+        .pc-position-tile{position:relative;display:grid;grid-template-rows:minmax(0,1fr) auto;align-items:center;justify-items:center;gap:6px;min-width:0;min-height:94px;padding:9px 6px 8px;background:linear-gradient(180deg,var(--pc-surface-2) 0%,var(--pc-surface-1) 78%);color:var(--pc-text);border:1px solid var(--pc-border-strong);border-radius:var(--pc-radius-md);box-shadow:inset 0 1px 0 var(--pc-highlight),0 1px 2px rgba(var(--pc-ink-rgb),.35),0 6px 14px -10px rgba(var(--pc-ink-rgb),.8);cursor:pointer;font:inherit;transition:background var(--pc-ease),border-color var(--pc-ease),box-shadow var(--pc-ease),opacity var(--pc-ease),transform var(--pc-ease)}
+        .pc-position-tile:hover:not(:disabled){background:linear-gradient(180deg,var(--pc-surface-3),var(--pc-surface-2));border-color:var(--pc-border-accent);box-shadow:inset 0 1px 0 var(--pc-highlight-strong),var(--pc-shadow-raised)}
         .pc-position-tile:focus-visible{outline:none;border-color:var(--pc-accent);box-shadow:var(--pc-ring)}
-        .pc-position-tile[aria-pressed="true"],.pc-position-tile--selected{border-color:var(--pc-accent);background:var(--pc-surface-active);box-shadow:inset 0 0 0 1px var(--pc-border-accent)}
-        .pc-position-tile--pending{border-color:var(--pc-warning);background:var(--pc-warning-bg)}
-        .pc-position-tile--failed{border-color:var(--pc-danger-border);background:var(--pc-danger-bg)}
-        .pc-position-tile:disabled{opacity:.42;cursor:not-allowed}
-        .pc-position-tile--unavailable{opacity:.3}
-        .pc-position-icon{width:38px;height:38px;max-width:100%;max-height:100%;object-fit:contain;display:block;pointer-events:none;user-select:none}
+        .pc-position-tile:active:not(:disabled){transform:translateY(1px);box-shadow:inset 0 2px 4px rgba(var(--pc-ink-rgb),.45)}
+        .pc-position-tile[aria-pressed="true"],.pc-position-tile--selected{border-color:var(--pc-border-accent);background:radial-gradient(110% 120% at 50% 0%,rgba(var(--pc-accent-rgb),.20),transparent 62%),linear-gradient(180deg,var(--pc-selected-from),var(--pc-selected-to));box-shadow:inset 0 -2px 0 rgba(var(--pc-accent-rgb),.55),inset 0 1px 0 var(--pc-highlight-strong),0 6px 16px -10px rgba(var(--pc-ink-rgb),.85)}
+        .pc-position-tile[aria-pressed="true"]:hover:not(:disabled),.pc-position-tile--selected:hover:not(:disabled){background:radial-gradient(110% 120% at 50% 0%,rgba(var(--pc-accent-rgb),.24),transparent 62%),linear-gradient(180deg,var(--pc-selected-hover-from),var(--pc-selected-to));border-color:var(--pc-accent-text);box-shadow:inset 0 -2px 0 var(--pc-accent),inset 0 1px 0 var(--pc-highlight-strong),0 7px 18px -10px rgba(var(--pc-ink-rgb),.9)}
+        .pc-position-tile--pending,.pc-position-tile--pending:hover:not(:disabled){border-color:var(--pc-warning);background:radial-gradient(110% 120% at 50% 0%,rgba(var(--pc-warning-rgb),.14),transparent 62%),linear-gradient(180deg,var(--pc-surface-2),var(--pc-warning-bg));box-shadow:inset 0 -2px 0 rgba(var(--pc-warning-rgb),.5),inset 0 1px 0 var(--pc-highlight),0 6px 14px -10px rgba(var(--pc-ink-rgb),.8)}
+        .pc-position-tile--failed,.pc-position-tile--failed:hover:not(:disabled){border-color:var(--pc-danger-border);background:radial-gradient(110% 120% at 50% 0%,rgba(var(--pc-danger-rgb),.14),transparent 62%),linear-gradient(180deg,var(--pc-surface-2),var(--pc-danger-bg));box-shadow:inset 0 -2px 0 rgba(var(--pc-danger-rgb),.5),inset 0 1px 0 var(--pc-highlight),0 6px 14px -10px rgba(var(--pc-ink-rgb),.8)}
+        .pc-position-tile:disabled{cursor:not-allowed;opacity:1;background:linear-gradient(180deg,var(--pc-surface-1),var(--pc-well));border-color:var(--pc-border);box-shadow:inset 0 1px 0 rgba(var(--pc-soft-rgb),.03)}
+        .pc-position-tile--unavailable{opacity:1}
+        .pc-position-tile--pending:disabled,.pc-position-tile--failed:disabled{opacity:1}
+        .pc-position-tile--pending:disabled{background:linear-gradient(180deg,var(--pc-surface-2),var(--pc-warning-bg));border-color:var(--pc-warning);box-shadow:inset 0 -2px 0 rgba(var(--pc-warning-rgb),.5),inset 0 1px 0 var(--pc-highlight)}
+        .pc-position-tile--failed:disabled{background:linear-gradient(180deg,var(--pc-surface-2),var(--pc-danger-bg));border-color:var(--pc-danger-border);box-shadow:inset 0 -2px 0 rgba(var(--pc-danger-rgb),.5),inset 0 1px 0 var(--pc-highlight)}
+        .pc-position-tile[aria-pressed="true"]:disabled:not(.pc-position-tile--pending):not(.pc-position-tile--failed),.pc-position-tile--selected:disabled:not(.pc-position-tile--pending):not(.pc-position-tile--failed){background:radial-gradient(110% 120% at 50% 0%,rgba(var(--pc-accent-rgb),.18),transparent 62%),linear-gradient(180deg,var(--pc-selected-from),var(--pc-selected-to));border-color:var(--pc-border-accent);opacity:1;box-shadow:inset 0 -2px 0 rgba(var(--pc-accent-rgb),.45),inset 0 1px 0 var(--pc-highlight)}
+        .pc-position-tile--selected::after{content:"✓";position:absolute;top:5px;right:5px;display:grid;place-items:center;width:18px;height:18px;border-radius:50%;background:linear-gradient(180deg,var(--pc-accent-grad-from),var(--pc-accent-grad-to));color:var(--pc-accent-ink);font-size:10px;font-weight:800;line-height:1;border:1px solid rgba(var(--pc-soft-rgb),.30);box-shadow:inset 0 1px 0 rgba(var(--pc-soft-rgb),.28),0 2px 4px rgba(var(--pc-ink-rgb),.45)}
+        .pc-position-tile--pending::after{content:"…";position:absolute;top:5px;right:5px;display:grid;place-items:center;width:17px;height:17px;border-radius:50%;background:linear-gradient(180deg,var(--pc-warning-bg),var(--pc-well));border:1px solid var(--pc-warning-border);color:var(--pc-warning);font-size:11px;font-weight:800;line-height:1;box-shadow:inset 0 1px 0 rgba(var(--pc-soft-rgb),.08),0 1px 3px rgba(var(--pc-ink-rgb),.4)}
+        .pc-position-tile--failed::after{content:"!";position:absolute;top:5px;right:5px;display:grid;place-items:center;width:17px;height:17px;border-radius:50%;background:linear-gradient(180deg,var(--pc-danger-bg),var(--pc-well));border:1px solid var(--pc-danger-border);color:var(--pc-danger);font-size:10px;font-weight:800;line-height:1;box-shadow:inset 0 1px 0 rgba(var(--pc-soft-rgb),.08),0 1px 3px rgba(var(--pc-ink-rgb),.4)}
+        .pc-position-icon{width:40px;height:40px;max-width:100%;max-height:100%;object-fit:contain;display:block;pointer-events:none;user-select:none;opacity:.72;transition:opacity var(--pc-ease)}
+        .pc-position-tile:hover:not(:disabled) .pc-position-icon{opacity:.95}
         .pc-position-icon[hidden]{display:none}
-        .pc-position-fallback{display:grid;place-items:center;width:38px;height:38px;border:1px dashed var(--pc-border-strong);border-radius:7px;color:var(--pc-accent-text);font-size:8px;font-weight:700;line-height:1.1;text-align:center;overflow:hidden;padding:2px;box-sizing:border-box}
+        .pc-position-tile:disabled .pc-position-icon,.pc-position-tile--unavailable .pc-position-icon{opacity:.3}
+        .pc-position-tile--pending .pc-position-icon,.pc-position-tile--failed .pc-position-icon{opacity:.85}
+        .pc-position-tile--pending:disabled .pc-position-icon,.pc-position-tile--failed:disabled .pc-position-icon{opacity:.85}
+        .pc-position-tile[aria-pressed="true"] .pc-position-icon,.pc-position-tile--selected .pc-position-icon{opacity:1}
+        .pc-position-tile[aria-pressed="true"]:disabled .pc-position-icon,.pc-position-tile--selected:disabled .pc-position-icon{opacity:1}
+        .pc-position-fallback{display:grid;place-items:center;width:40px;height:40px;border:1px solid var(--pc-border-strong);border-radius:var(--pc-radius-sm);background:var(--pc-well-bg);color:var(--pc-accent-soft);font-size:10px;font-weight:600;line-height:1.1;text-align:center;overflow:hidden;padding:2px;box-sizing:border-box;box-shadow:var(--pc-shadow-inset)}
         .pc-position-fallback[hidden]{display:none}
-        .pos-tile-label{font-size:8.5px;font-weight:600;line-height:1.15;text-align:center;color:var(--pc-text-2);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-        .pc-position-tile[aria-pressed="true"] .pos-tile-label{color:var(--pc-accent-text)}
-        .pos-allfours{width:100%;aspect-ratio:1/1;min-height:88px;grid-template-rows:minmax(0,1fr) auto;padding:8px 5px 7px;background:var(--pc-surface-3);border-color:var(--pc-accent);color:var(--pc-text)}
+        .pos-tile-label{font-size:11.5px;font-weight:600;line-height:1.28;letter-spacing:.003em;text-align:center;color:var(--pc-text-2);overflow-wrap:anywhere;text-wrap:balance;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+        .pc-position-tile:disabled .pos-tile-label,.pc-position-tile--unavailable .pos-tile-label{color:var(--pc-text-disabled)}
+        .pc-position-tile--pending .pos-tile-label,.pc-position-tile--failed .pos-tile-label,.pc-position-tile--pending:disabled .pos-tile-label,.pc-position-tile--failed:disabled .pos-tile-label{color:var(--pc-text)}
+        .pc-position-tile[aria-pressed="true"] .pos-tile-label,.pc-position-tile--selected .pos-tile-label{color:var(--pc-accent-soft)}
+        .pos-allfours{width:100%;min-height:106px;grid-template-rows:minmax(0,1fr) auto;padding:10px 6px 9px;background:radial-gradient(110% 120% at 50% 0%,rgba(var(--pc-accent-rgb),.09),transparent 62%),linear-gradient(180deg,var(--pc-surface-2),var(--pc-surface-1));border-color:var(--pc-border-strong);box-shadow:inset 0 1px 0 var(--pc-highlight),0 1px 2px rgba(var(--pc-ink-rgb),.35),0 6px 14px -10px rgba(var(--pc-ink-rgb),.8)}
         .pos-allfours .pc-position-icon{width:48px;height:48px}
-        .pos-allfours .pos-tile-label{font-size:9.5px;color:var(--pc-accent-text)}
-        .pos-allfours[aria-pressed="true"]{background:var(--pc-surface-active);box-shadow:inset 0 0 0 1px var(--pc-accent)}
-        .pos-lock-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px;cursor:pointer}
-        .pos-lock-row:has(.pc-toggle:checked){border-color:var(--pc-border-accent);background:var(--pc-surface-active)}
-        .pos-lock-copy{display:flex;align-items:baseline;gap:7px;min-width:0;flex-wrap:wrap}
-        .pos-lock-title{font-size:11px;font-weight:700;color:var(--pc-text)}
-        .pos-lock-state{font-size:9.5px;font-weight:700;letter-spacing:.03em;color:var(--pc-accent-text)}
-        .pos-lock-status{font-size:10px;line-height:1.4;color:var(--pc-text-2);margin:0;min-height:1.3em}
+        .pos-allfours .pos-tile-label{font-size:12px;color:var(--pc-text)}
+        .pos-allfours[aria-pressed="true"],.pos-allfours.pc-position-tile--selected{background:radial-gradient(110% 120% at 50% 0%,rgba(var(--pc-accent-rgb),.22),transparent 62%),linear-gradient(180deg,var(--pc-selected-from),var(--pc-selected-to));border-color:var(--pc-border-accent);box-shadow:inset 0 -2px 0 rgba(var(--pc-accent-rgb),.55),inset 0 1px 0 var(--pc-highlight-strong),0 6px 16px -10px rgba(var(--pc-ink-rgb),.85)}
+        .pos-allfours[aria-pressed="true"]:hover:not(:disabled),.pos-allfours.pc-position-tile--selected:hover:not(:disabled){background:radial-gradient(110% 120% at 50% 0%,rgba(var(--pc-accent-rgb),.26),transparent 62%),linear-gradient(180deg,var(--pc-selected-hover-from),var(--pc-selected-to));border-color:var(--pc-accent-text);box-shadow:inset 0 -2px 0 var(--pc-accent),inset 0 1px 0 var(--pc-highlight-strong),0 7px 18px -10px rgba(var(--pc-ink-rgb),.9)}
+        .pos-allfours[aria-pressed="true"] .pc-position-icon,.pos-allfours.pc-position-tile--selected .pc-position-icon{opacity:1}
+        .pos-allfours[aria-pressed="true"] .pos-tile-label,.pos-allfours.pc-position-tile--selected .pos-tile-label{color:var(--pc-accent-soft)}
+        .pos-allfours.pc-position-tile--pending,.pos-allfours.pc-position-tile--pending:hover:not(:disabled),.pos-allfours.pc-position-tile--pending:disabled{border-color:var(--pc-warning);background:radial-gradient(110% 120% at 50% 0%,rgba(var(--pc-warning-rgb),.14),transparent 62%),linear-gradient(180deg,var(--pc-surface-2),var(--pc-warning-bg));box-shadow:inset 0 -2px 0 rgba(var(--pc-warning-rgb),.5),inset 0 1px 0 var(--pc-highlight),0 6px 14px -10px rgba(var(--pc-ink-rgb),.8)}
+        .pos-allfours.pc-position-tile--failed,.pos-allfours.pc-position-tile--failed:hover:not(:disabled),.pos-allfours.pc-position-tile--failed:disabled{border-color:var(--pc-danger-border);background:radial-gradient(110% 120% at 50% 0%,rgba(var(--pc-danger-rgb),.14),transparent 62%),linear-gradient(180deg,var(--pc-surface-2),var(--pc-danger-bg));box-shadow:inset 0 -2px 0 rgba(var(--pc-danger-rgb),.5),inset 0 1px 0 var(--pc-highlight),0 6px 14px -10px rgba(var(--pc-ink-rgb),.8)}
+        .pos-allfours.pc-position-tile--pending .pos-tile-label,.pos-allfours.pc-position-tile--failed .pos-tile-label{color:var(--pc-text)}
+        .pos-lock-card{display:grid;gap:8px;min-width:0;padding:12px 13px;background:var(--pc-card-bg);border:1px solid var(--pc-border);border-radius:var(--pc-radius-md);box-shadow:inset 3px 0 0 var(--pc-border-strong),inset 0 1px 0 var(--pc-highlight),var(--pc-shadow-card)}
+        .pos-lock-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;min-height:32px;cursor:pointer;border-radius:var(--pc-radius-sm);transition:box-shadow var(--pc-ease)}
+        .pos-lock-row:has(.pc-toggle:disabled){cursor:not-allowed}
+        .pos-lock-row:has(.pc-toggle:focus-visible){box-shadow:var(--pc-ring)}
+        .pos-lock-copy{display:flex;align-items:baseline;gap:8px;min-width:0;flex-wrap:wrap}
+        .pos-lock-title{font-size:13px;font-weight:600;color:var(--pc-text)}
+        .pos-lock-state{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;font-weight:700;letter-spacing:.035em;color:var(--pc-text-2)}
+        .pos-lock-state::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--pc-text-3);box-shadow:0 0 0 2px rgba(var(--pc-soft-rgb),.06)}
+        .pos-lock-row:has(.pc-toggle:checked) .pos-lock-state{color:var(--pc-accent-soft)}
+        .pos-lock-row:has(.pc-toggle:checked) .pos-lock-state::before{background:var(--pc-accent-text);box-shadow:0 0 0 3px rgba(var(--pc-accent-rgb),.18)}
+        .pos-lock-row:has(.pc-toggle:disabled) .pos-lock-title,.pos-lock-row:has(.pc-toggle:disabled) .pos-lock-state{color:var(--pc-text-disabled)}
+        .pos-lock-row:has(.pc-toggle:disabled) .pos-lock-state::before{background:var(--pc-text-disabled);box-shadow:none}
+        .pos-lock-status{font-size:12px;line-height:1.45;color:var(--pc-text-2);margin:0;min-height:1.45em}
+        .pos-lock-status:not(:empty)::before,.pos-action-status:not(:empty)::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:7px;vertical-align:1px;background:currentColor;opacity:.78}
         .pos-lock-status[data-tone="ok"]{color:var(--pc-success)}
         .pos-lock-status[data-tone="warn"]{color:var(--pc-warning)}
         .pos-lock-status[data-tone="error"]{color:var(--pc-danger)}
-        .pos-reason-notice{margin:0;font-size:10px;padding:6px 8px}
-        .pos-action-status{font-size:10px;line-height:1.4;color:var(--pc-text-2);margin:0;min-height:1.3em}
+        .pos-reason-notice{margin:0;font-size:11.5px;line-height:1.45;padding:8px 10px;border-radius:var(--pc-radius-sm)}
+        .pos-action-status{font-size:12px;line-height:1.45;color:var(--pc-text-2);margin:0;min-height:1.45em}
         .pos-action-status[data-tone="ok"]{color:var(--pc-success)}
         .pos-action-status[data-tone="warn"]{color:var(--pc-warning)}
         .pos-action-status[data-tone="error"]{color:var(--pc-danger)}
-        @media(max-width:560px){
-          .pos-board{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(84px,.75fr);gap:6px}
-          .pos-col{padding:6px;gap:5px}
-          .pc-position-icon{width:32px;height:32px}
-          .pos-allfours{min-height:76px}
+        @media(prefers-reduced-motion:reduce){
+          .pc-position-tile,.pc-position-icon,.pos-lock-row{transition:none}
         }
-        @media(max-width:380px){
-          .pos-board{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
-          .pos-allfours-col{grid-column:1 / -1;grid-template-columns:auto 1fr;grid-template-rows:auto;align-items:center}
-          .pos-allfours-col .pos-col-title{grid-column:1;grid-row:1}
-          .pos-allfours-col .pos-allfours{grid-column:2;grid-row:1;min-height:64px;aspect-ratio:auto;display:grid;grid-template-columns:36px 1fr;grid-template-rows:auto;align-items:center;gap:6px;padding:6px 8px}
-          .pos-allfours .pc-position-icon{width:34px;height:34px}
+        @media(max-width:600px){
+          .pos-board{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+          .pos-allfours-col{grid-column:1/-1}
+          .pos-allfours-col .pos-col-head{flex-direction:row;align-items:baseline;gap:6px}
+          .pos-allfours{min-height:72px;grid-template-columns:44px minmax(0,1fr);grid-template-rows:auto;justify-items:start;align-items:center;gap:10px;padding:9px 12px}
+          .pos-allfours .pc-position-icon{width:38px;height:38px}
+          .pos-allfours .pc-position-fallback{width:38px;height:38px}
+          .pos-allfours .pos-tile-label{text-align:left;font-size:12px}
+        }
+        @media(max-width:420px){
+          .pos-board{grid-template-columns:minmax(0,1fr)}
+          .pos-col{padding:9px}
+          .pos-summary-bar{gap:5px;padding:8px 10px 8px 11px}
+          .pos-summary-facts{gap:4px 10px}
+          .pos-summary-pills{padding-top:6px}
+          .pos-summary-chip{padding-right:0}
+          .pos-summary-chip + .pos-summary-chip{padding-left:0;border-left:0}
+          .pos-summary-chip .pos-chip-value{max-width:120px}
         }
       `;
 
       const shell = make("div", "pc-feature pc-position");
       const target = make("div", "pc-control-target", "No Puppet selected.");
       const summaryBar = make("div", "pos-summary-bar");
+      summaryBar.setAttribute("aria-label", "Position summary");
+      const summaryFacts = make("div", "pos-summary-facts");
+      const summaryPills = make("div", "pos-summary-pills");
       const modeChip = make("span", "pos-summary-chip pos-mode-chip");
-      const modeValueEl = make("span", "pos-chip-value pos-mode-value", "Waiting");
+      const modeValueEl = make("span", "pos-chip-value pos-mode-value", "—");
       modeChip.append(make("span", "", "Mode"), modeValueEl);
       const upperChip = make("span", "pos-summary-chip pos-upper-chip");
-      const upperValueEl = make("span", "pos-chip-value pos-upper-value", "None");
+      const upperValueEl = make("span", "pos-chip-value pos-upper-value", "—");
       upperChip.append(make("span", "", "Upper"), upperValueEl);
       const lowerChip = make("span", "pos-summary-chip pos-lower-chip");
-      const lowerValueEl = make("span", "pos-chip-value pos-lower-value", "None");
+      const lowerValueEl = make("span", "pos-chip-value pos-lower-value", "—");
       lowerChip.append(make("span", "", "Lower"), lowerValueEl);
       const lockPill = make("span", "pc-pill pc-pill--muted pos-lock-pill", "Position Lock OFF");
-      const pendingPill = make("span", "pc-pill pc-pill--muted pos-pending-pill", "Waiting");
+      const pendingPill = make("span", "pc-pill pc-pill--muted pos-pending-pill", "No target");
       const connectionChip = make("span", "pos-summary-chip pos-connection-chip");
       const connectionValueEl = make("span", "pos-chip-value pos-connection-value", "No Puppet");
       connectionChip.append(make("span", "", "Connection"), connectionValueEl);
-      summaryBar.append(modeChip, upperChip, lowerChip, lockPill, pendingPill, connectionChip);
+      summaryFacts.append(modeChip, upperChip, lowerChip, connectionChip);
+      summaryPills.append(lockPill, pendingPill);
+      summaryBar.append(summaryFacts, summaryPills);
 
       const reasonNotice = make("div", "pc-notice pc-notice--warning pos-reason-notice", "");
       reasonNotice.hidden = true;
@@ -6475,8 +6827,9 @@
         tile.type = "button";
         if (isUpper) tile.setAttribute("data-upper-pose", item.pose);
         else tile.setAttribute("data-lower-pose", item.pose);
-        tile.setAttribute("aria-label", (isUpper ? "Upper body: " : "Lower body: ") +
-          item.pose + " — " + item.label);
+        const baseLabel = (isUpper ? "Upper body: " : "Lower body: ") +
+          item.pose + " — " + item.label;
+        tile.setAttribute("aria-label", baseLabel);
         tile.setAttribute("aria-pressed", "false");
         tile.title = item.tooltip || item.label;
         const icon = make("img", "pc-position-icon");
@@ -6500,27 +6853,33 @@
           if (isUpper) requestUpper(item.pose);
           else requestLower(item.pose);
         });
-        tileEntries.set(kind + ":" + item.pose, { tile, icon, fallback, labelEl, kind, item });
+        tileEntries.set(kind + ":" + item.pose, { tile, icon, fallback, labelEl, kind, item, label: baseLabel });
         return tile;
       }
 
       const upperCol = make("section", "pos-col pos-upper-col");
       upperCol.setAttribute("aria-label", "Upper body poses");
-      upperCol.appendChild(make("h3", "pos-col-title", "Upper Body"));
+      const upperHead = make("div", "pos-col-head");
+      upperHead.appendChild(make("h3", "pos-col-title", "Upper Body"));
+      upperCol.appendChild(upperHead);
       const upperGrid = make("div", "pos-upper-grid");
       for (const item of UPPER) upperGrid.appendChild(buildOptionTile("upper", item));
       upperCol.appendChild(upperGrid);
 
       const lowerCol = make("section", "pos-col pos-lower-col");
       lowerCol.setAttribute("aria-label", "Lower body poses");
-      lowerCol.appendChild(make("h3", "pos-col-title", "Lower Body"));
+      const lowerHead = make("div", "pos-col-head");
+      lowerHead.appendChild(make("h3", "pos-col-title", "Lower Body"));
+      lowerCol.appendChild(lowerHead);
       const lowerGrid = make("div", "pos-lower-grid");
       for (const item of LOWER) lowerGrid.appendChild(buildOptionTile("lower", item));
       lowerCol.appendChild(lowerGrid);
 
       const allCol = make("section", "pos-col pos-allfours-col");
       allCol.setAttribute("aria-label", "Combined full-body pose");
-      allCol.appendChild(make("h3", "pos-col-title", "Full Body"));
+      const allColHead = make("div", "pos-col-head");
+      allColHead.append(make("h3", "pos-col-title", "Full Body"), make("span", "pos-col-note", "Overrides both"));
+      allCol.appendChild(allColHead);
       const allTile = make("button", "pc-position-tile pos-tile pos-allfours");
       allTile.type = "button";
       allTile.setAttribute("data-full-pose", ALL_FOURS.pose);
@@ -6550,6 +6909,8 @@
       allCol.appendChild(allTile);
       board.append(upperCol, lowerCol, allCol);
 
+      const lockCard = make("section", "pos-lock-card");
+      lockCard.setAttribute("aria-label", "Position Lock");
       const lockRow = make("label", "pos-lock-row");
       const lockCopy = make("span", "pos-lock-copy");
       const lockTitleEl = make("span", "pos-lock-title", "Position Lock");
@@ -6562,12 +6923,13 @@
       const lockStatus = make("p", "pos-lock-status", "Waiting for Puppet state…");
       lockStatus.setAttribute("data-tone", "");
       lockStatus.setAttribute("aria-live", "polite");
+      lockCard.append(lockRow, lockStatus);
 
       const actionStatusEl = make("p", "pos-action-status", "");
       actionStatusEl.setAttribute("aria-live", "polite");
       actionStatusEl.setAttribute("data-tone", "");
 
-      shell.append(target, summaryBar, board, lockRow, lockStatus, reasonNotice, actionStatusEl);
+      shell.append(target, summaryBar, board, lockCard, reasonNotice, actionStatusEl);
       workspace.append(style, shell);
 
       // ---- Helpers ---------------------------------------------------------
@@ -6768,20 +7130,20 @@
         target.textContent = selectedId
           ? "Controlling: " + ((peer && (peer.label || peer.id)) || selectedId) +
             " · ID " + selectedId + " · " + (connected ? "Connected" : connectionState === "reconnecting" ? "Reconnecting" : "Disconnected")
-          : "No Puppet selected. Choose one on Dashboard or press Open Control in Tethering.";
+          : "No Puppet selected. Choose one on Dashboard or in Tethering.";
 
         const confirmedPosText = currentPositionText(confirmed);
         modeValueEl.textContent = !remoteKnown || getLoading
-          ? "Waiting"
+          ? "—"
           : (confirmed.fullPose ? "All Fours"
             : ((!confirmed.upperPose && !confirmed.lowerPose && confirmed.available === false)
               ? "Unknown" : "Individual"));
         upperValueEl.textContent = confirmed.fullPose
           ? "Cleared"
-          : (confirmed.upperPose ? upperLabel(confirmed.upperPose) : (!remoteKnown ? "Waiting" : "None"));
+          : (confirmed.upperPose ? upperLabel(confirmed.upperPose) : (!remoteKnown ? "—" : "None"));
         lowerValueEl.textContent = confirmed.fullPose
           ? "Cleared"
-          : (confirmed.lowerPose ? lowerLabel(confirmed.lowerPose) : (!remoteKnown ? "Waiting" : "None"));
+          : (confirmed.lowerPose ? lowerLabel(confirmed.lowerPose) : (!remoteKnown ? "—" : "None"));
         connectionValueEl.textContent = !selectedId ? "No Puppet selected"
           : !selectedBonded ? "Puppet disconnected"
           : connectionState === "connected" ? "Connected"
@@ -6810,7 +7172,7 @@
           pendingPillText = "Puppet disconnected";
           pendingPillClass = "pc-pill pos-pending-pill pc-pill--warn";
         } else if (getLoading || !remoteKnown) {
-          pendingPillText = "Waiting";
+          pendingPillText = "Awaiting state";
           pendingPillClass = "pc-pill pos-pending-pill pc-pill--muted";
         } else if (confirmed.lockEnabled && confirmed.lockState === "failed") {
           pendingPillText = "Failed";
@@ -6886,11 +7248,13 @@
           entry.tile.className = classes.join(" ");
           entry.tile.setAttribute("aria-pressed", selected ? "true" : "false");
           entry.tile.disabled = cannotCommand || capsBlocked || !!unavailable;
-          let title = entry.item.tooltip || entry.item.label;
-          if (unavailable) title += " — " + (unavailable.message || "This position is unavailable with the Puppet's current restraints.");
-          else if (pendingTile) title += " — awaiting Puppet confirmation";
-          else if (selected) title += " — currently active";
-          entry.tile.title = title;
+          let stateNote = "";
+          if (unavailable) stateNote = " — " + (unavailable.message || "This position is unavailable with the Puppet's current restraints.");
+          else if (failed) stateNote = " — failed, try again";
+          else if (pendingTile) stateNote = " — awaiting Puppet confirmation";
+          else if (selected) stateNote = " — currently active";
+          entry.tile.setAttribute("aria-label", entry.label + stateNote);
+          entry.tile.title = (entry.item.tooltip || entry.item.label) + stateNote;
         }
 
         const allSelected = remoteKnown && !capsBlocked && confirmed.fullPose === ALL_FOURS.pose;
@@ -6904,11 +7268,13 @@
         allFoursEntry.tile.className = allClasses.join(" ");
         allFoursEntry.tile.setAttribute("aria-pressed", allSelected ? "true" : "false");
         allFoursEntry.tile.disabled = cannotCommand || capsBlocked || !!allUnavailable;
-        let allTitle = ALL_FOURS.tooltip || "All Fours";
-        if (allUnavailable) allTitle += " — " + (allUnavailable.message || "All Fours is unavailable with the Puppet's current restraints.");
-        else if (pendingAll) allTitle += " — awaiting Puppet confirmation";
-        else if (allSelected) allTitle += " — currently active";
-        allFoursEntry.tile.title = allTitle;
+        let allNote = "";
+        if (allUnavailable) allNote = " — " + (allUnavailable.message || "All Fours is unavailable with the Puppet's current restraints.");
+        else if (allFailed) allNote = " — failed, try again";
+        else if (pendingAll) allNote = " — awaiting Puppet confirmation";
+        else if (allSelected) allNote = " — currently active";
+        allFoursEntry.tile.setAttribute("aria-label", "All Fours" + allNote);
+        allFoursEntry.tile.title = (ALL_FOURS.tooltip || "All Fours") + allNote;
 
         actionStatusEl.textContent = actionStatus || "";
         actionStatusEl.setAttribute("data-tone", actionTone || "");

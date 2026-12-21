@@ -372,10 +372,16 @@ test("Tethering tab is simplified, has no manual reconcile, and wires release an
   const releaseStartedAt = env.clock.now;
   env.button("Release").click();
   assert.equal(session.actions.length, 1, "first click must not release");
-  assert.equal(env.button("Release (3)").disabled, true);
-  env.advance(2999);
-  assert.equal(env.button("Release (1)").disabled, true);
+  const releaseGateButton = env.button("Release (3)");
+  assert.equal(releaseGateButton.disabled, true);
+  env.advance(1000);
+  assert.equal(env.button("Release (2)"), releaseGateButton, "countdown tick must update the existing button");
+  assert.equal(releaseGateButton.disabled, true);
+  env.advance(1999);
+  assert.equal(env.button("Release (1)"), releaseGateButton);
+  assert.equal(releaseGateButton.disabled, true);
   env.advance(1);
+  assert.equal(env.button("Confirm Release"), releaseGateButton, "ready state must reuse the same button");
   env.button("Confirm Release").click();
   assert.deepEqual(session.actions.at(-1), {
     type: "release", puppetMemberNumber: 3, initiatedAt: releaseStartedAt
@@ -415,6 +421,33 @@ test("Tethering tab is simplified, has no manual reconcile, and wires release an
   assert.equal(session.listeners.size, 0, "all change subscriptions must be removed on cleanup");
   assert.equal(env.workspace.children.length, 0, "panel content must be removed on cleanup");
   assert.equal(env.popupRoot(), null, "popup is removed on cleanup");
+});
+
+test("Tethering panel confirmation gates tick in place and reset after expiry", () => {
+  const env = createHarness();
+  const session = createFakeSession({
+    snapshot: baseSnapshot({
+      parent: { memberNumber: "2", name: "Alice" },
+      children: [{ memberNumber: "3", name: "Bob" }]
+    }, { verifiedPeers: ["2", "3"] }),
+    world: { accounts: { "3": { children: [], domBlocked: null } } }
+  });
+  env.window.PuppetBondSession = session.api;
+  const mounted = env.mount();
+  const actionCount = session.actions.length;
+  env.button("Release").click();
+  const gateButton = env.button("Release (3)");
+  env.advance(1000);
+  assert.equal(env.button("Release (2)"), gateButton, "tick keeps the same button element");
+  assert.equal(gateButton.disabled, true);
+  env.advance(2000);
+  assert.equal(env.button("Confirm Release"), gateButton, "ready state keeps the same button element");
+  assert.equal(gateButton.disabled, false);
+  env.advance(60001);
+  gateButton.click();
+  assert.equal(session.actions.length, actionCount, "an expired gate must not send an action");
+  assert.equal(env.button("Release").disabled, false, "the expired gate returns to its initial state");
+  mounted.unmount();
 });
 
 test("an untethered player sees Preferences and can toggle requests", () => {
