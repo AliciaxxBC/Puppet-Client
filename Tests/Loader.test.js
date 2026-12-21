@@ -292,9 +292,9 @@ function createLoaderEnvironment({ manifestValue, bundles, rawFailures = 0, apiF
   sandbox.document = document;
   sandbox.fetch = fakeFetch;
   sandbox.setTimeout = (fn, ms = 0, ...rest) => {
-    const handle = setTimeout(fn, Math.min(ms, 5), ...rest);
-    if (handle && typeof handle.unref === "function") handle.unref();
-    return handle;
+    // Keep sandbox timers referenced: an awaited unref'd timer lets the Node
+    // 22 test event loop drain while a loader promise is still pending.
+    return setTimeout(fn, Math.min(ms, 5), ...rest);
   };
   sandbox.clearTimeout = clearTimeout;
   sandbox.TextEncoder = TextEncoder;
