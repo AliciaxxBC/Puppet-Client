@@ -252,12 +252,20 @@ test("Puppet permission toggle sits beside Safeword and sends explicit ON/OFF pe
   );
   assert.ok(safety, "Safety section exists");
   const safeword = env.button("Safeword", safety);
+  const safewordBlockToggle = collect(safety).find(node =>
+    node.id === "pc-tether-safeword-block-permission");
+  assert.ok(safewordBlockToggle, "Safeword-block permission toggle exists beside Safeword");
+  assert.equal(safewordBlockToggle.textContent, "Allow Puppeteer to block Safeword");
   const toggle = collect(safety).find(node => node.id === "pc-tether-restriction-permission");
   assert.ok(toggle, "permission toggle exists beside Safeword");
   const actionRow = safeword.parent;
   assert.equal(toggle.parent.parent, actionRow, "toggle and Safeword share the Safety action row");
+  assert.equal(actionRow.children.indexOf(safewordBlockToggle.parent),
+    actionRow.children.indexOf(safeword) + 1,
+    "Safeword-block permission toggle sits immediately after Safeword");
   assert.equal(actionRow.children.indexOf(toggle.parent),
-    actionRow.children.indexOf(safeword) + 1, "permission toggle sits immediately after Safeword");
+    actionRow.children.indexOf(safewordBlockToggle.parent) + 1,
+    "control-restriction permission toggle remains directly beside the Safeword-block toggle");
   assert.equal(toggle.textContent, "Allow Puppeteer to restrict controls");
   assert.equal(toggle.getAttribute("aria-pressed"), "false");
   assert.equal(toggle.disabled, false);
@@ -314,9 +322,9 @@ test("Puppet toggle locks visually while restrictions are active and unlocks aft
   assert.ok(env.allTexts().includes("ON"));
   assert.ok(env.allTexts().includes("Locked"));
   assert.ok(env.allTexts().some(text =>
-    text.includes("Restrictions are active") && text.includes("Safeword remains available")));
+    text.includes("Restrictions are active") && text.includes("Safeword has its own separate permission")));
   const safeword = env.button("Safeword");
-  assert.equal(safeword.disabled, false, "Safeword remains available");
+  assert.equal(safeword.disabled, false, "Ordinary control restrictions do not block the Safeword button");
   const before = session.actions.length;
   toggle.click();
   assert.equal(session.actions.length, before, "locked toggle cannot send revoke");
@@ -444,7 +452,7 @@ test("Puppeteer Restrict Puppet Controls toggle follows permission, pending, act
   assert.equal(button.disabled, false);
   assert.equal(button.getAttribute("aria-pressed"), "true");
   assert.ok(env.allTexts().some(text => text.includes("Controls restricted by you")));
-  assert.ok(env.allTexts().some(text => text.includes("Safeword stays available")));
+  assert.ok(env.allTexts().some(text => text.includes("Safeword is controlled by its own separate permission")));
   button.click();
   assert.deepEqual(session.actions.at(-1), {
     type: "restrictPuppetControls", puppetMemberNumber: 3, enabled: false
@@ -564,7 +572,7 @@ test("core restriction state shows a warning banner, blocks ordinary control com
   const banner = env.body.querySelector("#pc-restriction-notice");
   assert.ok(banner, "restriction banner exists in the panel");
   assert.equal(banner.hidden, true);
-  assert.match(banner.textContent, /Safeword remains available in Tethering/);
+  assert.match(banner.textContent, /Safeword is controlled separately in Tethering/);
   assert.equal(core.isControlsRestricted(), false);
 
   assert.equal(core.setControlsRestricted(true), true, "state change is reported");

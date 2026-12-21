@@ -917,6 +917,11 @@ test("Storage stores and validates restriction fields additively without weakeni
   assert.equal(fresh.controlRestriction, null);
   assert.equal(fresh.restrictionRevision, 0);
   assert.equal(fresh.lastRestrictionOperationId, null);
+  assert.equal(fresh.allowSafewordBlock, false, "Safeword block permission defaults OFF");
+  assert.equal(fresh.safewordBlockPermissionRevision, 0);
+  assert.equal(fresh.safewordBlock, null);
+  assert.equal(fresh.safewordBlockRevision, 0);
+  assert.equal(fresh.lastSafewordBlockOperationId, null);
 
   // A valid active restriction persists across reload.
   let world = restrictionStateFor(makeBond(Bond.createWorld(["1", "2"]), "1", "2", "store-bond", 0), "2", 5_000);

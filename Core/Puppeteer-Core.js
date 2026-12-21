@@ -2031,7 +2031,7 @@
       dashboard.appendChild(participantsCard);
 
       restrictionNotice = text("div",
-        "Controls restricted by your Puppeteer. Ordinary controls are unavailable. Safeword remains available in Tethering.",
+        "Controls restricted by your Puppeteer. Ordinary controls are unavailable. Safeword is controlled separately in Tethering.",
         "pc-notice pc-notice--warning pc-restriction-notice");
       restrictionNotice.id = "pc-restriction-notice";
       restrictionNotice.hidden = true;

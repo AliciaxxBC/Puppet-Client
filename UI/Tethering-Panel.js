@@ -466,7 +466,9 @@
       .pc-tether-perm-state{font-size:9.5px}
       .pc-tether-restriction-note{margin-top:8px}
       .pc-tether-restriction-error{color:var(--pc-danger)}
+      .pc-tether-safeword-block{opacity:.52;filter:grayscale(.35);border-color:var(--pc-border-strong);background:var(--pc-surface-1);color:var(--pc-text-3);cursor:not-allowed}
       .pc-restrict-toggle[aria-pressed="true"]{border-color:var(--pc-border-accent);background:var(--pc-surface-active);color:var(--pc-accent-soft)}
+      .pc-safeword-toggle[aria-pressed="true"]{border-color:var(--pc-border-accent);background:var(--pc-surface-active);color:var(--pc-accent-soft)}
       .pc-tether-sub{margin-top:10px;padding:10px 11px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px}
       .pc-tether-sub h3{font-size:10px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--pc-text-3);margin:0 0 5px}
       .pc-tether-sub h3::before{display:none}
@@ -710,13 +712,22 @@
     function renderSafetySection(hasParent) {
       const safety = section("Safety");
       safety.appendChild(make("p", "pc-tether-meta",
-        "Safeword is an emergency escape. It clears your tether and Dom Client block immediately, even if your Puppeteer is offline. Safeword always stays available."));
+        "Safeword is an emergency escape. It clears your tether and Dom Client block immediately, even if your Puppeteer is offline. Its button can only be consensually blocked by your Puppeteer while you allow it."));
       const actions = make("div", "pc-tether-safety");
-      const safeword = make("button", "pc-button pc-button--danger", "Safeword");
+      const safewordBlockActive = snapshot?.safewordBlockActive === true ||
+        snapshot?.record?.safewordBlock?.active === true;
+      const safeword = make("button",
+        "pc-button pc-button--danger" + (safewordBlockActive ? " pc-tether-safeword-block" : ""),
+        "Safeword");
       safeword.type = "button";
-      safeword.disabled = !hasParent;
-      safeword.title = "Emergency release from your current Puppeteer tether";
+      safeword.disabled = !hasParent || safewordBlockActive;
+      safeword.title = safewordBlockActive
+        ? "Your Puppeteer currently has your Safeword button blocked. They must release the block first. The underlying emergency release path stays intact."
+        : !hasParent
+          ? "Safeword is available while tethered to a Puppeteer."
+          : "Emergency release from your current Puppeteer tether";
       safeword.addEventListener("click", () => {
+        if (safeword.disabled) return;
         act({ type: "safeword" }, {
           title: "Safeword used",
           message: "Your tether and Dom Client block were cleared locally. The other client will reconcile the release when it is online.",
@@ -724,6 +735,54 @@
         });
       });
       actions.appendChild(safeword);
+
+      const safewordBlockPermissionOn = safewordBlockActive === true ||
+        snapshot?.safewordBlockPermission === true ||
+        snapshot?.record?.allowSafewordBlock === true;
+      const safewordBlockState = String(snapshot?.safewordBlockState || "");
+      const safewordBlockPermissionPending = safewordBlockState === "permission-pending";
+      const safewordBlockFailed = safewordBlockState === "block-failed";
+      const safewordBlockError = snapshot?.safewordBlockError || null;
+      const safewordPermissionWrap = make("div", "pc-tether-perm-wrap");
+      const safewordPermissionToggle = make("button",
+        "pc-button pc-tether-perm-toggle" + (safewordBlockActive ? " locked" : ""),
+        "Allow Puppeteer to block Safeword");
+      safewordPermissionToggle.type = "button";
+      safewordPermissionToggle.id = "pc-tether-safeword-block-permission";
+      safewordPermissionToggle.setAttribute("role", "switch");
+      safewordPermissionToggle.setAttribute("aria-pressed", safewordBlockPermissionOn ? "true" : "false");
+      safewordPermissionToggle.setAttribute("aria-checked", safewordBlockPermissionOn ? "true" : "false");
+      safewordPermissionToggle.disabled = !hasParent || safewordBlockActive;
+      safewordPermissionToggle.title = safewordBlockActive
+        ? "Your Puppeteer currently has your Safeword button blocked. They must release the block before you can change this permission."
+        : !hasParent
+          ? "Available while tethered to a Puppeteer."
+          : safewordBlockPermissionOn
+            ? "Your Puppeteer can ask to block your Safeword button. The emergency release mechanism stays intact."
+            : "Allow your Puppeteer to ask to block your Safeword button while the consensual block is active.";
+      safewordPermissionToggle.addEventListener("click", () => {
+        if (safewordPermissionToggle.disabled || safewordBlockActive) return;
+        const next = !safewordBlockPermissionOn;
+        act({ type: "safewordBlockPermission", enabled: next }, {
+          title: next ? "Safeword block permission enabled" : "Safeword block permission disabled",
+          message: next
+            ? "Waiting for your Puppeteer to confirm. Your Puppeteer can ask to block your Safeword button; the emergency release mechanism stays intact."
+            : "Your Puppeteer can no longer block your Safeword button.",
+          isError: false
+        });
+      });
+      const safewordPermissionStatePill = make("span",
+        "pc-pill pc-tether-perm-state " + (safewordBlockPermissionOn ? "pc-pill--accent" : "pc-pill--muted"),
+        safewordBlockPermissionOn ? "ON" : "OFF");
+      safewordPermissionWrap.append(safewordPermissionToggle, safewordPermissionStatePill);
+      if (safewordBlockActive) {
+        const lockPill = make("span", "pc-pill pc-pill--warn pc-tether-perm-lock", "Locked");
+        lockPill.title = "Your Puppeteer currently has your Safeword button blocked. They must release the block before you can change this permission.";
+        safewordPermissionWrap.appendChild(lockPill);
+      } else if (safewordBlockPermissionPending) {
+        safewordPermissionWrap.appendChild(make("span", "pc-pill pc-pill--warn pc-tether-perm-state", "Pending confirmation"));
+      }
+      actions.appendChild(safewordPermissionWrap);
 
       const restrictionActive = snapshot?.restrictionActive === true ||
         snapshot?.record?.controlRestriction?.active === true;
@@ -749,15 +808,15 @@
         : !hasParent
           ? "Available while tethered to a Puppeteer."
           : permissionOn
-            ? "Your Puppeteer can ask to restrict your ordinary controls. Safeword remains available."
-            : "Allow your Puppeteer to ask to restrict your ordinary controls. Safeword remains available.";
+            ? "Your Puppeteer can ask to restrict your ordinary controls. Safeword is controlled separately."
+            : "Allow your Puppeteer to ask to restrict your ordinary controls. Safeword is controlled separately.";
       permissionToggle.addEventListener("click", () => {
         if (permissionToggle.disabled || restrictionActive) return;
         const next = !permissionOn;
         act({ type: "restrictionPermission", enabled: next }, {
           title: next ? "Permission enabled" : "Permission disabled",
           message: next
-            ? "Waiting for your Puppeteer to confirm. Your Puppeteer can ask to restrict ordinary controls; Safeword stays available."
+            ? "Waiting for your Puppeteer to confirm. Your Puppeteer can ask to restrict ordinary controls; Safeword has its own separate permission."
             : "Your Puppeteer can no longer restrict your controls.",
           isError: false
         });
@@ -775,9 +834,23 @@
       }
       actions.appendChild(permissionWrap);
       safety.appendChild(actions);
+      if (safewordBlockActive) {
+        safety.appendChild(make("p", "pc-tether-meta pc-tether-restriction-note",
+          "Your Safeword button is blocked by your Puppeteer. The underlying emergency release mechanism remains intact. Your Puppeteer must release the block before you can change this permission."));
+      } else if (safewordBlockPermissionPending) {
+        safety.appendChild(make("p", "pc-tether-meta pc-tether-restriction-note",
+          "Waiting for your Puppeteer to confirm the Safeword block permission."));
+      } else if (safewordBlockFailed && safewordBlockError) {
+        safety.appendChild(make("p", "pc-tether-meta pc-tether-restriction-note pc-tether-restriction-error",
+          "Safeword block failed: " + safewordBlockError));
+      }
+      if (safewordBlockActive && safewordBlockError) {
+        safety.appendChild(make("p", "pc-tether-meta pc-tether-restriction-note pc-tether-restriction-error",
+          "Safeword block change failed: " + safewordBlockError));
+      }
       if (restrictionActive) {
         safety.appendChild(make("p", "pc-tether-meta pc-tether-restriction-note",
-          "Restrictions are active. Ordinary controls are restricted; Safeword remains available."));
+          "Restrictions are active. Ordinary controls are restricted; Safeword has its own separate permission."));
       } else if (permissionPending) {
         safety.appendChild(make("p", "pc-tether-meta pc-tether-restriction-note",
           "Waiting for your Puppeteer to confirm the permission change."));
@@ -813,7 +886,7 @@
       );
       if (blocked) {
         statusInfo.appendChild(make("p", "pc-tether-meta",
-          "Your Puppeteer has blocked your Dom Client. Dom-side controls are removed. Your Puppet-side interface and Safeword stay available."));
+          "Your Puppeteer has blocked your Dom Client. Dom-side controls are removed. Your Puppet-side interface stays available; Safeword has its own separate permission."));
       }
       if (record?.parent) {
         const parentId = String(record.parent.memberNumber);
@@ -938,13 +1011,25 @@
           peerRestrictionState === "restriction-releasing";
         const restrictionFailed = peerRestrictionState === "restriction-failed";
         const restrictionError = peerRestriction?.error || null;
+        const peerSafewordBlock = snapshot?.safewordBlockPeers?.[puppetId] || null;
+        const peerSafewordState = peerSafewordBlock?.state ? String(peerSafewordBlock.state) : "";
+        const safewordBlockAllowed = peerSafewordBlock && peerSafewordBlock.allowed !== undefined
+          ? peerSafewordBlock.allowed === true
+          : peerRecord?.allowSafewordBlock === true;
+        const safewordBlockActive = (peerRecord?.safewordBlock &&
+          peerRecord.safewordBlock.active === true) || peerSafewordBlock?.active === true;
+        const safewordBlockPending = peerSafewordBlock?.pending === true ||
+          peerSafewordState === "block-pending" ||
+          peerSafewordState === "block-releasing";
+        const safewordBlockFailed = peerSafewordState === "block-failed";
+        const safewordBlockError = peerSafewordBlock?.error || null;
         const blockedBy = peerRecord?.domBlocked?.by ? String(peerRecord.domBlocked.by) : null;
         const ownPuppets = Array.isArray(peerRecord?.children) ? peerRecord.children.length : 0;
         const blockCheck = typeof current?.canBlockDom === "function"
           ? current.canBlockDom(puppetId)
           : { ok: false, message: "Block eligibility is unavailable." };
         if (blockedBy === own) {
-          info.appendChild(make("p", "pc-tether-meta", "Dom Client blocked by you (Block Puppeteer active). The Puppet keeps their Puppet-side controls and Safeword."));
+          info.appendChild(make("p", "pc-tether-meta", "Dom Client blocked by you (Block Puppeteer active). The Puppet keeps their Puppet-side controls; Safeword is controlled separately."));
         } else if (blockedBy) {
           info.appendChild(make("p", "pc-tether-meta", "Dom Client blocked by another relation."));
         } else if (ownPuppets > 0) {
@@ -958,7 +1043,7 @@
               : "Waiting for the Puppet to confirm…"));
         } else if (restrictionActive) {
           info.appendChild(make("p", "pc-tether-meta",
-            "Controls restricted by you. Safeword stays available to this Puppet."));
+            "Controls restricted by you. Safeword is controlled by its own separate permission."));
         } else if (restrictionFailed && restrictionError) {
           info.appendChild(make("p", "pc-tether-meta pc-tether-restriction-error",
             "Restriction failed: " + restrictionError));
@@ -970,6 +1055,26 @@
         if (restrictionError && restrictionActive && !restrictionPending) {
           info.appendChild(make("p", "pc-tether-meta pc-tether-restriction-error",
             "Restriction failed: " + restrictionError));
+        }
+        if (safewordBlockPending) {
+          info.appendChild(make("p", "pc-tether-meta",
+            peerSafewordState === "block-releasing"
+              ? "Waiting for the Puppet to confirm the Safeword block release…"
+              : "Waiting for the Puppet to confirm the Safeword block…"));
+        } else if (safewordBlockActive) {
+          info.appendChild(make("p", "pc-tether-meta",
+            "Safeword blocked by you. The Puppet's permission toggle is locked ON until you release the block."));
+        } else if (safewordBlockFailed && safewordBlockError) {
+          info.appendChild(make("p", "pc-tether-meta pc-tether-restriction-error",
+            "Safeword block failed: " + safewordBlockError));
+        } else if (safewordBlockAllowed) {
+          info.appendChild(make("p", "pc-tether-meta", "This Puppet allows you to block their Safeword button."));
+        } else {
+          info.appendChild(make("p", "pc-tether-meta", "This Puppet has not allowed you to block their Safeword button."));
+        }
+        if (safewordBlockError && safewordBlockActive && !safewordBlockPending) {
+          info.appendChild(make("p", "pc-tether-meta pc-tether-restriction-error",
+            "Safeword block release failed: " + safewordBlockError));
         }
         const actions = make("div", "pc-tether-actions");
         const connected = meta.conn.text === "Connected";
@@ -1016,7 +1121,7 @@
                 ? "Release the active control restrictions. The Puppet's permission toggle unlocks after release."
                 : !restrictionAllowed
                   ? "This Puppet has not allowed control restrictions."
-                  : "Ask this Puppet's client to restrict their ordinary controls. Safeword remains available.";
+                  : "Ask this Puppet's client to restrict their ordinary controls. Safeword is controlled separately.";
         restrict.addEventListener("click", () => {
           if (restrict.disabled) return;
           const next = !restrictionActive;
@@ -1032,6 +1137,39 @@
           });
         });
         actions.appendChild(restrict);
+
+        const blockSafeword = make("button", "pc-button pc-safeword-toggle", "Block Safeword");
+        blockSafeword.type = "button";
+        blockSafeword.id = "pc-tether-block-safeword-" + puppetId;
+        blockSafeword.setAttribute("aria-pressed", safewordBlockActive ? "true" : "false");
+        blockSafeword.disabled = !connected || !!pending || safewordBlockPending ||
+          (!safewordBlockAllowed && !safewordBlockActive);
+        blockSafeword.title = !connected
+          ? "Connect and verify this Puppet first."
+          : !!pending
+            ? "Finish the pending relationship transaction first."
+            : safewordBlockPending
+              ? "Waiting for the Puppet to confirm."
+              : safewordBlockActive
+                ? "Release the Safeword block. The Puppet's permission toggle unlocks after release."
+                : !safewordBlockAllowed
+                  ? "This Puppet has not allowed you to block their Safeword button."
+                  : "Block this Puppet's Safeword button. The underlying emergency release path stays intact, and the Puppet's permission toggle locks ON until release.";
+        blockSafeword.addEventListener("click", () => {
+          if (blockSafeword.disabled) return;
+          const next = !safewordBlockActive;
+          act({
+            type: "blockPuppetSafeword",
+            puppetMemberNumber: Number(puppetId),
+            enabled: next
+          }, {
+            title: next ? "Safeword block requested" : "Safeword block release requested",
+            message: "Waiting for " + playerLabel(name, puppetId) +
+              " to apply and confirm. The toggle changes only after confirmation.",
+            isError: false
+          });
+        });
+        actions.appendChild(blockSafeword);
 
         const transfer = make("button", "pc-button", "Transfer Control");
         transfer.type = "button";
@@ -1069,7 +1207,7 @@
             (!blockCheck.ok ? blockCheck.message : "Block this Puppet's Dom Client (Block Puppeteer). Allowed only while they have no Puppets of their own.");
           block.addEventListener("click", () => {
             act({ type: "dom-block", puppetMemberNumber: Number(puppetId) },
-              { title: "Dom Client blocked", message: "Dom-side controls are removed for " + playerLabel(name, puppetId) + " immediately. Their Puppet-side controls and Safeword stay available.", isError: false });
+              { title: "Dom Client blocked", message: "Dom-side controls are removed for " + playerLabel(name, puppetId) + " immediately. Their Puppet-side controls stay available; Safeword has its own separate permission.", isError: false });
           });
         }
         actions.append(block, release);

@@ -119,6 +119,11 @@ test("schema 1 account data migrates to schema 3 without losing relationships or
   assert.equal(snapshot.relationship.controlRestriction, null);
   assert.equal(snapshot.relationship.restrictionRevision, 0);
   assert.equal(snapshot.relationship.lastRestrictionOperationId, null);
+  assert.equal(snapshot.relationship.allowSafewordBlock, false, "Safeword block permission defaults OFF");
+  assert.equal(snapshot.relationship.safewordBlockPermissionRevision, 0);
+  assert.equal(snapshot.relationship.safewordBlock, null);
+  assert.equal(snapshot.relationship.safewordBlockRevision, 0);
+  assert.equal(snapshot.relationship.lastSafewordBlockOperationId, null);
   assert.equal("allowPuppeteerSafemode" in snapshot.relationship, false, "legacy Safemode permission is removed");
   assert.equal("safemode" in snapshot.relationship, false, "legacy Safemode state is removed");
   assert.equal("allowForcedSpeech" in snapshot.relationship, false, "legacy Forced Speech permission is removed");
@@ -127,7 +132,9 @@ test("schema 1 account data migrates to schema 3 without losing relationships or
     "2": {
       ...old.peers["2"], domBlocked: null,
       allowControlRestriction: false, restrictionPermissionRevision: 0,
-      controlRestriction: null, restrictionRevision: 0, lastRestrictionOperationId: null
+      controlRestriction: null, restrictionRevision: 0, lastRestrictionOperationId: null,
+      allowSafewordBlock: false, safewordBlockPermissionRevision: 0,
+      safewordBlock: null, safewordBlockRevision: 0, lastSafewordBlockOperationId: null
     }
   });
   assert.deepEqual(plain(snapshot.features), old.features);
