@@ -40,7 +40,9 @@
   // deduplicated by route-independent message id for a bounded time.
   const DEDUPE_SKIP_KINDS = new Set([
     "request", "swap", "control-permission", "control-permission-ack",
-    "control-restriction", "control-restriction-ack"
+    "control-restriction", "control-restriction-ack",
+    "safeword-block-permission", "safeword-block-permission-ack",
+    "safeword-block", "safeword-block-ack"
   ]);
 
   function memberNumber(value) {
@@ -102,6 +104,21 @@
       JOURNAL_RETRY_BASE_MS * Math.pow(2, Math.max(0, attempts - 1)));
   }
 
+  function validSafewordBlockRecord(value) {
+    if (value === undefined || value === null) return true;
+    if (typeof value !== "object" || Array.isArray(value) || value.active !== true) return false;
+    return !!memberNumber(value.by) &&
+      typeof value.bondId === "string" && value.bondId.length > 0 && value.bondId.length <= 200 &&
+      typeof value.operationId === "string" && /^[A-Za-z0-9._:-]{1,128}$/.test(value.operationId) &&
+      Number.isSafeInteger(value.permissionRevision) && value.permissionRevision >= 0 &&
+      Number.isFinite(value.startedAt) && value.startedAt >= 0;
+  }
+
+  function validSafewordBlockOperationId(value) {
+    return value === undefined || value === null ||
+      (typeof value === "string" && /^[A-Za-z0-9._:-]{1,128}$/.test(value));
+  }
+
   function validAccountRecord(value, expectedId = null) {
     if (!value || typeof value !== "object" || Array.isArray(value)) return false;
     const id = memberNumber(value.memberNumber);
@@ -126,6 +143,13 @@
         (Number.isSafeInteger(value.restrictionRevision) && value.restrictionRevision >= 0)) &&
       (value.lastRestrictionOperationId === undefined || value.lastRestrictionOperationId === null ||
         typeof value.lastRestrictionOperationId === "string") &&
+      (value.allowSafewordBlock === undefined || typeof value.allowSafewordBlock === "boolean") &&
+      (value.safewordBlockPermissionRevision === undefined ||
+        (Number.isSafeInteger(value.safewordBlockPermissionRevision) && value.safewordBlockPermissionRevision >= 0)) &&
+      validSafewordBlockRecord(value.safewordBlock) &&
+      (value.safewordBlockRevision === undefined ||
+        (Number.isSafeInteger(value.safewordBlockRevision) && value.safewordBlockRevision >= 0)) &&
+      validSafewordBlockOperationId(value.lastSafewordBlockOperationId) &&
       Array.isArray(value.blockedMembers) &&
       value.cooldowns && typeof value.cooldowns === "object" &&
       value.settings && typeof value.settings === "object";
@@ -191,6 +215,11 @@
     const knownRestrictionPeers = new Set();
     let pendingPermission = null;
     let restrictionFailure = null;
+    const pendingSafewordBlocks = new Map();
+    const safewordBlockErrors = new Map();
+    const knownSafewordBlockPeers = new Set();
+    let pendingSafewordPermission = null;
+    let safewordBlockFailure = null;
     const eventRemovers = [];
     let previousRoomIds = new Set();
     let lastRoomSnapshot = new Set();
@@ -281,6 +310,113 @@
         console.warn("[Puppet Client] Local control restriction cleanup failed.", error);
         return false;
       }
+    }
+
+    // Local safety cleanup for the Safeword-button block. Permission survives
+    // for the same tether, but an active block is never restored silently.
+    function releaseLocalSafewordBlock() {
+      const record = localRecord();
+      if (!record || !record.safewordBlock ||
+          record.safewordBlock.active !== true) return false;
+      if (typeof Engine.releaseSafewordBlockLocal !== "function") return false;
+      try {
+        const cleared = Engine.releaseSafewordBlockLocal(world, ownId, now());
+        if (!cleared || !cleared.ok) return false;
+        world = cleared.state;
+        try { saveWorld(cleared.state); }
+        catch (error) {
+          console.warn("[Puppet Client] Safeword block release could not be persisted; local cleanup remains active.", error);
+          try { syncSealedState(); } catch {}
+          notifyChange();
+        }
+        return true;
+      } catch (error) {
+        console.warn("[Puppet Client] Local Safeword block cleanup failed.", error);
+        return false;
+      }
+    }
+
+    function puppetSafewordBlockState() {
+      if (!world) return "disconnected";
+      const record = localRecord();
+      if (!record || !record.parent) return "disconnected";
+      const parentId = memberNumber(record.parent.memberNumber);
+      if (!parentId || !Engine.activeBond(world, parentId, ownId)) return "disconnected";
+      if (transportOnline === false) return "disconnected";
+      if (!verifiedPeers.has(parentId)) return "disconnected";
+      const connection = peerConnections.get(parentId);
+      if (connection && connection.state === "unavailable") return "disconnected";
+      if (record.safewordBlock && record.safewordBlock.active === true) return "block-active";
+      if (safewordBlockFailure) return "block-failed";
+      if (pendingSafewordPermission && record.allowSafewordBlock === true) return "permission-pending";
+      if (record.allowSafewordBlock === true) return "permission-enabled";
+      return "permission-disabled";
+    }
+
+    function peerSafewordBlockSnapshot(puppetId) {
+      const key = String(puppetId);
+      const record = localRecord();
+      const child = (record && Array.isArray(record.children) ? record.children : [])
+        .find(item => String(item.memberNumber) === key);
+      const peerRecord = world && world.accounts ? world.accounts[key] : null;
+      const base = {
+        allowed: !!(peerRecord && peerRecord.allowSafewordBlock === true),
+        active: !!(peerRecord && peerRecord.safewordBlock &&
+          peerRecord.safewordBlock.active === true),
+        blockRevision: Number.isSafeInteger(peerRecord?.safewordBlockRevision)
+          ? peerRecord.safewordBlockRevision : 0,
+        permissionRevision: Number.isSafeInteger(peerRecord?.safewordBlockPermissionRevision)
+          ? peerRecord.safewordBlockPermissionRevision : 0,
+        bondId: child ? String(child.bondId || "") : null,
+        pending: false,
+        error: safewordBlockErrors.get(key) || null
+      };
+      const pending = pendingSafewordBlocks.get(key);
+      const connection = peerConnections.get(key);
+      const connected = !!child && !!peerRecord && !!world &&
+        Engine.activeBond(world, ownId, key) &&
+        verifiedPeers.has(key) &&
+        (!connection || connection.state !== "unavailable") &&
+        transportOnline !== false;
+      if (!connected) {
+        if (pending) {
+          base.pending = true;
+          base.state = pending.enabled ? "block-pending" : "block-releasing";
+        } else {
+          base.state = "disconnected";
+        }
+        return base;
+      }
+      if (pending) {
+        base.pending = true;
+        base.state = pending.enabled ? "block-pending" : "block-releasing";
+        return base;
+      }
+      if (base.active) {
+        base.state = "block-active";
+        return base;
+      }
+      if (base.error && base.allowed) {
+        base.state = "block-failed";
+        return base;
+      }
+      base.state = base.allowed ? "permission-enabled" : "permission-disabled";
+      return base;
+    }
+
+    function safewordBlockPeersSnapshot() {
+      const record = localRecord();
+      const ids = new Set();
+      for (const child of (record && Array.isArray(record.children) ? record.children : [])) {
+        const id = memberNumber(child && child.memberNumber);
+        if (id) ids.add(id);
+      }
+      for (const id of pendingSafewordBlocks.keys()) ids.add(String(id));
+      for (const id of safewordBlockErrors.keys()) ids.add(String(id));
+      for (const id of knownSafewordBlockPeers) ids.add(String(id));
+      const result = {};
+      for (const id of ids) result[id] = peerSafewordBlockSnapshot(id);
+      return result;
     }
 
     function puppetRestrictionState() {
@@ -387,6 +523,14 @@
         restrictionState: puppetRestrictionState(),
         restrictionError: restrictionFailure || null,
         restrictionPeers: restrictionPeersSnapshot(),
+        safewordBlockPermission: !!(record && record.allowSafewordBlock === true),
+        safewordBlockActive: !!(record && record.safewordBlock &&
+          record.safewordBlock.active === true),
+        safewordBlock: record && record.safewordBlock
+          ? clone(record.safewordBlock) : null,
+        safewordBlockState: puppetSafewordBlockState(),
+        safewordBlockError: safewordBlockFailure || null,
+        safewordBlockPeers: safewordBlockPeersSnapshot(),
         pendingOutgoing: [...pendingOutgoing.keys()],
         syncingPeers: [...waitingForRecords.keys()],
         peerConnections: Object.fromEntries(
@@ -601,11 +745,16 @@
       knownRestrictionPeers.add(peer);
       if (pendingRestrictions.delete(peer)) changed = true;
       if (restrictionErrors.delete(peer)) changed = true;
+      knownSafewordBlockPeers.add(peer);
+      if (pendingSafewordBlocks.delete(peer)) changed = true;
+      if (safewordBlockErrors.delete(peer)) changed = true;
       const current = localRecord();
       const parentId = current?.parent && memberNumber(current.parent.memberNumber);
       if (parentId === peer) {
         if (pendingPermission) { pendingPermission = null; changed = true; }
         if (restrictionFailure) { restrictionFailure = null; changed = true; }
+        if (pendingSafewordPermission) { pendingSafewordPermission = null; changed = true; }
+        if (safewordBlockFailure) { safewordBlockFailure = null; changed = true; }
       }
       syncRestrictionRuntime();
       if (changed) notifyChange();
@@ -1204,6 +1353,153 @@
         };
       }
 
+      if (type === "safewordBlockPermission") {
+        if (typeof action.enabled !== "boolean") {
+          return { ok: false, message: "A permission state is required." };
+        }
+        if (typeof Engine.setSafewordBlockPermission !== "function") {
+          return { ok: false, message: "Safeword block permission is unavailable." };
+        }
+        const enabled = action.enabled === true;
+        const beforePermission = !!(localRecord()?.allowSafewordBlock === true);
+        result = Engine.setSafewordBlockPermission(world, ownId, enabled, nowValue);
+        if (!result || !result.ok) {
+          return { ok: false, message: result?.message || result?.code || "The Safeword block permission change was rejected." };
+        }
+        const ownRecord = result.state.accounts[ownId];
+        const parent = ownRecord && ownRecord.parent;
+        const parentId = parent && memberNumber(parent.memberNumber);
+        if (!parentId) return { ok: false, message: "No active Puppet bond can carry this permission." };
+        const afterPermission = ownRecord.allowSafewordBlock === true;
+        const changed = beforePermission !== afterPermission;
+        const permissionRevision = Number.isSafeInteger(ownRecord.safewordBlockPermissionRevision)
+          ? ownRecord.safewordBlockPermissionRevision : 0;
+        const bondId = String(parent.bondId || "");
+        const operationId = "sbp-" + ownId + "-" + nowValue.toString(36) + "-" +
+          Math.random().toString(36).slice(2, 8);
+        pendingSafewordPermission = {
+          operationId, enabled, permissionRevision, bondId,
+          expiresAt: nowValue + RESTRICTION_CONFIRM_TIMEOUT_MS
+        };
+        safewordBlockFailure = null;
+        try {
+          saveWorld(result.state);
+        } catch (error) {
+          pendingSafewordPermission = null;
+          console.warn("[Puppet Client] Safeword block permission could not be saved.", error);
+          showStatus("Safeword block permission not changed",
+            "The permission change could not be saved locally.", true);
+          return { ok: false, message: "The Safeword block permission change could not be saved." };
+        }
+        sendToPeer({
+          kind: "safeword-block-permission",
+          puppet: ownId,
+          enabled,
+          permissionRevision,
+          bondId,
+          operationId,
+          record: localRecord()
+        }, parentId, true);
+        if (changed) {
+          logActivityLocal({
+            type: "safeword-block-permission",
+            puppeteer: parentId, puppet: ownId,
+            actor: ownId, subject: parentId,
+            outcome: "ok", detail: enabled ? "granted" : "revoked",
+            id: "safeword-block-permission-" + operationId,
+            peerId: parentId, broadcast: true
+          });
+        }
+        notifyChange();
+        return {
+          ok: true, pending: true, enabled, permissionRevision,
+          message: enabled
+            ? "Permission enabled. Waiting for your Puppeteer to confirm."
+            : "Permission revoked."
+        };
+      }
+      if (type === "blockPuppetSafeword") {
+        const target = memberNumber(action.puppetMemberNumber);
+        if (!target || target === ownId) {
+          return { ok: false, message: "Select one of your Puppets first." };
+        }
+        if (typeof action.enabled !== "boolean") {
+          return { ok: false, message: "A Safeword block state is required." };
+        }
+        const enabled = action.enabled === true;
+        if (typeof Engine.setSafewordBlock !== "function") {
+          return { ok: false, message: "Safeword blocking is unavailable." };
+        }
+        if (!world || !Engine.activeBond(world, ownId, target)) {
+          return { ok: false, message: "Only your currently tethered Puppet's Safeword can be blocked." };
+        }
+        if (transportOnline === false) {
+          return { ok: false, message: "You are offline. The Safeword block request was not sent." };
+        }
+        if (!isVerifiedPuppet(target)) {
+          return { ok: false, message: "Connect and verify this Puppet before changing the Safeword block." };
+        }
+        if (pendingSafewordBlocks.has(target)) {
+          return { ok: false, message: "A Safeword block request for this Puppet is already pending." };
+        }
+        const own = localRecord();
+        const child = (own?.children || []).find(item =>
+          String(item.memberNumber) === target);
+        const peer = world.accounts[target];
+        if (!child || !peer || !peer.parent || String(peer.parent.memberNumber) !== ownId ||
+            String(child.bondId) !== String(peer.parent.bondId)) {
+          return { ok: false, message: "The tether session could not be verified." };
+        }
+        const connection = peerConnections.get(target);
+        if (connection && connection.state === "unavailable") {
+          return { ok: false, message: "This Puppet is temporarily unreachable. Try again when connected." };
+        }
+        if (enabled && peer.allowSafewordBlock !== true) {
+          return { ok: false, message: "This Puppet has not allowed you to block Safeword." };
+        }
+        if (enabled && peer.safewordBlock && peer.safewordBlock.active === true) {
+          return { ok: false, message: "Safeword is already blocked for this Puppet." };
+        }
+        if (!enabled && !(peer.safewordBlock && peer.safewordBlock.active === true &&
+            String(peer.safewordBlock.by) === ownId)) {
+          return { ok: false, message: "Safeword is not blocked for this Puppet." };
+        }
+        const permissionRevision = Number.isSafeInteger(peer.safewordBlockPermissionRevision)
+          ? peer.safewordBlockPermissionRevision : 0;
+        const baseRevision = Number.isSafeInteger(peer.safewordBlockRevision)
+          ? peer.safewordBlockRevision : 0;
+        const bondId = String(child.bondId);
+        const operationId = "sb-" + ownId + "-" + target + "-" + nowValue.toString(36) + "-" +
+          Math.random().toString(36).slice(2, 8);
+        const packet = {
+          kind: "safeword-block",
+          puppet: target,
+          enabled,
+          operationId,
+          permissionRevision,
+          baseRevision,
+          bondId
+        };
+        if (!sendToPeer(packet, target, true)) {
+          safewordBlockErrors.set(target, "The Safeword block request could not be sent.");
+          notifyChange();
+          return { ok: false, message: "The Safeword block request could not be sent." };
+        }
+        knownSafewordBlockPeers.add(target);
+        pendingSafewordBlocks.set(target, {
+          operationId, enabled, permissionRevision, baseRevision, bondId,
+          expiresAt: nowValue + RESTRICTION_CONFIRM_TIMEOUT_MS
+        });
+        safewordBlockErrors.delete(target);
+        notifyChange();
+        return {
+          ok: true, pending: true,
+          message: enabled
+            ? "Safeword block requested. Waiting for the Puppet to apply and confirm."
+            : "Safeword block release requested. Waiting for the Puppet to confirm."
+        };
+      }
+
       if (type === "block") {
         const target = memberNumber(action.memberNumber || action.targetMemberNumber);
         if (!target) return false;
@@ -1323,6 +1619,10 @@
         pendingRestrictions.clear();
         restrictionErrors.clear();
         restrictionFailure = null;
+        pendingSafewordPermission = null;
+        pendingSafewordBlocks.clear();
+        safewordBlockErrors.clear();
+        safewordBlockFailure = null;
         syncRestrictionRuntime();
         try { applyRestrictionRuntime(false); } catch {}
         try { saveWorld(result.state); }
@@ -1335,10 +1635,14 @@
         saveWorld(result.state);
       }
       if (type === "swap" || type === "transfer") {
+        pendingSafewordPermission = null;
         if (peerId) {
           pendingRestrictions.delete(peerId);
           restrictionErrors.delete(peerId);
+          pendingSafewordBlocks.delete(peerId);
+          safewordBlockErrors.delete(peerId);
         }
+        safewordBlockFailure = null;
         syncRestrictionRuntime();
       }
       if ((type === "release" || type === "safeword" || type === "dom-block") && peerId) {
@@ -1612,7 +1916,7 @@
           ? "Control restriction permission granted"
           : "Control restriction permission revoked",
         message: packet.enabled === true
-          ? "Your Puppet allows you to restrict their ordinary controls. Safeword remains available to them."
+          ? "Your Puppet allows you to restrict their ordinary controls. Safeword has its own separate permission."
           : "Your Puppet revoked control restriction permission.",
         isError: false,
         at: now()
@@ -1759,7 +2063,7 @@
       sendControlRestrictionAck(sender, packet, true);
       showStatus(requested ? "Controls restricted" : "Control restrictions released",
         requested
-          ? "Your Puppeteer is now restricting your ordinary controls. Safeword remains available."
+          ? "Your Puppeteer is now restricting your ordinary controls. Safeword has its own separate permission."
           : "Ordinary controls are available again.", false);
       notifyChange();
     }
@@ -1790,7 +2094,7 @@
         lastNotice = {
           title: pending.enabled ? "Controls restricted" : "Control restrictions released",
           message: pending.enabled
-            ? "Your Puppet applied and confirmed the control restrictions. Their Safeword remains available."
+            ? "Your Puppet applied and confirmed the control restrictions. Safeword has its own separate permission."
             : "Your Puppet applied and confirmed the release of control restrictions.",
           isError: false,
           at: now()
@@ -1801,6 +2105,244 @@
         lastNotice = {
           title: "Control restriction failed",
           message: restrictionErrors.get(sender),
+          isError: true,
+          at: now()
+        };
+      }
+      notifyChange();
+    }
+
+    function sendSafewordBlockAck(sender, packet, accepted, extra = {}) {
+      const record = localRecord();
+      const parentId = record && record.parent &&
+        memberNumber(record.parent.memberNumber);
+      if (!parentId || parentId !== sender) return false;
+      const revision = Number.isSafeInteger(record.safewordBlockRevision)
+        ? record.safewordBlockRevision : 0;
+      const payload = {
+        kind: "safeword-block-ack",
+        operationId: packet && packet.operationId,
+        enabled: packet && packet.enabled === true,
+        accepted: accepted === true,
+        bondId: String(record.parent.bondId || ""),
+        blockRevision: revision,
+        safewordBlockRevision: revision,
+        permissionRevision: Number.isSafeInteger(record.safewordBlockPermissionRevision)
+          ? record.safewordBlockPermissionRevision : 0,
+        record
+      };
+      if (accepted !== true) {
+        payload.code = extra.code || "REJECTED";
+        payload.message = extra.message || "The Safeword block request was rejected.";
+      }
+      return sendToPeer(payload, sender, true);
+    }
+
+    function handleSafewordBlockPermissionPacket(sender, packet) {
+      if (!world || !Engine.activeBond(world, ownId, sender)) return;
+      if (packet.puppet == null || memberNumber(packet.puppet) !== sender) return;
+      if (validAccountRecord(packet.record, sender)) {
+        processPeerRecord(sender, packet.record, "safeword-block-permission");
+      }
+      if (typeof Engine.validateSafewordBlockPermissionNotification !== "function") return;
+      const valid = Engine.validateSafewordBlockPermissionNotification(world, sender, ownId, packet);
+      if (!valid || !valid.ok) return;
+      safewordBlockErrors.delete(sender);
+      sendToPeer({
+        kind: "safeword-block-permission-ack",
+        operationId: packet.operationId,
+        enabled: packet.enabled === true,
+        permissionRevision: packet.permissionRevision,
+        bondId: packet.bondId
+      }, sender, true);
+      lastNotice = {
+        title: packet.enabled === true
+          ? "Safeword block permission granted"
+          : "Safeword block permission revoked",
+        message: packet.enabled === true
+          ? "Your Puppet allows you to block their Safeword button while a consensual block is active."
+          : "Your Puppet revoked permission to block their Safeword button.",
+        isError: false,
+        at: now()
+      };
+      notifyChange();
+    }
+
+    function handleSafewordBlockPermissionAck(sender, packet) {
+      if (!world) return;
+      const record = localRecord();
+      const parentId = record && record.parent &&
+        memberNumber(record.parent.memberNumber);
+      if (!parentId || parentId !== sender || !Engine.activeBond(world, sender, ownId)) return;
+      if (!pendingSafewordPermission) return;
+      if (typeof Engine.validateSafewordBlockPermissionAck !== "function") return;
+      const valid = Engine.validateSafewordBlockPermissionAck(world, sender, ownId, packet);
+      if (!valid || !valid.ok) return;
+      if (String(packet.operationId) !== String(pendingSafewordPermission.operationId) ||
+          (packet.enabled === true) !== pendingSafewordPermission.enabled ||
+          Number(packet.permissionRevision) !== pendingSafewordPermission.permissionRevision ||
+          String(packet.bondId) !== pendingSafewordPermission.bondId) return;
+      pendingSafewordPermission = null;
+      safewordBlockFailure = null;
+      lastNotice = {
+        title: packet.enabled === true
+          ? "Safeword block permission confirmed"
+          : "Safeword block permission revocation confirmed",
+        message: packet.enabled === true
+          ? "Your Puppeteer confirmed that they can ask to block your Safeword button."
+          : "Your Puppeteer confirmed that Safeword block permission is off.",
+        isError: false,
+        at: now()
+      };
+      notifyChange();
+    }
+
+    function handleSafewordBlockRequest(sender, packet) {
+      if (!world || !packet || packet.puppet == null ||
+          memberNumber(packet.puppet) !== ownId) return;
+      if (typeof Engine.setSafewordBlock !== "function") return;
+      const operationValid = typeof packet.operationId === "string" &&
+        /^[A-Za-z0-9._:-]{1,128}$/.test(packet.operationId);
+      const result = Engine.receive(world, { sender }, {
+        version: VERSION,
+        kind: "safeword-block",
+        puppet: packet.puppet,
+        enabled: packet.enabled,
+        operationId: packet.operationId,
+        permissionRevision: packet.permissionRevision,
+        baseRevision: packet.baseRevision,
+        bondId: packet.bondId
+      }, now());
+      if (!result || !result.ok) {
+        const active = world && Engine.activeBond(world, sender, ownId);
+        if (active && operationValid) {
+          sendSafewordBlockAck(sender, packet, false, {
+            code: result?.code || "REJECTED",
+            message: result?.message || "The Safeword block request was rejected."
+          });
+          if (["PERMISSION_REQUIRED", "STALE_PERMISSION_REVISION", "STALE_SESSION"].includes(result?.code) &&
+              typeof logActivityLocal === "function") {
+            logActivityLocal({
+              type: "safeword-block-denied",
+              puppeteer: sender, puppet: ownId,
+              actor: sender, subject: ownId,
+              outcome: "denied", detail: String(result.code || "").slice(0, 60),
+              id: "safeword-block-denied-" + String(packet.operationId),
+              peerId: sender, broadcast: false
+            });
+          }
+          showStatus("Safeword block request rejected",
+            result?.message || result?.code || "The Safeword block request was rejected.", true);
+          notifyChange();
+        }
+        return;
+      }
+      const requested = packet.enabled === true;
+      try {
+        saveWorld(result.state);
+      } catch (error) {
+        console.warn("[Puppet Client] Safeword block state could not be saved.", error);
+        safewordBlockFailure = "The Safeword block change could not be saved.";
+        sendSafewordBlockAck(sender, packet, false, {
+          code: "PERSISTENCE_FAILED",
+          message: "The Safeword block change could not be saved on the Puppet."
+        });
+        showStatus("Safeword block not applied",
+          "The Safeword block change could not be saved locally.", true);
+        notifyChange();
+        return;
+      }
+      const current = localRecord();
+      const verifiedState = requested
+        ? !!(current && current.safewordBlock &&
+            current.safewordBlock.active === true &&
+            String(current.safewordBlock.operationId) === String(packet.operationId) &&
+            String(current.safewordBlock.by) === String(sender))
+        : !(current && current.safewordBlock &&
+            current.safewordBlock.active === true);
+      if (!verifiedState) {
+        try {
+          if (requested && typeof Engine.releaseSafewordBlockLocal === "function") {
+            const rollback = Engine.releaseSafewordBlockLocal(world, ownId, now());
+            if (rollback && rollback.ok) {
+              world = rollback.state;
+              try { saveWorld(rollback.state); }
+              catch (saveError) {
+                console.warn("[Puppet Client] Safeword block rollback could not be persisted; keeping local fail-closed state.", saveError);
+                notifyChange();
+              }
+            }
+          }
+        } catch (error) {
+          console.warn("[Puppet Client] Safeword block rollback failed.", error);
+        }
+        safewordBlockFailure = "The Safeword block could not be applied.";
+        sendSafewordBlockAck(sender, packet, false, {
+          code: "ENFORCEMENT_FAILED",
+          message: "The Safeword block could not be applied on the Puppet."
+        });
+        showStatus("Safeword block not applied",
+          "The Safeword block could not be applied locally.", true);
+        notifyChange();
+        return;
+      }
+      if (result.duplicate !== true) {
+        logActivityLocal({
+          type: requested ? "safeword-block-enabled" : "safeword-block-released",
+          puppeteer: sender, puppet: ownId,
+          actor: sender, subject: ownId,
+          outcome: "ok",
+          id: "safeword-block-" + String(packet.operationId),
+          peerId: sender, broadcast: true
+        });
+      }
+      safewordBlockFailure = null;
+      sendSafewordBlockAck(sender, packet, true);
+      showStatus(requested ? "Safeword button blocked" : "Safeword block released",
+        requested
+          ? "Your Puppeteer blocked your Safeword button. The emergency release mechanism remains intact."
+          : "Your Safeword button is available again.", false);
+      notifyChange();
+    }
+
+    function handleSafewordBlockAck(sender, packet) {
+      if (!world || !Engine.activeBond(world, ownId, sender)) return;
+      const pending = pendingSafewordBlocks.get(sender);
+      if (!pending) return;
+      if (String(packet.operationId) !== String(pending.operationId) ||
+          (packet.enabled === true) !== pending.enabled ||
+          Number(packet.permissionRevision) !== pending.permissionRevision ||
+          String(packet.bondId) !== pending.bondId) return;
+      if (validAccountRecord(packet.record, sender)) {
+        processPeerRecord(sender, packet.record, "safeword-block-ack");
+      }
+      if (typeof Engine.validateSafewordBlockAck !== "function") return;
+      const valid = Engine.validateSafewordBlockAck(world, sender, ownId, packet);
+      if (!valid || !valid.ok) return;
+      pendingSafewordBlocks.delete(sender);
+      if (packet.accepted === true) {
+        safewordBlockErrors.delete(sender);
+        logActivityLocal({
+          type: pending.enabled ? "safeword-block-enabled" : "safeword-block-released",
+          puppeteer: ownId, puppet: sender,
+          actor: ownId, subject: sender,
+          outcome: "ok", id: "safeword-block-" + String(pending.operationId),
+          peerId: sender, broadcast: true
+        });
+        lastNotice = {
+          title: pending.enabled ? "Safeword blocked" : "Safeword block released",
+          message: pending.enabled
+            ? "Your Puppet applied and confirmed the Safeword button block."
+            : "Your Puppet applied and confirmed the release of the Safeword block.",
+          isError: false,
+          at: now()
+        };
+      } else {
+        safewordBlockErrors.set(sender,
+          String(packet.message || "The Puppet rejected the Safeword block request.").slice(0, 160));
+        lastNotice = {
+          title: "Safeword block failed",
+          message: safewordBlockErrors.get(sender),
           isError: true,
           at: now()
         };
@@ -1895,6 +2437,22 @@
         handleControlRestrictionAck(sender, packet);
         return;
       }
+      if (packet.kind === "safeword-block-permission") {
+        handleSafewordBlockPermissionPacket(sender, packet);
+        return;
+      }
+      if (packet.kind === "safeword-block-permission-ack") {
+        handleSafewordBlockPermissionAck(sender, packet);
+        return;
+      }
+      if (packet.kind === "safeword-block") {
+        handleSafewordBlockRequest(sender, packet);
+        return;
+      }
+      if (packet.kind === "safeword-block-ack") {
+        handleSafewordBlockAck(sender, packet);
+        return;
+      }
 
       if (packet.kind === "request-denied") {
         const txId = String(packet.transactionId || "");
@@ -1967,6 +2525,10 @@
             pendingRestrictions.clear();
             restrictionErrors.clear();
             restrictionFailure = null;
+            pendingSafewordPermission = null;
+            pendingSafewordBlocks.clear();
+            safewordBlockErrors.clear();
+            safewordBlockFailure = null;
             syncRestrictionRuntime();
           }
           publishCompleted(currentTx);
@@ -2114,7 +2676,8 @@
       if (reconciled.status === "one_sided_bond_cleared" ||
           reconciled.status === "seal_mismatch_cleared" ||
           reconciled.status === "dom_block_cleared" ||
-          reconciled.status === "restriction_cleared") {
+          reconciled.status === "restriction_cleared" ||
+          reconciled.status === "safeword_block_cleared") {
         sendToPeer({ kind: "bond-sync", record: localRecord() }, sender, true);
       }
       if (packetKind === "bond-active") {
@@ -2404,12 +2967,20 @@
             releaseLocalControlRestriction();
             if (pendingPermission) pendingPermission = null;
             restrictionFailure = null;
+            releaseLocalSafewordBlock();
+            if (pendingSafewordPermission) pendingSafewordPermission = null;
+            safewordBlockFailure = null;
             syncRestrictionRuntime();
             verificationChanged = true;
           }
           if (pendingRestrictions.delete(peer)) {
             restrictionErrors.set(peer,
               "The Puppet is unreachable; the restriction was not confirmed.");
+            verificationChanged = true;
+          }
+          if (pendingSafewordBlocks.delete(peer)) {
+            safewordBlockErrors.set(peer,
+              "The Puppet is unreachable; the Safeword block was not confirmed.");
             verificationChanged = true;
           }
           const previousRetry = peerRetryAt.get(peer) || { attempts: 0, nextAt: 0 };
@@ -2439,6 +3010,18 @@
           notifyChange();
         }
       }
+      if (pendingSafewordPermission && current >= pendingSafewordPermission.expiresAt) {
+        pendingSafewordPermission = null;
+        notifyChange();
+      }
+      for (const [peer, pending] of [...pendingSafewordBlocks]) {
+        if (current >= pending.expiresAt) {
+          pendingSafewordBlocks.delete(peer);
+          safewordBlockErrors.set(peer,
+            "The Puppet did not confirm the Safeword block request.");
+          notifyChange();
+        }
+      }
       reconcileKnownPeers();
       retryJournal();
     }
@@ -2465,6 +3048,12 @@
         nextAt = Math.min(nextAt, pendingPermission.expiresAt);
       }
       for (const pending of pendingRestrictions.values()) {
+        if (Number.isFinite(pending?.expiresAt)) nextAt = Math.min(nextAt, pending.expiresAt);
+      }
+      if (pendingSafewordPermission && Number.isFinite(pendingSafewordPermission.expiresAt)) {
+        nextAt = Math.min(nextAt, pendingSafewordPermission.expiresAt);
+      }
+      for (const pending of pendingSafewordBlocks.values()) {
         if (Number.isFinite(pending?.expiresAt)) nextAt = Math.min(nextAt, pending.expiresAt);
       }
       for (const peer of reconciliationPeerIds()) {
@@ -2519,6 +3108,11 @@
           releaseLocalControlRestriction();
           changed = true;
         }
+        if (ownRecord && ownRecord.safewordBlock &&
+            ownRecord.safewordBlock.active === true) {
+          releaseLocalSafewordBlock();
+          changed = true;
+        }
       }
       if (pendingPermission) { pendingPermission = null; changed = true; }
       for (const peer of [...pendingRestrictions.keys()]) {
@@ -2526,7 +3120,14 @@
         restrictionErrors.set(peer, "Connection was lost before confirmation.");
         changed = true;
       }
+      if (pendingSafewordPermission) { pendingSafewordPermission = null; changed = true; }
+      for (const peer of [...pendingSafewordBlocks.keys()]) {
+        pendingSafewordBlocks.delete(peer);
+        safewordBlockErrors.set(peer, "Connection was lost before confirmation.");
+        changed = true;
+      }
       restrictionFailure = null;
+      safewordBlockFailure = null;
       syncRestrictionRuntime();
       if (changed) notifyChange();
     }
@@ -2549,12 +3150,23 @@
           restrictionErrors.set(peer,
             "Reconnected before the restriction was confirmed.");
         }
+        if (pendingSafewordPermission) pendingSafewordPermission = null;
+        for (const peer of [...pendingSafewordBlocks.keys()]) {
+          pendingSafewordBlocks.delete(peer);
+          safewordBlockErrors.set(peer,
+            "Reconnected before the Safeword block was confirmed.");
+        }
         const ownRecord = localRecord();
         if (ownRecord && ownRecord.controlRestriction &&
             ownRecord.controlRestriction.active === true) {
           releaseLocalControlRestriction();
         }
+        if (ownRecord && ownRecord.safewordBlock &&
+            ownRecord.safewordBlock.active === true) {
+          releaseLocalSafewordBlock();
+        }
         restrictionFailure = null;
+        safewordBlockFailure = null;
         syncRestrictionRuntime();
       }
       scanRoomPresence();
@@ -2606,10 +3218,21 @@
         const cleared = Engine.releaseControlRestrictionLocal(world, ownId, now());
         if (cleared && cleared.ok) world = cleared.state;
       }
+      const staleSafewordRecord = world.accounts[ownId];
+      if (staleSafewordRecord && staleSafewordRecord.safewordBlock &&
+          staleSafewordRecord.safewordBlock.active === true &&
+          typeof Engine.releaseSafewordBlockLocal === "function") {
+        const clearedSafe = Engine.releaseSafewordBlockLocal(world, ownId, now());
+        if (clearedSafe && clearedSafe.ok) world = clearedSafe.state;
+      }
       pendingPermission = null;
       pendingRestrictions.clear();
       restrictionErrors.clear();
       restrictionFailure = null;
+      pendingSafewordPermission = null;
+      pendingSafewordBlocks.clear();
+      safewordBlockErrors.clear();
+      safewordBlockFailure = null;
       saveWorld();
       syncRestrictionRuntime();
       verifiedPeers.clear();
@@ -2655,6 +3278,11 @@
       knownRestrictionPeers.clear();
       pendingPermission = null;
       restrictionFailure = null;
+      pendingSafewordBlocks.clear();
+      safewordBlockErrors.clear();
+      knownSafewordBlockPeers.clear();
+      pendingSafewordPermission = null;
+      safewordBlockFailure = null;
       try { ROOT.PuppetClientPuppeteer?.setControlsRestricted?.(false); } catch {}
       previousRoomIds = new Set();
       lastRoomSnapshot = new Set();
@@ -3193,7 +3821,9 @@
       .pc-tether-perm-state{font-size:9.5px}
       .pc-tether-restriction-note{margin-top:8px}
       .pc-tether-restriction-error{color:var(--pc-danger)}
+      .pc-tether-safeword-block{opacity:.52;filter:grayscale(.35);border-color:var(--pc-border-strong);background:var(--pc-surface-1);color:var(--pc-text-3);cursor:not-allowed}
       .pc-restrict-toggle[aria-pressed="true"]{border-color:var(--pc-border-accent);background:var(--pc-surface-active);color:var(--pc-accent-soft)}
+      .pc-safeword-toggle[aria-pressed="true"]{border-color:var(--pc-border-accent);background:var(--pc-surface-active);color:var(--pc-accent-soft)}
       .pc-tether-sub{margin-top:10px;padding:10px 11px;background:var(--pc-surface-2);border:1px solid var(--pc-border);border-radius:8px}
       .pc-tether-sub h3{font-size:10px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--pc-text-3);margin:0 0 5px}
       .pc-tether-sub h3::before{display:none}
@@ -3437,13 +4067,22 @@
     function renderSafetySection(hasParent) {
       const safety = section("Safety");
       safety.appendChild(make("p", "pc-tether-meta",
-        "Safeword is an emergency escape. It clears your tether and Dom Client block immediately, even if your Puppeteer is offline. Safeword always stays available."));
+        "Safeword is an emergency escape. It clears your tether and Dom Client block immediately, even if your Puppeteer is offline. Its button can only be consensually blocked by your Puppeteer while you allow it."));
       const actions = make("div", "pc-tether-safety");
-      const safeword = make("button", "pc-button pc-button--danger", "Safeword");
+      const safewordBlockActive = snapshot?.safewordBlockActive === true ||
+        snapshot?.record?.safewordBlock?.active === true;
+      const safeword = make("button",
+        "pc-button pc-button--danger" + (safewordBlockActive ? " pc-tether-safeword-block" : ""),
+        "Safeword");
       safeword.type = "button";
-      safeword.disabled = !hasParent;
-      safeword.title = "Emergency release from your current Puppeteer tether";
+      safeword.disabled = !hasParent || safewordBlockActive;
+      safeword.title = safewordBlockActive
+        ? "Your Puppeteer currently has your Safeword button blocked. They must release the block first. The underlying emergency release path stays intact."
+        : !hasParent
+          ? "Safeword is available while tethered to a Puppeteer."
+          : "Emergency release from your current Puppeteer tether";
       safeword.addEventListener("click", () => {
+        if (safeword.disabled) return;
         act({ type: "safeword" }, {
           title: "Safeword used",
           message: "Your tether and Dom Client block were cleared locally. The other client will reconcile the release when it is online.",
@@ -3451,6 +4090,54 @@
         });
       });
       actions.appendChild(safeword);
+
+      const safewordBlockPermissionOn = safewordBlockActive === true ||
+        snapshot?.safewordBlockPermission === true ||
+        snapshot?.record?.allowSafewordBlock === true;
+      const safewordBlockState = String(snapshot?.safewordBlockState || "");
+      const safewordBlockPermissionPending = safewordBlockState === "permission-pending";
+      const safewordBlockFailed = safewordBlockState === "block-failed";
+      const safewordBlockError = snapshot?.safewordBlockError || null;
+      const safewordPermissionWrap = make("div", "pc-tether-perm-wrap");
+      const safewordPermissionToggle = make("button",
+        "pc-button pc-tether-perm-toggle" + (safewordBlockActive ? " locked" : ""),
+        "Allow Puppeteer to block Safeword");
+      safewordPermissionToggle.type = "button";
+      safewordPermissionToggle.id = "pc-tether-safeword-block-permission";
+      safewordPermissionToggle.setAttribute("role", "switch");
+      safewordPermissionToggle.setAttribute("aria-pressed", safewordBlockPermissionOn ? "true" : "false");
+      safewordPermissionToggle.setAttribute("aria-checked", safewordBlockPermissionOn ? "true" : "false");
+      safewordPermissionToggle.disabled = !hasParent || safewordBlockActive;
+      safewordPermissionToggle.title = safewordBlockActive
+        ? "Your Puppeteer currently has your Safeword button blocked. They must release the block before you can change this permission."
+        : !hasParent
+          ? "Available while tethered to a Puppeteer."
+          : safewordBlockPermissionOn
+            ? "Your Puppeteer can ask to block your Safeword button. The emergency release mechanism stays intact."
+            : "Allow your Puppeteer to ask to block your Safeword button while the consensual block is active.";
+      safewordPermissionToggle.addEventListener("click", () => {
+        if (safewordPermissionToggle.disabled || safewordBlockActive) return;
+        const next = !safewordBlockPermissionOn;
+        act({ type: "safewordBlockPermission", enabled: next }, {
+          title: next ? "Safeword block permission enabled" : "Safeword block permission disabled",
+          message: next
+            ? "Waiting for your Puppeteer to confirm. Your Puppeteer can ask to block your Safeword button; the emergency release mechanism stays intact."
+            : "Your Puppeteer can no longer block your Safeword button.",
+          isError: false
+        });
+      });
+      const safewordPermissionStatePill = make("span",
+        "pc-pill pc-tether-perm-state " + (safewordBlockPermissionOn ? "pc-pill--accent" : "pc-pill--muted"),
+        safewordBlockPermissionOn ? "ON" : "OFF");
+      safewordPermissionWrap.append(safewordPermissionToggle, safewordPermissionStatePill);
+      if (safewordBlockActive) {
+        const lockPill = make("span", "pc-pill pc-pill--warn pc-tether-perm-lock", "Locked");
+        lockPill.title = "Your Puppeteer currently has your Safeword button blocked. They must release the block before you can change this permission.";
+        safewordPermissionWrap.appendChild(lockPill);
+      } else if (safewordBlockPermissionPending) {
+        safewordPermissionWrap.appendChild(make("span", "pc-pill pc-pill--warn pc-tether-perm-state", "Pending confirmation"));
+      }
+      actions.appendChild(safewordPermissionWrap);
 
       const restrictionActive = snapshot?.restrictionActive === true ||
         snapshot?.record?.controlRestriction?.active === true;
@@ -3476,15 +4163,15 @@
         : !hasParent
           ? "Available while tethered to a Puppeteer."
           : permissionOn
-            ? "Your Puppeteer can ask to restrict your ordinary controls. Safeword remains available."
-            : "Allow your Puppeteer to ask to restrict your ordinary controls. Safeword remains available.";
+            ? "Your Puppeteer can ask to restrict your ordinary controls. Safeword is controlled separately."
+            : "Allow your Puppeteer to ask to restrict your ordinary controls. Safeword is controlled separately.";
       permissionToggle.addEventListener("click", () => {
         if (permissionToggle.disabled || restrictionActive) return;
         const next = !permissionOn;
         act({ type: "restrictionPermission", enabled: next }, {
           title: next ? "Permission enabled" : "Permission disabled",
           message: next
-            ? "Waiting for your Puppeteer to confirm. Your Puppeteer can ask to restrict ordinary controls; Safeword stays available."
+            ? "Waiting for your Puppeteer to confirm. Your Puppeteer can ask to restrict ordinary controls; Safeword has its own separate permission."
             : "Your Puppeteer can no longer restrict your controls.",
           isError: false
         });
@@ -3502,9 +4189,23 @@
       }
       actions.appendChild(permissionWrap);
       safety.appendChild(actions);
+      if (safewordBlockActive) {
+        safety.appendChild(make("p", "pc-tether-meta pc-tether-restriction-note",
+          "Your Safeword button is blocked by your Puppeteer. The underlying emergency release mechanism remains intact. Your Puppeteer must release the block before you can change this permission."));
+      } else if (safewordBlockPermissionPending) {
+        safety.appendChild(make("p", "pc-tether-meta pc-tether-restriction-note",
+          "Waiting for your Puppeteer to confirm the Safeword block permission."));
+      } else if (safewordBlockFailed && safewordBlockError) {
+        safety.appendChild(make("p", "pc-tether-meta pc-tether-restriction-note pc-tether-restriction-error",
+          "Safeword block failed: " + safewordBlockError));
+      }
+      if (safewordBlockActive && safewordBlockError) {
+        safety.appendChild(make("p", "pc-tether-meta pc-tether-restriction-note pc-tether-restriction-error",
+          "Safeword block change failed: " + safewordBlockError));
+      }
       if (restrictionActive) {
         safety.appendChild(make("p", "pc-tether-meta pc-tether-restriction-note",
-          "Restrictions are active. Ordinary controls are restricted; Safeword remains available."));
+          "Restrictions are active. Ordinary controls are restricted; Safeword has its own separate permission."));
       } else if (permissionPending) {
         safety.appendChild(make("p", "pc-tether-meta pc-tether-restriction-note",
           "Waiting for your Puppeteer to confirm the permission change."));
@@ -3540,7 +4241,7 @@
       );
       if (blocked) {
         statusInfo.appendChild(make("p", "pc-tether-meta",
-          "Your Puppeteer has blocked your Dom Client. Dom-side controls are removed. Your Puppet-side interface and Safeword stay available."));
+          "Your Puppeteer has blocked your Dom Client. Dom-side controls are removed. Your Puppet-side interface stays available; Safeword has its own separate permission."));
       }
       if (record?.parent) {
         const parentId = String(record.parent.memberNumber);
@@ -3665,13 +4366,25 @@
           peerRestrictionState === "restriction-releasing";
         const restrictionFailed = peerRestrictionState === "restriction-failed";
         const restrictionError = peerRestriction?.error || null;
+        const peerSafewordBlock = snapshot?.safewordBlockPeers?.[puppetId] || null;
+        const peerSafewordState = peerSafewordBlock?.state ? String(peerSafewordBlock.state) : "";
+        const safewordBlockAllowed = peerSafewordBlock && peerSafewordBlock.allowed !== undefined
+          ? peerSafewordBlock.allowed === true
+          : peerRecord?.allowSafewordBlock === true;
+        const safewordBlockActive = (peerRecord?.safewordBlock &&
+          peerRecord.safewordBlock.active === true) || peerSafewordBlock?.active === true;
+        const safewordBlockPending = peerSafewordBlock?.pending === true ||
+          peerSafewordState === "block-pending" ||
+          peerSafewordState === "block-releasing";
+        const safewordBlockFailed = peerSafewordState === "block-failed";
+        const safewordBlockError = peerSafewordBlock?.error || null;
         const blockedBy = peerRecord?.domBlocked?.by ? String(peerRecord.domBlocked.by) : null;
         const ownPuppets = Array.isArray(peerRecord?.children) ? peerRecord.children.length : 0;
         const blockCheck = typeof current?.canBlockDom === "function"
           ? current.canBlockDom(puppetId)
           : { ok: false, message: "Block eligibility is unavailable." };
         if (blockedBy === own) {
-          info.appendChild(make("p", "pc-tether-meta", "Dom Client blocked by you (Block Puppeteer active). The Puppet keeps their Puppet-side controls and Safeword."));
+          info.appendChild(make("p", "pc-tether-meta", "Dom Client blocked by you (Block Puppeteer active). The Puppet keeps their Puppet-side controls; Safeword is controlled separately."));
         } else if (blockedBy) {
           info.appendChild(make("p", "pc-tether-meta", "Dom Client blocked by another relation."));
         } else if (ownPuppets > 0) {
@@ -3685,7 +4398,7 @@
               : "Waiting for the Puppet to confirm…"));
         } else if (restrictionActive) {
           info.appendChild(make("p", "pc-tether-meta",
-            "Controls restricted by you. Safeword stays available to this Puppet."));
+            "Controls restricted by you. Safeword is controlled by its own separate permission."));
         } else if (restrictionFailed && restrictionError) {
           info.appendChild(make("p", "pc-tether-meta pc-tether-restriction-error",
             "Restriction failed: " + restrictionError));
@@ -3697,6 +4410,26 @@
         if (restrictionError && restrictionActive && !restrictionPending) {
           info.appendChild(make("p", "pc-tether-meta pc-tether-restriction-error",
             "Restriction failed: " + restrictionError));
+        }
+        if (safewordBlockPending) {
+          info.appendChild(make("p", "pc-tether-meta",
+            peerSafewordState === "block-releasing"
+              ? "Waiting for the Puppet to confirm the Safeword block release…"
+              : "Waiting for the Puppet to confirm the Safeword block…"));
+        } else if (safewordBlockActive) {
+          info.appendChild(make("p", "pc-tether-meta",
+            "Safeword blocked by you. The Puppet's permission toggle is locked ON until you release the block."));
+        } else if (safewordBlockFailed && safewordBlockError) {
+          info.appendChild(make("p", "pc-tether-meta pc-tether-restriction-error",
+            "Safeword block failed: " + safewordBlockError));
+        } else if (safewordBlockAllowed) {
+          info.appendChild(make("p", "pc-tether-meta", "This Puppet allows you to block their Safeword button."));
+        } else {
+          info.appendChild(make("p", "pc-tether-meta", "This Puppet has not allowed you to block their Safeword button."));
+        }
+        if (safewordBlockError && safewordBlockActive && !safewordBlockPending) {
+          info.appendChild(make("p", "pc-tether-meta pc-tether-restriction-error",
+            "Safeword block release failed: " + safewordBlockError));
         }
         const actions = make("div", "pc-tether-actions");
         const connected = meta.conn.text === "Connected";
@@ -3743,7 +4476,7 @@
                 ? "Release the active control restrictions. The Puppet's permission toggle unlocks after release."
                 : !restrictionAllowed
                   ? "This Puppet has not allowed control restrictions."
-                  : "Ask this Puppet's client to restrict their ordinary controls. Safeword remains available.";
+                  : "Ask this Puppet's client to restrict their ordinary controls. Safeword is controlled separately.";
         restrict.addEventListener("click", () => {
           if (restrict.disabled) return;
           const next = !restrictionActive;
@@ -3759,6 +4492,39 @@
           });
         });
         actions.appendChild(restrict);
+
+        const blockSafeword = make("button", "pc-button pc-safeword-toggle", "Block Safeword");
+        blockSafeword.type = "button";
+        blockSafeword.id = "pc-tether-block-safeword-" + puppetId;
+        blockSafeword.setAttribute("aria-pressed", safewordBlockActive ? "true" : "false");
+        blockSafeword.disabled = !connected || !!pending || safewordBlockPending ||
+          (!safewordBlockAllowed && !safewordBlockActive);
+        blockSafeword.title = !connected
+          ? "Connect and verify this Puppet first."
+          : !!pending
+            ? "Finish the pending relationship transaction first."
+            : safewordBlockPending
+              ? "Waiting for the Puppet to confirm."
+              : safewordBlockActive
+                ? "Release the Safeword block. The Puppet's permission toggle unlocks after release."
+                : !safewordBlockAllowed
+                  ? "This Puppet has not allowed you to block their Safeword button."
+                  : "Block this Puppet's Safeword button. The underlying emergency release path stays intact, and the Puppet's permission toggle locks ON until release.";
+        blockSafeword.addEventListener("click", () => {
+          if (blockSafeword.disabled) return;
+          const next = !safewordBlockActive;
+          act({
+            type: "blockPuppetSafeword",
+            puppetMemberNumber: Number(puppetId),
+            enabled: next
+          }, {
+            title: next ? "Safeword block requested" : "Safeword block release requested",
+            message: "Waiting for " + playerLabel(name, puppetId) +
+              " to apply and confirm. The toggle changes only after confirmation.",
+            isError: false
+          });
+        });
+        actions.appendChild(blockSafeword);
 
         const transfer = make("button", "pc-button", "Transfer Control");
         transfer.type = "button";
@@ -3796,7 +4562,7 @@
             (!blockCheck.ok ? blockCheck.message : "Block this Puppet's Dom Client (Block Puppeteer). Allowed only while they have no Puppets of their own.");
           block.addEventListener("click", () => {
             act({ type: "dom-block", puppetMemberNumber: Number(puppetId) },
-              { title: "Dom Client blocked", message: "Dom-side controls are removed for " + playerLabel(name, puppetId) + " immediately. Their Puppet-side controls and Safeword stay available.", isError: false });
+              { title: "Dom Client blocked", message: "Dom-side controls are removed for " + playerLabel(name, puppetId) + " immediately. Their Puppet-side controls stay available; Safeword has its own separate permission.", isError: false });
           });
         }
         actions.append(block, release);
